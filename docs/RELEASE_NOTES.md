@@ -1,7 +1,22 @@
-Merlin 0.5.27, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.28, a keyboard-driven browser for macOS built on Chromium.
+
+> **Updating from 0.5.26 or 0.5.27? Don't use Update and Restart.** Those versions'
+> updater can leave the new app unable to update again. Quit Merlin completely and
+> [install 0.5.28 manually once](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#repairing-an-update).
+> Your browser data is kept.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.5.28
+
+* **Fixed consecutive in-app updates.** Merlin clears quarantine from each
+  verified replacement so macOS can reopen it from Applications and the
+  updater can run again. If you use 0.5.26 or 0.5.27, install this release
+  manually once. Quit Merlin completely before replacing the app. Your
+  browser data is kept. [Manual update and recovery steps](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#repairing-an-update)
+
+The separate Chromium `browser_tests` binary was unavailable for this release.
 
 ## What's new in 0.5.27
 

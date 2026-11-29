@@ -43,16 +43,21 @@ password, a few bookmarks and history, two workspaces, a `config.toml`
 change, camera access granted to a site.
 
 - [ ] Quit Merlin, replace it in Applications with this release (or
-  `brew upgrade --cask kylianmarceau/tap/merlin`; it quits Merlin first).
+  `brew upgrade --cask kylianmarceau/tap/merlin`).
 - [ ] Bookmarks, history, workspaces and `config.toml` are still there.
 - [ ] The saved password fills **without** a keychain prompt about
   "Chromium Safe Storage". (Expected once when moving from an ad-hoc release
   to the signing identity, then never again; note which happened.)
 - [ ] The site still has camera access without macOS asking again.
-- [ ] On a test install with the updater and a newer published release on
-  its channel, choose **Settings › General › Check Now › Update and
-  Restart**. Merlin reopens on the newer version, with the same bookmarks,
-  history and workspaces. Record the versions used.
+- [ ] Run `python3 scripts/test_shell_update.py` in the release checkout
+  on a macOS desktop session. The native updater must install two
+  quarantined disk images in succession and reopen the previous version
+  after refusing a tampered replacement.
+- [ ] On a test install with the fixed updater, install a newer signed beta
+  through **Settings › General › Check Now › Update and Restart**. After it
+  reopens, make the next beta available and update again from Settings.
+  After each update, confirm Merlin opened from Applications and kept its
+  bookmarks, history and workspaces. Record all three versions.
 - [ ] In an existing Outlook web session, reload normally and follow a link
   that loads a new document. For an account-free test of the same browser
   path, set `MERLIN_APP` to the downloaded app and run

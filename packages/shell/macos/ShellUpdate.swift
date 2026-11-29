@@ -45,11 +45,23 @@ enum ShellUpdate {
     }
   }
 
-  static func canInstall() -> Bool {
-    Bundle.main.bundleIdentifier == bundleID && (try? runningSignature()) != nil
+  private static var installedApp: URL { Bundle.main.bundleURL.resolvingSymlinksInPath() }
+
+  private static var isTranslocated: Bool {
+    let components = Array(installedApp.pathComponents.suffix(4))
+    return components.count == 4 && components[0] == "AppTranslocation"
+      && UUID(uuidString: components[1]) != nil && components[2] == "d"
   }
 
-  static func install(tag: String, current: String) async throws {
+  static func canInstall() -> Bool {
+    !isTranslocated && Bundle.main.bundleIdentifier == bundleID && (try? runningSignature()) != nil
+  }
+
+  static func install(tag: String, current: String,
+                      fetch: ((URL, URL) async throws -> Void)? = nil) async throws {
+    guard !isTranslocated else {
+      throw Failure("Merlin is running from a temporary macOS location. Quit Merlin and reopen it from Applications, or install the release from the disk image.")
+    }
     let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
     guard let next = Version(version), let previous = Version(current), previous < next,
           current == Bundle.main.object(forInfoDictionaryKey: "MerlinVersion") as? String else {
@@ -58,8 +70,7 @@ enum ShellUpdate {
     guard let executable = Bundle.main.executableURL else {
       throw Failure("Merlin could not find its installer.")
     }
-    let target = Bundle.main.bundleURL.resolvingSymlinksInPath()
-    let stage = try await prepare(tag: tag, version: version, target: target)
+    let stage = try await prepare(tag: tag, version: version, target: installedApp, fetch: fetch)
     let installer = Process()
     installer.executableURL = executable
     installer.arguments = ["--merlin-install-update", String(getpid()), stage.path, current, version]
@@ -83,7 +94,8 @@ enum ShellUpdate {
     }
   }
 
-  private static func prepare(tag: String, version: String, target: URL) async throws -> URL {
+  private static func prepare(tag: String, version: String, target: URL,
+                              fetch: ((URL, URL) async throws -> Void)?) async throws -> URL {
     let signature = try runningSignature()
     let stage = target.deletingLastPathComponent().appendingPathComponent(stagePrefix + UUID().uuidString)
     do {
@@ -98,11 +110,14 @@ enum ShellUpdate {
     let base = URL(string: "\(downloads)/\(tag)/")!
     let session = URLSession(configuration: .ephemeral, delegate: ReleaseDownload(), delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
+    let fetchRelease = fetch ?? { url, destination in
+      try await download(url, to: destination, using: session)
+    }
     let checksum = stage.appendingPathComponent("checksum")
-    try await download(base.appendingPathComponent(imageName + ".sha256"), to: checksum, using: session)
+    try await fetchRelease(base.appendingPathComponent(imageName + ".sha256"), checksum)
     let expected = try checksumDigest(at: checksum, imageName: imageName)
     let image = stage.appendingPathComponent("update.dmg")
-    try await download(base.appendingPathComponent(imageName), to: image, using: session)
+    try await fetchRelease(base.appendingPathComponent(imageName), image)
     guard try sha256(image) == expected else {
       throw Failure("The download did not match the release checksum.")
     }
@@ -266,13 +281,29 @@ enum ShellUpdate {
     }
   }
 
+  private static func reopen(_ target: URL) throws {
+    // The installer still shares Merlin's bundle ID and stays alive until
+    // this returns. Require a fresh process when Launch Services opens the app.
+    try run("/usr/bin/open", ["-n", "-a", target.path],
+            failure: "macOS could not reopen Merlin. Open Merlin from Applications.")
+  }
+
+  private static func showFailure(_ message: String) {
+    let alert = NSAlert()
+    alert.messageText = "Merlin Update Couldn’t Finish"
+    alert.informativeText = message
+    NSApplication.shared.activate(ignoringOtherApps: true)
+    alert.runModal()
+  }
+
   // This runs in a separate invocation of the current, signed host executable.
   // It enters before loading Chromium and only replaces the bundle after quit.
-  static func finish(pid: pid_t, stagePath: String, current: String, version: String) -> Int32 {
-    let target = Bundle.main.bundleURL.resolvingSymlinksInPath()
+  static func finish(pid: pid_t, stagePath: String, current: String, version: String,
+                     reportFailure: (String) -> Void = showFailure) -> Int32 {
+    let target = installedApp
     let stage = URL(fileURLWithPath: stagePath, isDirectory: true).standardizedFileURL
     let name = stage.lastPathComponent
-    guard pid > 1, pid == getppid() || getppid() == 1,
+    guard !isTranslocated, pid > 1, pid == getppid() || getppid() == 1,
           stage.deletingLastPathComponent().path == target.deletingLastPathComponent().path,
           name.hasPrefix(stagePrefix), UUID(uuidString: String(name.dropFirst(stagePrefix.count))) != nil,
           stage.resolvingSymlinksInPath() == stage else { return 1 }
@@ -280,7 +311,6 @@ enum ShellUpdate {
     let replacement = stagedApp(in: stage)
     var keepBackup = false
     defer { if !keepBackup { try? files.removeItem(at: stage) } }
-    let relaunchFailure = "macOS could not reopen Merlin. Open Merlin from Applications."
     do {
       let signature = try runningSignature()
       guard let installed = staticCode(target), signingInfo(installed)?[kSecCodeInfoUnique as String] as? Data == signature.hash,
@@ -289,9 +319,13 @@ enum ShellUpdate {
         throw Failure("The installed app changed before Merlin could update it.")
       }
       try verify(replacement, against: signature, version: version)
+      // A quarantined disk image can pass quarantine to ditto's copy. Clear it
+      // only on the verified replacement, without following bundle symlinks.
+      try run("/usr/bin/xattr", ["-rsd", "com.apple.quarantine", replacement.path],
+              failure: "Merlin could not clear quarantine from the verified update. Install the release from the disk image.")
       try swap(target, replacement)
       do {
-        try run("/usr/bin/open", [target.path], failure: relaunchFailure)
+        try reopen(target)
       } catch {
         keepBackup = true
         try swap(target, replacement)
@@ -300,14 +334,10 @@ enum ShellUpdate {
       }
       return 0
     } catch {
-      let alert = NSAlert()
-      alert.messageText = "Merlin Update Couldn’t Finish"
-      alert.informativeText = keepBackup
+      reportFailure(keepBackup
         ? "The previous copy is still at \(replacement.path)."
-        : error.localizedDescription
-      NSApplication.shared.activate(ignoringOtherApps: true)
-      alert.runModal()
-      if !keepBackup { try? run("/usr/bin/open", [target.path], failure: relaunchFailure) }
+        : error.localizedDescription)
+      if !keepBackup { try? reopen(target) }
       return 1
     }
   }
