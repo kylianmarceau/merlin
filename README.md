@@ -87,10 +87,9 @@ reopens when installation finishes. Turn on **Check for updates
 automatically** to check every eight hours while Merlin is running.
 Installation starts when you choose **Update and Restart**.
 
-Older releases need one update through Homebrew or the GitHub disk image
-before they show the install button. **View Release** opens the disk image
-and release notes if you need to install manually. Your bookmarks,
-passwords, history, saved spaces and `config.toml` are kept.
+If Settings only offers **View Release**, or an update leaves Merlin unable
+to update again, follow the [manual repair steps](docs/RELEASE.md#repairing-an-update).
+Your bookmarks, passwords, history, saved spaces and `config.toml` are kept.
 
 To upgrade with Homebrew:
 

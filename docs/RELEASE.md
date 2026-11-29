@@ -99,7 +99,10 @@ Custody:
    [`build/args.modal.gn`](../build/args.modal.gn), with
    `autoninja -C out/Modal browser_tests`) and its disk space; where you
    have one, run `scripts/run_browser_tests.sh` too and say in the release
-   notes whether it ran.
+   notes whether it ran. Run `python3 scripts/test_shell_update.py` on a macOS
+   desktop session to exercise consecutive native updates with quarantine
+   intact on the input images. The browser e2e runner clears quarantine from
+   its own test copy at startup.
 4. Smoke-test the assembled app: it opens, pages and video play,
    hints, the palette, splits and workspaces work, an extension installs,
    and it quits and relaunches cleanly.
@@ -184,6 +187,7 @@ The updater uses the published GitHub DMG and its matching `.sha256` file.
 Keep both asset names produced by `scripts/package_mac.sh` and sign each
 release with the existing release identity. The updater verifies the
 checksum, bundle ID, exact version and release signature before restarting.
+It clears quarantine from the verified replacement bundle before installing it.
 Changing the release signing certificate requires a manual update once.
 
 The targets in [SECURITY.md](../SECURITY.md) are three days for a Chromium
@@ -302,14 +306,35 @@ Restart**. The optional **Check for updates automatically** switch checks
 GitHub every eight hours while Merlin is open. The **Update channel** menu
 controls whether the check includes beta releases.
 
-If **View Release** is the only install option, or macOS blocks the
-replacement, quit Merlin and replace it in Applications using the release
-disk image. Older versions need a manual upgrade once to gain the button.
-Keep the existing profile and configuration folders. macOS may require
-approval again for a new download.
+Merlin updates the app bundle in place. The cask declares that Merlin can
+update itself so Homebrew can account for that during upgrades. The bundle
+version shown in Merlin can be ahead of Homebrew's version record.
 
-Merlin updates the app bundle in place. Homebrew records the version from
-its last cask install or upgrade.
+### Repairing an update
+
+macOS can run a quarantined app from a temporary read-only copy, called App
+Translocation. Older versions of Merlin's updater can leave quarantine on
+the app they install. If Settings only offers **View Release**, an update
+says Merlin needs permission to write to its folder, or **Keep in Dock**
+fails after an update, install the fixed release manually once.
+
+1. Quit Merlin completely with **⌘Q** before replacing it.
+2. For a Homebrew install, run `brew update` and
+   `brew reinstall --cask kylianmarceau/tap/merlin` once the fixed release is
+   in the tap. For a direct download, follow the [direct download steps](#direct-download)
+   and choose **Replace** when Finder asks about the existing app.
+3. Reopen Merlin from **Applications**. Approve **Open Anyway** if macOS
+   asks. Keep the existing browser profile and configuration folders.
+
+If you already have a trusted release in `/Applications/Merlin.app` and
+need to recover that copy, quit Merlin completely first, then run:
+
+```bash
+xattr -rsd com.apple.quarantine /Applications/Merlin.app
+```
+
+Reopen Merlin from Applications. Removing quarantine repairs the current
+copy. Install the fixed release manually once to get the corrected updater.
 
 ### Install the CLI
 
