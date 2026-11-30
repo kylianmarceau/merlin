@@ -74,24 +74,14 @@ class OnboardingBehaviorTests(unittest.TestCase):
                 opener = browser.open("/hints")
                 target = server.url("/one")
                 session = browser.active_session()
-                point = browser.eval("""(() => {
-                    const box = document.querySelector('#one').getBoundingClientRect();
-                    return {x: box.left + 3, y: box.top + 3};
-                })()""", session)
-
-                def click_with(modifiers):
-                    for kind, buttons in (("mousePressed", 1), ("mouseReleased", 0)):
-                        browser.cdp.call("Input.dispatchMouseEvent", {
-                            "type": kind, "button": "left", "buttons": buttons, "clickCount": 1,
-                            "modifiers": modifiers, **point,
-                        }, session)
-
-                click_with(modifier)
+                browser.click_link("#one", modifier, session)
                 peek = wait_until(lambda: next((t for t in browser.cdp.targets()
                     if t["type"] == "other" and t["url"] == target), None), message=f"{name}-click Peek")
                 self.assertEqual(browser.active_tab()["url"], opener)
                 browser.press("<Esc>", browser.cdp.session_for(peek["targetId"]))
-                click_with(4)  # Command-click
+                wait_until(lambda: all(t["targetId"] != peek["targetId"] for t in browser.cdp.targets()),
+                           message="Peek to close before clicking its opener")
+                browser.click_link("#one", 4, session)  # Command-click
                 def related_tabs():
                     return [tab for tab in browser.snapshot()["tabs"] if tab["url"] in (opener, target)]
                 wait_until(lambda: len(related_tabs()) == 2, message="related background tab")

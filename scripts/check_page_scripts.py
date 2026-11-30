@@ -24,14 +24,15 @@ def raw(name):
 
 helpers = raw("kHelpers")
 
-def scoped(template, args):
+def scoped(template, args, helpers=helpers):
     # Mirrors Scoped() in page_scripts.cc.
     return ("(() => {" + helpers + "\nconst __mbRun = " + template +
             ";\nreturn __mbRun(" + args + ");\n})()")
 
 collect = scoped(raw("kCollect"), "2")
 activation = scoped(raw("kActivationTemplate"), "1, 3")
-scroll = raw("kScrollTemplate") + "('half-down', 2, 60, true)"
+scroll_helpers = raw("kScrollHelpers")
+scroll = scoped(raw("kScrollTemplate"), "'half-down', 2, 60, true", scroll_helpers)
 document = scoped(raw("kDocument"), "")
 reveal = scoped(raw("kRevealTemplate"), "4")
 jump = scoped(raw("kJumpTemplate"), "'code', false, 2")
@@ -39,7 +40,7 @@ extend = scoped(raw("kExtendSelectionTemplate"), "true, 'word', 3")
 clear = scoped(raw("kClearSelection"), "")
 selection = scoped(raw("kSelectionText"), "")
 mark = scoped(raw("kMarkPosition"), "")
-scroll_to = scoped(raw("kScrollToTemplate"), "0, 1200")
+scroll_to = scoped(raw("kScrollToTemplate"), "0, 1200", scroll_helpers)
 field_info = scoped(raw("kFieldInfoTemplate"), "'123'")
 field_value = scoped(raw("kFieldValueTemplate"), "'123'")
 # The C++ passes the text as a JSON string literal.

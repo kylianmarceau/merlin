@@ -1,11 +1,13 @@
 #import "AppDelegate.h"
 #import <React/RCTAssert.h>
 #import <React/RCTBridge.h>
+#import <React/RCTBridge+Private.h>
 #import <React/RCTReloadCommand.h>
 #import <React/RCTRootView.h>
 #import <React/RCTBundleURLProvider.h>
 #import <React/RCTPerformanceLogger.h>
 #import <MerlinEngine/MerlinShellAPI.h>
+#include <react/bridging/LongLivedObject.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,6 +51,7 @@ static const NSTimeInterval kRecoveryWindow = 60;
 
 @implementation MerlinShellRuntime {
   RCTBridge* _bridge;
+  id _callbackCleanup;
   NSMutableArray<NSDate*>* _recoveries;
 }
 - (instancetype)init {
@@ -95,6 +98,16 @@ static const NSTimeInterval kRecoveryWindow = 60;
   if (_bridge) return;
   MerlinStartupTrace("bridge-start");
   _bridge = [[RCTBridge alloc] initWithDelegate:self launchOptions:nil];
+  // The legacy bridge posts this on its JS thread immediately before
+  // destroying Hermes. Expo can still own functions from this runtime,
+  // including when React reloads independently of the browser.
+  _callbackCleanup = [NSNotificationCenter.defaultCenter
+      addObserverForName:RCTBridgeDidInvalidateModulesNotification object:_bridge queue:nil
+      usingBlock:^(NSNotification* note) {
+        RCTCxxBridge* child = note.userInfo[@"bridge"];
+        auto* js = static_cast<facebook::jsi::Runtime*>(child.runtime);
+        if (js) facebook::react::LongLivedObjectCollection::get(*js).clear();
+      }];
   MerlinStartupTrace("bridge-created");
 }
 - (NSView*)rootForWindow:(NSString*)windowID {
@@ -138,7 +151,36 @@ static const NSTimeInterval kRecoveryWindow = 60;
   [self reload:[@"recovering from: " stringByAppendingString:failure ?: @"an error"]];
 }
 - (void)invalidate {
+  if (!_bridge) return;
+  // invalidate returns while the JS thread is still releasing native modules.
+  // Keep servicing main-queue requests until that thread exits. On a reload
+  // a retired child can still send this notification for the same parent.
+  RCTBridge* child = _bridge.batchedBridge;
+  dispatch_semaphore_t invalidated = dispatch_semaphore_create(0);
+  __block NSThread* jsThread = nil;
+  id observer = [NSNotificationCenter.defaultCenter
+      addObserverForName:RCTBridgeDidInvalidateModulesNotification object:_bridge queue:nil
+      usingBlock:^(NSNotification* note) {
+        if (note.userInfo[@"bridge"] != child) return;
+        jsThread = NSThread.currentThread;
+        dispatch_semaphore_signal(invalidated);
+      }];
   [_bridge invalidate];
+  if (child) {
+    // RN itself allows ten seconds for native modules to drain.
+    double deadline = NSProcessInfo.processInfo.systemUptime + 12;
+    while (dispatch_semaphore_wait(invalidated, DISPATCH_TIME_NOW) != 0 &&
+           NSProcessInfo.processInfo.systemUptime < deadline)
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+    // Read jsThread only after synchronizing with its notification.
+    if (NSProcessInfo.processInfo.systemUptime < deadline) {
+      while (!jsThread.isFinished && NSProcessInfo.processInfo.systemUptime < deadline)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+    }
+  }
+  [NSNotificationCenter.defaultCenter removeObserver:observer];
+  [NSNotificationCenter.defaultCenter removeObserver:_callbackCleanup];
+  _callbackCleanup = nil;
   _bridge = nil;
 }
 @end

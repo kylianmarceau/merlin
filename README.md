@@ -68,9 +68,12 @@ Security**, click **Open Anyway** next to the message about Merlin, then
 **Open**. You only do this once per download, and there is no need to turn
 off Gatekeeper.
 
-Lighthouse Point, a short painted film, opens the first time you launch
-Merlin. After the film, choose a familiar browser or **Starting fresh**. A
-live preview shows where tabs, the address field and favorites will appear.
+On first launch, wind carries snow in from across a mountain valley. A ribbon
+of grains curls through the air and unwinds into the Merlin falcon. Brush the mark to stir a current through the grains. Hold to
+linger, or drag horizontally across it to turn the mark into a ring.
+Release to continue the film. Scroll down from the falcon to enter setup, or press **Escape**.
+Scroll down from the falcon into setup. Each question clears through a diagonal band of frost over a quiet silver background. Scroll back to revisit an earlier choice.
+Choose a familiar browser or **Starting fresh**. A live preview shows where tabs, the address field and favorites will appear.
 You can import data from a source browser on this first screen. **Customize
 more** opens the full set of questions when you choose a preset.
 

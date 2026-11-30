@@ -329,6 +329,7 @@ source_set("modal_browser") {
       "//chrome/browser/ui/passwords",
       "//components/remote_cocoa/app_shim",
       "//components/web_modal",
+      "//chrome/browser/permissions/system",
       "//components/permissions",
       "//components/javascript_dialogs",
       "//chrome/browser/ui/login",

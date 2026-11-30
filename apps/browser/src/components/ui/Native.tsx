@@ -56,4 +56,4 @@ export function tick(kind: HapticKind = 'alignment') {
   haptic(kind);
 }
 
-export { WelcomeFilm } from '../../platform/shell';
+export { Gradient, JourneyPage, SnowJourney, WelcomeFilm } from '../../platform/shell';

@@ -39,8 +39,8 @@ export function Overlays() {
   const place = (anchor: Frame | undefined) => autoPlacement(anchor, bounds, anchor && anchor.x < bounds.width / 2 ? 'start' : 'end');
   return <>
     <Layer level="sheet">
-      {settings.mounted && <Settings open={shown.panel === 'settings'} />}
-      {library.mounted && <Library open={libraryOpen} />}
+      {settings.mounted && <Settings windowHeight={bounds.height} open={shown.panel === 'settings'} />}
+      {library.mounted && <Library windowHeight={bounds.height} open={libraryOpen} />}
     </Layer>
     <Layer level="dialog">
       <PeekOverlay />

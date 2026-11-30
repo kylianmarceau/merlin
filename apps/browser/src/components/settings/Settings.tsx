@@ -25,7 +25,7 @@ const filterLists = [
 
 type Set = (key: PreferenceKey, value: unknown) => void;
 
-export function Settings({ open }: { open: boolean }) {
+export function Settings({ open, windowHeight }: { open: boolean; windowHeight: number }) {
   const actions = useActions();
   const { dark } = useTheme();
   const [history, dispatch] = useReducer(navigate, initialHistory);
@@ -46,7 +46,7 @@ export function Settings({ open }: { open: boolean }) {
   const icon = icons.choices.find(choice => choice.id === icons.current)?.preview;
   const release = useUpdates(s => s.version);
   return <PaletteScope roles={settingsPalette[dark ? 'dark' : 'light']}>
-    <SheetFrame open={open} title="Settings" fill="surfaceSheet" width={settingsGeometry.width} height={settingsGeometry.height}
+    <SheetFrame windowHeight={windowHeight} open={open} title="Settings" fill="surfaceSheet" width={settingsGeometry.width} height={settingsGeometry.height}
       onClose={actions.closePanel} onClosed={actions.focusPage}>
       <SettingsLayout section={section} query={query} version={release} icon={icon} canBack={history.index > 0} canForward={history.index + 1 < history.pages.length}
         onStep={by => dispatch({ type: 'step', by })} onSearch={query => dispatch({ type: 'search', query })}

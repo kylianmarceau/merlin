@@ -35,6 +35,9 @@ class SitePanelCase(MerlinTestCase):
 
     def tearDown(self) -> None:
         # Whatever a test left behind: blocking on, and no site exceptions.
+        prompt = self.snapshot().get("prompt")
+        if prompt and "done" in self.actions(prompt):
+            self.answer(prompt, "done")
         self.browser.command("adblock on")
         for host in ("news.test", "asked.test", "other.test"):
             self.browser.shell_call("settings.set", {"key": "adblockException", "value": host})
@@ -45,6 +48,13 @@ class SitePanelCase(MerlinTestCase):
 
 
 class SitePanelTest(SitePanelCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # This class exercises changes to active protection. A cold profile
+        # installs the bundled rules asynchronously.
+        self.wait(lambda: self.browser.shell_call("settings.get")["result"]["adblock"]["status"]
+                  .startswith("Ad blocking ready"), "the bundled blocking rules to be ready", timeout=15)
+
     def test_blocking_on(self) -> None:
         self.browser.open("/page", host="news.test")
         prompt = self.open_panel()

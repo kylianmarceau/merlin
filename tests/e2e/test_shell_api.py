@@ -43,6 +43,15 @@ class ShellApiTest(MerlinTestCase):
         self.assertEqual(self.error("downloads.act", {"downloadId": "1", "action": "explode"}),
                          "Invalid download action")
 
+    def test_downloads_dismisses_the_bookmarks_palette(self):
+        def palette_visible():
+            return (self.browser.snapshot()["modal"].get("palette") or {}).get("visible", False)
+
+        self.browser.command("bookmarks")
+        self.wait(palette_visible, "the bookmarks palette to open")
+        self.browser.command("downloads")
+        self.wait(lambda: not palette_visible(), "the palette to release the Downloads sheet")
+
     def test_workspace_colour_survives_a_restart(self):
         original = self.ok("window.snapshot")["appearance"]
         try:

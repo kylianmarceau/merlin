@@ -34,6 +34,9 @@ class AssemblyTest(unittest.TestCase):
         (framework / 'Versions/157/Merlin Framework').write_text('engine')
         (framework / 'Versions/Current').symlink_to('157')
         (framework / 'Merlin Framework').symlink_to('Versions/Current/Merlin Framework')
+        (framework / 'Versions/157/Libraries').mkdir()
+        (framework / 'Libraries').symlink_to('Versions/Current/Libraries')
+        (framework / 'Libraries/libaperitif.dylib').write_text('startup library')
         (framework / 'Versions/157/Helpers/fixture').write_text('helper')
         (self.shell / 'Contents/Frameworks/hermes.framework').mkdir()
         (self.shell / 'Contents/Resources/main.jsbundle').write_text('bundle')
@@ -43,6 +46,11 @@ class AssemblyTest(unittest.TestCase):
         symbols = patch('assemble_react_app.require_symbols')
         symbols.start()
         self.addCleanup(symbols.stop)
+        dependencies = patch('assemble_react_app.subprocess.check_output',
+            return_value='host:\n\t@executable_path/../Frameworks/Merlin Framework.framework/'
+                         'Libraries/libaperitif.dylib (compatibility version 1.0.0, current version 1.0.0)\n')
+        self.dependencies = dependencies.start()
+        self.addCleanup(dependencies.stop)
         state = patch('assemble_react_app.source_state',
                       return_value={'sourceCommit': 'c' * 40, 'sourceChanges': None})
         state.start()
@@ -102,6 +110,13 @@ class AssemblyTest(unittest.TestCase):
             assemble(self.engine, self.shell, self.output)
         self.assertFalse(self.output.exists())
         self.assertEqual((self.engine / 'Contents/Resources/app.icns').read_text(), 'icon')
+
+    def test_allocator_bootstrap_must_load_first(self):
+        bootstrap = self.dependencies.return_value.splitlines()[1]
+        self.dependencies.return_value = f'host:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n{bootstrap}\n'
+        with self.assertRaisesRegex(ValueError, 'allocator bootstrap'):
+            assemble(self.engine, self.shell, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_component_engine_and_existing_destination_are_rejected(self):
         (self.engine.parent / 'args.gn').write_text('is_component_build = true\n')

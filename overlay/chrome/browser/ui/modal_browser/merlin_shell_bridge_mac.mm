@@ -2304,12 +2304,12 @@ void ShowShellSessionCrashedPrompt(BrowserWindowInterface* browser) {
       .Set("actions", List()
           .Append(Dict().Set("id", "dismiss").Set("label", "Not now").Set("emphasis", "normal"))
           .Append(Dict().Set("id", "restore").Set("label", "Restore tabs").Set("emphasis", "primary"))),
-      // A window that closes first answers with no action, before it goes.
-      base::BindOnce([](BrowserWindowInterface* browser, std::unique_ptr<ExitTypeService::CrashedLock>,
+      // A window can finish closing before its queued reply runs.
+      base::BindOnce([](base::WeakPtr<BrowserWindowInterface> browser, std::unique_ptr<ExitTypeService::CrashedLock>,
                         ShellPromptReply reply) {
-        if (reply.action != "restore" || browser_shutdown::HasShutdownStarted() || browser->IsDeleteScheduled())
+        if (reply.action != "restore" || !browser || browser_shutdown::HasShutdownStarted() || browser->IsDeleteScheduled())
           return;
-        SessionRestore::RestoreSessionAfterCrash(browser);
-      }, browser, std::move(lock)));
+        SessionRestore::RestoreSessionAfterCrash(browser.get());
+      }, browser->GetWeakPtr(), std::move(lock)));
 }
 }  // namespace modal_browser

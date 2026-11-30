@@ -14,11 +14,12 @@ import { geometry, radius, space, type ColorRole } from './tokens';
 export type SheetSection<K extends string> = { id: K; label: string; icon: SymbolName; badge?: string };
 
 /** Shared sheet presentation, including dismissal, focus restoration and exit motion. */
-export function SheetFrame({ open = true, title, onClose, onClosed, fill, width = geometry.sheetWidth,
+export function SheetFrame({ open = true, title, onClose, onClosed, fill, windowHeight, width = geometry.sheetWidth,
   height = geometry.sheetHeight, children }: React.PropsWithChildren<{
-  open?: boolean; title: string; onClose(): void; onClosed?(): void; fill: ColorRole; width?: number; height?: number;
+  open?: boolean; title: string; onClose(): void; onClosed?(): void; fill: ColorRole; windowHeight: number; width?: number; height?: number;
 }>) {
   const { colors, reduceMotion } = useTheme();
+  const sheetHeight = Math.min(height, Math.max(0, windowHeight - 2 * space.xxl));
   const { mounted, progress } = usePresence(open, 'sheet', reduceMotion);
   const body = useLatest(open ? children : null);
   const keys = useRef<View>(null);
@@ -36,7 +37,7 @@ export function SheetFrame({ open = true, title, onClose, onClosed, fill, width 
     <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: progress }}>
       <Pressable accessible={false} style={{ flex: 1, backgroundColor: colors.scrim }} onPress={() => { if (open) onClose(); }} />
     </Animated.View>
-    <Animated.View style={[{ width, height, maxWidth: '94%', maxHeight: '90%' },
+    <Animated.View style={[{ width, height: sheetHeight, maxWidth: '94%' },
       presenceStyle(progress, 'sheet')]}
       keyDownEvents={[{ key: 'Escape' }]} onKeyDown={e => { if (e.nativeEvent.key === 'Escape' && open) onClose(); }}>
       <View ref={keys} focusable enableFocusRing={false} style={{ flex: 1 }}>
@@ -48,13 +49,13 @@ export function SheetFrame({ open = true, title, onClose, onClosed, fill, width 
   </View></TooltipCover>;
 }
 
-export function Sheet<K extends string>({ open, title, sections, section, onSection, onClose, onClosed, children, footer,
+export function Sheet<K extends string>({ open, title, windowHeight, sections, section, onSection, onClose, onClosed, children, footer,
   nav = 'tabs' }: React.PropsWithChildren<{
-  open?: boolean; title: string; sections: readonly SheetSection<K>[]; section: K; onSection(id: K): void; onClose(): void;
+  open?: boolean; title: string; windowHeight: number; sections: readonly SheetSection<K>[]; section: K; onSection(id: K): void; onClose(): void;
   onClosed?(): void; footer?: React.ReactNode; nav?: 'tabs' | 'segments';
 }>) {
   const { colors } = useTheme();
-  return <SheetFrame open={open} title={title} onClose={onClose} onClosed={onClosed} fill={nav === 'tabs' ? 'surfaceSheetBody' : 'surfaceSheet'}>
+  return <SheetFrame windowHeight={windowHeight} open={open} title={title} onClose={onClose} onClosed={onClosed} fill={nav === 'tabs' ? 'surfaceSheetBody' : 'surfaceSheet'}>
     {nav === 'tabs' ? <View style={{ backgroundColor: colors.surfaceSheetNav, borderBottomWidth: geometry.hairline,
       borderBottomColor: colors.borderSubtle, paddingTop: space.md, paddingBottom: space.sm, paddingHorizontal: space.xxl + space.sm }}>
       <View accessibilityRole="tablist" accessibilityLabel={title}

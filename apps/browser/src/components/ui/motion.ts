@@ -9,6 +9,7 @@ export const duration = {
   base: 150,
   slow: 220,
   setup: 320,
+  chapterScroll: 1200,
   /** How long a hover must rest before a tooltip-like hint appears. */
   hoverIntent: 350,
   /** Rows wash in on hover almost at once and fade out more slowly, as in Dia. */
@@ -135,6 +136,7 @@ export function springBack(from: number, to: number, velocity: number, reduce: b
 }
 
 export const curve = {
+  chapter: (t: number) => t * t * t * (t * (t * 6 - 15) + 10),
   /** Things arriving: quick start, soft landing. */
   enter: Easing.bezier(0.16, 1, 0.3, 1),
   /** Things leaving: gentle start, quick finish. */

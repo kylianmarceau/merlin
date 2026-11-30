@@ -243,6 +243,18 @@ class PageIdentityTest(WebKitCase):
     """Native readers of a tab's page (browserctl, bookmarks, yank, workspaces,
     session restore) see the page WebKit shows, not Chromium's hidden one."""
 
+    def setUp(self) -> None:
+        # Give the shared reset a real Chromium target it can identify by URL.
+        # WebKit pins park their backing target at about:blank and restored
+        # spaces may contain several copies of the same visible address.
+        if len(self.browser.tabs()) > 1 or self.browser.active_tab()["url"].startswith(self.webkit_url("/")):
+            url = self.server.url(f"/page?identity-reset={time.monotonic_ns()}")
+            reply = self.browser.browserctl("open", url=url, where="tab")
+            self.assertTrue(reply.get("ok"), reply)
+            self.wait(lambda: self.browser.active_tab()["url"] == url and
+                      self.browser.eval("location.href") == url, "the new Chromium test tab")
+        super().setUp()
+
     def show_in_webkit(self, path: str, host: str = "wk.localhost") -> str:
         """Opens `path` in a new tab, which the shell shows in WebKit; returns its address."""
         url = self.webkit_url(path, host)

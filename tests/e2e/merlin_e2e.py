@@ -32,6 +32,7 @@ import os
 import shutil
 import plistlib
 import re
+import select
 import socket
 import ssl
 import struct
@@ -531,6 +532,12 @@ class PageServer:
             # Cacheable for a day, and it sets a cookie: neither may outlast a private page.
             name = path[len("/icon/"):].split(".")[0]
             return 200, "image/png", ICON_PNG, {"Cache-Control": "max-age=86400", "Set-Cookie": f"icon-{name}=1; Path=/"}
+        if path == "/wk-long-prompt":
+            return 200, html, b"""<!doctype html><title>Native sheet fixture</title>
+<script>if (!navigator.userAgent.includes('Chrome/')) setTimeout(() => {
+  const answer = prompt('A long question. '.repeat(500), 'answer');
+  fetch('/wk-prompt-result/' + encodeURIComponent(answer));
+}, 500);</script>""", {}
         if path.startswith("/opener-page"):
             # Opens /opener-child (or ?open=<url>) as soon as it loads.
             target = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("open", ["/opener-child"])[0]
@@ -794,6 +801,7 @@ def background_library(directory: Path) -> Path:
     out = directory / "libmerlin_e2e_background.dylib"
     subprocess.run(["xcrun", "clang", "-dynamiclib", "-fobjc-arc", "-O1",
                     "-framework", "AppKit", "-framework", "ApplicationServices", "-framework", "WebKit",
+                    "-framework", "CoreLocation",
                     "-o", str(out), str(Path(__file__).with_name("background_app.m"))],
                    check=True, capture_output=True)
     return out
@@ -873,21 +881,35 @@ class Merlin:
         # Each instance starts with the interface's settings and spaces unset;
         # a relaunch within a test keeps them, as a restart keeps a person's.
         subprocess.run(["defaults", "delete", E2E_BUNDLE_ID], capture_output=True)
-        self._launch()
-
-    def _launch(self) -> None:
-        subprocess.run(self._launch_command, check=True)
         try:
-            self._connect()
+            self._launch()
         except BaseException:
             self.close()
             raise
 
+    def _launch(self) -> None:
+        subprocess.run(self._launch_command, check=True)
+        self._connect()
+
     def restart(self) -> None:
         """Quits Merlin as Command-Q does and starts it again with the same profile, config and data."""
-        with contextlib.suppress(Exception):
-            self.cdp.call("Browser.close", timeout=10)
-        self.cdp.close()
+        processes = self.cdp.call("SystemInfo.getProcessInfo")["processInfo"]
+        pid = next(item["id"] for item in processes if item["type"] == "browser")
+        # Launch Services parents the process. A disappearing window and a
+        # closed DevTools socket look the same after a clean quit and a crash.
+        # Darwin's NOTE_EXITSTATUS supplies its wait(2) status to kqueue.
+        with contextlib.closing(select.kqueue()) as queue:
+            event = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                  fflags=select.KQ_NOTE_EXIT | 0x04000000)
+            queue.control([event], 0, 0)
+            with contextlib.suppress(Exception):
+                self.cdp.call("Browser.close", timeout=10)
+            self.cdp.close()
+            events = queue.control(None, 1, 30)
+            if not events:
+                raise AssertionError("Merlin did not quit within 30 seconds")
+            if events[0].data:
+                raise AssertionError(f"Merlin quit with exit code {os.waitstatus_to_exitcode(events[0].data)}")
         marker = f"--user-data-dir={self.profile}"
         wait_until(lambda: subprocess.run(["pgrep", "-f", "--", marker], capture_output=True).returncode != 0,
                    timeout=30, message="Merlin to quit")
@@ -1036,6 +1058,28 @@ class Merlin:
         if "exceptionDetails" in result:
             raise CdpError(result["exceptionDetails"].get("text", "exception"))
         return result["result"].get("value")
+
+    def click_link(self, selector: str, modifiers: int = 0, session: Optional[str] = None) -> None:
+        """Click a rendered link with real mouse events in the background test window."""
+        session = session or self.active_session()
+        # DOM layout can be ready before a hidden window paints its first frame.
+        self.cdp.call("Page.captureScreenshot", {"format": "png"}, session)
+
+        def target():
+            return self.eval(f"""(() => {{
+                const link = document.querySelector({json.dumps(selector)});
+                if (!link) return null;
+                const box = link.getBoundingClientRect();
+                const x = box.x + box.width / 2, y = box.y + box.height / 2;
+                return link.contains(document.elementFromPoint(x, y)) ? {{x, y}} : null;
+            }})()""", session)
+
+        point = wait_until(target, message=f"{selector} to be visible and ready for a mouse click")
+        for event, buttons in (("mousePressed", 1), ("mouseReleased", 0)):
+            self.cdp.call("Input.dispatchMouseEvent", {
+                "type": event, "button": "left", "buttons": buttons, "clickCount": 1,
+                "modifiers": modifiers, **point,
+            }, session)
 
     def press(self, keys: str, session: Optional[str] = None) -> None:
         """Types keys in Vim notation at the active page, as the keyboard would."""
