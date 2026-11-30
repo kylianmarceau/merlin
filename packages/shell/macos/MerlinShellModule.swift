@@ -313,12 +313,32 @@ private enum ShellTrace {
   }
 }
 
+public final class MerlinShellSnowJourneyModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("MerlinShellSnowJourney")
+    View(MerlinSnowJourney.self) {
+      Prop("stops") { (view, value: [MerlinTerrainStop]) in view.stops = value }
+      Prop("still") { (view, value: Bool) in view.still = value }
+    }
+  }
+}
+
+public final class MerlinShellJourneyPageModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("MerlinShellJourneyPage")
+    View(MerlinJourneyPage.self) {
+      Prop("station") { (view, value: Int) in view.station = value }
+    }
+  }
+}
+
 public final class MerlinShellWelcomeFilmModule: Module {
   public func definition() -> ModuleDefinition {
     Name("MerlinShellWelcomeFilm")
     View(MerlinWelcomeFilm.self) {
       Prop("soundEnabled") { (view, value: Bool) in view.soundEnabled = value }
-      Events("onFinished")
+      Prop("inView") { (view, value: Bool) in view.inView = value }
+      Events("onFinished", "onToggleMute", "onContinue")
     }
   }
 }

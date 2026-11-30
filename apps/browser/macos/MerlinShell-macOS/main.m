@@ -7,18 +7,23 @@
 #include <string.h>
 
 extern int MerlinRunUpdateInstaller(int pid, const char* stage, const char* current, const char* version);
+// Chromium supplies this library inside its framework. Linking it first
+// registers the allocator's delegating zone before AppKit starts threads.
+extern void AperitifCheckInitialized(void);
 
 // ChromeMain creates BrowserCrApplication, installs Chromium's app delegate,
 // and runs its UI message loop. Starting NSApplicationMain here would give
 // React Native a competing application lifecycle and break Chromium helpers.
 int main(int argc, const char* argv[]) {
+  AperitifCheckInitialized();
   @autoreleasepool {
     if (argc == 6 && !strcmp(argv[1], "--merlin-install-update"))
       return MerlinRunUpdateInstaller(atoi(argv[2]), argv[3], argv[4], argv[5]);
 
-    NSString* path = [NSBundle.mainBundle.privateFrameworksPath
-        stringByAppendingPathComponent:@"Merlin Framework.framework/Merlin Framework"];
-    void* framework = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+    // Load Chromium before asking Foundation to resolve bundle paths. The
+    // framework installs its malloc zone during its load-time initializers.
+    void* framework = dlopen("@executable_path/../Frameworks/Merlin Framework.framework/Merlin Framework",
+                             RTLD_NOW | RTLD_GLOBAL);
     if (!framework) {
       fprintf(stderr, "Merlin: cannot load the packaged Chromium framework: %s\n", dlerror());
       return 78;

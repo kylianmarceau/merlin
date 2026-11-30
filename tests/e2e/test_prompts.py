@@ -7,8 +7,8 @@ goes first through `prompts.update`. These tests make the same calls through
 shell-call, then check what the page got, and that keys reach the page as
 before: the field that had focus keeps it, and Normal-mode keys act again.
 
-The permission asked for is window management (`getScreenDetails`): unlike
-location, notifications or the camera, granting it asks macOS for nothing.
+Hardware-dependent cases use a simulated macOS location decision and fake
+media devices. Every site still asks through the browser permission prompt.
 """
 
 from __future__ import annotations
@@ -55,6 +55,21 @@ class PermissionPromptTest(MerlinTestCase):
         self.assertEqual(self.browser.eval(STATE), "granted")
         self.assertIsNone(self.browser.snapshot()["prompt"])
 
+    def test_other_site_grants(self) -> None:
+        for name, ask in (("notifications", "Notification.requestPermission()"),
+                          ("idle-detection", "IdleDetector.requestPermission()"),
+                          ("local-fonts", "queryLocalFonts()")):
+            with self.subTest(permission=name):
+                self.new_site()
+                expression = f"""window.asked = 'pending';
+                    {ask}.then(() => window.asked = 'done', e => window.asked = e.name)"""
+                self.browser.cdp.call("Runtime.evaluate", {"expression": expression, "userGesture": True},
+                                      self.browser.active_session())
+                self.assertTrue(self.browser.answer_prompt("allow").get("ok"))
+                self.assertEqual(self.asked(), "done")
+                state = f"navigator.permissions.query({{name: '{name}'}}).then(s => s.state)"
+                self.assertEqual(self.browser.eval(state), "granted")
+
     def test_block(self) -> None:
         self.ask()
         self.assertTrue(self.browser.answer_prompt("deny").get("ok"))
@@ -95,6 +110,131 @@ class PermissionPromptTest(MerlinTestCase):
         self.press("j")
         self.wait(lambda: self.browser.scroll_y() > 0, "j to scroll")
         self.assertEqual(self.browser.snapshot()["modal"]["mode"], "Normal")
+
+
+class LocationElementCase(MerlinTestCase):
+    """The Maps flow: an in-page location button, site consent, then macOS."""
+
+    extra_args = ["--merlin-e2e-location"]
+
+    def grant_location(self, action: str) -> dict:
+        self.browser.cdp.call("Emulation.setGeolocationOverride",
+                              {"latitude": 1, "longitude": 2, "accuracy": 5},
+                              self.browser.active_session())
+        self.browser.eval("""document.body.replaceChildren(document.createElement('geolocation'));
+            window.geo = document.querySelector('geolocation');""")
+        self.wait(lambda: self.browser.eval("geo.isValid"), "the in-page location button to be clickable")
+        x, y = self.browser.eval("""(() => { const r = geo.getBoundingClientRect();
+            return [r.x + r.width / 2, r.y + r.height / 2]; })()""")
+        for event in ("mousePressed", "mouseReleased"):
+            self.browser.cdp.call("Input.dispatchMouseEvent", {
+                "type": event, "x": x, "y": y, "button": "left", "clickCount": 1,
+            }, self.browser.active_session())
+        prompt = self.browser.prompt()
+        self.assertIn(action, [a["id"] for a in prompt["actions"]])
+        self.assertTrue(self.browser.answer_prompt(action).get("ok"))
+        followup = self.browser.prompt()
+        self.assertNotEqual(prompt["id"], followup["id"])
+        self.assertEqual([a["id"] for a in followup["actions"]], ["dismiss"])
+        invalid = self.browser.shell_call("permissions.answer", {
+            "promptId": followup["id"], "actionId": action,
+        })
+        self.assertIn("Invalid prompt action", invalid.get("error", ""))
+        return followup
+
+
+class LocationAllowedTest(LocationElementCase):
+    def test_allow_this_time_then_allow_in_macos(self) -> None:
+        self.browser.open("/page", "location.localhost")
+        self.grant_location("once")
+        (self.browser.profile / "location-response").write_text("allow")
+        self.wait(lambda: self.browser.eval("geo.position?.coords.latitude === 1"),
+                  "the page to receive the simulated position")
+        self.assertIsNone(self.browser.snapshot()["prompt"])
+
+
+class LocationBlockedTest(LocationElementCase):
+    def test_allow_every_visit_then_block_in_macos(self) -> None:
+        self.browser.open("/page", "location.localhost")
+        waiting = self.grant_location("allow")
+        (self.browser.profile / "location-response").write_text("deny")
+        blocked = self.wait(lambda: (p := self.browser.snapshot()["prompt"]) and
+                            p["id"] != waiting["id"] and p, "the macOS settings prompt")
+        self.assertEqual([a["id"] for a in blocked["actions"]], ["dismiss", "settings"])
+        self.assertTrue(self.browser.answer_prompt("dismiss").get("ok"))
+        self.assertIsNone(self.browser.snapshot()["prompt"])
+
+
+class LocationCancelledTest(LocationElementCase):
+    def test_navigation_while_macos_is_asking(self) -> None:
+        self.browser.open("/page", "cancel-location.localhost")
+        pending = self.grant_location("once")
+        self.browser.open("/page", "other.localhost")
+        self.assertIsNone(self.browser.snapshot()["prompt"])
+        (self.browser.profile / "location-response").write_text("allow")
+        stale = self.browser.shell_call("permissions.answer", {
+            "promptId": pending["id"], "actionId": "allow",
+        })
+        self.assertIn("no longer active", stale.get("error", ""))
+        # A new request on the new page must still get its own decision.
+        self.browser.cdp.call("Runtime.evaluate", {"expression": ASK, "userGesture": True},
+                              self.browser.active_session())
+        self.assertTrue(self.browser.answer_prompt("allow").get("ok"))
+        self.wait(lambda: self.browser.eval("window.asked === 'granted'"), "the new page's grant")
+
+
+class LocationAccuracyTest(MerlinTestCase):
+    extra_args = ["--enable-features=ApproximateGeolocationPermission", "--merlin-e2e-location"]
+
+    def test_regular_location_grants_with_accuracy_options(self) -> None:
+        for action in ("once", "allow"):
+            with self.subTest(action=action):
+                self.browser.open("/page", f"accuracy-{action}.localhost")
+                self.browser.cdp.call("Emulation.setGeolocationOverride",
+                                      {"latitude": 1, "longitude": 2, "accuracy": 5},
+                                      self.browser.active_session())
+                self.browser.cdp.call("Runtime.evaluate", {"userGesture": True, "expression": """
+                    navigator.geolocation.getCurrentPosition(
+                        p => window.located = true, e => window.located = e.message);"""},
+                    self.browser.active_session())
+                self.assertIn("precise location", self.browser.prompt()["message"])
+                self.assertTrue(self.browser.answer_prompt(action).get("ok"))
+                self.wait(lambda: self.browser.eval("window.located === true"), "the location result")
+                self.assertIsNone(self.browser.snapshot()["prompt"])
+
+
+class MediaPermissionTest(MerlinTestCase):
+    # The fake "default" shares its device ID with the real system default.
+    # Chromium queries its macOS input parameters before creating the stream.
+    preferences = {"media": {"audio_input": {"user_preference_ranking": ["Fake Audio Input 1"]}}}
+    # Echo cancellation can open a real CoreAudio output for its reference
+    # signal even with a fake capture device. Keep this permission fixture
+    # entirely on simulated streams.
+    extra_args = ["--use-fake-device-for-media-stream", "--disable-audio-input", "--disable-audio-output",
+                  "--disable-features=SystemLoopbackAsAecReference"]
+
+    def test_camera_microphone_and_grouped_grants(self) -> None:
+        audio = "{echoCancellation:false,noiseSuppression:false,autoGainControl:false}"
+        for device, constraints, expected in (("camera", "{video:true}", ["video"]),
+                                              ("microphone", f"{{audio:{audio}}}", ["audio"]),
+                                              ("both", f"{{audio:{audio},video:true}}", ["audio", "video"])):
+            for action in ("once", "allow"):
+                with self.subTest(device=device, action=action):
+                    self.browser.open("/page", f"{device}-{action}.localhost")
+                    self.browser.eval(f"""window.tracks = null;
+                        navigator.mediaDevices.getUserMedia({constraints}).then(stream => {{
+                          window.tracks = stream.getTracks().map(t => t.kind).sort();
+                          stream.getTracks().forEach(t => t.stop());
+                        }}, e => {{ window.tracks = e.name; }}); void 0""")
+                    self.assertTrue(self.browser.answer_prompt(action).get("ok"))
+                    for track in expected:
+                        name = {"audio": "microphone", "video": "camera"}[track]
+                        state = f"navigator.permissions.query({{name: '{name}'}}).then(s => s.state)"
+                        self.wait(lambda: self.browser.eval(state) == "granted", f"the {name} grant")
+                    actual = self.wait(lambda: self.browser.eval("window.tracks"),
+                                       "the media request to return live tracks")
+                    self.assertEqual(actual, expected)
+                    self.assertIsNone(self.browser.snapshot()["prompt"])
 
 
 class PageDialogTest(MerlinTestCase):

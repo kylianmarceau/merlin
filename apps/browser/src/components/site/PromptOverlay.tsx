@@ -2,7 +2,7 @@ import React from 'react';
 import type { Overlays } from '../../state/types';
 import { lightDismissAction } from '../../lib/prompts';
 import { useActions, useBrowser } from '../../state/window';
-import { Dialog, Popover, PopoverBody, useLatest } from '../ui';
+import { Popover, PopoverBody, useLatest } from '../ui';
 import { PromptBody } from './PromptBody';
 
 /**
@@ -16,9 +16,13 @@ import { PromptBody } from './PromptBody';
 export function PromptOverlay({ shown }: { shown: Overlays['prompt'] }) {
   const anchor = useBrowser(s => s.anchors.site ?? s.anchors.address);
   const bounds = useBrowser(s => s.windowSize);
-  const last = useLatest(shown);
-  const popover = shown?.as === 'popover';
-  const dialog = shown?.as === 'dialog';
+  // A site can ask before the toolbar has been measured (or in a window
+  // without one). Keep its question answerable without a popover anchor.
+  const presentation = shown?.as === 'popover' && (!anchor || !anchor.width || !anchor.height)
+    ? { ...shown, as: 'dialog' as const } : shown;
+  const last = useLatest(presentation);
+  const popover = presentation?.as === 'popover';
+  const dialog = presentation?.as === 'dialog';
   const current = last?.prompt;
   const actions = useActions();
   const dismiss = (reason: 'press' | 'escape' | 'blur') => {
@@ -30,9 +34,7 @@ export function PromptOverlay({ shown }: { shown: Overlays['prompt'] }) {
     <Popover open={popover} anchor={anchor} bounds={bounds} label={current?.title ?? 'Request'} width="popoverWide" onClose={dismiss}>
       {current && last?.as === 'popover' && <PopoverBody gap="md"><PromptBody key={current.id} prompt={current} compact /></PopoverBody>}
     </Popover>
-    {current && last?.as === 'dialog' && <Dialog open={dialog} bare title={current.title} place={current.anchor === 'page' ? 'top' : 'center'}>
-      <PromptBody key={current.id} prompt={current} compact={false} />
-    </Dialog>}
+    {current && last?.as === 'dialog' && <PromptBody key={current.id} prompt={current} compact={false} open={dialog} />}
   </>;
 }
 

@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Merlin — the keyboard browser for Mac</title>
+<meta name="description" content="Merlin is a Chromium browser for macOS you can drive entirely from the keyboard: Vim keys, link hints, spaces with their own data, splits and a built-in ad blocker. Free and open source.">
+<meta name="theme-color" content="#181b47">
+<meta property="og:title" content="Merlin — fly the web from the home row">
+<meta property="og:description" content="A Chromium browser for macOS you can drive entirely from the keyboard. Free and open source.">
+<meta property="og:image" content="assets/scenes/alpine.jpg">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/merlin-favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icons/daylight.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet">
+<link rel="preload" as="image" href="assets/scenes/alpine.jpg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7.5a4 4 0 0 1 8 0V10" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  </defs>
+</svg>
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Merlin home"><img src="assets/icons/daylight.png" alt="" width="34" height="34">Merlin</a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#demo">Try it</a>
+      <a href="#features">Features</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="nav-right">
+      <a class="gh" href="https://github.com/kylianmarceau/merlin"><svg><use href="#i-gh"/></svg><span>GitHub</span></a>
+      <a class="btn" href="#install"><svg><use href="#i-down"/></svg>Download</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ============ HERO ============ -->
+<section class="hero" id="top">
+  <div class="hero-media" id="heroMedia">
+    <img src="assets/scenes/alpine.jpg" alt="" id="heroPoster">
+    <video id="vA" muted playsinline preload="auto" poster="assets/scenes/alpine.jpg" aria-hidden="true"></video>
+    <video id="vB" class="off" muted playsinline preload="none" aria-hidden="true"></video>
+  </div>
+  <div class="wrap">
+    <div class="hero-copy">
+      <a class="pill reveal" href="https://github.com/kylianmarceau/merlin/releases/latest" id="relPill"><b id="relVer">0.5.23</b><span>Settings, redesigned for macOS</span><span aria-hidden="true">→</span></a>
+      <h1 class="h-display reveal d1">Fly the web<br><em>from the <span class="stroke">home row.<svg viewBox="0 0 300 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M3 13 C 50 5, 95 15, 150 9 S 245 5, 297 11"/></svg></span></em></h1>
+      <p class="lede reveal d2">Merlin is a Chromium browser for macOS that you can drive entirely from the keyboard. Vim keys, link hints, spaces and splits, with every site working just as it does in Chrome.</p>
+      <div class="hero-cta reveal d3">
+        <a class="btn" href="#install" data-dmg><svg><use href="#i-down"/></svg>Download for Mac <small>Apple Silicon</small></a>
+        <button class="copy" type="button" data-copy="brew install --cask kylianmarceau/tap/merlin" aria-label="Copy the Homebrew install command"><span class="prompt">$</span><span class="cmd">brew install --cask kylianmarceau/tap/merlin</span><span class="ico"><svg><use href="#i-copy"/></svg></span></button>
+      </div>
+      <div class="hero-meta reveal d4"><span>Free and open source</span><span>macOS 14 Sonoma or later</span><span>No telemetry</span></div>
+    </div>
+    <div class="scenes reveal d4" aria-label="Painted scenes">
+      <div class="scene-name" id="sceneName" aria-live="polite">Alpine</div>
+      <div class="scenes-row" id="scenes"></div>
+      <div class="scenes-label">Scenes from Night Watch</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ DEMO ============ -->
+<section class="pad grain" id="demo">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="eyebrow">Live demo</span>
+      <h2 class="h-section">Don't take our word for it.<br><em>Take the <span class="stroke" style="--stroke:var(--dawn)">controls.<svg viewBox="0 0 300 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M3 11 C 70 4, 120 15, 180 9 S 260 6, 297 12"/></svg></span></em></h2>
+      <p class="lede">This window runs on the real key bindings. Click it, press <kbd>f</kbd> and type a label to follow a link. <kbd>J</kbd> and <kbd>K</kbd> change tabs, <kbd>⌘</kbd><kbd>K</kbd> opens the palette and <kbd>?</kbd> lists the rest.</p>
+    </div>
+
+    <div class="demo-stage reveal">
+      <div class="demo-glow" aria-hidden="true"></div>
+      <div class="mwin" id="mwin" tabindex="0" role="application" aria-label="Interactive Merlin demo. Focus it and use the keyboard.">
+        <aside class="m-side">
+          <div class="m-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="m-url" id="mUrl"><svg><use href="#i-lock"/></svg><span></span></div>
+          <div class="m-favs" id="mFavs"></div>
+          <div class="m-label"><span>Today</span></div>
+          <div class="m-tabs" id="mTabs"></div>
+          <div class="m-foot" id="mFoot"></div>
+        </aside>
+        <div class="m-main" id="mMain"></div>
+        <div class="m-status" id="mStatus"></div>
+        <div class="m-cover" id="mCover"><span><kbd>f</kbd> Click to take the controls</span></div>
+      </div>
+    </div>
+
+    <div class="demo-keys" id="demoKeys" aria-label="On-screen keys for the demo"></div>
+    <p class="demo-note">No keyboard? Tap the keys above. Press <kbd>Esc</kbd> to leave whatever mode you're in.</p>
+  </div>
+</section>
+
+<!-- ============ FEATURES ============ -->
+<section class="pad grain" id="features" style="padding-top:0">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="eyebrow">Features</span>
+      <h2 class="h-section">Every move,<br><em>one keystroke away.</em></h2>
+      <p class="lede">Normal mode to move, Insert mode to type, Visual mode to select. Typing in a text field always goes to the page, and if you'd rather not use modes at all, turn them off: everything stays a click or <kbd>⌘</kbd><kbd>K</kbd> away.</p>
+    </div>
+
+    <div class="bento">
+      <article class="card paint c-hints reveal" style="--img:url(assets/scenes/lighthouse.jpg)" data-anim>
+        <h3>Link hints</h3>
+        <p>Press <kbd>f</kbd> and every link gets a label. Type it to follow. <kbd>F</kbd> opens it in a new tab, <kbd>gf</kbd> peeks at it in a floating card, and hints reach into iframes and web components.</p>
+        <div class="viz">
+          <div class="fake-page">
+            <div style="font:400 22px/1.1 var(--serif);margin-bottom:6px">The merlin, a small falcon</div>
+            A compact hunter of open country, the <span class="lnk">merlin<span class="lbl" style="--i:0">sa</span></span> wins by agility rather than size. It flies low and fast, like the <span class="lnk">kestrel<span class="lbl" style="--i:1">sd</span></span>, and follows its prey on <span class="lnk pick">migration<span class="lbl" style="--i:2">sf</span></span> along the coasts. See the <span class="lnk">range map<span class="lbl" style="--i:3">sj</span></span> or <span class="lnk">field notes<span class="lbl" style="--i:4">sk</span></span>.
+            <div class="bar" style="width:92%;margin-top:12px"></div><div class="bar" style="width:76%"></div>
+            <div class="typed-keys" aria-hidden="true"><kbd>f</kbd><kbd>s</kbd><kbd>f</kbd></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card c-palette reveal d1">
+        <h3>One palette</h3>
+        <p><kbd>:</kbd> or <kbd>⌘</kbd><kbd>K</kbd> takes commands, addresses and searches, fuzzy-matched.</p>
+        <div class="viz">
+          <div class="pal" aria-hidden="true">
+            <div class="q"><span id="palType">spl</span><span class="caret"></span></div>
+            <ul>
+              <li>Split side by side <kbd>⌃W</kbd></li>
+              <li>Split stacked <kbd>⌃W</kbd></li>
+              <li>Close split <kbd>⌃W</kbd></li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <article class="card c-spaces reveal">
+        <h3>Spaces with their own data</h3>
+        <p>Keep Work and Personal side by side in one window, each with its own logins, cookies, history, passwords and extensions. Swipe between them, or <kbd>gw</kbd> to open a saved space.</p>
+        <div class="viz">
+          <div class="spaces-viz" aria-hidden="true">
+            <div class="sp" style="background:linear-gradient(160deg,#f4b88a,#aa4c32);--y:6px;--r:-3deg"><b>Home</b><span class="chip">you@home</span><i class="row"></i><i class="row s"></i></div>
+            <div class="sp" style="background:linear-gradient(160deg,#8fb4ff,#3e4fb0);--y:-4px;--r:1deg"><b>Work</b><span class="chip">you@work</span><i class="row"></i><i class="row s"></i></div>
+            <div class="sp" style="background:linear-gradient(160deg,#6ff2c3,#2f7a83);--y:8px;--r:4deg"><b>Research</b><span class="chip">shares Home</span><i class="row"></i><i class="row s"></i></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card c-split reveal d1" data-anim>
+        <h3>Splits and tabs</h3>
+        <p><kbd>⌃W</kbd> <kbd>v</kbd> splits the window, or drag a tab onto either half. Tabs live in a sidebar, along the top, or hidden with <kbd>⌘</kbd><kbd>S</kbd>. Hold Control to see every tab as a card.</p>
+        <div class="viz"><div class="split-viz" aria-hidden="true"><div><i></i><i></i><i></i><i></i><i></i></div><div><i></i><i></i><i></i><i></i></div></div></div>
+      </article>
+
+      <article class="card c-nvim reveal">
+        <h3>Edit in Neovim</h3>
+        <p>Press <kbd>ge</kbd> on any field and write in your own editor. Save, and it's back on the page.</p>
+        <div class="viz"><div class="term" aria-hidden="true"><div class="w"><span class="c">-- INSERT --</span></div><div class="w">Thanks for the review<span class="y">!</span> I'll</div><div class="w">fix the edge case and<span class="p">█</span></div><div class="w"><span class="c">~</span></div><div class="w"><span class="p">:wq</span> <span class="c">→ back in the page</span></div></div></div>
+      </article>
+
+      <article class="card c-block reveal d1">
+        <h3>Ads blocked, natively</h3>
+        <p>Brave's Rust filter engine is built in, not bolted on as an extension: requests, cosmetic filters, scriptlets and pop-ups.</p>
+        <div class="viz"><div class="blocklog" id="blockLog" aria-hidden="true"></div></div>
+      </article>
+
+      <article class="card c-cli reveal d2">
+        <h3>A browser you can script</h3>
+        <p><code>merlin</code> drives the running browser from a terminal, Neovim or a script, over a socket only you can open.</p>
+        <div class="viz"><div class="term" aria-hidden="true">
+          <div class="w"><span class="p">$</span> merlin space here</div>
+          <div class="w"><span class="p">$</span> merlin open --current rust lifetimes</div>
+          <div class="w"><span class="p">$</span> merlin tabs --json <span class="c">| jq length</span></div>
+          <div class="w"><span class="y">14</span></div>
+        </div></div>
+      </article>
+
+      <article class="card paint c-long reveal" style="--img:url(assets/scenes/moor.jpg)">
+        <h3>Made for long pages</h3>
+        <p><kbd>gO</kbd> opens an outline of headings, code blocks and tables. <kbd>]]</kbd> jumps to the next heading, <kbd>yc</kbd> copies a code block and <kbd>yM</kbd> copies the whole page as Markdown.</p>
+        <div class="viz"><div class="outline" aria-hidden="true">
+          <div>Ownership <kbd>]]</kbd></div>
+          <div class="sub">Borrowing rules</div>
+          <div class="sub">Lifetimes in structs <kbd>]c</kbd></div>
+          <div>Smart pointers</div>
+        </div></div>
+      </article>
+
+      <article class="card paint c-video reveal d1" style="--img:url(assets/scenes/aurora.jpg)">
+        <h3>Streaming just plays</h3>
+        <p>Services with DRM open in WebKit, Safari's engine, inside the same tab. A video playing with sound floats into picture in picture when you switch tabs, and comes back when you return.</p>
+        <div class="viz"><div class="pip-viz" aria-hidden="true"><div class="pip-page"><i></i><i></i><i></i><i></i></div><div class="pip"><span class="pip-play"></span><span>Now playing</span></div></div></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============ KEYS ============ -->
+<section class="keys-band" id="keys" aria-label="Keys">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="eyebrow">Keys</span>
+      <h2 class="h-section">Your fingers<br><em>already know these.</em></h2>
+      <p class="lede">If you use Vim, Vimium or Neovim, you'll be at home. If you don't, press <kbd>?</kbd> in Merlin and search for any command.</p>
+    </div>
+  </div>
+  <div class="marquee-mask"><div class="marquee" id="mq1" style="--dur:70s"></div></div>
+  <div class="marquee-mask"><div class="marquee rev" id="mq2" style="--dur:80s"></div></div>
+</section>
+
+<!-- ============ BENCHMARKS ============ -->
+<section class="bench pad" id="benchmarks">
+  <div class="bench-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="eyebrow">Benchmarks</span>
+      <h2 class="h-section">Light on memory.<br><em>Quick to <span class="stroke" style="--stroke:var(--aurora)">paint.<svg viewBox="0 0 300 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M3 12 C 60 5, 120 15, 170 8 S 260 6, 297 11"/></svg></span></em></h2>
+      <p class="lede">One MacBook Air, four browsers, the same harness and the same pages, one browser at a time. Including the rows we lose.</p>
+    </div>
+
+    <div class="stats">
+      <div class="stat reveal"><span class="label">Memory, one tab</span><span class="num"><span data-count="225.5" data-dec="1">225.5</span><small>MiB</small></span><span class="vs"><b>42% less</b> than Ardia, 57% less than Dia, 70% less than Zen</span></div>
+      <div class="stat reveal d1"><span class="label">Link to painted page</span><span class="num"><span data-count="619">619</span><small>ms</small></span><span class="vs">Cold launch from another app. <b>Fastest of four</b>, 174 ms ahead of Ardia</span></div>
+      <div class="stat reveal d2"><span class="label">Tab switch, 100 tabs</span><span class="num"><span data-count="13">13</span><small>ms</small></span><span class="vs"><b>Tied first</b> with Ardia. Dia took 30.5 ms, Zen 27.5 ms</span></div>
+      <div class="stat reveal d3"><span class="label">Speedometer 3.1</span><span class="num"><span data-count="46.6" data-dec="1">46.6</span></span><span class="vs"><b>Highest of four</b>, ahead of Dia's 42.5 and Ardia's 42.1</span></div>
+    </div>
+
+    <div class="board reveal">
+      <div class="board-top">
+        <div class="tabs" role="tablist" id="benchTabs"></div>
+        <div class="legend" id="benchLegend"></div>
+      </div>
+      <div class="charts" id="charts"></div>
+    </div>
+
+    <div class="honest reveal">
+      <div>
+        <span class="eyebrow" style="color:var(--dawn)">Where others win</span>
+        <h3>We keep the losing rows on the board.</h3>
+        <p>A benchmark that only shows wins isn't telling you much. These are the places Merlin is behind today, and they're what we're working on.</p>
+      </div>
+      <ul>
+        <li><b>Zen at 100 tabs</b>Zen used 1.24 GiB with 100 loaded tabs; Merlin used 2.52 GiB. Firefox's engine shares content processes between tabs from one site.</li>
+        <li><b>Dia on JetStream and MotionMark</b>Dia scored 322.6 and 7,653 to Merlin's 318.2 and 6,718, on a newer Chromium (158 against 157).</li>
+        <li><b>Switching once a second</b>Merlin's processes drew 72.6 mW of CPU power against Zen's 13.1 mW. A rewrite of how the sidebar updates is under test.</li>
+        <li><b>Idle with the window hidden</b>16.7 mW for Merlin, 0.6 mW for Zen and 2.7 mW for Ardia, with 11 tabs open.</li>
+      </ul>
+    </div>
+
+    <p class="method">Measured on November 25, 2026, on a MacBook Air with an Apple M2, 16 GB of memory and macOS 27.2.1, on AC power with charging paused. Versions: Merlin 0.5.16, Ardia 0.2.48, Dia 1.58.2, Zen 1.24.3b, each installed from /Applications with a clean test profile and default settings, including its built-in ad blocker. Memory is the macOS physical footprint of the browser and all its helpers, with the same local test page in every tab and a load beacon confirming each one. Launch figures are medians of three; tab and window figures are medians of six or twelve. Speedometer, JetStream and MotionMark are one completed pass each. Power is the change in each browser's macOS CPU-energy counter over 45 seconds; whole-Mac GPU power comes from powermetrics. Your Mac, your sites and your settings will give different numbers.</p>
+  </div>
+</section>
+
+<!-- ============ MAKE IT YOURS ============ -->
+<section class="pad grain" id="looks">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="eyebrow">Make it yours</span>
+      <h2 class="h-section">Painted by hand,<br><em>down to the icon.</em></h2>
+      <p class="lede">Nine painted app icons, a falcon's wing of thick paint wrapped round a gilded globe. Pick one in Settings › Appearance and it's in your Dock.</p>
+    </div>
+    <div class="icons-shelf reveal" id="iconShelf"></div>
+    <div class="looks">
+      <div class="look reveal"><div class="swatches"><i style="--c:#f6d44a"></i><i style="--c:#f4b88a"></i><i style="--c:#8fb4ff"></i><i style="--c:#6ff2c3"></i><i style="--c:#c3b6ea"></i></div><b>Ten workspace colours</b><span>One per space if you like, so you always know where you are.</span></div>
+      <div class="look reveal d1"><b>Glass or Classic</b><span>Liquid Glass surfaces on macOS 26, or Classic panels over a translucent window.</span></div>
+      <div class="look reveal d2"><b>Sidebar or toolbar</b><span>Put the address field where your eyes go. Toolbars can take on the site's colour.</span></div>
+      <div class="look reveal d3"><b>Follows your Mac</b><span>Light and dark mode, charcoal surfaces at night, and Reduce Motion respected.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PRIVACY ============ -->
+<section class="pad grain privacy" id="privacy">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="eyebrow">Privacy</span>
+      <h2 class="h-section">Nothing<br><em>phones home.</em></h2>
+      <p class="lede">Your bookmarks, passwords, history and spaces stay on your Mac. Chromium underneath means extensions, password autofill, PDFs and DevTools work just as they do in Chrome.</p>
+    </div>
+    <div class="promise">
+      <div class="reveal"><span class="big"><s>Telemetry</s></span><p>No usage statistics, no crash reporting, no field trials.</p></div>
+      <div class="reveal d1"><span class="big"><s>Accounts</s></span><p>No sign-in and no sync service. Nothing to create, nothing to lose.</p></div>
+      <div class="reveal d2"><span class="big"><s>AI features</s></span><p>Gemini, Lens and Help me write are switched off. It's just a browser.</p></div>
+    </div>
+    <div class="requests reveal">
+      <div>Merlin adds two kinds of request to Chromium's, with no browsing data attached:</div>
+      <div><b>Filter lists</b>For the ad blocker, from EasyList and GitHub. You can turn off updates in Settings › Blocking.</div>
+      <div><b>Update checks</b>To GitHub Releases, and only if you turn them on in Settings › General › Updates.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ INSTALL ============ -->
+<section class="install pad" id="install">
+  <div class="install-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <div class="section-head reveal">
+      <span class="eyebrow">Install</span>
+      <h2 class="h-section">Ready<br><em>when you are.</em></h2>
+      <p class="lede">Merlin is free and open source under the BSD 3-Clause licence. It needs an Apple Silicon Mac with macOS 14 Sonoma or later.</p>
+    </div>
+    <div class="ways">
+      <div class="way reveal">
+        <span class="eyebrow">Recommended</span>
+        <h3>Homebrew</h3>
+        <p>One command to install, and <code>brew upgrade</code> to update.</p>
+        <button class="copy" type="button" data-copy="brew install --cask kylianmarceau/tap/merlin" aria-label="Copy the Homebrew install command"><span class="cmd"><span class="prompt">$ </span>brew install --cask kylianmarceau/tap/merlin</span><span class="ico"><svg><use href="#i-copy"/></svg></span></button>
+      </div>
+      <div class="way reveal d1">
+        <span class="eyebrow">Direct</span>
+        <h3>Disk image</h3>
+        <p>Download the DMG and drag Merlin into Applications. Each release has a SHA-256 checksum beside it.</p>
+        <a class="btn" href="https://github.com/kylianmarceau/merlin/releases/latest" data-dmg><svg><use href="#i-down"/></svg><span data-dmg-label>Download Merlin</span> <small>arm64</small></a>
+      </div>
+    </div>
+    <ol class="steps">
+      <li class="reveal"><b>Open Merlin.</b> macOS says it can't check the app, because Merlin is signed by its author rather than notarized by Apple.</li>
+      <li class="reveal d1"><b>Approve it once.</b> In System Settings › Privacy &amp; Security, click Open Anyway next to the message about Merlin, then Open. Gatekeeper stays on.</li>
+      <li class="reveal d2"><b>Watch the night pass.</b> A short painted film plays, then you choose a browser you know or start fresh, and bring your data across.</li>
+    </ol>
+    <div class="req"><span>Apple Silicon (M1 or later)</span><span>macOS 14 Sonoma or later</span><span>Chromium <span id="chromiumVer">157</span></span><span>Updates follow Chromium security fixes within days</span></div>
+  </div>
+</section>
+
+<!-- ============ FAQ ============ -->
+<section class="pad grain" id="faq">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="eyebrow">FAQ</span>
+      <h2 class="h-section">Questions,<br><em>answered.</em></h2>
+    </div>
+    <div class="faq reveal">
+      <details><summary>Is Merlin free?</summary><div class="a"><p>Yes. Merlin is free and open source under the BSD 3-Clause licence, with no accounts, paid tier or ads.</p></div></details>
+      <details><summary>Do I have to use Vim keys?</summary><div class="a"><p>No. Turn off Settings › Keys › Modal browsing and every key goes to the page, like any other browser. Everything is still a click or <kbd>⌘</kbd><kbd>K</kbd> away. With modes on, typing in a text field always goes to the page, and any site can have its own shortcuts back.</p></div></details>
+      <details><summary>Will my extensions and passwords work?</summary><div class="a"><p>Yes. Merlin is Chromium underneath, so extensions from the Chrome Web Store, password autofill, PDFs and DevTools behave as they do in Chrome. You can import bookmarks, passwords and history from another browser the first time you open it.</p></div></details>
+      <details><summary>Why does macOS ask me to approve it?</summary><div class="a"><p>Merlin is signed by its author but not notarized by Apple, so macOS asks you to allow it once in System Settings › Privacy &amp; Security. You don't need to turn off Gatekeeper. The source and the build scripts are on GitHub, and each release has a checksum you can compare.</p></div></details>
+      <details><summary>What's missing compared with Chrome?</summary><div class="a"><p>Merlin has no Google API keys, so there's no Safe Browsing lookup, Google Sync, Translate or spell-check downloads. Certificate warnings still work. Streaming services with DRM play in WebKit inside the tab, where link hints and the ad blocker don't reach.</p></div></details>
+      <details><summary>How do updates work?</summary><div class="a"><p>Merlin doesn't update itself. Run <code>brew upgrade --cask kylianmarceau/tap/merlin</code>, or download the new release and replace the app; your data is kept. Releases aim to follow a Chromium security fix within three days, and within a day for bugs exploited in the wild.</p></div></details>
+      <details><summary>Why “Merlin”?</summary><div class="a"><p>A merlin is a small, fast falcon that wins by agility, not size. That's how a keyboard browser should feel.</p></div></details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <a class="brand" href="#top" style="color:#fff;font-size:24px"><img src="assets/icons/daylight.png" alt="" width="34" height="34">Merlin</a>
+        <p style="margin-top:16px">A small, fast falcon. A small, fast browser for your Mac.</p>
+      </div>
+      <div><h5>Get it</h5><a href="#install">Install</a><a href="https://github.com/kylianmarceau/merlin/releases">Releases</a><a href="https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE_NOTES.md">Release notes</a></div>
+      <div><h5>Learn</h5><a href="#demo">Live demo</a><a href="#benchmarks">Benchmarks</a><a href="https://github.com/kylianmarceau/merlin/blob/main/docs/PRIVACY.md">Privacy details</a><a href="https://github.com/kylianmarceau/merlin/blob/main/docs/CAPABILITIES.md">Capabilities</a></div>
+      <div><h5>Project</h5><a href="https://github.com/kylianmarceau/merlin">Source code</a><a href="https://github.com/kylianmarceau/merlin/issues">Report a bug</a><a href="https://github.com/kylianmarceau/merlin/blob/main/SECURITY.md">Security</a><a href="https://github.com/kylianmarceau/merlin/blob/main/LICENSE">Licence</a></div>
+    </div>
+    <div class="giant" aria-hidden="true">Merlin</div>
+    <div class="fine"><span>BSD 3-Clause. Built on Chromium. Not affiliated with Google.</span><span>Painted scenes from Night Watch, Merlin's first-run film. Press <kbd style="background:#2b2d55;color:#fff;box-shadow:none">f</kbd> anywhere.</span></div>
+  </div>
+</footer>
+
+<div class="try-f" id="tryF" role="status"><span>This site has link hints. Press</span><kbd>f</kbd><button type="button" aria-label="Dismiss" id="tryFx"><svg width="12" height="12"><use href="#i-x"/></svg></button></div>
+
+<script src="main.js" defer></script>
+</body>
+</html>

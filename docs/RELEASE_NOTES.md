@@ -1,12 +1,21 @@
-Merlin 0.5.28, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.29, a keyboard-driven browser for macOS built on Chromium.
 
 > **Updating from 0.5.26 or 0.5.27? Don't use Update and Restart.** Those versions'
 > updater can leave the new app unable to update again. Quit Merlin completely and
-> [install 0.5.28 manually once](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#repairing-an-update).
+> [install the latest disk image manually once](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#repairing-an-update).
 > Your browser data is kept.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.5.29
+
+* Permission prompts, menus and notifications now use a consistent glass backing. A sidebar edge no longer leaves a stripe across a popup at the default transparency.
+* Long Chromium and WebKit prompts scroll on small windows, keeping the answer field and action buttons in reach.
+* This release includes fixes for startup, quit and window restoration, and improvements to the tab switcher.
+* The new setup opens with an interactive flight over an original snowfield, then guides you through browser preferences and import.
+
+The browser audit passed 194 end-to-end tests across 30 modules on Apple Silicon. The separate Chromium `browser_tests` binary was unavailable for the audit.
 
 ## What's new in 0.5.28
 

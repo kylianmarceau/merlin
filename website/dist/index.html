@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f9f7f1" />
+    <title>Merlin — A keyboard-first browser for Mac</title>
+    <meta
+      name="description"
+      content="Meet Merlin, a painted, keyboard-first Chromium browser for Mac. Try link hints, explore splits, and compare real browser benchmarks."
+    />
+    <meta property="og:title" content="Merlin — Browse in full flight." />
+    <meta
+      property="og:description"
+      content="A keyboard-first Chromium browser for Mac. Take Merlin for a flight in the interactive demo."
+    />
+    <meta
+      property="og:image"
+      content="https://merlin-browser-for-mac.merlin-co-7108.chatgpt.site/assets/falcon-valley.webp"
+    />
+    <link rel="icon" href="assets/app-icon.webp" />
+    <link
+      rel="preload"
+      href="assets/serif.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="assets/falcon-valley.webp"
+      as="image"
+      fetchpriority="high"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script src="site.js" defer></script>
+    <noscript
+      ><style>
+        .demo-controls,
+        .metric-picker,
+        .menu-button {
+          display: none;
+        }
+        @media (max-width: 620px) {
+          nav {
+            display: flex;
+            position: static;
+            padding: 0;
+            border: 0;
+            gap: 12px;
+          }
+          nav a:first-child,
+          .nav-actions {
+            display: none;
+          }
+        }
+      </style></noscript
+    >
+  </head>
+  <body id="overview">
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <symbol id="apple" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            stroke="none"
+            d="M17.1 1.5c.1 1.3-.5 2.6-1.3 3.5-.9 1-2.1 1.6-3.4 1.5-.2-1.3.4-2.6 1.2-3.5.9-.9 2.2-1.5 3.5-1.5ZM20.6 17.8c-.5 1.1-.8 1.6-1.4 2.6-.9 1.2-1.9 2.7-3.4 2.7-1.3 0-1.7-.8-3.5-.8-1.7 0-2.2.8-3.6.8-1.3 0-2.3-1.3-3.2-2.5-2.6-3.6-3.1-9-1.5-11.5C5.2 7.3 7 6.4 8.7 6.4c1.5 0 2.6.9 3.8.9 1.1 0 2.2-1 4-1 1.5 0 3 .8 4 2.1-3.4 1.9-2.8 6.9.8 8.3l-.7 1.1Z"
+          />
+        </symbol>
+        <symbol id="play" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9.1" />
+          <path d="m10 8 6 4-6 4Z" fill="currentColor" stroke="none" />
+        </symbol>
+        <symbol id="key" viewBox="0 0 24 24">
+          <rect x="2" y="5" width="20" height="14" rx="3" />
+          <path
+            d="M6 9h.2m3.7 0h.2m3.7 0h.2m3.7 0h.2M6 12h.2m3.7 0h.2m3.7 0h.2m3.7 0h.2M8 15h8"
+          />
+        </symbol>
+        <symbol id="engine" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <circle cx="12" cy="12" r="3.4" />
+          <path d="M12 8.6h8m-11.1 5-4.1-7m10.3 6.8-4.1 7.2" />
+        </symbol>
+        <symbol id="code" viewBox="0 0 24 24">
+          <path
+            d="m8.1 6.5-5.5 5.5 5.5 5.5m7.8-11 5.5 5.5-5.5 5.5m-2-14-3.8 17"
+          />
+        </symbol>
+        <symbol id="split" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M11 4v16" />
+        </symbol>
+        <symbol id="tabs" viewBox="0 0 24 24">
+          <rect x="3" y="8" width="14" height="12" rx="2" />
+          <path d="M7 5h12a2 2 0 0 1 2 2v9" />
+        </symbol>
+        <symbol id="hint" viewBox="0 0 24 24">
+          <path d="M4 4h12a2 2 0 0 1 2 2v8l-6 6-9-9V5Z" />
+          <circle cx="7.5" cy="8" r="1" />
+        </symbol>
+        <symbol id="book" viewBox="0 0 24 24">
+          <path
+            d="M3 5q5-1.7 9 1.4Q16 3.3 21 5v14q-5-1.7-9 1.3Q8 17.3 3 19Zm9 1.5V20"
+          />
+        </symbol>
+        <symbol id="peak" viewBox="0 0 24 24">
+          <path d="m2 19 7-12 4 7 3-5 6 10Zm5.5-9 1.8 2 1.3-1.5" />
+        </symbol>
+        <symbol id="leaf" viewBox="0 0 24 24">
+          <path d="M4 17C1 7 10 5 21 3c-1 10-5 17-14 14m-3 4 12-12" />
+        </symbol>
+        <symbol id="moon" viewBox="0 0 24 24">
+          <path d="M19.8 15.9A9 9 0 0 1 8.1 4.2a9 9 0 1 0 11.7 11.7Z" />
+        </symbol>
+        <symbol id="reset" viewBox="0 0 24 24">
+          <path d="M4 10a8 8 0 1 1 1 7m-1-7V4m0 6h6" />
+        </symbol>
+        <symbol id="sun" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path
+            d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"
+          />
+        </symbol>
+        <symbol id="menu" viewBox="0 0 24 24">
+          <path d="M3 8h18M3 16h18" />
+        </symbol>
+      </defs>
+    </svg>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="masthead">
+      <div class="nav-inner">
+        <a href="#overview" class="brand" aria-label="Merlin home"
+          ><img src="assets/falcon-mark.svg" alt="" />Merlin</a
+        >
+        <nav aria-label="Main" id="navigation">
+          <a href="#overview" aria-current="location">Overview</a
+          ><a href="#demo">Demo</a><a href="#benchmarks">Benchmarks</a>
+        </nav>
+        <div class="nav-actions">
+          <a class="nav-get" href="#install">Get Merlin</a
+          ><button
+            class="menu-button"
+            aria-label="Open navigation"
+            aria-expanded="false"
+            aria-controls="navigation"
+          >
+            <svg><use href="#menu" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-heading">
+        <div class="hero-art" aria-hidden="true"></div>
+        <div class="hero-veil"></div>
+        <div class="hero-inner">
+          <p class="eyebrow">
+            <span class="ink-rule"></span> A keyboard-first browser
+          </p>
+          <h1 id="hero-heading">Browse in<br /><em>full flight.</em></h1>
+          <p class="hero-copy">
+            Meet Merlin. Follow links, switch tabs, and split your workspace
+            with Vim keys in a Chromium browser built for Mac.
+          </p>
+          <div class="hero-actions">
+            <a
+              class="button solid"
+              href="https://github.com/kylianmarceau/merlin/releases/latest"
+              ><svg><use href="#apple" /></svg>Download for Mac</a
+            ><a class="button outline" href="#demo"
+              ><svg><use href="#play" /></svg>Try the demo</a
+            >
+          </div>
+          <p class="requirements">
+            Apple Silicon <span>·</span> macOS 14 and later
+          </p>
+        </div>
+        <div class="species">
+          <span>Merlin falcon</span><i>Falco columbarius</i>
+        </div>
+      </section>
+      <div class="specs">
+        <div>
+          <svg><use href="#engine" /></svg>Chromium engine
+        </div>
+        <div>
+          <svg><use href="#key" /></svg>Vim-style navigation
+        </div>
+        <div>
+          <svg><use href="#apple" /></svg>Built for macOS
+        </div>
+        <div>
+          <svg><use href="#code" /></svg>Open source
+        </div>
+      </div>
+
+      <section id="demo" class="section demo-section" tabindex="-1">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">
+              <span class="ink-rule"></span> Interactive demo
+            </p>
+            <h2>Take the <em>keys.</em></h2>
+          </div>
+          <p>
+            Follow a link, switch tabs, or split the view.<br class="desktop" />
+            Try Merlin’s shortcuts right here.
+          </p>
+        </div>
+        <div class="demo-controls enhanced" aria-label="Demo controls">
+          <div class="lesson-picks">
+            <button type="button" data-lesson="hints" aria-pressed="true">
+              <svg><use href="#hint" /></svg>Link hints</button
+            ><button type="button" data-lesson="tabs" aria-pressed="false">
+              <svg><use href="#tabs" /></svg>Tab switching</button
+            ><button type="button" data-lesson="split" aria-pressed="false">
+              <svg><use href="#split" /></svg>Split view
+            </button>
+          </div>
+          <button class="reset" id="reset-demo" aria-label="Reset demo">
+            <svg><use href="#reset" /></svg><span>Reset</span>
+          </button>
+        </div>
+        <div class="demo-mount">
+          <div
+            id="browser"
+            class="browser"
+            tabindex="0"
+            role="region"
+            aria-label="Merlin interactive browser demo"
+            aria-describedby="demo-prompt"
+          >
+            <div class="sidebar">
+              <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="space-name">
+                <img src="assets/falcon-mark.svg" alt="" /> Fieldwork
+              </div>
+              <p class="sidebar-label">TABS</p>
+              <div id="demo-tabs" class="demo-tabs">
+                <span>Field guide</span>
+              </div>
+            </div>
+            <div class="browser-main">
+              <div class="url-bar">
+                <svg><use href="#split" /></svg
+                ><span id="address">fieldguide.local / journal</span
+                ><span class="mode" id="mode">Normal</span>
+              </div>
+              <div class="page-area" id="pages">
+                <div
+                  class="field-page"
+                  style="--scene: url(&quot;assets/alpine.webp&quot;)"
+                >
+                  <div>
+                    <span>LANDSCAPE JOURNAL</span>
+                    <h3>The field guide</h3>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="demo-prompt" id="demo-prompt" aria-live="polite">
+          <svg><use href="#key" /></svg
+          ><span>Enable JavaScript to try the keyboard demo.</span>
+        </div>
+        <div class="features" aria-label="More Merlin features">
+          <article>
+            <img src="assets/perch.webp" loading="lazy" alt="" />
+            <h3>A space for each project.</h3>
+            <p>
+              Keep tabs, groups, and splits together. Give a space its own
+              sign-ins to keep work and personal accounts apart.
+            </p>
+          </article>
+          <article>
+            <img src="assets/glide.webp" loading="lazy" alt="" />
+            <h3>A quieter page.</h3>
+            <p>
+              Merlin’s built-in blocker filters ads, trackers, and pop-ups. Turn
+              it off for a single site whenever you need to.
+            </p>
+          </article>
+          <article>
+            <img src="assets/falconer.webp" loading="lazy" alt="" />
+            <h3>Your editor, anywhere.</h3>
+            <p>
+              Press <kbd>ge</kbd> to open a text field in Neovim. Write with
+              your own shortcuts and save to send your words back to the page.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="benchmarks" class="bench-section">
+        <div class="section">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow"><span class="ink-rule"></span> Benchmarks</p>
+              <h2>Flight <em>times.</em></h2>
+            </div>
+            <p>
+              Four browsers on the same M2 MacBook Air.<br class="desktop" />
+              See how each handled the same workload.
+            </p>
+          </div>
+          <div class="bench-panel">
+            <div class="bench-panel-top">
+              <h3 id="metric-title">New tab to first paint</h3>
+              <label class="metric-picker"
+                >Metric
+                <select id="metric">
+                  <option value="newtab">New tab</option>
+                  <option value="switching">Tab switch</option>
+                  <option value="launch">Link launch</option>
+                  <option value="memory20">20-tab memory</option>
+                  <option value="memory100">100-tab memory</option>
+                </select></label
+              >
+            </div>
+            <p id="metric-description">
+              Median of six new tabs · Lower is better
+            </p>
+            <div class="chart" id="chart" aria-labelledby="metric-title">
+              <div class="bar-row">
+                <b>Merlin</b>
+                <div><i style="--length: 24.94%"></i></div>
+                <strong>89.3 ms</strong>
+              </div>
+              <div class="bar-row">
+                <b>Ardia</b>
+                <div><i style="--length: 34.27%"></i></div>
+                <strong>122.7 ms</strong>
+              </div>
+              <div class="bar-row">
+                <b>Dia</b>
+                <div><i style="--length: 37.88%"></i></div>
+                <strong>135.6 ms</strong>
+              </div>
+              <div class="bar-row">
+                <b>Zen</b>
+                <div><i style="--length: 100%"></i></div>
+                <strong>358 ms</strong>
+              </div>
+            </div>
+            <details class="methods">
+              <summary>How we measured</summary>
+              <p>
+                Tested November 25, 2026, on a 16 GiB M2 MacBook Air running
+                macOS 27.2.1. Versions tested were Merlin 0.5.16, Ardia 0.2.48,
+                Dia 1.58.2, and Zen 1.24.3b.
+              </p>
+              <p>
+                Each browser ran separately. New-tab and launch measurements
+                ended at first contentful paint. Link launches began with the
+                app closed and file caches warm. Tab switches ended after the
+                newly visible page’s second animation frame. Memory is the
+                summed macOS physical footprint of the browser and helpers with
+                identical local pages loaded. Other sites and machines can
+                produce different results.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section id="install" class="section install-section">
+        <img
+          src="assets/app-icon.webp"
+          alt="Merlin’s painted Ice Blue app icon"
+          width="104"
+          height="104"
+          loading="lazy"
+        />
+        <p class="eyebrow">Merlin for Mac</p>
+        <h2>Ready for <em>takeoff?</em></h2>
+        <p>
+          Free and open source for Apple Silicon Macs running macOS 14 or later.
+        </p>
+        <a
+          class="button solid"
+          href="https://github.com/kylianmarceau/merlin/releases/latest"
+          ><svg><use href="#apple" /></svg>Download for Mac</a
+        ><a
+          class="text-link"
+          href="https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md"
+          >Installation guide</a
+        >
+      </section>
+    </main>
+    <footer>
+      <div class="footer-inner">
+        <a href="#overview" class="brand" aria-label="Merlin home"
+          ><img src="assets/falcon-mark.svg" alt="" />Merlin</a
+        >
+        <div>
+          <a href="https://github.com/kylianmarceau/merlin">GitHub</a
+          ><a href="https://github.com/kylianmarceau/merlin/releases"
+            >Release notes</a
+          ><a href="https://github.com/kylianmarceau/merlin/blob/main/LICENSE"
+            >License</a
+          >
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

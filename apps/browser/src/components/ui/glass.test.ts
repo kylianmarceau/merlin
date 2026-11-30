@@ -60,12 +60,14 @@ test('the workspace tint colours the glass only when chosen', () => {
   assert.equal(controlGlass('light', 'iris', custom, 'rest'), 'rgba(255, 0, 0, 0.258)');
 });
 
-test('a pop-up adds a backing as regular glass fades to clear', () => {
+test('popup text keeps its backing over the sidebar and page at every transparency', () => {
   for (const backing of [legibleGlass, anchoredGlass]) {
     for (const mode of ['light', 'dark'] as const) {
       assert.ok(alpha(panelGlass(mode, 'fern', look(0), backing).fill) > backing);
-      assert.equal(alpha(panelGlass(mode, 'fern', look(0.5), backing).fill), 0);
-      assert.equal(alpha(panelGlass(mode, 'fern', look(0.75), backing).fill), backing / 2);
+      assert.ok(alpha(panelGlass(mode, 'fern', look(0.5), backing).fill) >= 0.98);
+      for (let step = 0; step <= 10; step++) {
+        assert.ok(alpha(panelGlass(mode, 'fern', look(step / 10), backing).fill) >= backing);
+      }
       assert.equal(alpha(panelGlass(mode, 'fern', look(1), backing).fill), backing);
     }
   }

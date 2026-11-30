@@ -34,6 +34,21 @@ def require_symbols(binary, names):
         raise ValueError(f'{binary} is missing {sorted(missing)}; rebuild that product with the shell sources')
 
 
+def require_early_allocator(executable, framework):
+    # The stub lets Xcode build the host independently of Chromium. Assembly
+    # checks both the real library and the order dyld will see in that host.
+    library = framework.parent / 'Libraries/libaperitif.dylib'
+    if not library.is_file():
+        raise ValueError(f'Chromium framework is missing its startup library: {library}')
+    require_symbols(library, ['_AperitifCheckInitialized'])
+    output = subprocess.check_output(['xcrun', 'otool', '-arch', 'arm64', '-L', str(executable)], text=True)
+    first = next((line.strip().partition(' (compatibility version')[0]
+                  for line in output.splitlines() if line.startswith('\t')), None)
+    expected = '@executable_path/../Frameworks/Merlin Framework.framework/Libraries/libaperitif.dylib'
+    if first != expected:
+        raise ValueError('React host must load Chromium’s allocator bootstrap before its other dependencies')
+
+
 REPO = Path(__file__).resolve().parent.parent
 LOCKFILES = ('Cargo.lock', 'pnpm-lock.yaml', 'apps/browser/macos/Podfile.lock')
 
@@ -94,6 +109,7 @@ def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=F
                          'or pass --allow-stale to assemble it anyway')
     require_symbols(framework, ['_ChromeMain', '_MerlinEngineGetAPI'])
     require_symbols(executable, ['_MerlinShellGetAPI'])
+    require_early_allocator(executable, framework)
     if not (shell_app / 'Contents/Resources/main.jsbundle').is_file():
         raise ValueError('React host has no packaged main.jsbundle; use a Release build or FORCE_BUNDLING=1')
     if not (shell_app / 'Contents/Frameworks/hermes.framework').is_dir():

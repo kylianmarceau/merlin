@@ -38,8 +38,8 @@ export function Dialog({ open = true, title, subtitle, actions, onClose, place =
     </Animated.View>
     <Animated.View style={[{ width: geometry[width], maxWidth: '90%', maxHeight: '85%' }, presenceStyle(progress, place === 'top' ? 'popover' : 'dialog')]}
       keyDownEvents={[{ key: 'Escape' }]} onKeyDown={e => { if (e.nativeEvent.key === 'Escape' && open) onClose?.(); }}>
-      <Panel glass fill="surfaceDialog" radius="dialog" elevation="dialog" accessibilityLabel={body.title} accessibilityViewIsModal>
-        <View style={{ paddingHorizontal: popoverInset, paddingTop: popoverInset - space.hair, paddingBottom: space.md + space.hair, gap: space.md }}>
+      <Panel glass fill="surfaceDialog" radius="dialog" elevation="dialog" accessibilityLabel={body.title} accessibilityViewIsModal style={{ flexShrink: 1 }}>
+        <View style={{ flexShrink: 1, paddingHorizontal: popoverInset, paddingTop: popoverInset - space.hair, paddingBottom: space.md + space.hair, gap: space.md }}>
           {!bare && <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space.md }}>
             <View style={{ flex: 1, gap: space.xs }}>
               <Text variant="title">{body.title}</Text>

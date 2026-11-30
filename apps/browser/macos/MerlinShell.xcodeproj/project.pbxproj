@@ -272,7 +272,15 @@
 				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinTutorial.html",
 				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinAlpenglow.jpg",
 				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinAurora.jpg",
-				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinLighthouse.mp4",
+				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/PageDissolve.msl",
+				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinFlight.contour",
+				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinFlight.grains",
+				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinFlight.jpg",
+				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinFlight.mp4",
+				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinFlight.msl",
+				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinFlight.ridge.jpg",
+				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinFlight.sdf",
+				"${PODS_ROOT}/../../../../packages/shell/macos/Onboarding/MerlinFlight.terrain",
 				"${PODS_CONFIGURATION_BUILD_DIR}/RCT-Folly/RCT-Folly_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/React-Core/React-Core_privacy.bundle",
 				"${PODS_CONFIGURATION_BUILD_DIR}/React-cxxreact/React-cxxreact_privacy.bundle",
@@ -295,7 +303,15 @@
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinTutorial.html",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinAlpenglow.jpg",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinAurora.jpg",
-				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinLighthouse.mp4",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/PageDissolve.msl",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinFlight.contour",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinFlight.grains",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinFlight.jpg",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinFlight.mp4",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinFlight.msl",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinFlight.ridge.jpg",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinFlight.sdf",
+				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/MerlinFlight.terrain",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/RCT-Folly_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-Core_privacy.bundle",
 				"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/React-cxxreact_privacy.bundle",
@@ -352,6 +368,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				OTHER_LDFLAGS = (
+					"$(SRCROOT)/MerlinShell-macOS/libaperitif.tbd",
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
@@ -375,6 +392,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				OTHER_LDFLAGS = (
+					"$(SRCROOT)/MerlinShell-macOS/libaperitif.tbd",
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",

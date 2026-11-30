@@ -1,89 +1,61 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Image, StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 import type { Snapshot } from '../../state/types';
 import { useActions, useSnapshot } from '../../state/window';
 import { PageArea } from '../window/PageArea';
-import { Button, DragRegion, Panel, Text, WelcomeFilm, geometry, radius, setupGeometry, space, useGuideTurn, useTheme } from '../ui';
+import { DragRegion, Text, font, geometry, snowfieldArt as art, radius, setupInk, space, useTheme } from '../ui';
+import { PrimaryButton, SecondaryButton, SetupInkScope } from './SetupParts';
 import { SetupWizard } from './SetupWizard';
+import { Snowfield } from './Snowfield';
 
-const poster = require('./lighthouse-poster.jpg');
-const fill = StyleSheet.absoluteFillObject;
-const phases = ['intro', 'setup', 'practice', 'ready'] as const;
 type Stage = Exclude<Snapshot['welcome'], '' | undefined>;
 
 export function Welcome({ stage }: { stage: Stage }) {
   const actions = useActions();
   const snapshot = useSnapshot();
-  const { colors, reduceMotion } = useTheme();
-  const [replay, setReplay] = useState(false);
-  const [take, setTake] = useState(0);
-  const [muted, setMuted] = useState(false);
+  const { reduceMotion } = useTheme();
+  const ink = setupInk.light;
   const [error, setError] = useState('');
   const busy = useRef(false);
-  const raw = stage === 'appearance' || stage === 'workspace' ? 'setup' : stage;
-  const current = replay ? 'intro' : raw;
-  const { outgoing, progress } = useGuideTurn(current, phases, reduceMotion);
-  const pendingFilm = current === 'intro' || outgoing === 'intro';
-
+  const setup = ['intro', 'setup', 'appearance', 'workspace'].includes(stage);
   const advance = useCallback(async (next: Parameters<typeof actions.advanceWelcome>[0]) => {
     if (busy.current) return;
     busy.current = true;
     setError('');
     try {
       if (!await actions.advanceWelcome(next)) setError('Merlin couldn’t move to the next screen. Please try again.');
-    } finally {
-      busy.current = false;
-    }
+    } finally { busy.current = false; }
   }, [actions]);
-
-  const finishFilm = useCallback(() => {
-    if (replay) setReplay(false);
-    else if (stage === 'intro') void advance('setup');
-  }, [advance, replay, stage]);
-
+  const enterSetup = useCallback(() => { if (stage === 'intro') void advance('setup'); }, [stage, advance]);
   useEffect(() => {
-    if (current === 'intro' && reduceMotion) finishFilm();
+    if (stage === 'intro' && reduceMotion) enterSetup();
     if (stage === 'practice' && !snapshot.welcomeTabId) void advance('tutorial');
-  }, [current, stage, snapshot.welcomeTabId, advance, reduceMotion, finishFilm]);
+  }, [stage, snapshot.welcomeTabId, advance, enterSetup, reduceMotion]);
 
-  return <View style={{ flex: 1, backgroundColor: colors.windowBackground }}>
-    <DragRegion style={fill} />
-    {raw === 'setup' && <View accessibilityElementsHidden={replay} pointerEvents={replay ? 'none' : 'auto'} style={fill}>
-      <SetupWizard replayIntro={reduceMotion ? undefined : () => { setTake(n => n + 1); setReplay(true); }} />
-    </View>}
-    {current === 'practice' && <View style={{ flex: 1, paddingTop: geometry.paletteRow, paddingHorizontal: space.xl, paddingBottom: space.lg, gap: space.md }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text variant="title" accessibilityRole="header">Merlin keyboard guide</Text>
-        <Button label="Skip practice" variant="ghost" onPress={() => void advance('ready')} />
-      </View>
-      <View style={{ flex: 1, overflow: 'hidden', borderRadius: radius.panel }}>
-        {snapshot.welcomeTabId && snapshot.welcomeTabId === snapshot.activeTabId ? <PageArea /> :
-          <Button label="Return to the lesson" onPress={() => void advance('tutorial')} />}
-      </View>
-    </View>}
-    {current === 'ready' && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xl }}>
-      <Panel fill="contentBackground" border="borderDefault" elevation="card" style={{ width: '100%', maxWidth: geometry.dialogWide, padding: space.xxl, gap: space.lg }}>
-        <Text variant="display" accessibilityRole="header">Welcome aboard</Text>
-        <Text>The keyboard guide is always available in Help › Keyboard Tutorial.</Text>
-        <Button label="Start browsing" variant="primary" onPress={() => void advance('browse')} />
-        <Button label="Import bookmarks…" variant="ghost" onPress={() => void advance('import')} />
-      </Panel>
-    </View>}
-    {pendingFilm && !reduceMotion && <Animated.View accessibilityElementsHidden={current !== 'intro'}
-      pointerEvents={current === 'intro' ? 'auto' : 'none'}
-      style={[fill, { opacity: current === 'intro' ? 1 : progress.interpolate({ inputRange: [0, .9, 1], outputRange: [1, 0, 0] }) }]}>
-      <Image accessible={false} source={poster} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
-      <WelcomeFilm key={take} accessible accessibilityRole="image" accessibilityLabel="Lighthouse Point, a lighthouse sweeping its beam over the sea at dusk as a falcon flies in"
-        style={fill} soundEnabled={current === 'intro' && !muted} onFinished={finishFilm} />
-      <DragRegion style={fill} />
-      <View style={{ position: 'absolute', left: space.xl, right: space.xl, bottom: space.xl,
-        flexDirection: 'row', justifyContent: 'space-between' }} pointerEvents="box-none">
-        <Button label={muted ? 'Unmute' : 'Mute'} accessibilityLabel={muted ? 'Unmute intro sound' : 'Mute intro sound'}
-          icon={muted ? 'speaker.slash' : 'speaker.wave.2'} variant="secondary" onPress={() => setMuted(value => !value)} />
-        <Button label="Skip intro" variant="secondary" onPress={finishFilm} />
-      </View>
-    </Animated.View>}
-    {!!error && <View style={{ position: 'absolute', bottom: setupGeometry.filmNoticeBottom, alignSelf: 'center', padding: space.sm, backgroundColor: colors.contentBackground }}>
+  return <View style={{ flex: 1, backgroundColor: ink.canvas }}>
+    {setup ? <SetupWizard firstRun={stage === 'intro'} onEnter={enterSetup} /> :
+      <SetupInkScope value={ink}>
+        <Snowfield />
+        {stage === 'practice' ? <View style={{ flex: 1, paddingTop: geometry.paletteRow, paddingHorizontal: space.xl, paddingBottom: space.lg, gap: space.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text variant="title" accessibilityRole="header" style={{ color: ink.title }}>Merlin keyboard guide</Text>
+            <SecondaryButton label="Skip practice" onPress={() => void advance('ready')} />
+          </View>
+          <View style={{ flex: 1, overflow: 'hidden', borderRadius: radius.panel }}>
+            {snapshot.welcomeTabId && snapshot.welcomeTabId === snapshot.activeTabId ? <PageArea /> :
+              <SecondaryButton label="Return to the lesson" onPress={() => void advance('tutorial')} />}
+          </View>
+        </View> : <View style={{ flex: 1, justifyContent: 'center', alignSelf: 'center', width: '84%', maxWidth: art.measure, gap: space.xl }}>
+          <Text accessibilityRole="header" style={{ fontSize: art.introTitle, lineHeight: art.introLine, letterSpacing: art.titleTracking, fontWeight: font.weight.light, color: ink.title }}>Welcome aboard</Text>
+          <Text style={{ fontSize: font.size.title, lineHeight: art.bodyLine, color: ink.subtitle }}>The keyboard guide is always available in Help › Keyboard Tutorial.</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+            <PrimaryButton label="Start browsing" onPress={() => void advance('browse')} />
+            <SecondaryButton label="Import bookmarks…" onPress={() => void advance('import')} />
+          </View>
+        </View>}
+        <DragRegion style={{ position: 'absolute', top: 0, left: 0, right: 0, height: geometry.titlebar }} />
+      </SetupInkScope>}
+    {!!error && <View accessibilityLiveRegion="polite" style={{ position: 'absolute', bottom: space.lg, alignSelf: 'center', padding: space.sm, backgroundColor: ink.card }}>
       <Text tone="textDanger">{error}</Text>
     </View>}
   </View>;
