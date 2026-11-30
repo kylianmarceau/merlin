@@ -1,0 +1,85 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct Pixel { float4 position [[position]]; float2 uv; };
+vertex Pixel pageVertex(uint id [[vertex_id]]) {
+    float2 p = float2(id == 1 ? 3. : -1., id == 2 ? 3. : -1.);
+    return { float4(p,0,1), .5 + .5*p*float2(1,-1) };
+}
+
+float randomAt(float2 p) {
+    float3 q = fract(float3(p.xyx)*float3(.1031,.1030,.0973));
+    q += dot(q,q.yzx+33.33);
+    return fract((q.x+q.y)*q.z);
+}
+float fogNoise(float2 p) {
+    float2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(randomAt(i),randomAt(i+float2(1,0)),f.x),
+               mix(randomAt(i+float2(0,1)),randomAt(i+1.),f.x),f.y);
+}
+
+float3 mist(float2 uv) {
+    float sweep=smoothstep(-.36,1.35,uv.x+.13*sin(3.4*uv.y-.8));
+    float3 c=mix(float3(.455,.474,.525),float3(.732,.748,.791),sweep);
+    float cloud=fogNoise(uv*float2(3.4,1.85)+float2(3.6,2.1));
+    c+=(cloud-.45)*.072;
+    float2 cell=uv*float2(26.4,14.8);
+    float2 center=.5+.075*(float2(randomAt(floor(cell)),randomAt(floor(cell)+7.))-.5);
+    float r=length(fract(cell)-center);
+    float spark=(1.-smoothstep(.003,.020,r))*(.06+.32*randomAt(floor(cell)-2.));
+    float grain=(randomAt(floor(uv*float2(1920,1080)))-.5)*.013;
+    return c+spark+grain;
+}
+
+constexpr sampler linearRead(coord::normalized,address::clamp_to_edge,filter::linear);
+
+// A snapshot contains only native ink and controls. The film fills its frame.
+float3 pageColor(texture2d<float> page,float2 p,float3 air) {
+    if(any(p<0.) || any(p>1.)) return air;
+    float4 s=page.sample(linearRead,p);
+    return s.rgb+air*(1.-s.a);
+}
+
+fragment float4 pageDissolve(Pixel in [[stage_in]], constant float4& options [[buffer(0)]],
+                             texture2d<float> oldPage [[texture(0)]],texture2d<float> newPage [[texture(1)]]) {
+    float2 uv=in.uv;
+    float p=options.x;
+    float3 air=mist(uv);
+    if(options.y<0.) return float4(air,1);
+    // Advance in document coordinates. The same position produces the same
+    // fracture on a trackpad pause, a reversal, or a button-driven scroll.
+    float seam=1.-uv.y+.32*(.5-uv.x);
+    float ice=fogNoise(uv*float2(8.,12.)+3.2);
+    float grain=randomAt(floor(in.position.xy));
+    float2 cell=floor(uv*float2(53.,86.));
+    float chip=randomAt(cell);
+    seam+=(ice-.5)*.17+(fogNoise(uv*32.+1.)-.5)*.048+(chip-.5)*.031;
+    float front=mix(-.52,1.52,p)-seam;
+    float envelope=smoothstep(0.,.16,p)*(1.-smoothstep(.84,1.,p));
+    float band=exp(-9.*front*front)*envelope;
+    float2 ray=(uv-float2(.49,.47))*float2(1.,.83);
+    float2 splinter=ray*band*(.023+.10*chip);
+    float2 prism=ray*band*(.008+.018*ice);
+    float2 slide=float2(0,.37);
+    float2 outUV=uv+p*slide, inUV=uv-(1.-p)*slide;
+    float incoming=smoothstep(-.018,.018,front);
+    float3 exposed=0.;
+    for(int k=0;k<6;k++) {
+        float t=(float(k)+grain)/6.-.5;
+        float2 offset=splinter*(t*1.7+.6)+float2((chip-.5)*.015,0)*band;
+        float2 sampleUV=mix(outUV,inUV,incoming)+offset;
+        if(front<0.) {
+            exposed+=float3(pageColor(oldPage,sampleUV+prism,air).r,pageColor(oldPage,sampleUV,air).g,
+                            pageColor(oldPage,sampleUV-prism,air).b);
+        } else {
+            exposed+=float3(pageColor(newPage,sampleUV+prism,air).r,pageColor(newPage,sampleUV,air).g,
+                            pageColor(newPage,sampleUV-prism,air).b);
+        }
+    }
+    exposed/=6.;
+    float veil=exp(-28.*front*front)*envelope;
+    float3 glass=air+band*(ice-.5)*.07;
+    float hairline=exp(-110.*abs(front+.12))*band;
+    glass+=hairline*mix(float3(.025,.09,.13),float3(.13,.065,.022),ice);
+    return float4(mix(exposed,glass,veil),1);
+}

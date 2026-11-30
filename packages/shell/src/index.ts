@@ -63,7 +63,9 @@ export type SurfaceProps = ViewProps & {
 };
 export const Surface = view<SurfaceProps>('Surface');
 
-export const WelcomeFilm = view<ViewProps & { soundEnabled: boolean; onFinished(): void }>('WelcomeFilm');
+export const JourneyPage = view<ViewProps & { station: number }>('JourneyPage');
+export const SnowJourney = view<ViewProps & { stops: { y: number; station: number }[]; still: boolean }>('SnowJourney');
+export const WelcomeFilm = view<ViewProps & { soundEnabled: boolean; inView: boolean; onContinue(): void; onFinished(): void; onToggleMute(): void }>('WelcomeFilm');
 
 export const WindowDragRegion = view<ViewProps>('WindowDragRegion');
 

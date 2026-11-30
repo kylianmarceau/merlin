@@ -765,30 +765,30 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
     guard let window = webView.window else { return completionHandler() }
-    let alert = alertFor(frame, message)
+    let alert = alertFor(frame, message, in: window)
     alert.addButton(withTitle: "OK")
-    alert.beginSheetModal(for: window) { _ in completionHandler() }
+    present(alert, in: window) { _ in completionHandler() }
   }
 
   func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
     guard let window = webView.window else { return completionHandler(false) }
-    let alert = alertFor(frame, message)
+    let alert = alertFor(frame, message, in: window)
     alert.addButton(withTitle: "OK")
     alert.addButton(withTitle: "Cancel")
-    alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
+    present(alert, in: window) { completionHandler($0 == .alertFirstButtonReturn) }
   }
 
   func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
     guard let window = webView.window else { return completionHandler(nil) }
-    let alert = alertFor(frame, prompt)
     let field = NSTextField(string: defaultText ?? "")
-    field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-    alert.accessoryView = field
+    field.setAccessibilityLabel("Your response")
+    let alert = alertFor(frame, prompt, in: window, field: field)
+    alert.window.initialFirstResponder = field
     alert.addButton(withTitle: "OK")
     alert.addButton(withTitle: "Cancel")
-    alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
+    present(alert, in: window) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
   }
 
   func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -801,11 +801,65 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
   }
 
-  private func alertFor(_ frame: WKFrameInfo, _ message: String) -> NSAlert {
+  private func present(_ alert: NSAlert, in window: NSWindow,
+                       completion: @escaping (NSApplication.ModalResponse) -> Void) {
+    alert.beginSheetModal(for: window, completionHandler: completion)
+    // AppKit installs the sheet's content view on presentation. Give the
+    // site message a continuous surface across the sidebar and the page.
+    guard let content = alert.window.contentView else { return }
+    let backing = NSBox(frame: content.bounds)
+    backing.boxType = .custom
+    backing.titlePosition = .noTitle
+    backing.borderWidth = 0
+    backing.cornerRadius = 24
+    backing.fillColor = .windowBackgroundColor
+    backing.autoresizingMask = [.width, .height]
+    backing.setAccessibilityElement(false)
+    content.addSubview(backing, positioned: .below, relativeTo: nil)
+  }
+
+  private func alertFor(_ frame: WKFrameInfo, _ message: String, in window: NSWindow,
+                        field: NSTextField? = nil) -> NSAlert {
     let alert = NSAlert()
     let host = frame.securityOrigin.host
     alert.messageText = host.isEmpty ? "This page says" : "\(host) says"
-    alert.informativeText = message
+    let width: CGFloat = 260
+    let messageLimit = min(144, max(48, window.frame.height - 240))
+    let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+    let textSize = (message as NSString).boundingRect(
+      with: NSSize(width: width, height: .greatestFiniteMagnitude),
+      options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+    if textSize.height <= messageLimit {
+      alert.informativeText = message
+      field?.frame = NSRect(x: 0, y: 0, width: width, height: 24)
+      alert.accessoryView = field
+      return alert
+    }
+
+    // AppKit expands informativeText past the screen for long site messages.
+    // Keep the complete text readable and the response and buttons in place.
+    let fieldSpace: CGFloat = field == nil ? 0 : 32
+    let accessory = NSView(frame: NSRect(x: 0, y: 0, width: width, height: messageLimit + fieldSpace))
+    let scroll = NSScrollView(frame: NSRect(x: 0, y: fieldSpace, width: width, height: messageLimit))
+    scroll.hasVerticalScroller = true
+    scroll.drawsBackground = false
+    let text = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+    text.isEditable = false
+    text.drawsBackground = false
+    text.font = font
+    text.textColor = .labelColor
+    text.isHorizontallyResizable = false
+    text.isVerticallyResizable = true
+    text.autoresizingMask = [.width]
+    text.textContainer?.widthTracksTextView = true
+    text.string = message
+    scroll.documentView = text
+    accessory.addSubview(scroll)
+    if let field {
+      field.frame = NSRect(x: 0, y: 0, width: width, height: 24)
+      accessory.addSubview(field)
+    }
+    alert.accessoryView = accessory
     return alert
   }
 }

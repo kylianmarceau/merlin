@@ -279,7 +279,13 @@ export function attachEngine(store: BrowserStore, engine: EngineClient) {
           break;
         case 'address.revert': store.setState(s => ({ addressRevert: s.addressRevert + 1, omnibox: null })); break;
         case 'command.open': store.setState({ panel: 'command', popover: null }); break;
-        case 'panel.open': openNativePanel(store, event.panel); break;
+        case 'panel.open':
+          // A menu shortcut can open a sheet while the command palette still
+          // owns keyboard input. Retire the palette before focusing the sheet.
+          if (store.getState().snapshot?.modal.palette?.visible)
+            void engine.call('modal.palette.key', { key: 'cancel' }).catch(fail);
+          openNativePanel(store, event.panel);
+          break;
         case 'history.swipe': store.setState({ historySwipe: event }); break;
         case 'space.command': store.spaceCommand(event); break;
         case 'omnibox.results': {

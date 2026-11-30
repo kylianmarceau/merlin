@@ -112,6 +112,12 @@ class KeysTest(MerlinTestCase):
         self.wait(lambda: self.browser.scroll_y() > 1000, "G")
         self.press("'b")
         self.wait(lambda: self.browser.scroll_y() == 300, "'b to return to the mark")
+        # A final compositor update from G used to move the page off the mark.
+        settled = self.browser.eval("""new Promise(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(Math.round(scrollY)))));
+        })""")
+        self.assertEqual(settled, 300, "the viewport stays at the saved mark")
 
     def test_a_late_mark_keeps_its_own_page(self) -> None:
         # M23: the page answers m after another tab became active; the mark

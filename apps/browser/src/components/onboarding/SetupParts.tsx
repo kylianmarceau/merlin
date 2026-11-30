@@ -1,10 +1,10 @@
 // Setup's controls, drawn as Ardia's onboarding draws them (Buttons.tsx,
 // OptionCard.tsx, ChoiceCard.tsx, Parts.tsx; Apache-2.0, see NOTICE): pill
-// buttons, cards that lift when chosen, ring radios and checks.
+// buttons, frosted choice cards, ring radios and checks.
 import React, { createContext, useContext } from 'react';
 import { Animated, View, type ViewStyle } from 'react-native';
 import {
-  Icon, Plate, Pressable, Text, font, geometry, opacity, pressScale, radius, setupGeometry as G, setupInk, shadow, space, usePressScale,
+  Icon, Plate, Pressable, Text, font, geometry, opacity, pressScale, radius, setupGeometry as G, setupInk, space, usePressScale,
   useInteraction, useTheme, type SetupInk, type SymbolName,
 } from '../ui';
 
@@ -12,18 +12,16 @@ const InkContext = createContext<SetupInk>(setupInk.dark);
 export const SetupInkScope = InkContext.Provider;
 export const useSetupInk = () => useContext(InkContext);
 
-/** A card's fill, edge and lift: plain at rest, lit under the pointer or when chosen. */
-export function ChoiceCard({ selected = false, hovered = false, focused = false, strong = false, r = radius.card, style, children }: {
-  selected?: boolean; hovered?: boolean; focused?: boolean; strong?: boolean; r?: number; style?: ViewStyle | ViewStyle[]; children?: React.ReactNode;
+/** Frosted controls have a stronger outline on selection and keyboard focus. */
+export function ChoiceCard({ selected = false, hovered = false, focused = false, r = radius.card, style, children }: {
+  selected?: boolean; hovered?: boolean; focused?: boolean; r?: number; style?: ViewStyle | ViewStyle[]; children?: React.ReactNode;
 }) {
   const ink = useSetupInk();
-  const { dark, colors } = useTheme();
+  const { colors } = useTheme();
   const lit = selected || hovered;
-  const drop = selected ? shadow.menu : shadow.tab;
   return <View style={style}>
-    <Plate fill={lit ? ink.tileLit : ink.tile} radius={r} edge={focused ? colors.focusRing : selected && strong ? ink.tileBorderSelected : ink.tileBorder}
+    <Plate fill={lit ? ink.tileLit : ink.tile} radius={r} edge={focused ? colors.focusRing : selected ? ink.tileBorderSelected : ink.tileBorder}
       edgeWidth={focused ? geometry.focusRing : geometry.hairline}
-      shadow={{ color: colors.shadowColor, opacity: (dark ? 2.5 : 0.6) * drop.opacity, radius: drop.radius, offsetY: drop.offsetY }}
       style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
     {children}
   </View>;

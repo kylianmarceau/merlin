@@ -438,10 +438,24 @@ constexpr char kMarkPosition[] = R"JS(
 })
 )JS";
 
+// The isolated world tracks the root's current smooth scroll. Retargeting an
+// active animation prevents a late compositor delta from moving a saved mark.
+constexpr char kScrollHelpers[] = R"JS(
+const __mbTrackGlide = (root, completion) => {
+  root.__modalBrowserGlide = completion;
+  completion?.then(() => {
+    if (root.__modalBrowserGlide === completion)
+      delete root.__modalBrowserGlide;
+  });
+};
+)JS";
+
 constexpr char kScrollToTemplate[] = R"JS(
 ((x, y) => {
   const root = document.scrollingElement || document.documentElement;
-  root.scrollTo({left: x, top: y, behavior: 'instant'});
+  const gliding = !!root.__modalBrowserGlide;
+  const done = root.scrollTo({left: x, top: y, behavior: gliding ? 'smooth' : 'instant'});
+  if (gliding) __mbTrackGlide(root, done);
   return true;
 })
 )JS";
@@ -598,18 +612,20 @@ constexpr char kScrollTemplate[] = R"JS(
   const view = target === root ? innerHeight : target.clientHeight;
   const behavior = smooth ? 'smooth' : 'instant';
   const by = (top, left) => target.scrollBy({top, left, behavior});
+  let done;
   switch (kind) {
-    case 'down': by(step * count, 0); break;
-    case 'up': by(-step * count, 0); break;
-    case 'right': by(0, step * count); break;
-    case 'left': by(0, -step * count); break;
-    case 'half-down': by(view / 2 * count, 0); break;
-    case 'half-up': by(-view / 2 * count, 0); break;
-    case 'page-down': by(view * 0.9 * count, 0); break;
-    case 'page-up': by(-view * 0.9 * count, 0); break;
-    case 'top': target.scrollTo({top: 0, behavior}); break;
-    case 'bottom': target.scrollTo({top: target.scrollHeight, behavior}); break;
+    case 'down': done = by(step * count, 0); break;
+    case 'up': done = by(-step * count, 0); break;
+    case 'right': done = by(0, step * count); break;
+    case 'left': done = by(0, -step * count); break;
+    case 'half-down': done = by(view / 2 * count, 0); break;
+    case 'half-up': done = by(-view / 2 * count, 0); break;
+    case 'page-down': done = by(view * 0.9 * count, 0); break;
+    case 'page-up': done = by(-view * 0.9 * count, 0); break;
+    case 'top': done = target.scrollTo({top: 0, behavior}); break;
+    case 'bottom': done = target.scrollTo({top: target.scrollHeight, behavior}); break;
   }
+  if (smooth && target === root) __mbTrackGlide(root, done);
 })
 )JS";
 
@@ -640,8 +656,10 @@ std::optional<ViewportTransform> ParseTransform(const base::DictValue* v) {
 // calls the template with `args`: `(() => { helpers; const run = T; return
 // run(args); })()`. Nothing leaks into the isolated world's globals except
 // what the scripts store deliberately (window.__modalBrowserHints).
-std::string Scoped(std::string_view body_template, std::string_view args) {
-  return std::string("(() => {") + kHelpers + "\nconst __mbRun = " +
+std::string Scoped(std::string_view body_template,
+                   std::string_view args,
+                   std::string_view helpers = kHelpers) {
+  return std::string("(() => {") + std::string(helpers) + "\nconst __mbRun = " +
          std::string(body_template) + ";\nreturn __mbRun(" + std::string(args) +
          ");\n})()";
 }
@@ -899,7 +917,8 @@ std::u16string ScrollToScript(int64_t x, int64_t y) {
   return base::UTF8ToUTF16(Scoped(
       kScrollToTemplate,
       base::NumberToString(std::clamp<int64_t>(x, 0, 10000000)) + ", " +
-          base::NumberToString(std::clamp<int64_t>(y, 0, 10000000))));
+          base::NumberToString(std::clamp<int64_t>(y, 0, 10000000)),
+      kScrollHelpers));
 }
 
 std::u16string ClearSelectionScript() {
@@ -961,12 +980,13 @@ std::u16string ScrollScript(ffi::ScrollKind scroll,
   if (!name) {
     return std::u16string();
   }
-  std::string script = kScrollTemplate;
-  script += "('" + std::string(name) + "', " +
-            base::NumberToString(std::clamp(count, 1, 9999)) + ", " +
-            base::NumberToString(std::clamp(step_px, 1, 2000)) + ", " +
-            (smooth ? "true" : "false") + ")";
-  return base::UTF8ToUTF16(script);
+  return base::UTF8ToUTF16(Scoped(
+      kScrollTemplate,
+      "'" + std::string(name) + "', " +
+          base::NumberToString(std::clamp(count, 1, 9999)) + ", " +
+          base::NumberToString(std::clamp(step_px, 1, 2000)) + ", " +
+          (smooth ? "true" : "false"),
+      kScrollHelpers));
 }
 
 }  // namespace modal_browser::page_scripts

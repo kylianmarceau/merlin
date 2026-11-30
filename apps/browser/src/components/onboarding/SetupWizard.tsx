@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, findNodeHandle, ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import type { Appearance, Preferences } from '../../state/types';
 import { errorText } from '../../lib/result';
 import {
@@ -9,11 +9,12 @@ import {
 import { useShellPrefs, type ShellPrefs } from '../../state/shellPrefs';
 import { setShellPref } from '../../state/shellPrefsStorage';
 import { useActions, useSnapshot } from '../../state/window';
-import { Icon, PageTurn, PaletteScope, Plate, Text, geometry, radius, setupGeometry, setupInk, shadow, space, useTheme, type Palette } from '../ui';
-import { CircleButton, PrimaryButton, SecondaryButton, SetupInkScope, setupType, useSetupInk } from './SetupParts';
+import { Icon, PaletteScope, Text, setupGeometry, setupInk, space, useTheme, type Palette } from '../ui';
+import { CircleButton, PrimaryButton, SecondaryButton, SetupInkScope } from './SetupParts';
 import { SetupPage, headings, type SetupValues } from './SetupPages';
-import { SetupPreview, previewKey } from './SetupPreview';
-import { browsers, browserPreset, makeSetupCode, nextScreen, readProgress, readSetupCode, route, screens, type Progress, type Screen, type SetupPreferences } from './setup';
+import { SetupPreview } from './SetupPreview';
+import { SetupJourney, type JourneyEntry } from './SetupJourney';
+import { browsers, screenOrder, browserPreset, makeSetupCode, nextScreen, readProgress, readSetupCode, route, screens, type Progress, type Screen, type SetupPreferences } from './setup';
 
 type ShellPatch = Partial<SetupPreferences & Pick<ShellPrefs, 'workspaceTheme'>>;
 
@@ -26,29 +27,14 @@ function Back({ disabled, onPress }: { disabled: boolean; onPress(): void }) {
   return <CircleButton label="Back" icon="chevron.left" disabled={disabled} onPress={onPress} />;
 }
 
-function Heading({ title, detail, focus }: { title: string; detail: string; focus: boolean }) {
-  const ink = useSetupInk();
-  const heading = useRef<View>(null);
-  useEffect(() => {
-    if (!focus) return;
-    const frame = requestAnimationFrame(() => {
-      const node = findNodeHandle(heading.current);
-      if (node) AccessibilityInfo.setAccessibilityFocus(node);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [focus]);
-  return <View ref={heading} accessible focusable accessibilityRole="header" accessibilityLabel={title} enableFocusRing={false}
-    style={{ gap: setupGeometry.titleGap, paddingBottom: space.sm }}>
-    <Text style={{ ...setupType.title, color: ink.title }}>{title}</Text>
-    <Text variant="body" style={{ color: ink.subtitle }}>{detail}</Text>
-  </View>;
-}
-
-export function SetupWizard({ replayIntro }: { replayIntro?: () => void }) {
+export function SetupWizard({ firstRun, onEnter }: { firstRun: boolean; onEnter(): void }) {
   const actions = useActions();
   const snapshot = useSnapshot();
-  const { colors, dark } = useTheme();
-  const ink = setupInk[dark ? 'dark' : 'light'];
+  const { reduceMotion } = useTheme();
+  const [opening, setOpening] = useState(firstRun && !reduceMotion);
+  const [take, setTake] = useState(0);
+  const replayIntro = reduceMotion ? undefined : () => { setOpening(true); setTake(n => n + 1); };
+  const ink = setupInk.light;
   const shell = useShellPrefs(prefs => prefs);
   const [progress, setProgress] = useState(() => readProgress(snapshot.welcomeProgress));
   const [preferences, setPreferences] = useState<Preferences>();
@@ -79,7 +65,7 @@ export function SetupWizard({ replayIntro }: { replayIntro?: () => void }) {
     search: typeof search; blocking: typeof blocking; icon: typeof icon; favorites: typeof favoriteDraft;
   }>());
   const screen = progress.screen;
-  const [backwards, setBackwards] = useState(false);
+  const [entries, setEntries] = useState<JourneyEntry[]>(() => [{ screen, title: headings[screen][0], detail: headings[screen][1] }]);
   const [foundBrowsers, setFoundBrowsers] = useState<string[]>([]);
   useEffect(() => { void installedSetupApps(browsers.map(b => b.bundle)).then(setFoundBrowsers, () => {}); }, []);
   const group = screens[screen];
@@ -127,9 +113,17 @@ export function SetupWizard({ replayIntro }: { replayIntro?: () => void }) {
     finally { setBusy(false); working.current = false; }
   }
 
-  async function changeScreen(next: Progress) {
+  async function changeScreen(next: Progress, skipped = false) {
     if (!await actions.advanceWelcome('setup', next)) throw new Error('Merlin couldn’t save your place.');
-    setBackwards(Object.keys(screens).indexOf(next.screen) < Object.keys(screens).indexOf(screen));
+    setEntries(previous => {
+      const forward = screenOrder.indexOf(next.screen) > screenOrder.indexOf(screen);
+      const trail = (forward ? previous.filter(e => screenOrder.indexOf(e.screen) <= screenOrder.indexOf(screen)) : previous)
+        .map(e => e.screen === screen ? { ...e, detail: skipped ? 'Skipped this group.' : selectionDetail(screen, values) } : e);
+      if (!trail.some(e => e.screen === next.screen)) {
+        trail.push({ screen: next.screen, title: headings[next.screen][0], detail: headings[next.screen][1] });
+      }
+      return trail.sort((a, b) => screenOrder.indexOf(a.screen) - screenOrder.indexOf(b.screen));
+    });
     const draft = drafts.current.get(next.screen);
     setProgress(next);
     setLayout(draft?.layout);
@@ -200,7 +194,7 @@ export function SetupWizard({ replayIntro }: { replayIntro?: () => void }) {
         drafts.current.delete(screen);
       }
       const path = route(selected, chosenLayout, values.glassAvailable);
-      await changeScreen({ ...selected, screen: nextScreen(screen, path, move) });
+      await changeScreen({ ...selected, screen: nextScreen(screen, path, move) }, move === 'skip');
     });
   }
 
@@ -256,67 +250,44 @@ export function SetupWizard({ replayIntro }: { replayIntro?: () => void }) {
   const title = importOpen ? 'Import browser data' : codeEntry ? 'Bring your Merlin setup' : headings[screen][0];
   const detail = importOpen ? 'Select a source profile and the data to bring over.' :
     codeEntry ? 'Paste a code copied from another Merlin installation.' : headings[screen][1];
-  const pageId = screen + (importOpen ? '-import' : codeEntry ? codeReview ? '-review' : '-code' : '');
   const preview = <SetupPreview values={values} screen={screen} compact={compact} />;
   const roles: Partial<Palette> = { contentBackground: ink.card, textPrimary: ink.title, textSecondary: ink.subtitle, borderSubtle: ink.tileBorder,
     borderDefault: ink.outlineBorder, fillControl: ink.button, fillControlHover: ink.buttonHover, fillHover: ink.outlinedHover,
     buttonPrimary: ink.primary, buttonPrimaryHover: ink.primaryHover, textOnPrimary: ink.primaryText, sidebarFallback: ink.tile };
-  const dialog = shadow.dialog;
-  return <View onLayout={event => setSize(event.nativeEvent.layout)}
-    style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: compact ? space.lg : space.xl, backgroundColor: ink.canvas }}>
-    <SetupInkScope value={ink}>
-    <View style={{ width: '100%', height: '100%', maxWidth: compact ? setupGeometry.compactCard : setupGeometry.width, maxHeight: setupGeometry.height }}>
-      <Plate fill={ink.card} radius={radius.panel} edge={ink.cardBorder} edgeWidth={geometry.hairline}
-        shadow={{ color: colors.shadowColor, opacity: dark ? Math.min(1, dialog.opacity * 2) : dialog.opacity, radius: dialog.radius, offsetY: dialog.offsetY }}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
-      <View style={{ flex: 1, flexDirection: 'row', borderRadius: radius.panel, overflow: 'hidden' }}>
-      <PaletteScope roles={roles}>
-      <View style={{ flex: 1, paddingHorizontal: setupGeometry.columnPad, paddingTop: space.xxl, paddingBottom: space.md }}>
-        <View accessible accessibilityLabel={'Step ' + group + ' of 9, question ' + (question.indexOf(screen) + 1) + ' of ' + question.length}
-          style={{ gap: space.sm + space.hair, paddingBottom: space.xl }}>
-          <View style={{ flexDirection: 'row', gap: space.xs, maxWidth: setupGeometry.progressWidth }}>
-            {Array.from({ length: 9 }, (_, index) => <View key={index} style={{ flex: 1, height: setupGeometry.stepHeight,
-              borderRadius: radius.pill, backgroundColor: index < group ? ink.progressFill : ink.progressTrack }} />)}
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-            <Text variant="section" style={{ color: ink.steps }}>{'Step ' + group + ' of 9'}</Text>
-            {question.length > 1 && <View style={{ flexDirection: 'row', gap: space.xs }}>
-              {question.map((id, i) => <View key={id} style={{ width: setupGeometry.stepDot, height: setupGeometry.stepDot,
-                borderRadius: radius.pill, backgroundColor: id === screen ? ink.title : i < question.indexOf(screen) ? ink.subtitle : ink.progressTrack }} />)}
-            </View>}
-          </View>
-        </View>
-        <PageTurn id={pageId} backwards={backwards}>
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: space.lg, gap: space.md }}>
-            <Heading title={title} detail={detail} focus={!codeEntry || !!codeReview} />
-            {compact && <View style={{ height: screen === 'favorites' ? setupGeometry.compactPinsHeight : setupGeometry.compactPreview, backgroundColor: ink.stage, borderRadius: radius.card }}>{preview}</View>}
-            <SetupPage screen={screen} values={values} busy={busy} actions={{
-              option: (key, value) => setPatch(previous => ({ ...previous, [key]: value })),
-              appearance: value => setAppearance(previous => ({ ...previous, ...value })),
-              layout: setLayout, startup: setStartup, search: setSearch,
-              blocking: value => setBlocking(previous => ({ ...previous, ...value })),
-              icon: setIcon, system: value => setSystem(previous => ({ ...previous, ...value })),
-              source: source => setProgress(previous => ({ ...previous, source })), code: value => { setCode(value); setCodeReview(null); },
-              startCode: () => { setError(''); setCodeEntry(true); }, replayIntro,
-              startImport: () => { setError(''); setImportOpen(true); }, importBusy: setImportBusy,
-              favorite: id => setFavoriteDraft(previous => {
-                const current = previous ?? progress.favorites;
-                return current.includes(id) ? current.filter(value => value !== id) : [...current, id];
-              }),
-              selectCli: setWantsCli,
-              copyCode: () => void perform(async () => {
-                await copyText(makeSetupCode({ layout: values.layout, startup: values.startup, mode: values.appearance.mode,
-                  accent: values.appearance.accent, engine: values.search || undefined, favorites: values.favorites,
-                  blocking: values.blockingAvailable ? values.blocking : undefined,
-                  theme: shell.workspaceTheme }, shell));
-                setNotice('Setup code copied.');
-              }),
-            }} />
-    {screen === 'source' && progress.source && progress.source !== 'fresh' &&
-      <SecondaryButton label="Customize more" filled disabled={busy} onPress={() => void advance('next', true)} />}
-        </ScrollView>
-        </PageTurn>
+  return <View onLayout={event => setSize(event.nativeEvent.layout)} style={{ flex: 1, backgroundColor: ink.canvas }}>
+    <SetupInkScope value={ink}><PaletteScope roles={roles}>
+      <SetupJourney opening={opening && !reduceMotion} take={take} onEnter={onEnter} entries={entries}
+        onEdit={id => void perform(async () => {
+          drafts.current.set(screen, { patch, appearance, layout, startup, search, blocking, icon, favorites: favoriteDraft });
+          await changeScreen({ ...progress, screen: id });
+        })}
+        size={size} screen={screen} compact={compact} title={title} detail={detail}
+        question={question.length > 1 ? (question.indexOf(screen) + 1) + ' / ' + question.length : ''}
+        preview={screen !== 'source' ? preview : undefined}>
+        <SetupPage screen={screen} values={values} busy={busy} actions={{
+          option: (key, value) => setPatch(previous => ({ ...previous, [key]: value })),
+          appearance: value => setAppearance(previous => ({ ...previous, ...value })),
+          layout: setLayout, startup: setStartup, search: setSearch,
+          blocking: value => setBlocking(previous => ({ ...previous, ...value })),
+          icon: setIcon, system: value => setSystem(previous => ({ ...previous, ...value })),
+          source: source => setProgress(previous => ({ ...previous, source })), code: value => { setCode(value); setCodeReview(null); },
+          startCode: () => { setError(''); setCodeEntry(true); }, replayIntro,
+          startImport: () => { setError(''); setImportOpen(true); }, importBusy: setImportBusy,
+          favorite: id => setFavoriteDraft(previous => {
+            const current = previous ?? progress.favorites;
+            return current.includes(id) ? current.filter(value => value !== id) : [...current, id];
+          }),
+          selectCli: setWantsCli,
+          copyCode: () => void perform(async () => {
+            await copyText(makeSetupCode({ layout: values.layout, startup: values.startup, mode: values.appearance.mode,
+              accent: values.appearance.accent, engine: values.search || undefined, favorites: values.favorites,
+              blocking: values.blockingAvailable ? values.blocking : undefined,
+              theme: shell.workspaceTheme }, shell));
+            setNotice('Setup code copied.');
+          }),
+        }} />
+        {screen === 'source' && progress.source && progress.source !== 'fresh' &&
+        <SecondaryButton label="Customize more" filled disabled={busy} onPress={() => void advance('next', true)} />}
         {!!(error || notice) && <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.xs }} accessibilityLiveRegion="polite">
           <Icon name={error ? 'exclamationmark.triangle' : 'checkmark'} tone={error ? 'textDanger' : 'textSuccess'} />
           <Text flex={1} variant="caption" tone={error ? 'textDanger' : 'textSuccess'}>{error || notice}</Text>
@@ -324,17 +295,38 @@ export function SetupWizard({ replayIntro }: { replayIntro?: () => void }) {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm + space.hair, paddingTop: space.md, paddingBottom: space.md }}>
           {footer}
         </View>
-      </View>
-      </PaletteScope>
-      {!compact && <View style={{ width: '51.2%', margin: setupGeometry.paneMargin, marginLeft: 0 }}>
-        <Plate fill={ink.stage} radius={radius.panel} edge={ink.stageBorder} edgeWidth={geometry.hairline}
-          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
-        <View style={{ flex: 1, padding: space.lg, borderRadius: radius.panel, overflow: 'hidden' }}>
-          <PageTurn id={previewKey(screen, values)} backwards={backwards}>{preview}</PageTurn>
-        </View>
-      </View>}
-      </View>
-    </View>
-    </SetupInkScope>
+      </SetupJourney>
+    </PaletteScope></SetupInkScope>
   </View>;
+}
+
+// A scrolled-back chapter records the choices made there.
+function selectionDetail(screen: Screen, v: SetupValues): string {
+  const s = v.shell;
+  switch (screen) {
+    case 'source': return browsers.find(b => b.id === v.progress.source)?.name ?? 'Starting fresh';
+    case 'layout': return v.sidebar ? 'Tabs in the sidebar' : 'Tabs along the top';
+    case 'address': return s.addressBar === 'sidebar' ? 'In the sidebar' : 'In the toolbar';
+    case 'command': return s.commandBarPlacement === 'centred' ? 'In the centre' : 'Under the address field';
+    case 'newTab': return s.newTabPopup ? 'Open the command bar' : 'Open the New Tab page';
+    case 'position': return 'New tab position · ' + s.newTabPosition;
+    case 'tidy': return s.tabTidyHours === 'off' ? 'Keep inactive tabs open' : 'Tidy after ' + s.tabTidyHours + ' hours';
+    case 'startup': return v.startup === 'last' ? 'Restore the last session' : 'Open a fresh window';
+    case 'sharing': return s.sharedTabs ? 'Shared tabs' : 'Separate windows';
+    case 'habits': return 'Peek at links with ' + s.peekModifier;
+    case 'color': return s.workspaceTheme?.stops.join('  ·  ') || v.appearance.accent;
+    case 'appearance': return 'Window appearance · ' + v.appearance.mode;
+    case 'material': return 'Window material · ' + s.interfaceStyle;
+    case 'frame': return s.borderlessMode ? 'Borderless window' : 'Page frame · ' + s.pageFrame;
+    case 'siteColor': return ['workspace', 'white'].includes(s.toolbarColor) ? 'Workspace colour' : 'Match the website';
+    case 'details': return 'Bookmarks bar · ' + s.bookmarksBar;
+    case 'search': return v.search || 'Use the current search engine';
+    case 'privacy': return v.blocking.enabled ? 'Content blocking on' : 'Content blocking off';
+    case 'favorites': return v.favorites.length ? v.favorites.join('  ·  ') : 'No pinned sites';
+    case 'system': return [v.system.default || v.system.alreadyDefault ? 'Default browser' : '', v.system.dock || v.system.alreadyDocked ? 'In the Dock' : '',
+      v.system.login || v.system.alreadyLogin ? 'Open at login' : ''].filter(Boolean).join('  ·  ') || 'Use current macOS settings';
+    case 'links': return s.externalLinks === 'compact' ? 'Open a compact window' : 'Open a tab';
+    case 'cli': return v.installed ? 'Merlin CLI installed' : 'Use Merlin without the CLI';
+    case 'finish': return headings.finish[1];
+  }
 }

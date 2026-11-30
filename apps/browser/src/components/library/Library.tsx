@@ -24,7 +24,7 @@ export type LibrarySection = typeof sections[number]['id'];
 const bookmarkKeysNote = `On a bookmark: ${keyGlyphs(bookmarkKeys.up)} ${keyGlyphs(bookmarkKeys.down)} moves it, ` +
   `${keyGlyphs(bookmarkKeys.remove)} deletes it.`;
 
-export function Library({ open }: { open: boolean }) {
+export function Library({ open, windowHeight }: { open: boolean; windowHeight: number }) {
   const actions = useActions();
   const panel = useBrowser(s => s.panel);
   const [section, setSection] = useState<LibrarySection>(
@@ -35,7 +35,7 @@ export function Library({ open }: { open: boolean }) {
   const running = downloads.filter(d => d.state === 'progress').length;
   const tabs = sections.map(s => (s.id === 'downloads' && running ? { ...s, badge: String(running) } : s));
   const openUrl = (url: string) => { void actions.newTab(url); actions.closePanel(); };
-  return <Sheet<LibrarySection> open={open} title="Library" nav="segments" sections={tabs} section={section} onSection={setSection}
+  return <Sheet<LibrarySection> windowHeight={windowHeight} open={open} title="Library" nav="segments" sections={tabs} section={section} onSection={setSection}
     onClose={actions.closePanel} onClosed={actions.focusPage}
     footer={section === 'history' ? <Footer note="History stays on this Mac." link="Clear browsing data…"
       onPress={() => void action.run('settings.openPage', { key: 'clear-data' })} />

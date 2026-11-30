@@ -1,5 +1,8 @@
 """First launch, interrupted setup, website-free practice, and Help replay."""
+import tempfile
+import time
 import unittest
+from pathlib import Path
 
 from merlin_e2e import Merlin, PageServer, wait_until
 
@@ -19,8 +22,8 @@ class WelcomeTests(unittest.TestCase):
         reply = browser.shell_call("welcome.advance", args)
         self.assertTrue(reply["ok"], reply)
 
-    def stage(self, browser, expected):
-        wait_until(lambda: browser.snapshot()["welcome"] == expected, message=f"setup stage {expected!r}")
+    def stage(self, browser, expected, timeout=16):
+        wait_until(lambda: browser.snapshot()["welcome"] == expected, timeout=timeout, message=f"setup stage {expected!r}")
 
     def lesson(self, browser):
         wait_until(lambda: browser.active_tab()["url"].split("#")[0].endswith("/MerlinTutorial.html"),
@@ -34,21 +37,78 @@ class WelcomeTests(unittest.TestCase):
         self.assertEqual(len(hints), 1)
         browser.press(hints[0]["label"].lower())
 
-    def click(self, browser, selector):
-        session = browser.active_session()
-        point = browser.eval(f"""(() => {{
-          const box = document.querySelector({selector!r}).getBoundingClientRect();
-          return {{x: box.x + box.width / 2, y: box.y + box.height / 2}};
-        }})()""", session)
-        for event in ("mousePressed", "mouseReleased"):
-            browser.cdp.call("Input.dispatchMouseEvent",
-                             {"type": event, "button": "left", "clickCount": 1, **point}, session)
+    def test_drag_holds_the_live_film_until_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            gesture = Path(folder) / "gesture"
+            browser = self.launch(extra_env={"MERLIN_E2E_OPENING_DRAG": str(gesture)})
+            wait_until(lambda: browser.shell_call("test.shell", {"action": "state"})["result"]["ready"] > 0,
+                       message="the welcome view to mount")
+            gesture.write_text("press")
+            wait_until(lambda: not gesture.exists(), message="a press in the center of the first-run window")
+            # Hold beyond the whole 10.5-second cut, then let it finish.
+            time.sleep(12)
+            self.assertEqual(browser.snapshot()["welcome"], "intro")
+            gesture.write_text("release")
+            wait_until(lambda: not gesture.exists(), message="the release in the first-run window")
+            self.stage(browser, "setup", timeout=23)
+
+    def test_scroll_from_the_sculpture_through_setup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            control = Path(folder) / "journey"
+            result = Path(str(control) + ".result")
+            browser = self.launch(extra_env={"MERLIN_E2E_SETUP_SCROLL": str(control)})
+
+            def command(action):
+                control.write_text(action)
+                wait_until(lambda: not control.exists(), message=action)
+                return result.read_text()
+
+            def position():
+                return float(command("position"))
+
+            self.stage(browser, "setup", timeout=23)
+            self.assertAlmostEqual(position(), 0, places=2)
+            command("wheel -180")
+            wait_until(lambda: 0.05 < position() < 0.60, message="wheel input over the settled falcon")
+            self.assertAlmostEqual(float(command("camera")), position(), delta=0.025)
+            command("wheel 180")
+            wait_until(lambda: position() < 0.02, message="reverse scroll to the falcon")
+            self.assertLess(float(command("camera")), 0.025)
+            command("escape")
+            wait_until(lambda: position() >= 0.99, message="keyboard descent to browser presets")
+            command("press Starting fresh")
+            command("press Continue")
+            wait_until(lambda: browser.snapshot()["welcomeProgress"]["screen"] == "layout",
+                       message="the selected source to open navigation")
+            wait_until(lambda: position() >= 1.98, message="navigation in the same scroll document")
+            self.assertAlmostEqual(float(command("camera")), 2.0, delta=0.035)
+            command("press Back")
+            wait_until(lambda: browser.snapshot()["welcomeProgress"]["screen"] == "source",
+                       message="back to the source question")
+            wait_until(lambda: 0.99 <= position() < 1.04, message="reverse navigation scroll")
+            self.assertAlmostEqual(float(command("camera")), 1.0, delta=0.035)
+            self.assertEqual(browser.snapshot()["welcomeProgress"]["source"], "fresh")
+
+            def landed(screen, station):
+                wait_until(lambda: browser.snapshot()["welcomeProgress"]["screen"] == screen,
+                           message=f"committed setup question {screen}")
+                wait_until(lambda: abs(float(command("camera")) - station) < 0.025,
+                           message=f"camera arrival at {screen}")
+
+            command("press Continue")
+            landed("layout", 2)
+            command("press In the sidebar, A vertical list of tabs")
+            command("press Continue")
+            landed("address", 3)
+            command("press Skip")
+            landed("newTab", 5)
+            command("press Skip")
+            landed("color", 11)
 
     def test_keyboard_path_finishes_explicitly_and_keeps_choices(self):
         browser = self.launch()
-        # No input: the end of the bundled opening film starts setup.
-        wait_until(lambda: browser.snapshot()["welcome"] == "setup", timeout=15,
-                   message="the opening to finish and start setup")
+        # Finishing the film also makes setup the restart point.
+        self.stage(browser, "setup", timeout=23)
         appearance = dict(browser.snapshot()["appearance"], mode="dark", accent="ocean")
         self.assertTrue(browser.shell_call("appearance.set", appearance)["ok"])
         progress = {"screen": "workspace", "source": "fresh", "custom": True, "favorites": []}
@@ -95,11 +155,11 @@ class WelcomeTests(unittest.TestCase):
         for _ in range(2):
             self.advance(browser, "tutorial")
             self.lesson(browser)
-            self.click(browser, 'a[href="#lookout"]')
+            browser.click_link('a[href="#lookout"]')
             wait_until(lambda: browser.eval("location.hash") == "#lookout", message="the second exercise")
-            self.click(browser, 'a[href="#summit"]')
+            browser.click_link('a[href="#summit"]')
             wait_until(lambda: browser.eval("location.hash") == "#summit", message="the lookout")
-            self.click(browser, 'a[href="#complete"]')
+            browser.click_link('a[href="#complete"]')
             self.stage(browser, "ready")
             self.advance(browser, "browse")
             self.stage(browser, "")
@@ -150,7 +210,7 @@ class WelcomeTests(unittest.TestCase):
 
     def test_start_browsing_restores_catalog_pins_with_start_fresh(self):
         browser = self.launch()
-        self.stage(browser, "setup")
+        self.stage(browser, "setup", timeout=23)
         self.assertTrue(browser.shell_call("settings.set", {"key": "startup", "value": "start"})["ok"])
         progress = {"screen": "finish", "source": "chrome", "custom": False, "favorites": ["github", "github"]}
         self.advance(browser, "setup", progress)

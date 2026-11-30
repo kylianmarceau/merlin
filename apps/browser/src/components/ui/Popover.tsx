@@ -6,7 +6,7 @@ import { JoinedSurface } from './JoinedSurface';
 import { presenceStyle, useLatest, usePresence, type PresenceKind } from './motion';
 import { Panel } from './Panel';
 import { useTheme } from './theme';
-import { anchoredGlass, geometry, space, type ColorRole } from './tokens';
+import { anchoredGlass, geometry, radius as radii, space, type ColorRole } from './tokens';
 
 export type Frame = { x: number; y: number; width: number; height: number };
 export type Placement = 'below-start' | 'below-end' | 'below-center' | 'above-start' | 'above-end' | 'right-start';
@@ -22,10 +22,10 @@ export function placePopover(anchor: Frame, size: { width: number }, bounds: { w
   if (placement === 'above-start' || placement === 'above-end') {
     // Grows upwards from just above the anchor.
     const bottom = bounds.height - anchor.y + gap;
-    return { left, bottom, maxHeight: Math.max(geometry.rowTall * 3, anchor.y - gap - space.md) };
+    return { left, bottom, maxHeight: Math.max(0, anchor.y - gap - space.md) };
   }
   const top = placement === 'right-start' ? anchor.y : anchor.y + anchor.height + gap;
-  return { left, top, maxHeight: Math.max(geometry.rowTall * 3, bounds.height - top - space.md) };
+  return { left, top, maxHeight: Math.max(0, bounds.height - top - space.md) };
 }
 
 /**
@@ -82,7 +82,8 @@ export function Popover({ open, anchor, bounds, placement = 'below-start', width
   const frame = useLatest(anchor);
   const content = useLatest(open ? children : null);
   if (!mounted || !frame) return null;
-  const w = typeof width === 'number' ? width : geometry[width];
+  const requested = typeof width === 'number' ? width : geometry[width];
+  const w = Math.max(0, Math.min(requested, bounds.width - 2 * space.sm));
   const close = (e: OutsidePressEvent) => { if (open) onClose(e.nativeEvent.reason); };
   const keys = { keyDownEvents: [{ key: 'Escape' }], onKeyDown: (e: { nativeEvent: { key: string } }) => { if (e.nativeEvent.key === 'Escape') onClose('escape'); } };
   // Escape closes it wherever the focus is, the page included; the address
@@ -92,11 +93,15 @@ export function Popover({ open, anchor, bounds, placement = 'below-start', width
   if (flush || !arrow) {
     const place = placePopover(frame, { width: w }, bounds, placement, joined ? 0 : undefined);
     const upward = place.bottom !== undefined;
+    // An extension above the footer must leave the window controls clear.
+    const flushHeight = upward ? Math.max(0, bounds.height - place.bottom - geometry.titlebar) : place.maxHeight;
     return <OutsidePress onOutsidePress={close} closesOnEscape={escape} style={{ position: 'absolute', top: place.top, bottom: place.bottom, left: place.left, width: w }}>
       <Animated.View style={presenceStyle(progress, kind, undefined, upward)} accessibilityViewIsModal={false} {...keys}>
         {flush
-          ? <Panel fill="contentBackground" radius="card" elevation="popover" accessibilityLabel={label} style={{ maxHeight: place.maxHeight }}>
-            <View style={{ maxHeight: place.maxHeight }}>{content}</View>
+          ? <Panel fill="contentBackground" radius="card" elevation="popover" accessibilityLabel={label} style={{ maxHeight: flushHeight }}>
+            <ScrollView style={{ maxHeight: flushHeight, borderRadius: radii.card, overflow: 'hidden' }}>
+              {requested > w ? <ScrollView horizontal>{content}</ScrollView> : content}
+            </ScrollView>
           </Panel>
           : <View accessibilityLabel={label} style={joined ? { paddingHorizontal: geometry.hairline, paddingBottom: geometry.hairline } : undefined}>
             {joined ? <JoinedSurface fill={colors[fill ?? 'surfacePopoverSolid']} border={colors.surfaceBorder}
@@ -114,7 +119,7 @@ export function Popover({ open, anchor, bounds, placement = 'below-start', width
   const place = placeBubble(frame, w, bounds);
   const upward = place.arrow === 'bottom';
   const origin: [number, number | string, number] = [place.arrowX, upward ? '100%' : 0, 0];
-  const listMax = Math.max(geometry.panelRow * 3, place.room);
+  const listMax = Math.max(0, place.room);
   return <OutsidePress onOutsidePress={close} closesOnEscape={escape}
     style={{ position: 'absolute', top: place.top, bottom: place.bottom, left: place.left, width: place.width }}>
     <Animated.View style={presenceStyle(progress, kind, origin, upward)} accessibilityViewIsModal={false} {...keys}>

@@ -12,8 +12,9 @@ Pod::Spec.new do |s|
   s.source_files = 'macos/**/*.swift'
   # The alternate app icons (AppIcons.swift), copied flat into the app's Resources.
   s.resources = 'macos/AppIcons/*.png', 'macos/Onboarding/MerlinTutorial.html',
-                'macos/Onboarding/Merlin{Alpenglow,Aurora}.jpg', 'macos/Onboarding/MerlinLighthouse.mp4'
+                'macos/Onboarding/Merlin{Alpenglow,Aurora}.jpg',
+                'macos/Onboarding/PageDissolve.msl', 'macos/Onboarding/MerlinFlight.{grains,contour,jpg,ridge.jpg,sdf,terrain,msl,mp4}'
   s.dependency 'ExpoModulesCore'
-  s.frameworks = 'AppKit', 'AVFoundation', 'SwiftUI', 'ServiceManagement', 'UniformTypeIdentifiers'
+  s.frameworks = 'AppKit', 'AVFoundation', 'MetalKit', 'SwiftUI', 'ServiceManagement', 'UniformTypeIdentifiers'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
 end

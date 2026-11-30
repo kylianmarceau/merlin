@@ -57,6 +57,24 @@ test('suggestions for an older query are ignored', () => {
   listener({ type: 'omnibox.results', windowId: 'w', queryId: 'q2', items: [item] });
   assert.equal(store.getState().omnibox?.items[0].url, 'https://example.com/');
 });
+test('opening settings from the native menu dismisses an active command palette', () => {
+  let listener!: (event: EngineEvent) => void;
+  const calls: string[] = [];
+  const client = new EngineClient('w', { call: (_window, method, args) => {
+    calls.push(method + ' ' + args);
+    return new Promise(() => {});
+  }, subscribe: l => { listener = l; return () => {}; } });
+  const store = createBrowserStore('w');
+  const dispose = attachEngine(store, client);
+  const initial = snapshot(1);
+  listener({ type: 'snapshot', snapshot: { ...initial, modal: { ...initial.modal, palette: {
+    visible: true, prompt: 'History', placeholder: '', text: '', rows: [], selected: -1, error: '', status: '',
+  } } } });
+  listener({ type: 'panel.open', windowId: 'w', panel: 'settings' });
+  assert.ok(calls.includes('modal.palette.key {"key":"cancel"}'));
+  assert.equal(store.getState().panel, 'settings');
+  dispose();
+});
 test('native menu commands open the matching panel or popover', () => {
   const store = createBrowserStore('w');
   openNativePanel(store, 'extensions');

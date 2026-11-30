@@ -132,7 +132,7 @@ export const setupGeometry = {
   colourWheel: 134, headingSize: 26, headingLine: 32, tracking: -0.4, progressWidth: 230, stepDot: 5, stepHeight: 3,
   tileHeight: 68, catalogIcon: 22, catalogPreview: 42, previewText: 8, previewLine: 11,
   pictureHeight: 82, previewCard: 268,
-  choiceHeight: 56, codeHeight: 82, filmNoticeBottom: 82,
+  choiceHeight: 56, codeHeight: 82, filmNoticeBottom: 82, filmWordmarkWidth: 96, filmWordmarkHeight: 23,
   previewHeight: 280, smallPreviewHeight: 120, previewSidebar: 85, previewIcon: 105, previewFalcon: 50,
   /** Ardia's onboarding: its column's padding, the gaps under the title, the pane's margin and padding. */
   columnPad: 24, titleGap: 10, sectionGap: 24, paneMargin: 13, panePad: 28,
@@ -140,30 +140,33 @@ export const setupGeometry = {
   /** The preview window: wider than tall, as a browser window is, and never wider than this. */
   mockAspect: 1.42, mockMaxWidth: 760, mockInsetX: 8, mockInsetTop: 5, mockInsetBottom: 13,
 } as const;
+export const snowfieldArt = {
+  wordmark: '#FFFFFF', cue: '#223B52', cueLine: '#415B70',
+  measure: 1160, copyWidth: 380, sectionInset: 58, rule: 35,
+  title: 62, titleLine: 68, compactTitle: 37, compactLine: 43, titleTracking: -2.2, compactTracking: -1.4,
+  introTitle: 56, introLine: 64, bodyLine: 23, folioTracking: 1.3,
+};
+// Ink, frosted controls and the mountain haze used throughout first launch.
 const setupDark = {
-  canvas: '#121111', card: '#161616', cardBorder: 'rgba(255, 255, 255, 0.3)', stage: '#1F1F1F', stageBorder: 'rgba(255, 255, 255, 0.1)',
-  title: '#FFFFFF', subtitle: 'rgba(255, 255, 255, 0.6)', steps: 'rgba(255, 255, 255, 0.3)', label: 'rgba(255, 255, 255, 0.6)',
-  tile: 'rgba(255, 255, 255, 0.06)', tileLit: 'rgba(255, 255, 255, 0.1)', tileBorder: 'rgba(255, 255, 255, 0.07)',
-  tileBorderSelected: 'rgba(255, 255, 255, 0.34)', row: 'rgba(255, 255, 255, 0.08)', rowSubtitle: 'rgba(255, 255, 255, 0.6)',
-  primary: 'rgba(255, 255, 255, 0.85)', primaryHover: 'rgba(255, 255, 255, 0.9)', primaryText: '#161616',
-  button: 'rgba(255, 255, 255, 0.08)', buttonHover: 'rgba(255, 255, 255, 0.1)', outlinedHover: 'rgba(255, 255, 255, 0.03)',
-  outlineBorder: 'rgba(255, 255, 255, 0.2)', outlineText: 'rgba(255, 255, 255, 0.5)', iconContainer: 'rgba(255, 255, 255, 0.15)',
-  progressTrack: 'rgba(255, 255, 255, 0.12)', progressFill: '#FDD023', radioOn: '#FFFFFF', radioBorder: 'rgba(255, 255, 255, 0.28)',
-  radioFill: '#161616', glyph: 'rgba(255, 255, 255, 0.75)',
+  canvas: '#172434', card: '#253546', cardBorder: '#536679', stage: '#233345', stageBorder: '#43586C',
+  title: '#F4F8FC', subtitle: '#C2CFDA', steps: '#B9CEDF', label: '#CDDAE6',
+  tile: 'rgba(22,38,55,0.78)', tileLit: '#344B62', tileBorder: '#52657A', tileBorderSelected: '#CBDFEF',
+  row: '#28394A', rowSubtitle: '#C2CFDA', primary: '#DFEBF5', primaryHover: '#FFFFFF', primaryText: '#17283A',
+  button: '#324559', buttonHover: '#40576B', outlinedHover: '#34485C', outlineBorder: '#677F93', outlineText: '#D8E3EC',
+  iconContainer: '#35495E', progressTrack: '#54697C', progressFill: '#D4E6F5', radioOn: '#E2EFF9', radioBorder: '#8298AC',
+  radioFill: '#273A4C', glyph: '#CEDBE6',
 } as const;
 export type SetupInk = Record<keyof typeof setupDark, string>;
 export const setupInk: { dark: SetupInk; light: SetupInk } = {
   dark: setupDark,
   light: {
-    canvas: '#F4F4F5', card: '#FFFFFF', cardBorder: 'rgba(0, 0, 0, 0.08)', stage: '#F7F7F7', stageBorder: 'rgba(0, 0, 0, 0.07)',
-    title: '#000000', subtitle: 'rgba(0, 0, 0, 0.53)', steps: 'rgba(0, 0, 0, 0.3)', label: 'rgba(0, 0, 0, 0.53)',
-    tile: 'rgba(255, 255, 255, 0.9)', tileLit: 'rgba(0, 0, 0, 0.035)', tileBorder: 'rgba(0, 0, 0, 0.06)',
-    tileBorderSelected: 'rgba(0, 0, 0, 0.3)', row: 'rgba(0, 0, 0, 0.015)', rowSubtitle: 'rgba(0, 0, 0, 0.6)',
-    primary: 'rgba(0, 0, 0, 0.85)', primaryHover: 'rgba(0, 0, 0, 0.9)', primaryText: '#FFFFFF',
-    button: 'rgba(0, 0, 0, 0.08)', buttonHover: 'rgba(0, 0, 0, 0.1)', outlinedHover: 'rgba(0, 0, 0, 0.03)',
-    outlineBorder: 'rgba(0, 0, 0, 0.1)', outlineText: 'rgba(0, 0, 0, 0.5)', iconContainer: 'rgba(0, 0, 0, 0.03)',
-    progressTrack: 'rgba(0, 0, 0, 0.08)', progressFill: '#FDD023', radioOn: '#000000', radioBorder: 'rgba(0, 0, 0, 0.22)',
-    radioFill: '#FFFFFF', glyph: 'rgba(0, 0, 0, 0.6)',
+    canvas: '#A0A5B1', card: '#F8FBFE', cardBorder: '#AFBFCF', stage: '#DFE8F1', stageBorder: '#B1C0CF',
+    title: '#101720', subtitle: '#151E29', steps: '#19212B', label: '#222D39',
+    tile: 'rgba(249,252,255,0.76)', tileLit: '#F8FCFF', tileBorder: '#BCCAD6', tileBorderSelected: '#405F7B',
+    row: '#E2EAF2', rowSubtitle: '#475D70', primary: '#20394F', primaryHover: '#34546D', primaryText: '#F6FAFD',
+    button: '#D6E2EC', buttonHover: '#C5D6E4', outlinedHover: '#DCE7F0', outlineBorder: '#90A4B7', outlineText: '#344D63',
+    iconContainer: '#E0EAF2', progressTrack: '#A7B9C9', progressFill: '#3E5E79', radioOn: '#2A455E', radioBorder: '#72899E',
+    radioFill: '#F3F8FC', glyph: '#405970',
   },
 };
 /** Older setup colours the source, privacy and finish scenes still draw with. */
@@ -753,8 +756,7 @@ export const classicLook: GlassLook = { on: false, translucent: true, tint: 0, t
 const glassCurve = { solid: 0.95, middle: 0.5, tintLift: 0.25, controlShare: 0.15, panelShare: 0.15, panelTint: 0.575 } as const;
 export const controlGlassStrength = 0.5;
 /**
- * The colour layer over clear glass where a centred pop-up sits over an
- * undimmed page. At regular glass the native tint supplies the colour.
+ * Minimum backing for text over a page, including on regular glass.
  */
 export const legibleGlass = 0.72;
 /**
@@ -774,11 +776,17 @@ const thousandths = (v: number) => Math.round(v * 1000) / 1000;
  * `fade` how far the regular glass has faded into clear (0 to 1), and `tint`
  * the workspace colour the glass itself takes, if any.
  */
-export function panelGlass(mode: Mode, accent: AccentName, look: GlassLook, clearBacking = 0) {
+export function panelGlass(mode: Mode, accent: AccentName, look: GlassLook, backing = 0) {
   const t = Math.min(1, Math.max(0, look.transparency));
   const { middle } = glassCurve;
   const fade = t > middle ? (t - middle) / (1 - middle) : 0;
-  const solid = t < middle ? glassCurve.solid * (middle - t) / middle : clearBacking * fade;
+  // A popover can straddle a dark sidebar and a white page. Both regular and
+  // clear glass sample that boundary, so keep the backing across the slider.
+  // Text panels are nearly opaque at the default setting. As the user asks
+  // for more transparency, reveal the material down to the panel's floor.
+  const solid = backing > 0
+    ? 1 - (1 - backing) * t ** 4
+    : glassCurve.solid * Math.max(0, 1 - t / middle);
   const color = mixColor(glassBase[mode], look.workspaceColor ?? accentScale[accent][mode].base, look.tint * glassCurve.panelShare);
   return {
     fill: withAlpha(color, thousandths(solid)),

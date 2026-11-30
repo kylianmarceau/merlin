@@ -3,13 +3,13 @@ import { View, type ViewStyle } from 'react-native';
 import { Surface } from '../../platform/shell';
 import { PopoverSurface } from './PopoverSurface';
 import { useTheme } from './theme';
-import { geometry, radius as radii, shadow, type ColorRole, type Radius, type ShadowName } from './tokens';
+import { geometry, legibleGlass, radius as radii, shadow, type ColorRole, type Radius, type ShadowName } from './tokens';
 
 export type PanelProps = {
   fill?: ColorRole; radius?: Radius; border?: ColorRole | null; elevation?: ShadowName; style?: ViewStyle | ViewStyle[];
   /** Liquid Glass, or a solid panel in Classic; `fill` then only applies to non-glass panels. */
   glass?: boolean;
-  /** With `glass`, the backing at the clear end of Transparency. */
+  /** With `glass`, the minimum backing across Transparency settings. */
   glassFloor?: number;
   children?: React.ReactNode; accessibilityLabel?: string; accessibilityViewIsModal?: boolean;
 };
@@ -21,7 +21,7 @@ export type PanelProps = {
  * an opaque panel with an edge and a shadow when it chooses Classic.
  */
 export function Panel({ fill = 'surfacePopover', radius = 'popover', border = 'surfaceBorder', elevation = 'popover', glass = false,
-  glassFloor, style, children, ...rest }: PanelProps) {
+  glassFloor = legibleGlass, style, children, ...rest }: PanelProps) {
   const { colors, dark, glass: look } = useTheme();
   const drop = shadow[elevation];
   const r = radii[radius];
