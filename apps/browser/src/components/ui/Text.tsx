@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import { Text as NativeText, type TextProps, type TextStyle } from 'react-native';
 import { useTheme } from './theme';
 import { font, type ColorRole } from './tokens';
@@ -36,12 +36,16 @@ export type TextOwnProps = TextProps & {
   flex?: number; style?: TextStyle;
 };
 
+const Typeface = createContext<Pick<TextStyle, 'fontFamily' | 'fontWeight'> | null>(null);
+export const TypefaceScope = Typeface.Provider;
+
 /** Text in one of the shell's type styles and colour roles. */
 export function Text({ variant = 'body', tone, lines, align, weight, flex, style, children, ...rest }: TextOwnProps) {
   const { colors } = useTheme();
+  const typeface = useContext(Typeface);
   const color = colors[tone ?? defaultTone[variant] ?? 'textPrimary'];
   return <NativeText {...rest} numberOfLines={lines}
-    style={[{ fontFamily: font.family, color, textAlign: align, flex }, variants[variant], weight ? { fontWeight: font.weight[weight] } : null, style]}>
+    style={[{ fontFamily: font.family, color, textAlign: align, flex }, variants[variant], weight ? { fontWeight: font.weight[weight] } : null, style, typeface]}>
     {variant === 'section' && typeof children === 'string' ? children.toUpperCase() : children}
   </NativeText>;
 }

@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import type { Snapshot } from '../../state/types';
 import { useActions, useSnapshot } from '../../state/window';
 import { PageArea } from '../window/PageArea';
-import { DragRegion, Text, font, geometry, snowfieldArt as art, radius, setupInk, space, useTheme } from '../ui';
+import { DragRegion, Text, TypefaceScope, font, geometry, radius, setupInk, setupLayout as L, setupTypeface, space, useTheme } from '../ui';
 import { PrimaryButton, SecondaryButton, SetupInkScope } from './SetupParts';
 import { SetupWizard } from './SetupWizard';
 import { Snowfield } from './Snowfield';
@@ -32,7 +32,7 @@ export function Welcome({ stage }: { stage: Stage }) {
     if (stage === 'practice' && !snapshot.welcomeTabId) void advance('tutorial');
   }, [stage, snapshot.welcomeTabId, advance, enterSetup, reduceMotion]);
 
-  return <View style={{ flex: 1, backgroundColor: ink.canvas }}>
+  return <TypefaceScope value={setupTypeface}><View style={{ flex: 1, backgroundColor: ink.canvas }}>
     {setup ? <SetupWizard firstRun={stage === 'intro'} onEnter={enterSetup} /> :
       <SetupInkScope value={ink}>
         <Snowfield />
@@ -45,9 +45,9 @@ export function Welcome({ stage }: { stage: Stage }) {
             {snapshot.welcomeTabId && snapshot.welcomeTabId === snapshot.activeTabId ? <PageArea /> :
               <SecondaryButton label="Return to the lesson" onPress={() => void advance('tutorial')} />}
           </View>
-        </View> : <View style={{ flex: 1, justifyContent: 'center', alignSelf: 'center', width: '84%', maxWidth: art.measure, gap: space.xl }}>
-          <Text accessibilityRole="header" style={{ fontSize: art.introTitle, lineHeight: art.introLine, letterSpacing: art.titleTracking, fontWeight: font.weight.light, color: ink.title }}>Welcome aboard</Text>
-          <Text style={{ fontSize: font.size.title, lineHeight: art.bodyLine, color: ink.subtitle }}>The keyboard guide is always available in Help › Keyboard Tutorial.</Text>
+        </View> : <View style={{ flex: 1, justifyContent: 'center', alignSelf: 'center', width: '84%', maxWidth: L.frame, gap: space.xl }}>
+          <Text accessibilityRole="header" style={{ fontSize: L.title, lineHeight: L.titleLine, letterSpacing: L.titleTracking, fontWeight: font.weight.semibold, color: ink.title }}>Welcome aboard</Text>
+          <Text style={{ marginTop: L.titleGap - space.xl, fontSize: L.body, lineHeight: L.bodyLine, color: ink.subtitle }}>The keyboard guide is always available in Help › Keyboard Tutorial.</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
             <PrimaryButton label="Start browsing" onPress={() => void advance('browse')} />
             <SecondaryButton label="Import bookmarks…" onPress={() => void advance('import')} />
@@ -58,5 +58,5 @@ export function Welcome({ stage }: { stage: Stage }) {
     {!!error && <View accessibilityLiveRegion="polite" style={{ position: 'absolute', bottom: space.lg, alignSelf: 'center', padding: space.sm, backgroundColor: ink.card }}>
       <Text tone="textDanger">{error}</Text>
     </View>}
-  </View>;
+  </View></TypefaceScope>;
 }

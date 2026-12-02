@@ -7,12 +7,17 @@ resources=packages/shell/macos/Onboarding
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 python3 "$art/sculpture.py"
-python3 "$art/terrain.py"
+# The landscape is West Candor Chasma, baked from the HiRISE survey. Run
+# mars/fetch.sh <dir> once, then set MERLIN_MARS_DOWNLOADS=<dir> to rebake it.
+if [ -n "${MERLIN_MARS_DOWNLOADS:-}" ]; then
+  swiftc -O "$art/mars/bake.swift" -o "$work/bake"
+  "$work/bake" "$art/mars/candor.json" "$MERLIN_MARS_DOWNLOADS" "$resources"
+fi
 swiftc -O packages/shell/macos/FlightRenderer.swift packages/shell/macos/PageDissolve.swift "$art/export.swift" -o "$work/render"
 python3 "$art/score.py" "$work/score.wav"
 "$work/render" 1600 1000 | ffmpeg -nostdin -hide_banner -loglevel error \
   -f rawvideo -pixel_format bgra -video_size 1600x1000 -framerate 60 -i - -i "$work/score.wav" \
-  -c:v libx264 -preset medium -crf 19 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+  -vf scale=out_color_matrix=bt709:out_range=tv -c:v libx264 -preset medium -crf 17 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
   -c:a aac -b:a 160k -movflags +faststart "$work/MerlinFlight.mp4"
 ffmpeg -nostdin -loglevel error -i "$work/MerlinFlight.mp4" -frames:v 1 -q:v 3 "$work/flight-poster.jpg"
 mv "$work/MerlinFlight.mp4" "$resources/"

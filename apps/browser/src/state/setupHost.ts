@@ -1,6 +1,6 @@
 export {
-  importSetupProfile, openSetupImportTool, setupImportProfiles, type SetupImportProfile,
-  type SetupImportResult,
+  importSetupProfile, openImportAccess, openSetupImportTool, setupImportProfiles, setupImportSources,
+  type SetupImportProfile, type SetupImportProfiles, type SetupImportResult,
 } from '../platform/engine';
 export {
   addMerlinToDock, checkDefaultBrowserTrial, copyText, installCli, installedSetupApps,

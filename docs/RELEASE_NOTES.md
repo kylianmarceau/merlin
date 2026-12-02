@@ -1,4 +1,4 @@
-Merlin 0.5.30, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.31, a keyboard-driven browser for macOS built on Chromium.
 
 > **Updating from 0.5.26 or 0.5.27? Don't use Update and Restart.** Those versions'
 > updater can leave the new app unable to update again. Quit Merlin completely and
@@ -7,6 +7,19 @@ Merlin 0.5.30, a keyboard-driven browser for macOS built on Chromium.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.5.31
+
+* **A new first-run scene on Mars.** Wind lifts fine sand from the dunes and
+  sweeps it into the interactive Merlin falcon. Drag through the grains or
+  scroll into setup. The setup text uses IBM Plex Mono.
+* **A clearer path through setup.** Start with a familiar browser preset,
+  see your choices in the live preview, and scroll back to revisit a question.
+* **More control over browser imports.** Choose a browser profile and which
+  categories to import. Merlin shows what was brought over and which imports
+  can be retried.
+
+The separate Chromium `browser_tests` binary was unavailable for this release.
 
 ## What's new in 0.5.30
 

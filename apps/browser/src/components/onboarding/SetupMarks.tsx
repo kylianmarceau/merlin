@@ -1,6 +1,6 @@
 import React from 'react';
 import { Animated, Image, View, type ImageSourcePropType } from 'react-native';
-import { Icon, Pressable, Text, geometry, pressScale, setupGeometry, space, useInteraction, usePressScale, useTheme } from '../ui';
+import { Icon, Pressable, Text, pressScale, setupGeometry, setupLayout as L, space, useInteraction, usePressScale, useTheme } from '../ui';
 import { CheckRing, ChoiceCard, useSetupInk } from './SetupParts';
 
 // Local product marks keep the catalog available offline and avoid requests to third parties during setup.
@@ -51,14 +51,25 @@ export function CatalogTile({ id, label, selected, onPress, multiple = false }: 
   const scale = usePressScale(down, pressScale.tile, reduceMotion);
   return <Pressable accessibilityRole={multiple ? 'checkbox' : 'radio'} accessibilityLabel={label}
     accessibilityState={multiple ? { checked: selected } : { selected }} onPress={onPress} {...handlers}
-    onPressIn={() => setDown(true)} onPressOut={() => setDown(false)} style={{ width: '48%' }}>
+    onPressIn={() => setDown(true)} onPressOut={() => setDown(false)} style={{ flex: 1 }}>
     <Animated.View style={{ transform: [{ scale }] }}>
       <ChoiceCard selected={selected} hovered={hovered} focused={focused}
-        style={{ minHeight: geometry.titlebar, flexDirection: 'row', paddingHorizontal: space.md, alignItems: 'center', gap: space.sm }}>
-        <Mark id={id} size={18} />
-        <Text flex={1} variant="label" lines={1} style={{ color: selected ? ink.title : ink.subtitle }}>{label}</Text>
+        style={{ minHeight: L.tile, flexDirection: 'row', paddingLeft: space.md, paddingRight: space.sm + space.hair, alignItems: 'center', gap: space.sm + space.hair }}>
+        <Mark id={id} size={L.tileIcon} />
+        <Text flex={1} variant="calloutStrong" lines={1} style={{ color: ink.title }}>{label}</Text>
         {selected && <CheckRing on small />}
       </ChoiceCard>
     </Animated.View>
   </Pressable>;
+}
+
+/** Tiles two to a row with even gaps; an odd last tile keeps its column's width. */
+export function TileGrid({ children, label }: { children: React.ReactNode[]; label?: string }) {
+  const rows: React.ReactNode[][] = [];
+  children.forEach((child, index) => { if (index % 2 === 0) rows.push([child]); else rows[rows.length - 1].push(child); });
+  return <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ gap: L.optionGap }}>
+    {rows.map((row, index) => <View key={index} style={{ flexDirection: 'row', gap: L.optionGap }}>
+      {row}{row.length === 1 && <View style={{ flex: 1 }} />}
+    </View>)}
+  </View>;
 }

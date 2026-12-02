@@ -103,6 +103,8 @@ export function Settings({ open, windowHeight }: { open: boolean; windowHeight: 
                 <FormRow title="Version"><Text tone="textSecondary">{release ?? 'Development build'}</Text></FormRow>
                 <FormRow title="Engine"><Text tone="textSecondary">{`Chromium ${p.about.version}`}</Text></FormRow>
                 <FormRow title="System"><Text tone="textSecondary">{p.about.os.replace(/^Mac OS X$/, 'macOS')}</Text></FormRow>
+                <FormRow title="Opening landscape"
+                  detail="West Candor Chasma, Mars, from HiRISE and MOLA survey data. Credit NASA/JPL/University of Arizona and NASA/GSFC." />
               </FormGroup>
               <Box row gap="sm">
                 <Button label="Build details" onPress={() => openPage('version')} />

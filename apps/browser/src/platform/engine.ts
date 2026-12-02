@@ -2,6 +2,6 @@
 // shows a tab's page. Only state/ and the page component reach this module.
 export { connectEngine, PageView, type PageViewProps } from '@merlin/engine';
 export {
-  importSetupProfile, openSetupImportTool, setupImportProfiles, type SetupImportProfile,
-  type SetupImportResult,
+  importSetupProfile, openImportAccess, openSetupImportTool, setupImportProfiles, setupImportSources,
+  type SetupImportProfile, type SetupImportProfiles, type SetupImportResult,
 } from '@merlin/engine';

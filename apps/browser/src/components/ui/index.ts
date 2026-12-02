@@ -4,7 +4,7 @@ export * from './tokens';
 export * from './motion';
 export { GlassScope, PaletteScope, ThemeScope, useTheme, type Theme } from './theme';
 export { Box, type BoxProps } from './Box';
-export { Text, type TextVariant } from './Text';
+export { Text, TypefaceScope, type TextVariant } from './Text';
 export { Icon, type SymbolName } from './Icon';
 export { Button, IconButton, RoundButton, type ButtonVariant } from './Button';
 export { Field } from './Field';

@@ -1,15 +1,21 @@
 #include <metal_stdlib>
 using namespace metal;
 
-struct Frame { float4 viewport, pose; float form, modelScale; float4 step; };
+struct Frame { float4 viewport, pose; float form, modelScale; uint projection; float4 step; };
 struct Grain { short4 place, normal; };
-struct Motion { float4 position, velocity; };  // w holds disturbance and crystalline heat
+struct Motion {
+    float4 position, velocity;  // w holds disturbance and crystalline heat
+    float4 guide;               // previous authored position and visible fraction
+    float2 trail;               // projected displacement over a short shutter
+};
 struct Stroke { float4 segment, impulse; };
 struct Camera { float3 eye, right, up, forward; float lens; };
 struct Quad { float4 position [[position]]; float2 ndc; };
-struct Spark { float4 position [[position]]; float size [[point_size]]; float3 color; float2 streak; };
+struct Spark { float4 position [[position]]; float size [[point_size]]; float3 color; float2 streak; float4 light; };
 
 constant float PI = M_PI_F;
+// About 2.5 pixels across at the sculpture centre in an 800 px tall render.
+constant float grainDiameter=.0155;
 constexpr sampler glassSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
 float hash(float2 p) {
     float3 q = fract(float3(p.xyx)*float3(.1031,.1030,.0973));
@@ -24,13 +30,21 @@ float noise(float2 p) {
 float3 turn(float3 p,float a) { float c=cos(a),s=sin(a); return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z); }
 float3 tilt(float3 p,float a) { float c=cos(a),s=sin(a); return float3(p.x,c*p.y-s*p.z,s*p.y+c*p.z); }
 
-Camera camera(constant Frame& f) {
-    float t=f.viewport.z, entry=1.-smoothstep(0.,5.65,t);
-    float3 eye=float3(.48*entry+.16*sin(t*.47)+.20*f.pose.z,1.84+entry*.89+.10*f.pose.w,4.64+.60*entry);
-    float3 focus=float3(0,1.49,0);
-    float3 forward=normalize(focus-eye);
+Camera lookAtFalcon(float3 eye,float lens) {
+    float3 forward=normalize(float3(0,1.49,0)-eye);
     float3 right=normalize(cross(forward,float3(0,1,0)));
-    return {eye,right,cross(right,forward),forward,2.79*min(1.,f.viewport.x/(1.24*f.viewport.y))};
+    return {eye,right,cross(right,forward),forward,lens};
+}
+// Fixed extrinsics and lenses of the two registered material studies.
+Camera studyCamera(bool wide) {
+    if(wide) return lookAtFalcon(float3(.48,2.18,5.24),2.79*.80);
+    return lookAtFalcon(float3(.16*sin(7.*.47),1.95,4.64),2.79);
+}
+Camera camera(constant Frame& f) {
+    if(f.projection!=0u) return studyCamera(f.projection==2u);
+    float t=f.viewport.z, entry=1.-smoothstep(0.,5.65,t);
+    float3 eye=float3(.48*entry+.16*sin(t*.47)+.20*f.pose.z,1.95+entry*.23+.10*f.pose.w,4.64+.60*entry);
+    return lookAtFalcon(eye,2.79*min(1.,f.viewport.x/(1.24*f.viewport.y)));
 }
 float3 project(float3 p, Camera c) {
     float3 v=p-c.eye; float d=dot(v,c.forward);
@@ -44,8 +58,16 @@ float2 angles(constant Frame& f) {
 }
 float3 orient(float3 p,float2 ang) { return turn(tilt(p,ang.y),ang.x); }
 float3 unorient(float3 p,float2 ang) { return tilt(turn(p,-ang.x),-ang.y); }
+float3 falconOrigin(constant Frame& f) {
+    // As the coil opens out, give the longer lower wing room above the shelf.
+    float lift=.29*smoothstep(2.35,3.45,f.viewport.w);
+    return float3(0,1.52+lift+.045*sin(.94*f.viewport.z),0);
+}
 float3 worldPosition(float3 p,float2 angle,constant Frame& f) {
-    return orient(p*f.modelScale,angle)+float3(0,1.52+.045*sin(.94*f.viewport.z),0);
+    return orient(p*f.modelScale,angle)+falconOrigin(f);
+}
+float3 localPosition(float3 p,float2 angle,constant Frame& f) {
+    return unorient(p-falconOrigin(f),angle)/f.modelScale;
 }
 
 // Negative stations travel around the open coil. Station zero is the beak,
@@ -87,52 +109,6 @@ float travel(float4 grain,float4 data,float t) {
     float advance=.19*t+.44*(.5*ramp*ramp+max(0.,t-1.85));
     return -.82+advance+.25*smoothstep(2.7,4.5,t)-lag;
 }
-float3 revealPosition(float4 grain,float4 data,float t,texture2d<float> curves) {
-    if(t>=revealEnd) return grain.xyz;
-    float station=abs(data.w), front=travel(grain,data,t), over=front-station;
-    float fill=fillAmount(over);
-    if(fill>=1.) return grain.xyz;
-    float knee=max(0.,.14-abs(over));
-    float u=min(front,station)-knee*knee/.56;
-    bool lower=data.w>=0.;
-    float4 edge=flowAlongContour(curves,u,lower);
-    float2 tangent=normalize(edge.zw);
-    float section=grain.z+.035*sin(24.*grain.w);
-    float3 seam=float3(edge.xy+float2(-tangent.y,tangent.x)*section*.18,section*.55);
-    if(u<0.) {
-        float parcel=parcelFor(grain,data.w);
-        float range=hash(grain.zy*1.7-grain.w), layer=hash(grain.xz+.71*grain.w);
-        float phase=2.*PI*u/coilLap, q=-u;
-        float c=cos(phase), h=sin(phase);
-        float bank=smoothstep(0.,.34,q);
-        float3 major=float3(1.30,.58,-.42)*(1.+.17*q);
-        float3 minor=mix(float3(edge.zw*(coilLap/(2.*PI)),0.),float3(-.23,.79,1.04),bank);
-        // The offset between turns opens the loop into a ribbon. At its lip
-        // both position and tangent match the beginning of the logo contour.
-        float3 loop=major*(c-1.)+minor*h+q*bank*float3(-.23,.42,-.56);
-        float twist=phase*1.5+.32;
-        float width=.47*grain.y+.25*grain.z+.03*sin(grain.w*29.);
-        loop+=bank*width*(float3(c,.47*h,.63*h)*cos(twist)+float3(.08,.74,-.66)*sin(twist));
-        float roll=mix(-.47,.24,smoothstep(1.6,3.65,t));
-        float3 coil=seam+tilt(loop,roll*bank);
-        float captureTime=1.42+.66*range+.18*strayFraction(grain);
-        float left=saturate(1.-t/captureTime);
-        float air=left*left*(2.-left);
-        float radius=.78+4.63*sqrt(range);
-        float spread=hash(grain.yz+grain.w)-.5;
-        float windAngle=2.*PI*((parcel+.55)/10.+strayFraction(grain)*spread)+.16*sin(2.6*parcel)
-                       +(.38+.17*sin(parcel))*sin(.94*radius+.83*parcel)
-                       +spread*(.18+.55*layer*layer*layer)+.64*t;
-        float height=.48*sin(parcel*1.77)+.25*sin(.82*radius+parcel)
-                    +(.21+.41*strayFraction(grain))*(2.*layer-1.);
-        float3 wind=radius*float3(1.40*cos(windAngle),.92*sin(windAngle),height);
-        seam=mix(coil,wind,air);
-    }
-    float3 p=mix(seam,grain.xyz,fill);
-    p.z+=sin(PI*fill)*(.22+.34*grain.z);
-    return p;
-}
-
 // The wake has its own Eulerian velocity field. Moving the pointer deposits
 // momentum in the air, so a grain can enter the current after the pointer leaves.
 constexpr sampler linearGrid(coord::normalized, address::clamp_to_edge, filter::linear);
@@ -146,7 +122,7 @@ kernel void transportWake(uint2 cell [[thread_position_in_grid]],
     float2 v=0.;
     if(f.step.w<.5) {
         float2 prev=uv-old.sample(linearGrid,uv).xy*dt/span;
-        v=old.sample(linearGrid,prev).xy*exp(-1.85*dt);
+        v=old.sample(linearGrid,prev).xy*exp(-2.15*dt);
     }
     float2 p=(uv-.5)*span;
     for(uint i=0;i<uint(f.step.z);i++) {
@@ -221,8 +197,7 @@ float3 current(float3 p,float clock,float seed) {
     return large+.46*float3(sin(r.y)-cos(r.z),sin(r.z)-cos(r.x),sin(r.x)-cos(r.y));
 }
 
-// Equalize concentration between neighbouring cells. This refills thin parts
-// of the silhouette without assigning a returning grain a destination.
+// Local pressure separates crowded grains in the wake of a stroke.
 constant int3 gridShape=int3(64,48,40);
 float3 cellUV(float3 x) { return .5+x/(.075*float3(gridShape)); }
 uint cellIndex(int3 p) {
@@ -242,8 +217,8 @@ kernel void countCells(uint id [[thread_position_in_grid]],device const Grain* g
 }
 float crowding(int3 c,device const uint* counts,device const uint* base,float form) {
     uint i=cellIndex(c);
-    float target=mix(float(base[i]),150.,form);
-    return log2((counts[i]+15.)/(target+15.));
+    float target=mix(float(base[i]),101.,form);
+    return log2((counts[i]+10.)/(target+10.));
 }
 kernel void densityGradient(uint3 id [[thread_position_in_grid]],device const uint* counts [[buffer(4)]],
                             device const uint* base [[buffer(5)]],constant Frame& f [[buffer(2)]],
@@ -257,126 +232,697 @@ kernel void densityGradient(uint3 id [[thread_position_in_grid]],device const ui
     result.write(float4(pressure/(1.+length(pressure)*.48),0),id);
 }
 
-kernel void advect(uint id [[thread_position_in_grid]],device const Grain* grains [[buffer(0)]],
-                   device Motion* states [[buffer(1)]],constant Frame& f [[buffer(2)]],
-                   texture2d<float> flow [[texture(0)]],texture2d<float> outline [[texture(1)]],
-                   texture3d<float> redistribution [[texture(3)]],texture2d<float> curves [[texture(2)]]) {
-    float4 g=float4(grains[id].place)/12000., data=float4(grains[id].normal)/12000.;
-    float clock=f.viewport.w,dt=f.step.x;
-    if(f.step.w>.5) { states[id]={float4(revealPosition(g,data,clock,curves),0),float4(0)}; return; }
-    Motion state=states[id];
-    float3 x=state.position.xyz, v=state.velocity.xyz;
-    // The live air and the gathering grains keep moving during a camera hold.
-    // Take the exact path displacement even if a drawable was skipped.
-    if(f.step.y<revealEnd)
-        x+=(1.-f.form)*(revealPosition(g,data,clock,curves)-revealPosition(g,data,f.step.y,curves));
-    float landed=smoothstep(.20,.59,travel(g,data,clock)-abs(data.w));
-    // A deliberate swipe can shape the snow as soon as it lifts off the ridge.
-    float attach=mix(landed,1.,f.form);
-    float2 ang=angles(f); Camera cam=camera(f);
-    float3 projected=project(worldPosition(x,ang,f),cam);
-    float2 uv=.5+.5*projected.xy*float2(f.viewport.y/f.viewport.x,1.);
-    float2 air=flow.sample(linearGrid,uv,level(0)).xy;
-    float exposure=saturate(length(air)*.75);
-    float loose=max(exposure,state.position.w*exp(-dt*(1.1+.45*g.w)));
-    float3 wind=unorient(cam.right*air.x+cam.up*air.y,ang)*projected.z/(cam.lens*f.modelScale);
-    float4 surface=volume(x,f.form,outline);
-    float shell=mix(relief(g.xyz,data.xyz).w,-.015-.13*g.w,f.form);
-    float swell=.031*sin(4.*x.x+2.8*x.y-.91*clock)+.019*sin(5.2*x.z-3.8*x.y+1.12*clock);
-    float difference=surface.w-shell-swell;
-    float3 eddy=current(x,clock,g.w);
-    float3 along=eddy-surface.xyz*dot(eddy,surface.xyz);
-    float3 drift=(along+.14*eddy)*(.051+.10*g.w);
-    float3 pressure=redistribution.sample(linearGrid,cellUV(x),level(0)).xyz;
-    // Inside the solid the pressure can act in all directions. At a free
-    // boundary it slides along the skin instead of inflating the silhouette.
-    pressure-=surface.xyz*max(0.,dot(pressure,surface.xyz))*smoothstep(-.13,-.018,surface.w);
-    drift+=pressure*.74*attach*(1.-loose);
-    float3 entrain=wind*(1.3+.75*g.w)+loose*(.28*eddy+float3(0,.09,.24));
-    // Recover at the nearest part of the moving isosurface. The grain keeps its
-    // new tangential location after a stroke; there is no spring to its old seat.
-    float sink=clamp(difference*5.9,-1.0,2.0)*attach*(1.-.96*loose);
-    float3 desired=drift*mix(.35,1.,attach)+entrain-surface.xyz*sink;
-    float blend=1.-exp(-dt*(3.7+1.3*exposure));
-    v=mix(v,desired,blend);
-    x+=v*dt;
-    // Limit the extent of a prolonged brush, spreading grains along the edge.
-    float2 radial=x.xz; x.xz=radial*min(1.,mix(11.,2.12,landed)/max(.01,length(radial)));
-    x.y=clamp(x.y,mix(-5.2,-1.72,landed),mix(5.2,1.82,landed));
-    float heat=max(state.velocity.w*exp(-2.8*dt),saturate(length(wind)*.51));
-    states[id]={float4(x,loose),float4(v,heat)};
-}
-
 vertex Quad roomVertex(uint id [[vertex_id]]) {
     float2 p=float2(id==1?3.:-1.,id==2?3.:-1.);
     return {float4(p,.9999,1),p};
 }
-float3 sky(float2 screen) {
-    float light=saturate(.47+.30*screen.x+.19*screen.y);
-    return mix(float3(.49,.508,.566),float3(.90,.915,.939),light);
+
+// An original dune basin in the West Candor Chasma survey. HiRISE stereo
+// relief and orthoimagery supply eroded bedrock, MOLA the outer canyon.
+struct TerrainInfo {
+    float4 frame;        // view heading cos and sin, metres per world unit, exaggeration
+    float4 ground;       // world height of the anchor, 1/(2 Mars radius), relief kept past the survey, anchor height
+    float4 relief;       // anchor texel, texels per metre, 1/width
+    float4 reliefRange;  // lowest, range, 1/height, mask cell
+    float4 valid;        // the gap-free survey rectangle, texels
+    float4 canyon;       // anchor texel, texels per metre, 1/size
+    float4 canyonRange;  // lowest, range, survey datum, 0
+    float4 detail;       // the 0.25 m photograph, texels
+    float4 grid;         // rings, spokes, nearest and farthest ring
+    float4 sun;          // toward the sun: east, south, up
+};
+// Metres east and south of the anchor, and back.
+float2 toMap(float2 xz,constant TerrainInfo& t) {
+    float c=t.frame.x,s=t.frame.y;
+    return t.frame.z*float2(xz.x*c-xz.y*s,xz.x*s+xz.y*c);
 }
-Camera terrainCamera(float3 eye,float3 aim,float lens) {
-    float3 forward=normalize(aim-eye),right=normalize(cross(forward,float3(0,1,0)));
-    return {eye,right,cross(right,forward),forward,lens};
+float3 toWorld(float3 m,constant TerrainInfo& t) {
+    float c=t.frame.x,s=t.frame.y;
+    return float3(m.x*c+m.y*s,m.z,-m.x*s+m.y*c);
 }
-Camera landCamera(constant Frame& f) {
-    float entry=1.-smoothstep(0.,5.65,f.viewport.z);
-    float3 eye=float3(-14,3.05,14.85)+float3(1.15*entry+.44*f.pose.z,1.30*entry+.12*f.pose.w,.75*entry);
-    return terrainCamera(eye,float3(0,1.62+.20*entry,0),3.73*min(1.,1.25*f.viewport.x/f.viewport.y));
+float3 sunward(constant TerrainInfo& t) {
+    // Raking evening light at the survey's azimuth.
+    float3 s=toWorld(t.sun.xyz,t);
+    return normalize(float3(s.x,.32*length(s.xz),s.z));
 }
-float4 terrainClip(float3 world,Camera c,constant Frame& f) {
+
+constant float3 marsHorizon=float3(.90,.749,.663);
+constant float3 marsZenith=float3(.59,.505,.495);
+float3 sky(float3 dir,float3 sun) {
+    float up=saturate(dir.y);
+    float3 c=mix(marsHorizon,marsZenith,pow(saturate(up*2.2),.6));
+    float toward=saturate(dot(dir,sun));
+    float veil=noise(float2(dir.x*3.4,dir.y*12.)+8.)-.5;
+    return c+.023*veil+float3(.13,.095,.061)*pow(toward,3.);
+}
+float3 viewRay(float2 ndc,Camera c,constant Frame& f) {
+    return normalize(c.forward*c.lens+c.right*ndc.x*f.viewport.x/f.viewport.y+c.up*ndc.y);
+}
+float4 clipPosition(float3 world,Camera c,constant Frame& f) {
     float3 v=world-c.eye;
     float d=dot(v,c.forward);
-    return float4(c.lens*dot(v,c.right)*f.viewport.y/f.viewport.x,c.lens*dot(v,c.up),.998*d-.22,d);
+    return float4(c.lens*dot(v,c.right)*f.viewport.y/f.viewport.x,c.lens*dot(v,c.up),d-.04,d);
 }
-fragment float4 roomLight(Quad in [[stage_in]]) {
-    return float4(sky(in.ndc)+(hash(in.position.xy)-.5)*.006,1);
+// Mean of exp(-y/h) along a ray from height a to height b, below "floor"
+// the layer is uniform.
+float layer(float a,float b,float h,float floor) {
+    a=max(a-floor,0.); b=max(b-floor,0.);
+    float ea=exp(-a/h), eb=exp(-b/h);
+    return abs(b-a)>.01*h ? (ea-eb)*h/(b-a) : ea;
 }
-struct TerrainVertex { packed_float3 pos; packed_float2 uv; float tile; };
-// Across the valley, nearly broadside to the opening camera.
-constant float2 prevailingWind = float2(.86,.51);
-float2 windCoordinates(float2 xz) {
-    return float2(dot(xz,prevailingWind),dot(xz,float2(-prevailingWind.y,prevailingWind.x)));
+// Dust in the air: a deep regional haze that thins toward the rims, and a
+// shallow layer pooled in the hollows that sets each ridge apart.
+float3 haze(float3 colour,float3 eye,float3 p,constant TerrainInfo& t,float3 sun) {
+    float3 v=p-eye;
+    float span=length(v);
+    float dist=span*t.frame.z;
+    float ye=(eye.y-t.ground.x)*t.frame.z/t.frame.w, yp=(p.y-t.ground.x)*t.frame.z/t.frame.w;
+    float depth=.00023*dist+6.5e-4*dist*layer(ye,yp,700.,-55.)+1.5e-3*dist*layer(ye,yp,43.,-12.);
+    float3 dir=v/max(span,1e-5);
+    float3 air=sky(dir,sun);
+    return mix(air,colour,exp(-depth));
 }
-struct Land { float4 position [[position]]; float2 uv; float3 world; float tile; float distance; };
-vertex Land snowfieldVertex(uint id [[vertex_id]],device const TerrainVertex* land [[buffer(0)]],constant Frame& f [[buffer(2)]]) {
-    TerrainVertex point=land[id];
-    float4 clip=terrainClip(point.pos,landCamera(f),f);
-    return {clip,point.uv,point.pos,point.tile,clip.w};
+fragment float4 roomLight(Quad in [[stage_in]],constant Frame& f [[buffer(0)]],constant TerrainInfo& t [[buffer(1)]]) {
+    float3 c=sky(viewRay(in.ndc,camera(f),f),sunward(t));
+    return float4(c+(hash(in.position.xy)-.5)*.006,1);
 }
-fragment float4 snowfieldLight(Land in [[stage_in]],constant Frame& f [[buffer(0)]],
-                               texture2d<float> snow [[texture(0)]],texture2d<float> ridge [[texture(1)]]) {
-    float2 screen=2.*in.position.xy/f.viewport.xy-1.; screen.y=-screen.y;
-    float3 haze=sky(screen);
-    float edge=abs(in.tile)-1.;
-    float3 base;
-    if(in.tile>0.) {
-        base=ridge.sample(glassSampler,in.uv).rgb;
-        float fog=saturate(.49-in.world.y*.047)+.0031*in.distance;
-        base=mix(base,haze,saturate(fog)*.89);
-        // Mist softens the meeting point of the far ridges and the valley floor.
-        base=mix(float3(.745,.767,.813),base,smoothstep(-.35,1.9,in.world.y));
-        base=mix(base,haze,smoothstep(6.3,8.4,edge));
-    } else {
-        float2 xz=in.world.xz;
-        base=pow(snow.sample(glassSampler,in.uv).rgb,float3(1.39))*mix(.89,1.055,saturate(.54+.39*screen.x));
-        float luminance=dot(base,float3(.213,.715,.072));
-        base=mix(float3(luminance),base,.76)+.08*(luminance-.62);
-        float2 bed=windCoordinates(xz);
-        float bend=noise(bed*float2(.52,.73));
-        float furrow=bed.y*23.+4.6*bend+1.3*noise(bed*2.);
-        float resolved=1.-smoothstep(.35,2.8,fwidth(furrow));
-        float crust=noise(bed*float2(1.3,4.7));
-        base+=(.014*sin(furrow)+.006*sin(1.97*furrow+.8))*resolved*smoothstep(.23,.76,crust);
-        float2 slip=bed-float2(.93*f.viewport.w,0);
-        float gust=smoothstep(.42,.83,noise(slip*float2(.22,.55)));
-        float strands=noise(slip*float2(.9,6.1)+float2(0,2.6*bend));
-        base=mix(base,float3(.87,.89,.93),.19*gust*smoothstep(.29,.84,strands));
-        float2 shadow=xz-float2(-.75,.8);
-        base*=1.-.24*exp(-dot(shadow,shadow)*.23);
-        base=mix(base,haze,smoothstep(18.,65.,in.distance)*.49);
+
+constexpr sampler reliefSampler(coord::normalized,address::mirrored_repeat,filter::linear,mip_filter::linear);
+constexpr sampler canyonSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+constexpr sampler maskSampler(coord::normalized,address::clamp_to_zero,filter::linear);
+constexpr sampler photoSampler(coord::normalized,address::mirrored_repeat,filter::linear,mip_filter::linear,max_anisotropy(16));
+constexpr sampler detailSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(16));
+constexpr sampler shadowSampler(coord::normalized,address::clamp_to_zero,filter::linear);
+// Past the survey its relief repeats as a mirror image, so the canyon floor
+// keeps the same layered texture.
+float2 mirrored(float2 texel,constant TerrainInfo& t) {
+    float2 span=t.valid.zw-t.valid.xy, q=(texel-t.valid.xy)/span;
+    return t.valid.xy+(1.-abs(fract(q*.5)*2.-1.))*span;
+}
+float beyondSurvey(float2 texel,constant TerrainInfo& t) {
+    float2 out=max(max(t.valid.xy-texel,texel-t.valid.zw),0.);
+    return length(out)/t.relief.z;
+}
+float groundHeight(float2 m,float spacing,constant TerrainInfo& t,texture2d<float> relief,texture2d<float> canyon,
+                   texture2d<float> mask,thread float& survey) {
+    float2 ct=t.canyon.xy+m*t.canyon.z;
+    float base=t.canyonRange.x+t.canyonRange.y*
+        canyon.sample(canyonSampler,ct*t.canyon.w,level(max(0.,log2(max(1e-4,spacing*t.canyon.z))))).r;
+    float2 rt=t.relief.xy+m*t.relief.z, size=float2(t.relief.w,t.reliefRange.z);
+    survey=mask.sample(maskSampler,rt*size,level(0)).r;
+    float lod=log2(max(1.,spacing*t.relief.z));
+    float own=survey>0. ? relief.sample(reliefSampler,rt*size,level(lod)).r : 0.;
+    float copy=survey<1. ? relief.sample(reliefSampler,mirrored(rt,t)*size,level(lod)).r : 0.;
+    float kept=t.ground.z*(1.-smoothstep(1500.,6000.,beyondSurvey(rt,t)));
+    float detail=mix((t.reliefRange.x+t.reliefRange.y*copy)*kept,t.reliefRange.x+t.reliefRange.y*own,survey);
+    return base+detail;
+}
+float worldHeight(float metres,float2 m,constant TerrainInfo& t) {
+    // Mars curves away: 38 m at the foot of the wall 16 km out.
+    return t.ground.x+((metres-t.ground.w)*t.frame.w-dot(m,m)*t.ground.y)/t.frame.z;
+}
+// Local coordinates are metres right and forward from the falcon. A metre per
+// texel resolves the shelves, avalanche faces and gullies. Sub-metre sand is
+// shaded at the pixel footprint. Outside this basin the survey continues.
+constant float2 basinOrigin=float2(-1024.,-256.);
+constant float basinSize=2048.;
+constexpr sampler basinSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+float2 basinUV(float2 p) { return (p-basinOrigin)/basinSize; }
+float basinWeight(float2 p) {
+    float2 uv=basinUV(p);
+    float2 edges=min(uv,1.-uv);
+    return smoothstep(.006,.095,min(edges.x,edges.y));
+}
+float2 basinToMap(float2 p,constant TerrainInfo& t) {
+    return float2(p.x*t.frame.x+p.y*t.frame.y,p.x*t.frame.y-p.y*t.frame.x);
+}
+float smoothMax(float a,float b,float k) {
+    float d=max(k-abs(a-b),0.);
+    return max(a,b)+.25*d*d/k;
+}
+float signedNoise(float2 p) { return noise(p)*2.-1.; }
+float strataNoise(float2 p) {
+    return signedNoise(p)+.46*signedNoise(float2(.82*p.x+.58*p.y,-.58*p.x+.82*p.y)*2.13+18.)
+           +.22*signedNoise(p*4.51-7.)+.095*signedNoise(p*9.12+31.);
+}
+// The shoulders taper along the strike of each ridge. Warped radial
+// buttresses split the flanks into fans of talus below the rock face.
+float massif(float2 p,float2 summit,float2 axes,float skew,float rise,float seed) {
+    float2 q=p-summit;
+    q.x+=skew*q.y;
+    float2 u=q/axes;
+    float r=length(u);
+    if(r>1.45) return 0.;
+    float angle=atan2(u.y,u.x);
+    float forks=strataNoise(p*.009+seed);
+    float spur=.18*cos(4.*angle+seed+.6*forks)+.084*cos(8.*angle+r*3.+forks);
+    float flank=r*(1.+spur*smoothstep(.025,.45,r));
+    float profile=pow(max(0.,1.-flank*.86),1.55);
+    return rise*profile*(1.+.10*forks*smoothstep(.012,.32,r));
+}
+// Wind blows across the valley, lifting grains off the convex shoulders.
+constant float2 wind=float2(.91,.4146);
+float2 windCoordinates(float2 p) { return float2(dot(p,wind),dot(p,float2(-wind.y,wind.x))); }
+// Sand accumulates slowly upwind of the brink, then drops down a short lee
+// slope. Softening the very tip leaves a narrow continuous highlight.
+float slipface(float distance,float stoss,float lee) {
+    float x=sqrt(distance*distance+.55);
+    float u=x/mix(stoss,lee,smoothstep(-1.4,1.4,distance));
+    return pow(saturate(1.-u),1.45);
+}
+float shelfBrink(float crosswind) {
+    return -7.+.31*crosswind+12.*sin(crosswind*.021+.7)+3.4*sin(crosswind*.055);
+}
+kernel void shapeBasin(texture2d<float,access::write> surface [[texture(0)]],
+                       texture2d<float> relief [[texture(1)]],constant TerrainInfo& t [[buffer(0)]],
+                       uint2 cell [[thread_position_in_grid]]) {
+    float2 p=basinOrigin+float2(cell)+.5;
+    float2 map=basinToMap(p,t);
+    // Retain relief and etched strata from HiRISE without its broad orbital slope.
+    float2 texel=mirrored(t.relief.xy+map*t.relief.z,t);
+    float2 uv=texel*float2(t.relief.w,t.reliefRange.z);
+    float fine=relief.sample(reliefSampler,uv,level(0)).r;
+    float broad=relief.sample(reliefSampler,uv,level(5.7)).r;
+    float measured=(fine-broad)*t.reliefRange.y;
+    float2 bends=float2(strataNoise(p*.005+7.),strataNoise(p*.006-13.));
+    float2 folded=p+12.*bends;
+    float rim=massif(folded,float2(-193,635),float2(492,369),-.84,203.,7.);
+    rim=smoothMax(rim,massif(folded,float2(-349,725),float2(485,359),.48,158.,11.),22.);
+    rim=smoothMax(rim,massif(folded,float2(274,1070),float2(640,430),.78,232.,1.),24.);
+    rim=smoothMax(rim,massif(folded,float2(202,305),float2(379,156),-.75,82.,17.),16.);
+    rim=smoothMax(rim,massif(folded,float2(-290,239),float2(240,148),-.35,99.,3.),12.);
+    rim=smoothMax(rim,massif(folded,float2(-42,1390),float2(860,460),-.47,187.,29.),24.);
+    float rockiness=smoothstep(7.,80.,rim);
+    float bed=-31.+5.*bends.x+rim+mix(.34,1.43,rockiness)*measured;
+    // Tilted beds weather into benches. Each ledge pinches out laterally.
+    float beds=bed*.56+.042*p.x-.016*p.y+2.*bends.y;
+    bed+=rockiness*(.67*sin(beds)+.26*sin(beds*2.2+.7)+.87*strataNoise(p*.14));
+
+    float2 w=windCoordinates(p);
+    float meander=24.*bends.y+11.*sin(w.y*.023)+8.*sin(w.y*.042+w.x*.006);
+    float interval=114.;
+    float station=(w.x+meander)/interval;
+    float across=(fract(station+.72)-.72)*interval;
+    float swells=12.+5.*strataNoise(p*.007+14.);
+    float field=-23.+4.2*bends.x+swells*slipface(across,82.,32.);
+    // Two transverse ridges step down into the basin. Their brinks overlap
+    // in projection, catching the side light at different distances.
+    float transverse=p.y-.23*p.x-22.*sin(p.x*.014)-7.*bends.x;
+    field=smoothMax(field,-21.+(43.+13.*sin(p.x*.018))*
+                    slipface(99.-transverse,146.,72.),4.);
+    field=smoothMax(field,-20.+(57.-13.*sin(p.x*.016))*
+                    slipface(244.-transverse-.36*p.x,212.,100.),5.);
+    // An oblique foreground spur joins the broader dune under the sculpture.
+    // The two brinks have different wavelengths and meet in a shallow saddle.
+    float2 fore=float2(.58*p.x+.815*p.y,.815*p.x-.58*p.y);
+    float brink=shelfBrink(fore.y);
+    float envelope=exp(-pow(abs(fore.y+11.)/155.,2.6));
+    float swell=3.8*sin((fore.y+15.)*.034)+2.4*bends.y;
+    float shelf=-18.+envelope*(11.+(20.+swell)*slipface(fore.x-brink,138.,48.));
+    float flank=-23.+(13.+3.*bends.y)*slipface(fore.x+53.+13.*sin(fore.y*.023),105.,29.);
+    float drift=smoothMax(field,smoothMax(shelf,flank,4.),5.);
+    // Wind strips the sand from two ribs of caprock. The lobed edges and
+    // thin ledges come from the surveyed ground, exposed through the drift.
+    float exposure=5.2*strataNoise(float2(fore.x*.039,fore.y*.017)+21.)+measured*.95;
+    float ledges=1.1*sin(fore.x*.6+.13*fore.y+1.6*bends.x);
+    float rib=exp(-pow(abs(fore.x+30.+.18*fore.y)/21.,2.))
+             +.8*exp(-pow(abs(fore.x-15.-.43*fore.y)/13.,2.));
+    bed=smoothMax(bed,shelf-12.+8.9*rib+exposure+ledges,2.);
+    // Dust collects in pockets high on the massif. Striated bedrock is exposed
+    // where the thicker wind deposits run out and along the windward spurs.
+    float pockets=1.4*bends.y+1.25*strataNoise(float2(w.x*.029,w.y*.012))-.31*measured;
+    drift=smoothMax(drift,bed+pockets-2.8,1.);
+    float height=smoothMax(bed,drift,1.8);
+    float sand=smoothstep(-1.4,2.5,drift-bed);
+    surface.write(float4(height,sand,0,1),cell);
+}
+// Cast the sun against the same mesh used by the film. The local horizon in
+// four other directions controls sky fill in gullies and under cut banks.
+kernel void lightBasin(texture2d<float> surface [[texture(0)]],texture2d<float,access::write> light [[texture(1)]],
+                       constant TerrainInfo& t [[buffer(0)]],uint2 cell [[thread_position_in_grid]]) {
+    float2 uv=(float2(cell)+.5)/basinSize;
+    float h=surface.sample(basinSampler,uv,level(0)).r;
+    float2 dx=float2(1./basinSize,0);
+    float2 slope=.5*float2(surface.sample(basinSampler,uv+dx,level(0)).r-surface.sample(basinSampler,uv-dx,level(0)).r,
+                           surface.sample(basinSampler,uv+dx.yx,level(0)).r-surface.sample(basinSampler,uv-dx.yx,level(0)).r);
+    float3 n=normalize(float3(-slope,1.));
+    float3 sun=sunward(t);
+    float2 dir=normalize(float2(sun.x,-sun.z));
+    float horizon=-1.;
+    for(float r=1.8;r<690.;r=r*1.20+1.) {
+        float z=surface.sample(basinSampler,uv+dir*r/basinSize,level(0)).r;
+        horizon=max(horizon,(z-h-.25)/r);
     }
-    return float4(saturate(base+(hash(in.position.xy)-.5)*.006),1);
+    float visibility=smoothstep(-.025,.045,sun.y/length(sun.xz)-horizon);
+    float occlusion=0.;
+    for(int k=0;k<4;k++) {
+        float a=.34+float(k)*PI*.5;
+        float2 d=float2(cos(a),sin(a))/basinSize;
+        float rise=0.;
+        for(float r=4.;r<=108.;r*=3.) {
+            float z=surface.sample(basinSampler,uv+d*r,level(0)).r;
+            rise=max(rise,(z-h)/r);
+        }
+        occlusion+=.25*rise*rsqrt(1.+rise*rise);
+    }
+    light.write(float4(.5+.5*n.xy,visibility,1.-occlusion),cell);
+}
+float terrainHeight(float2 xz,float2 map,float spacing,constant TerrainInfo& t,
+                    texture2d<float> relief,texture2d<float> canyon,texture2d<float> mask,texture2d<float> basin) {
+    float2 p=xz*float2(t.frame.z,-t.frame.z);
+    float blend=basinWeight(p);
+    float h=0., survey;
+    if(blend<1.) h=groundHeight(map,spacing,t,relief,canyon,mask,survey)-t.ground.w;
+    if(blend>0.) h=mix(h,basin.sample(basinSampler,basinUV(p),level(max(0.,log2(spacing)))).r,blend);
+    return worldHeight(t.ground.w+h,map,t);
+}
+float3 terrainPoint(uint index,constant Frame& f,constant TerrainInfo& t,texture2d<float> relief,texture2d<float> canyon,
+                    texture2d<float> mask,texture2d<float> basin,thread float2& map) {
+    Camera cam=camera(f);
+    uint spokes=uint(t.grid.y)+1;
+    float ring=float(index/spokes), spoke=float(index%spokes);
+    float growth=log(t.grid.w/t.grid.z)/t.grid.x;
+    float dist=t.grid.z*exp(growth*ring);
+    float spread=atan(f.viewport.x/(f.viewport.y*cam.lens))+.12;
+    float a=atan2(cam.forward.x,-cam.forward.z)-spread+2.*spread*spoke/t.grid.y;
+    float2 xz=cam.eye.xz+dist*float2(sin(a),-cos(a));
+    map=toMap(xz,t);
+    float spacing=dist*t.frame.z*max(growth,2.*spread/t.grid.y);
+    return float3(xz.x,terrainHeight(xz,map,spacing,t,relief,canyon,mask,basin),xz.y);
+}
+
+// The falcon's shadow, cast along the sun onto the ground beneath it.
+constant float3 falconCentre=float3(0,1.52,0);
+constant float shadowReach=3.4;
+float3 shadowSpace(float3 p,constant TerrainInfo& t) {
+    float3 s=sunward(t), u=normalize(cross(float3(0,1,0),s)), v=cross(s,u);
+    float3 q=p-falconCentre;
+    return float3(dot(q,u),dot(q,v),dot(q,s));
+}
+float fallingShadow(float3 p,constant TerrainInfo& t,texture2d<float> shade) {
+    float3 q=shadowSpace(p,t);
+    if(q.z>.3) return 0.;   // only what lies beyond the falcon, away from the sun
+    float2 uv=.5+q.xy*float2(.5,-.5)/shadowReach;
+    float radius=.0015+.0055*clamp(-q.z,0.,5.);
+    if(any(abs(uv-.5)>.5+radius)) return 0.;
+    // The wing casts a broader penumbra than grains touching the surface.
+    float coverage=0.;
+    for(int k=0;k<9;k++) {
+        float a=float(k)*2.39996;
+        float2 offset=float2(cos(a),sin(a))*sqrt((float(k)+.5)/9.)*radius;
+        coverage+=1.-exp(-shade.sample(shadowSampler,uv+offset).r);
+    }
+    return coverage/9.;
+}
+
+// Wind ripples split and rejoin as the longer and shorter trains go in and
+// out of phase. Filter each train in phase space at grazing view angles.
+float rippleSlope(float phase) {
+    float filter=1.-smoothstep(.65,2.9,fwidth(phase));
+    return filter*(cos(phase)+.36*cos(2.*phase+.55));
+}
+float3 basinColour(float2 p,float2 material,float4 lighting,float photo,float3 sun) {
+    float footprint=length(fwidth(p));
+    float2 w=windCoordinates(p);
+    float2 crosswind=float2(-wind.y,wind.x);
+    float2 normalXY=lighting.xy*2.-1.;
+    float nz=sqrt(max(.025,1.-dot(normalXY,normalXY)));
+    float2 gradient=-normalXY/nz;
+    float sand=material.y;
+    float grains=.6*noise(p*3.2+41.)+.4*noise(p*7.3);
+    float mottling=strataNoise(p*.095);
+    float sorting=noise(w*float2(.047,.21)+9.);
+    float2 ripple=0.;
+    float lag=0.;
+    if(footprint<2.4) {
+        float deflect=1.7*signedNoise(w*.067)+.48*signedNoise(w*.19);
+        float phase=2.*PI*(w.x/1.42+.12*w.y+.42*deflect+.19*sin(w.y*.39+w.x*.053));
+        float fine=2.*PI*(w.x/.65-.09*w.y+.52*deflect+.22*sin(w.y*.91));
+        float patch=smoothstep(.13,.83,sorting);
+        float coarseRipple=rippleSlope(phase);
+        ripple=wind*(mix(.016,.112,patch)*coarseRipple+.058*rippleSlope(fine));
+        ripple+=crosswind*(.025*coarseRipple*sin(w.y*.39+w.x*.053));
+        lag=cos(phase+.9)*(1.-smoothstep(.6,2.7,fwidth(phase)))*patch;
+    }
+    // Angular basalt fragments emerge in patches of deflated sand. Shade both
+    // the upturned facets and their short down-sun contact shadows.
+    float stone=0., pebbleShadow=0.;
+    if(footprint<.6) {
+        float2 tile=p*1.34;
+        float2 id=floor(tile);
+        float seed=hash(id+19.);
+        float2 offset=fract(tile)-.5-.42*(float2(hash(id+4.),hash(id-7.))-.5);
+        float angle=6.28*seed;
+        float2 axis=float2(cos(angle),sin(angle));
+        float2 q=float2(dot(offset,axis),dot(offset,float2(-axis.y,axis.x)));
+        float radius=.032+.22*pow(seed,3.);
+        float d=max(abs(q.x)*.90+abs(q.y)*.44,abs(q.y)*1.4+abs(q.x)*.38);
+        float aa=max(.012,min(.27,footprint*.72));
+        float patch=smoothstep(.31,.76,.51*sorting+.49*noise(p*.21))*(1.-smoothstep(.23,.60,footprint));
+        stone=(1.-smoothstep(radius-aa,radius+aa,d))*patch;
+        float2 away=normalize(float2(-sun.x,sun.z));
+        float2 shadowOffset=offset-away*radius*.64;
+        pebbleShadow=(1.-smoothstep(radius*.56,radius*1.4+aa,length(shadowOffset)))*patch;
+        gradient-=stone*(axis*sign(q.x)*.39+float2(-axis.y,axis.x)*sign(q.y)*.53);
+    }
+    float tonal=saturate(.48+.21*mottling+.16*(sorting-.5));
+    float3 sandAlbedo=mix(float3(.435,.175,.091),float3(.71,.365,.184),tonal);
+    sandAlbedo*=1.+.045*lag+.39*(grains-.5)*(1.-smoothstep(.08,.34,footprint));
+    float sediment=saturate(.45+(photo-.38)*2.54+.17*mottling);
+    float3 rock=mix(float3(.105,.061,.061),float3(.61,.325,.218),sediment);
+    sandAlbedo*=1.+clamp(photo-.38,-.26,.40)*.40;
+    float3 albedo=mix(rock,sandAlbedo,sand);
+    albedo=mix(albedo,float3(.123,.080,.067)*(.77+.65*grains),stone*.86);
+    float3 n=normalize(float3(-gradient-ripple*sand,1.));
+    float diffuse=saturate(dot(n,float3(sun.x,-sun.z,sun.y)));
+    float skyView=lighting.a*(.52+.48*n.z);
+    float3 illumination=float3(.42,.47,.55)*skyView + float3(1.55,1.33,1.12)*diffuse*lighting.b;
+    return pow(max(.001,albedo*illumination*(1.-.35*pebbleShadow)),float3(1./2.2));
+}
+struct Land { float4 position [[position]]; float2 map; float3 world; };
+vertex Land terrainVertex(uint id [[vertex_id]],constant Frame& f [[buffer(2)]],constant TerrainInfo& t [[buffer(3)]],
+                          texture2d<float> relief [[texture(2)]],texture2d<float> canyon [[texture(3)]],
+                          texture2d<float> mask [[texture(4)]],texture2d<float> basin [[texture(5)]]) {
+    float2 map;
+    float3 p=terrainPoint(id,f,t,relief,canyon,mask,basin,map);
+    return {clipPosition(p,camera(f),f),map,p};
+}
+// A reference view only contributes to surfaces visible from that camera.
+// The wider entry view supplies the faces uncovered during the dolly.
+float4 projectedMaterial(float3 world,Camera origin,float aspect,texture2d<float> colour,depth2d<float> depths) {
+    float3 q=project(world,origin);
+    float2 uv=.5+q.xy*float2(.5/aspect,-.5);
+    float2 edge=min(uv,1.-uv);
+    float border=smoothstep(.002,.065,min(edge.x,edge.y));
+    float z=.04/max(1e-7,1.-depths.sample(maskSampler,uv));
+    float visible=1.-smoothstep(.007,.055,(q.z-z)/max(q.z,.04));
+    return float4(colour.sample(detailSampler,uv).rgb,q.z>.04 ? border*visible : 0.);
+}
+fragment float4 terrainLight(Land in [[stage_in]],constant Frame& f [[buffer(0)]],constant TerrainInfo& t [[buffer(1)]],
+                             texture2d<float> detail [[texture(0)]],texture2d<float> overview [[texture(1)]],
+                             texture2d<float> canyonColour [[texture(2)]],texture2d<float> mask [[texture(3)]],
+                             texture2d<float> shade [[texture(4)]],texture2d<float> basin [[texture(5)]],
+                             texture2d<float> lighting [[texture(6)]],texture2d<float> study [[texture(7)]],
+                             depth2d<float> studyDepth [[texture(8)]],texture2d<float> wide [[texture(9)]],
+                             depth2d<float> wideDepth [[texture(10)]]) {
+    float2 p=in.world.xz*float2(t.frame.z,-t.frame.z);
+    float2 rt=t.relief.xy+in.map*t.relief.z, size=float2(t.relief.w,t.reliefRange.z);
+    float survey=mask.sample(maskSampler,rt*size).r;
+    float3 photo=overview.sample(photoSampler,mirrored(rt,t)*size).rgb;
+    float2 close=(rt-t.detail.xy)/(t.detail.zw-t.detail.xy);
+    float2 edge=min(close,1.-close);
+    float inside=smoothstep(0.,.04,min(edge.x,edge.y));
+    if(inside>0.) photo=mix(photo,detail.sample(detailSampler,close).rgb,inside);
+    float3 sun=sunward(t);
+    float blend=basinWeight(p);
+    float3 base=0.;
+    if(blend<1.) {
+        float3 canyon=canyonColour.sample(canyonSampler,(t.canyon.xy+in.map*t.canyon.z)*t.canyon.w).rgb;
+        base=mix(canyon,overview.sample(photoSampler,rt*size).rgb,survey);
+    }
+    if(blend>0.) {
+        float2 uv=basinUV(p);
+        float3 dune=basinColour(p,basin.sample(basinSampler,uv).rg,lighting.sample(basinSampler,uv),
+                               dot(photo,float3(.30,.55,.15)),sun);
+        base=mix(base,dune,blend);
+    }
+    base=haze(base*float3(.89,.80,.75),camera(f).eye,in.world,t,sun);
+    if(blend>0.) {
+        float4 main=projectedMaterial(in.world,studyCamera(false),1.6,study,studyDepth);
+        float4 entry=projectedMaterial(in.world,studyCamera(true),1.9,wide,wideDepth);
+        // Beyond the two views (for example on ultrawide displays), borrow
+        // grain-scale variation from the wider study. Keep the actual local
+        // relief and illumination so a neighbouring crest cannot repeat.
+        if(entry.a<1. && main.a<1.) {
+            float3 q=project(in.world,studyCamera(true));
+            float2 uv=.5+q.xy*float2(.5/1.9,-.5);
+            float3 high=wide.sample(photoSampler,uv).rgb-wide.sample(photoSampler,uv,bias(4.)).rgb;
+            base=max(0.,base+clamp(high,-.13,.13)*1.20);
+        }
+        float3 surface=mix(base,entry.rgb,entry.a);
+        surface=mix(surface,main.rgb,main.a);
+        // A common veil of airborne fines separates the far ridges from
+        // the sunlit shelf and integrates both painted and surveyed rock.
+        float metres=length(in.world-camera(f).eye)*t.frame.z;
+        float air=1.-exp(-.00047*max(0.,metres-145.));
+        surface=mix(surface,float3(.86,.715,.643),air);
+        base=mix(base,surface,.88*blend);
+    }
+    base*=mix(float3(1.),float3(.59,.62,.68),fallingShadow(in.world,t,shade));
+    return float4(saturate(base+(hash(in.position.xy)-.5)*.0035),1);
+}
+
+float surfaceY(float2 p,texture2d<float> basin,constant TerrainInfo& t) {
+    return worldHeight(t.ground.w+basin.sample(basinSampler,basinUV(p),level(0)).r,p,t);
+}
+struct Pickup {
+    float2 source, swept;
+    float elapsed, gust, capture;
+};
+// Coarse grains and the finer dust at their heels share these gust fronts.
+Pickup sandPickup(float lane,float range,float layer,float timing,float clock) {
+    float along=(range-.5)*(41.+7.*lane);
+    float across=(layer-.5)*(7.8+3.4*range)+2.2*sin(.12*along+lane);
+    float2 crosswind=float2(-wind.y,wind.x);
+    float2 patch=lane<1. ? float2(-52,-21) : (lane<2. ? float2(-18,-42) : float2(31,12));
+    float2 source=patch+along*wind+across*crosswind;
+    float onset=.02+.17*lane+.54*range+.17*timing;
+    float elapsed=max(0.,clock-onset);
+    float gust=smoothstep(0.,.18,elapsed);
+    float drift=elapsed*(7.+13.*layer)*gust;
+    float2 swept=source+wind*drift+crosswind*(.85*sin(2.1*elapsed+.12*along)*gust);
+    float capture=smoothstep(.28+.13*layer,1.35+.12*range,elapsed);
+    return {source,swept,elapsed,gust,capture};
+}
+float4 flightGuide(float4 grain,float4 data,float t,float2 rotation,constant Frame& f,
+                   constant TerrainInfo& land,texture2d<float> curves,texture2d<float> basin) {
+    if(t>=revealEnd) return float4(grain.xyz,1.);
+    float station=abs(data.w), front=travel(grain,data,t), over=front-station;
+    float fill=fillAmount(over);
+    if(fill>=1.) return float4(grain.xyz,1.);
+    float knee=max(0.,.14-abs(over));
+    float u=min(front,station)-knee*knee/.56;
+    bool lower=data.w>=0.;
+    float4 edge=flowAlongContour(curves,u,lower);
+    float2 tangent=normalize(edge.zw);
+    float section=grain.z+.035*sin(24.*grain.w);
+    float3 seam=float3(edge.xy+float2(-tangent.y,tangent.x)*section*.18,section*.55);
+    float shown=1.;
+    if(u<0.) {
+        float parcel=parcelFor(grain,data.w);
+        float range=hash(grain.zy*1.7-grain.w), layer=hash(grain.xz+.71*grain.w);
+        float phase=2.*PI*u/coilLap, q=-u;
+        float c=cos(phase), h=sin(phase);
+        float bank=smoothstep(0.,.34,q);
+        float3 major=float3(1.30,.58,-.42)*(1.+.17*q);
+        float3 minor=mix(float3(edge.zw*(coilLap/(2.*PI)),0.),float3(-.23,.79,1.04),bank);
+        // The offset between turns opens the loop into a ribbon. At its lip
+        // both position and tangent match the beginning of the logo contour.
+        float3 loop=major*(c-1.)+minor*h+q*bank*float3(-.23,.42,-.56);
+        float twist=phase*1.5+.32;
+        float width=.47*grain.y+.25*grain.z+.03*sin(grain.w*29.);
+        loop+=bank*width*(float3(c,.47*h,.63*h)*cos(twist)+float3(.08,.74,-.66)*sin(twist));
+        float roll=mix(-.47,.24,smoothstep(1.6,3.65,t));
+        // Bank the lower turn up over the foreground shelf. At the beak the
+        // offset eases to zero with the bank, preserving the contour tangent.
+        float3 turn=tilt(loop,roll*bank);
+        turn.y=turn.y*(1.-.16*bank)+.82*bank;
+        float3 coil=seam+turn;
+        float captureTime=1.42+.66*range+.18*strayFraction(grain);
+        float left=saturate(1.-t/captureTime);
+        float air=left*left*(2.-left);
+        seam=coil;
+        bool fromSand=false;
+        if(t<2.55 && hash(grain.xy*2.3+grain.zw)<.25) {
+            // Lanes feed different sections of the turn. The gust sweeps
+            // through each patch in the same direction as the ambient sand.
+            Pickup lift=sandPickup(fmod(parcel,3.),range,layer,hash(grain.zy+11.),t);
+            fromSand=basin.sample(basinSampler,basinUV(lift.source),level(0)).g>.55;
+            if(fromSand) {
+                float hop=fract(lift.elapsed*(2.3+.84*range));
+                float y=surfaceY(lift.swept,basin,land)+(.23+lift.gust*(.35+1.25*layer)*4.*hop*(1.-hop))/land.frame.z;
+                float3 launch=float3(lift.swept.x/land.frame.z,y,-lift.swept.y/land.frame.z);
+                float capture=lift.capture, curl=sin(PI*capture);
+                launch.xz+=.36*curl*float2(wind.x,-wind.y);
+                launch.y+=curl*(.21+.20*layer);
+                seam=mix(localPosition(launch,rotation,f),coil,capture);
+                // On the bed the grains merge into the sand texture. Only a
+                // sparse fringe catches the light until the sheet billows up.
+                float exposure=lift.gust*(.34+.66*smoothstep(.04,.86,capture));
+                shown=exposure*smoothstep(-.11,0.,.20+.80*exposure-hash(grain.zx+grain.w*7.));
+            }
+        }
+        if(!fromSand && air>0.) {
+            float radius=.78+4.63*sqrt(range);
+            float spread=hash(grain.yz+grain.w)-.5;
+            float windAngle=2.*PI*((parcel+.55)/10.+strayFraction(grain)*spread)+.16*sin(2.6*parcel)
+                           +(.38+.17*sin(parcel))*sin(.94*radius+.83*parcel)
+                           +spread*(.18+.55*layer*layer*layer)+.64*t;
+            float height=.48*sin(parcel*1.77)+.25*sin(.82*radius+parcel)
+                        +(.21+.41*strayFraction(grain))*(2.*layer-1.);
+            float3 stream=radius*float3(1.40*cos(windAngle),.92*sin(windAngle),height);
+            float3 w=worldPosition(stream,rotation,f);
+            float floorY=surfaceY(w.xz*float2(land.frame.z,-land.frame.z),basin,land)+.09;
+            // Curl the low airborne streams back into the air above the dune.
+            w.y=floorY+length(float2(w.y-floorY,.12));
+            seam=mix(coil,localPosition(w,rotation,f),air);
+        }
+    }
+    float3 p=mix(seam,grain.xyz,fill);
+    p.z+=sin(PI*fill)*(.22+.34*grain.z);
+    return float4(p,shown);
+}
+
+// For contact, interpolate the very same three fan vertices that the depth
+// pass draws. The one-metre bake alone misses the mesh filtering on ledges.
+float bedAtGrain(float2 xz,constant Frame& f,constant TerrainInfo& t,texture2d<float> relief,
+                 texture2d<float> canyon,texture2d<float> mask,texture2d<float> basin,thread float3& normal) {
+    Camera cam=camera(f);
+    float2 ray=xz-cam.eye.xz;
+    float growth=log(t.grid.w/t.grid.z)/t.grid.x;
+    float spread=atan(f.viewport.x/(f.viewport.y*cam.lens))+.12;
+    float step=2.*spread/t.grid.y;
+    float left=atan2(cam.forward.x,-cam.forward.z)-spread;
+    float spoke=(atan2(ray.x,-ray.y)-left)/step;
+    float angle=left+floor(spoke)*step;
+    float2 rayA=float2(sin(angle),-cos(angle)), rayB=float2(sin(angle+step),-cos(angle+step));
+    // Express the point as a sum along the two spokes. Their coefficients
+    // sum to the radius of the chord through the point.
+    float r=length(ray)*cos((fract(spoke)-.5)*step)/cos(.5*step);
+    float outerWeight=length(ray)*sin(fract(spoke)*step)/sin(step);
+    float r0=t.grid.z*exp(floor(log(max(t.grid.z,r)/t.grid.z)/growth)*growth);
+    float r1=r0*exp(growth), u=saturate((r-r0)/(r1-r0));
+    float v=outerWeight/r0;
+    bool inner=u+v<=1.;
+    float b=inner ? u : u-(outerWeight-(1.-u)*r0)/r1;
+    float c=inner ? v : 1.-u;
+    float3 corners[3];
+    for(int i=0;i<3;i++) {
+        float radius=(i==1 || (i==0 && !inner)) ? r1 : r0;
+        float2 direction=(i==2 || (i==0 && !inner)) ? rayB : rayA;
+        float2 p=cam.eye.xz+radius*direction;
+        float spacing=radius*t.frame.z*max(growth,step);
+        float y=terrainHeight(p,toMap(p,t),spacing,t,relief,canyon,mask,basin);
+        corners[i]=float3(p.x,y,p.y);
+    }
+    float3 ab=corners[1]-corners[0], ac=corners[2]-corners[0];
+    normal=normalize(cross(ab,ac));
+    if(normal.y<0.) normal=-normal;
+    return corners[0].y+b*ab.y+c*ac.y;
+}
+
+kernel void advect(uint id [[thread_position_in_grid]],uint count [[threads_per_grid]],device const Grain* grains [[buffer(0)]],
+                   device Motion* states [[buffer(1)]],constant Frame& f [[buffer(2)]],
+                   texture2d<float> flow [[texture(0)]],texture2d<float> outline [[texture(1)]],
+                   texture3d<float> redistribution [[texture(3)]],texture2d<float> curves [[texture(2)]],
+                   constant TerrainInfo& land [[buffer(6)]],texture2d<float> basin [[texture(4)]]) {
+    float4 g=float4(grains[id].place)/12000., data=float4(grains[id].normal)/12000.;
+    float clock=f.viewport.w,dt=f.step.x;
+    float2 ang=angles(f);
+    float4 guide=flightGuide(g,data,clock,ang,f,land,curves,basin);
+    bool reset=f.step.w>.5;
+    Motion state=reset ? Motion{float4(guide.xyz,0),float4(0),guide,float2(0)} : states[id];
+    float3 x=state.position.xyz, v=state.velocity.xyz;
+    if(f.step.y<revealEnd) x+=(1.-f.form)*(guide.xyz-state.guide.xyz);
+    float landed=smoothstep(.20,.59,travel(g,data,clock)-abs(data.w));
+    // A deliberate swipe can shape the sand as soon as it lifts off the ridge.
+    float attach=mix(landed,1.,f.form);
+    Camera cam=camera(f);
+    float3 projected=project(worldPosition(x,ang,f),cam);
+    float2 uv=.5+.5*projected.xy*float2(f.viewport.y/f.viewport.x,1.);
+    float2 air=flow.sample(linearGrid,uv,level(0)).xy;
+    float exposure=saturate(length(air)*.75);
+    float loose=max(exposure,state.position.w*exp(-1.9*dt));
+    float windScale=projected.z/(cam.lens*f.modelScale);
+    float3 wind=unorient(cam.right*air.x+cam.up*air.y,ang)*windScale;
+    float4 surface=volume(x,f.form,outline);
+    float3 home=g.xyz;
+    float shell=relief(g.xyz,data.xyz).w;
+    if(f.form>0.) {
+        // IDs follow polar order around the falcon. A full swipe carries each
+        // sector to its own arc, with a permanent seat inside the ring's tube.
+        float theta=2.*PI*((float(id)+.5)/float(count)-.5);
+        float phase=2.*PI*g.w;
+        float radius=.22*sqrt(hash(g.xy+g.z));
+        float3 seat=float3((.83+radius*cos(phase))*float2(cos(theta),sin(theta)),
+                           .25*sin(2.*theta)+radius*sin(phase));
+        home=mix(home,tilt(seat,.49),f.form);
+        shell=mix(shell,radius-.22,f.form);
+    }
+    float difference=surface.w-shell;
+    float3 eddy=current(x,clock,g.w);
+    float3 along=eddy-surface.xyz*dot(eddy,surface.xyz);
+    float3 drift=(along+.14*eddy)*mix(.065+.05*g.w,.023+.015*g.w,attach);
+    float3 pressure=redistribution.sample(linearGrid,cellUV(x),level(0)).xyz;
+    // Inside the solid the pressure can act in all directions. At a free
+    // boundary it slides along the skin instead of inflating the silhouette.
+    pressure-=surface.xyz*max(0.,dot(pressure,surface.xyz))*smoothstep(-.13,-.018,surface.w);
+    drift+=pressure*.32*attach*(1.-loose);
+    // A stroke strips the exposed sand first. Grains packed farther into
+    // the sculpture feel a weaker impulse beneath the passing stream.
+    float exposed=smoothstep(-.18,-.012,shell);
+    float phase=2.*PI*g.w;
+    float3 tremor=sin(clock*float3(7.1,9.3,8.2)+phase*float3(1.,3.,7.));
+    drift+=.19*attach*exposed*tremor;
+    float packing=hash(g.zx+2.31*g.y);
+    float mobility=.30+.74*smoothstep(.47,.91,packing);
+    float3 entrain=wind*(.65+1.14*exposed)*(.75+.45*g.w)*mobility+loose*.085*eddy;
+    float3 crosswind=(cam.up*air.x-cam.right*air.y)*sin(phase)+cam.forward*length(air)*cos(phase);
+    entrain+=.21*exposed*windScale*unorient(crosswind,ang);
+    // The outer shell closes first. The positional spring also returns grains
+    // displaced along a wing. Both pulls stay engaged under the brush.
+    float coupling=attach*(1.-.82*smoothstep(.07,.52,loose));
+    float3 back=home-x;
+    float3 skin=-surface.xyz*clamp(4.2*difference,-1.5,2.8);
+    // A grain crossing the hollow centre of the ring must clear the opposite
+    // wall before the local surface can capture it.
+    if(dot(back,skin)<0.) skin*=1.-smoothstep(.06,.30,length(back));
+    float capture=1.-smoothstep(.25,1.35,length(back));
+    float3 pull=back*(1.25+1.20*capture)+skin;
+    float3 desired=drift*mix(.35,1.,attach)+entrain+coupling*pull;
+    float damping=mix(6.3,2.95,loose);
+    v=mix(v,desired,1.-exp(-damping*dt));
+    // Bleed off outward speed over a band. A hard radial stop packs a
+    // prolonged stroke into a flat wall of sand.
+    float radius=length(x.xz);
+    float2 radial=x.xz/max(.001,radius);
+    float brake=landed*smoothstep(1.58+.24*g.w,2.40,radius);
+    v.xz-=radial*max(0.,dot(v.xz,radial))*(1.-exp(-12.*brake*dt));
+    x+=v*dt;
+    x.y=clamp(x.y,min(guide.y-.1,mix(-5.2,-1.72,landed)),max(guide.y+.1,mix(5.2,1.82,landed)));
+    float3 w=worldPosition(x,ang,f);
+    float2 trail=0.;
+    if(!reset && clock<revealEnd && strayFraction(g)>.5) {
+        float3 prev=worldPosition(state.position.xyz,ang,f);
+        trail=(project(w,cam).xy-project(prev,cam).xy)*min(1.,.009/max(.0001,clock-f.step.y));
+    }
+    float heat=mix(state.velocity.w,smoothstep(.24,1.35,length(v)),1.-exp(-6.*dt));
+    states[id]={float4(x,loose),float4(v,heat),guide,trail};
+}
+
+kernel void resolveGroundContact(uint id [[thread_position_in_grid]],device Motion* states [[buffer(1)]],
+                                 constant Frame& f [[buffer(2)]],constant TerrainInfo& land [[buffer(6)]],
+                                 texture2d<float> basin [[texture(4)]],texture2d<float> reliefMap [[texture(5)]],
+                                 texture2d<float> canyon [[texture(6)]],texture2d<float> mask [[texture(7)]]) {
+    float2 ang=angles(f);
+    float3 x=states[id].position.xyz;
+    float3 w=worldPosition(x,ang,f);
+    float2 metres=w.xz*float2(land.frame.z,-land.frame.z);
+    float grainRadius=.5*grainDiameter*f.modelScale;
+    if(w.y<surfaceY(metres,basin,land)+.16 || basinWeight(metres)<1.) {
+        float3 n;
+        float bed=bedAtGrain(w.xz,f,land,reliefMap,canyon,mask,basin,n);
+        float clearance=(grainRadius+.001)/max(.05,n.y);
+        if(w.y<bed+clearance) {
+            w.y=bed+clearance;
+            x=localPosition(w,ang,f);
+            float3 localNormal=unorient(n,ang);
+            states[id].position.xyz=x;
+            float3 v=states[id].velocity.xyz;
+            states[id].velocity.xyz=v-min(dot(v,localNormal),0.)*localNormal;
+            states[id].trail=0.;
+        }
+    }
 }
 
 struct Spindrift {
@@ -384,99 +930,135 @@ struct Spindrift {
     float2 uv;
     float opacity, seed, age;
 };
-
-// Each wisp lifts off an actual triangle on the snowfield. Advection follows
-// its slope initially; the powder fans out and settles as the gust passes.
-vertex Spindrift spindriftVertex(uint corner [[vertex_id]],uint id [[instance_id]],
-                                device const TerrainVertex* land [[buffer(0)]],
-                                constant uint& triangleCount [[buffer(1)]],constant Frame& f [[buffer(2)]]) {
-    float seed=float(id);
-    uint tri=min(triangleCount-1,uint(hash(float2(seed,.37))*float(triangleCount)))*3;
-    float3 a=land[tri].pos,b=land[tri+1].pos,c=land[tri+2].pos;
-    float2 uv=float2(float(corner&1u),float(corner>>1));
-    float2 pick=float2(hash(float2(seed,2.4)),hash(float2(seed,5.1)));
-    if(pick.x+pick.y>1.) pick=1.-pick;
-    float3 source=a+pick.x*(b-a)+pick.y*(c-a);
-    float scale=hash(float2(seed,8.3));
-    float lifetime=mix(3.8,7.5,scale);
-    float age=fract(hash(float2(seed,3.8))+f.viewport.w/lifetime);
-    float3 normal=cross(b-a,c-a);
-    if(normal.y<0.) normal=-normal;
-    float2 drift=normalize(prevailingWind+(.36*scale-.18)*float2(-prevailingWind.y,prevailingWind.x));
-    float slope=clamp(-dot(normal.xz,drift)/max(.0001,normal.y),-.32,.62);
-    float run=age*lifetime*(.55+.54*scale);
-    float lift=sin(PI*age);
-    float along=(uv.x-.5)*mix(1.2,4.9,age)*(.72+.55*scale);
-    float3 p=source;
-    p.xz+=drift*(run+along);
-    // Once free of the lip, the gust levels out into the lee.
-    p.y+=slope*(.73*(1.-exp(-1.4*run))+along*exp(-1.4*run));
-    p.y+=(.07+.20*scale)*lift+(uv.y-.24)*(.33+.79*age)*(.60+.72*scale);
-    float gust=noise(windCoordinates(source.xz)*float2(.22,.55)-float2(.20*f.viewport.w,0));
-    float opacity=.31*lift*lift*smoothstep(.32,.77,gust);
-    Camera cam=landCamera(f);
-    float4 clip=terrainClip(p,cam,f);
-    opacity*=smoothstep(2.,8.,clip.w)*(1.-smoothstep(34.,75.,clip.w));
-    if(land[tri].tile>0. || opacity<.001) clip=float4(2.,2.,1.,1.);
-    return {clip,uv,opacity,seed,age};
+float gustAt(float2 p,float clock) {
+    float2 w=windCoordinates(p);
+    return smoothstep(.27,.78,noise(w*float2(.018,.040)-float2(clock*.39,0.)));
 }
-
+// Fixed emitters and wind in metres per second keep the plumes attached to
+// the landscape during the camera move and while a user holds the film.
+vertex Spindrift spindriftVertex(uint corner [[vertex_id]],uint id [[instance_id]],
+                                 constant Frame& f [[buffer(2)]],constant TerrainInfo& t [[buffer(3)]],
+                                 texture2d<float> basin [[texture(5)]]) {
+    float seed=float(id),clock=f.viewport.w;
+    float2 rand=float2(hash(float2(seed,.37)),hash(float2(seed,.91)));
+    float2 uv=float2(float(corner&1u),float(corner>>1));
+    if(id>=1300u) {
+        // The finer fraction hangs in the gust while the heavier grains
+        // leave the bed. Each sheet has a low upwind root and a curling lip.
+        float layer=hash(float2(seed,3.83));
+        Pickup lift=sandPickup(float(id%3u),rand.x,layer,rand.y,clock);
+        float alpha=(.22+.14*layer)*lift.gust*(1.-smoothstep(.62,1.72,lift.elapsed));
+        if(alpha<.002 || basin.sample(basinSampler,basinUV(lift.source),level(0)).g<.55)
+            return {float4(2,2,1,1),uv,0,seed,0};
+        float age=saturate(lift.elapsed/1.72);
+        float span=(5.+12.*layer)*(1.+.8*age);
+        float shear=.19*sin(.11*dot(lift.source,wind)+3.1*age)+.12*(rand.y-.5);
+        float2 streamer=wind+float2(-wind.y,wind.x)*shear;
+        float2 p=lift.swept+(uv.x-.45)*span*streamer;
+        float billow=uv.x*age*(1.4+4.8*layer);
+        float thick=(.55+2.9*age)*(.62+.8*uv.x);
+        float y=surfaceY(p,basin,t)+(.20+billow+(uv.y-.22)*thick)/t.frame.z;
+        float3 world=float3(p.x/t.frame.z,y,-p.y/t.frame.z);
+        return {clipPosition(world,camera(f),f),uv,alpha,seed,age};
+    }
+    float2 source;
+    if(id<420u) {
+        float crosswind=mix(-158.,155.,rand.x);
+        float crest=shelfBrink(crosswind)+2.6*(rand.y-.5);
+        source=crest*float2(.58,.815)+crosswind*float2(.815,-.58);
+    } else if(id<830u) {
+        float x=mix(-355.,355.,rand.x);
+        float y=.23*x+22.*sin(x*.014)+(id<650u ? 99. : 244.-.36*x);
+        y+=7.*strataNoise(float2(x,y)*.005+7.);
+        source=float2(x,y+2.8*(rand.y-.5));
+    } else {
+        float reach=pow(rand.y,1.8);
+        source=float2((rand.x-.5)*(220.+820.*reach),-92.+850.*reach);
+    }
+    float size=hash(float2(seed,8.3)), lifetime=3.4+2.9*size;
+    float age=fract(hash(float2(seed,3.8))+clock/lifetime);
+    float2 w=normalize(wind+float2(-wind.y,wind.x)*(.21*size-.1));
+    // A few stronger gusts peel coherent streamers off the brink.
+    float plume=smoothstep(.66,.99,size);
+    float span=(6.8+9.*size+17.*plume)*(1.+.0019*max(0.,source.y));
+    float2 p=source+w*(age*(10.+18.*size)+(uv.x-.5)*span*(.66+1.25*age));
+    float envelope=sin(PI*age);
+    float ground=surfaceY(p,basin,t);
+    float lift=.35+(.52+2.6*size+1.6*plume)*envelope;
+    float top=max(ground,surfaceY(source,basin,t)-1.6*age*age/t.frame.z);
+    float y=top+(lift+(uv.y-.30)*(.8+1.8*age)*(.6+.07*span))/t.frame.z;
+    float3 pos=float3(p.x/t.frame.z,y,-p.y/t.frame.z);
+    float opacity=(.36+.15*plume)*envelope*envelope*gustAt(source,clock);
+    return {clipPosition(pos,camera(f),f),uv,opacity,seed,age};
+}
 fragment float4 spindriftLight(Spindrift in [[stage_in]]) {
     float2 uv=in.uv;
-    float2 flow=float2(uv.x*3.7-in.age*1.9,uv.y*2.8)+in.seed;
+    float2 flow=float2(uv.x*3.4-in.age*2.8,uv.y*2.6)+in.seed;
     float curl=noise(flow);
-    float y=(uv.y-.43-(curl-.5)*.34)/(.16+.17*uv.x);
-    float edge=sin(PI*uv.x)*sin(PI*uv.y);
-    float lace=noise(flow*float2(1.45,3.6)+float2(0.,curl*2.1));
-    float density=in.opacity*edge*exp(-y*y)*smoothstep(.20,.78,.65*curl+.35*lace);
-    return float4(.89,.91,.95,density);
+    float y=(uv.y-.45-(curl-.5)*.40)/(.13+.22*uv.x);
+    float lace=noise(flow*float2(1.64,3.8)+float2(0.,curl*2.1));
+    float density=in.opacity*sin(PI*uv.x)*sin(PI*uv.y)*exp(-y*y)*smoothstep(.15,.82,.61*curl+.39*lace);
+    return float4(.96,.76,.60,density);
 }
 
 struct Dust {
     float4 position [[position]];
     float size [[point_size]];
     float2 axis;
-    float aspect, opacity;
+    float aspect, opacity, light;
 };
-
-// Independent airborne grains: near specks cross the lens faster and softer,
-// while distant grains travel the same current in finer focus.
-vertex Dust dustVertex(uint id [[vertex_id]],constant Frame& f [[buffer(2)]]) {
-    float seed=float(id),t=f.viewport.w;
-    float height=hash(float2(seed,2.1)),range=hash(float2(seed,4.6)),size=hash(float2(seed,7.1));
-    float speed=.16+.51*hash(float2(seed,1.7));
-    float pass=fract(hash(float2(seed,.63))+t*speed/11.);
-    float phase=2.*PI*size;
-    float wave=.55*t+phase, eddy=.88*t+2.*PI*height;
-    float3 pos=float3((pass-.5)*11.,mix(-.6,4.7,height),mix(-4.8,4.1,range));
-    pos.y+=.22*sin(wave)+.17*sin(eddy);
-    pos.z+=.24*sin(.43*t+phase)+.09*cos(eddy);
+// Saltating grains hop over the sand in short ballistic arcs. A second,
+// sparser population stays in suspension and crosses the focus plane.
+vertex Dust dustVertex(uint id [[vertex_id]],constant Frame& f [[buffer(2)]],constant TerrainInfo& info [[buffer(3)]],
+                       texture2d<float> basin [[texture(5)]],texture2d<float> lighting [[texture(6)]]) {
+    float seed=float(id),clock=f.viewport.w;
+    float range=hash(float2(seed,4.6)),size=hash(float2(seed,7.1));
+    float height=hash(float2(seed,2.1));
+    bool suspended=id<880u;
+    float speed=mix(4.,13.,size);
+    float pass=fract(hash(float2(seed,.63))+clock*speed/260.);
+    float2 origin=float2(mix(-130.,130.,pass),mix(-144.,168.,range));
+    float2 p=origin+float2(0.,origin.x*wind.y/wind.x);
+    float y=surfaceY(p,basin,info);
+    float dy;
+    if(suspended) {
+        float wave=.82*clock+6.28*range;
+        y+=(4.+height*83.+2.6*sin(wave))/info.frame.z;
+        dy=2.13*cos(wave);
+    } else {
+        float lifetime=.7+1.46*size;
+        float hop=fract(clock/lifetime+height);
+        float amplitude=.24+2.7*size;
+        y+=4.*amplitude*hop*(1.-hop)/info.frame.z;
+        dy=4.*amplitude*(1.-2.*hop)/lifetime;
+    }
+    float3 pos=float3(p.x/info.frame.z,y,-p.y/info.frame.z);
     Camera cam=camera(f);
-    float3 p=project(pos,cam);
-    if(p.z<.65) return {float4(2,2,1,1),1,float2(1,0),1,0};
-    float3 velocity=float3(speed,.121*cos(wave)+.150*cos(eddy),.103*cos(.43*t+phase)-.079*sin(eddy));
-    float2 streak=project(pos+.043*velocity,cam).xy-p.xy;
+    float3 view=project(pos,cam);
+    if(view.z<.58) return {float4(2,2,1,1),1,float2(1,0),1,0,0};
+    float3 velocity=float3(speed,dy,-speed*wind.y/wind.x)/info.frame.z;
+    float2 streak=project(pos+.027*velocity,cam).xy-view.xy;
     float2 axis=normalize(streak*float2(1,-1)+1.e-8);
-    float focus=1.-smoothstep(.8,3.8,p.z);
-    float pixelScale=f.viewport.y/1000.;
-    float core=(1.7+7.5*pow(size,4.))*cam.lens/p.z;
-    float blur=(.65+7.4*focus*focus)*pixelScale;
-    float width=max(1.35,core*pixelScale+blur);
-    float lengthPx=width+min(width*1.3,.5*f.viewport.y*length(streak));
-    float opacity=(.25+.46*size)*(.87+.13*sin(eddy))*mix(.96,.55,focus)
-                 *smoothstep(0.,.075,pass)*(1.-smoothstep(.92,1.,pass));
-    return {float4(p.x*f.viewport.y/f.viewport.x,p.y,.36+.043*p.z,1),lengthPx,axis,lengthPx/width,opacity};
+    float focus=1.-smoothstep(.7,3.2,view.z);
+    float scale=f.viewport.y/1000.;
+    float width=max(1.25,((1.9+2.9*size*size)*cam.lens/view.z+.3+3.4*focus*focus)*scale);
+    float lengthPx=width+min(width*1.8,.5*f.viewport.y*length(streak));
+    float scatter=suspended ? .78 : lighting.sample(basinSampler,basinUV(p),level(0)).b*(.45+.5*size);
+    float opacity=(.39+.46*size)*mix(1.,.48,focus)*smoothstep(.0,.07,pass)*(1.-smoothstep(.93,1.,pass));
+    if(!suspended) opacity*=.38+.62*gustAt(p,clock);
+    return {clipPosition(pos,cam,f),lengthPx,axis,lengthPx/width,opacity,scatter};
 }
 fragment float4 dustLight(Dust in [[stage_in]],float2 point [[point_coord]]) {
     float2 p=point*2.-1.;
     float2 q=float2(dot(p,in.axis),dot(p,float2(-in.axis.y,in.axis.x))*in.aspect);
     float r2=dot(q,q);
-    float alpha=in.opacity*exp(-2.8*r2)*(1.-smoothstep(.55,1.,r2));
-    return float4(.94,.95,.98,alpha);
+    float3 colour=mix(float3(.46,.28,.21),float3(.98,.79,.61),in.light);
+    return float4(colour,in.opacity*exp(-2.*r2)*(1.-smoothstep(.53,1.,r2)));
 }
 
 vertex Spark grainVertex(uint id [[vertex_id]],device const Grain* grains [[buffer(0)]],
                          device const Motion* states [[buffer(1)]],constant Frame& f [[buffer(2)]],
+                         constant TerrainInfo& t [[buffer(3)]],
                          texture2d<float> outline [[texture(1)]],texture2d<float> curves [[texture(2)]]) {
     float4 g=float4(grains[id].place)/12000.;
     Motion s=states[id]; float seed=g.w,clock=f.viewport.w;
@@ -501,36 +1083,60 @@ vertex Spark grainVertex(uint id [[vertex_id]],device const Grain* grains [[buff
         crest=exp(-95.*(over-.05)*(over-.05))*(1.-f.form);
     }
     float3 n=orient(localNormal,rotation);
-    float3 eye=normalize(cam.eye-w), lamp=normalize(float3(.63,.82,.22));
-    float diffuse=saturate(.46+.54*dot(n,lamp));
-    float3 col=mix(float3(.153,.178,.247),float3(.855,.882,.929),diffuse);
+    // Once grains leave the packed surface, their lit faces tumble separately.
+    float free=smoothstep(.02,.32,surf.w)*smoothstep(.03,.42,s.position.w);
+    float spin=2.*PI*seed+clock*(1.8+3.*seed);
+    float elevation=2.*hash(g.xy+g.z)-1.;
+    float3 facet=float3(sqrt(max(0.,1.-elevation*elevation))*float2(cos(spin),sin(spin)),elevation);
+    n=normalize(mix(n,facet,.83*free)+.000001);
+    float3 sun=sunward(t);
+    float3 eye=normalize(cam.eye-w);
+    float diffuse=saturate(.40+.60*dot(n,sun));
+    float3 col=mix(float3(.22,.12,.065),float3(1.,.81,.60),diffuse);
     col*=.78+.22*smoothstep(-.23,-.006,surf.w);
     col+=.064*pow(1.-abs(dot(eye,n)),3.)+(seed-.5)*.085;
-    col+=float3(.16,.20,.23)*crest*(.40+.60*pow(1.-abs(dot(eye,n)),2.));
-    col=mix(col,float3(.84,.93,.99),s.velocity.w*(.21+.70*seed));
-    float diameter=f.modelScale*.0106*(.71+.46*seed)*(1.-.16*airborne);
+    col+=float3(.20,.12,.065)*crest*(.40+.60*pow(1.-abs(dot(eye,n)),2.));
+    col=mix(col,float3(.99,.86,.69),s.velocity.w*(.14+.55*seed));
+    col=haze(col,cam.eye,w,t,sun);
+    float emerging=s.guide.w;
+    if(emerging<.015) return {float4(2.,2.,1.,1.),1.,col,float2(0),float4(0)};
+    col=mix(float3(.72,.49,.30),col,emerging);
+    float diameter=emerging*f.modelScale*grainDiameter;
+    // Wind sorts out a small fraction of finer grains during the pickup.
+    diameter*=1.-.12*airborne*seed;
     float3 p=project(w,cam);
     float pixels=max(.8,diameter*cam.lens*f.viewport.y/(2.*p.z));
     float2 stroke=0.;
     if(clock<revealEnd && strayFraction(g)>.5) {
-        // Expose a short piece of the actual flight path. Its projected length
-        // goes to zero as the flake settles, at any display refresh rate.
-        float4 data=float4(grains[id].normal)/12000.;
-        float3 delta=revealPosition(g,data,clock,curves)-revealPosition(g,data,max(0.,clock-.009),curves);
-        float3 prev=worldPosition(s.position.xyz-delta*(1.-f.form)*(1.-s.position.w),rotation,f);
-        stroke=(p.xy-project(prev,cam).xy)*(.5*f.viewport.y);
+        stroke=s.trail*(.5*f.viewport.y);
         stroke*=min(1.,1.7*pixels/max(.001,length(stroke)));
         p.xy-=stroke/f.viewport.y;
     }
-    float4 clip=float4(p.x*f.viewport.y/f.viewport.x,p.y,.36+.043*p.z,1);
-    return {clip,
-            pixels+length(stroke),col,stroke*float2(1,-1)/pixels};
+    float4 clip=float4(p.x*f.viewport.y/f.viewport.x*p.z,p.y*p.z,p.z-.04,p.z);
+    float3 sunInView=float3(dot(sun,cam.right),-dot(sun,cam.up),-dot(sun,cam.forward));
+    return {clip,pixels+length(stroke),col,stroke*float2(1,-1)/pixels,float4(sunInView,s.velocity.w)};
 }
 fragment float4 crystalLight(Spark in [[stage_in]],float2 point [[point_coord]]) {
     float2 p=(point*2.-1.)*(1.+length(in.streak));
     p-=in.streak*clamp(dot(p,in.streak)/max(.00001,dot(in.streak,in.streak)),-1.,1.);
     float r=dot(p,p);
     if(r>1.) discard_fragment();
-    float face=.5+.5*dot(float3(p,sqrt(1.-r)),float3(.44,-.67,.60));
-    return float4(saturate(in.color*(.91+.13*face)),1);
+    float3 n=float3(p,sqrt(1.-r));
+    float sun=saturate(.27+.73*dot(n,in.light.xyz));
+    float glint=pow(saturate(dot(n,normalize(in.light.xyz+float3(0,0,1.)))),10.);
+    float shade=mix(.68+sun*.62,1.,.26*in.light.w);
+    return float4(saturate(in.color*shade+float3(.053,.041,.028)*glint),1.-.55*in.light.w);
+}
+
+// The same grains seen from the sun, summed into the falcon's shadow.
+struct Speck { float4 position [[position]]; float size [[point_size]]; };
+vertex Speck grainShadowVertex(uint id [[vertex_id]],device const Motion* states [[buffer(1)]],
+                               constant Frame& f [[buffer(2)]],constant TerrainInfo& t [[buffer(3)]]) {
+    if(states[id].guide.w<.015) return {float4(2.,2.,1.,1.),1.};
+    float3 q=shadowSpace(worldPosition(states[id].position.xyz,angles(f),f),t);
+    return {float4(q.xy/shadowReach,.5,1),3.0*states[id].guide.w};
+}
+fragment float4 grainShadowLight(Speck in [[stage_in]],float2 point [[point_coord]]) {
+    float2 p=point*2.-1.;
+    return float4(.16*max(0.,1.-dot(p,p)),0,0,0);
 }

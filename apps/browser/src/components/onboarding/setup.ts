@@ -3,7 +3,7 @@ import { parseWorkspaceTheme, type WorkspaceTheme } from '../../state/workspaceT
 import type { ShellPrefs } from '../../state/shellPrefs';
 
 export const screens = {
-  source: 1,
+  source: 1, import: 1,
   layout: 2, address: 2, command: 2,
   newTab: 3, position: 3, tidy: 3, startup: 3, sharing: 3, habits: 3,
   color: 4, appearance: 4, material: 4, frame: 4, siteColor: 4, details: 4,
@@ -58,15 +58,19 @@ export function readProgress(value?: Partial<WelcomeProgress>): Progress {
   };
 }
 
-export function route(progress: Progress, layout: 'side' | 'top', glass: boolean) {
+/** The questions this setup asks. `importable` when the chosen browser's data is on this Mac. */
+export function route(progress: Progress, layout: 'side' | 'top', glass: boolean, importable = false) {
   const preset = progress.source && progress.source !== 'fresh' && !progress.custom;
   return screenOrder.filter(screen => {
-    if (screen === 'address' && layout === 'top' || screen === 'material' && !glass) return false;
+    if (screen === 'address' && layout === 'top' || screen === 'material' && !glass || screen === 'import' && !importable) return false;
     return !preset || presetScreens.has(screen);
   });
 }
 
-const presetScreens = new Set<Screen>(['source', 'color', 'material', 'frame', 'privacy', 'favorites', 'system', 'cli', 'finish']);
+const presetScreens = new Set<Screen>(['source', 'import', 'color', 'material', 'frame', 'privacy', 'favorites', 'system', 'cli', 'finish']);
+
+/** The chapters setup's progress rail names, in order (the numbers in `screens`). */
+export const chapters = ['Your browser', 'Navigation', 'Tabs', 'Appearance', 'Search & privacy', 'Pinned sites', 'macOS', 'Command line', 'Ready'] as const;
 
 export function nextScreen(current: Screen, route: Screen[], move: 'next' | 'back' | 'skip'): Screen {
   const index = screenOrder.indexOf(current);

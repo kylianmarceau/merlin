@@ -71,23 +71,32 @@ for row in range(resolution):
 (assets / 'MerlinFlight.sdf').write_bytes(field)
 
 rng = random.Random(73091)
-spacing, bevel, half_depth = .0138, .225, .265
-grains = bytearray()
-for row in range(-102, 103):
+# Sample the silhouette more finely than the hidden layers inside the falcon.
+spacing, layer_spacing = .0144, .01755
+bevel, half_depth = .225, .265
+grains = []
+rows = math.ceil(max(abs(y) for _, y in points) / (.866 * spacing))
+columns = math.ceil(max(abs(x) for x, _ in points) / spacing) + 1
+for row in range(-rows, rows + 1):
     y = row * spacing * .866
-    for col in range(-95, 96):
+    for col in range(-columns, columns + 1):
         x = (col + .5 * (row % 2)) * spacing
         d, nx, ny, station = distance_to_mark(x, y)
         if d >= 0:
             continue
         depth = half_depth - bevel + math.sqrt(bevel**2 - max(0, bevel + d)**2)
-        layers = math.ceil(2 * depth / (.90 * spacing))
+        layers = math.ceil(2 * depth / layer_spacing)
         for k in range(layers + 1):
             fraction = 2 * k / layers - 1
             px = x + spacing * rng.uniform(-.48, .48)
             py = y + spacing * rng.uniform(-.48, .48)
             z = depth * fraction + .09 * px * py + spacing * rng.uniform(-.27, .27)
-            grains.extend(struct.pack('<8h', *(round(v * 12000) for v in
-                (px, py, z, rng.random(), nx, ny, d, station))))
-(assets / 'MerlinFlight.grains').write_bytes(grains)
-print(f'{len(grains) // 16:,} grains')
+            packed = struct.pack('<8h', *(round(v * 12000) for v in
+                (px, py, z, rng.random(), nx, ny, d, station)))
+            # Rank in the tilted ring's plane gives every grain a nearby angular
+            # destination and distributes equal numbers around the full turn.
+            angle = math.atan2(py * math.cos(.49) + z * math.sin(.49), px)
+            grains.append((angle, packed))
+grains.sort(key=lambda item: item[0])
+(assets / 'MerlinFlight.grains').write_bytes(b''.join(packed for _, packed in grains))
+print(f'{len(grains):,} grains')

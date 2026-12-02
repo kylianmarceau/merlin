@@ -72,12 +72,21 @@ class AssemblyTest(unittest.TestCase):
         self.assertIsNone(manifest['sourceChanges'])
 
     def test_assembly_preserves_identity_helpers_and_sources(self):
+        font_dir = self.shell / 'Contents/Resources/OnboardingFonts'
+        font_dir.mkdir()
+        (font_dir / 'Face.otf').write_bytes(b'font')
+        shell_plist = self.shell / 'Contents/Info.plist'
+        shell_info = plistlib.loads(shell_plist.read_bytes())
+        shell_info['ATSApplicationFontsPath'] = font_dir.name
+        shell_plist.write_bytes(plistlib.dumps(shell_info))
         assemble(self.engine, self.shell, self.output)
         with (self.output / 'Contents/Info.plist').open('rb') as stream:
             info = plistlib.load(stream)
         self.assertEqual(info['CFBundleExecutable'], 'Merlin')
         self.assertEqual(info['LSMinimumSystemVersion'], '14.0')
         self.assertEqual(info['NSCameraUsageDescription'], 'Camera access')
+        fonts = self.output / 'Contents/Resources' / info['ATSApplicationFontsPath']
+        self.assertEqual((fonts / 'Face.otf').read_bytes(), b'font')
         self.assertEqual((self.output / 'Contents/MacOS/Merlin').read_text(), 'MerlinShell')
         self.assertTrue((self.output / 'Contents/MacOS/Merlin').stat().st_mode & 0o111)
         self.assertEqual((self.engine / 'Contents/MacOS/Merlin').read_text(), 'Merlin')

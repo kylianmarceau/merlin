@@ -33,6 +33,8 @@ export const font = {
   tracking: { tight: -0.6, snug: -0.2, normal: 0, wide: 0.4, label: 0.8 },
 } as const;
 
+export const setupTypeface = { fontFamily: 'IBM Plex Mono', fontWeight: font.weight.medium } as const;
+
 /** Sizes of recurring shell pieces, in points. */
 export const geometry = {
   sidebar: 252, sidebarCollapsedInset: 84, titlebar: 40, toolbar: 46,
@@ -140,11 +142,30 @@ export const setupGeometry = {
   /** The preview window: wider than tall, as a browser window is, and never wider than this. */
   mockAspect: 1.42, mockMaxWidth: 760, mockInsetX: 8, mockInsetTop: 5, mockInsetBottom: 13,
 } as const;
+/**
+ * Setup's page: one question column (step rail, title, description, answers,
+ * actions) beside a preview stage, both hung from the same top line so the
+ * page never shifts when an answer changes. Widths in points.
+ */
+export const setupLayout = {
+  frame: 1100, column: 384, compactColumn: 520,
+  /** Page margins and the gap between column and stage: a share of the window's width, kept between these. */
+  gutterMin: 32, gutterMax: 96, gutterShare: 0.065, gapMin: 44, gapMax: 104, gapShare: 0.07,
+  /** The column hangs this far down: centred for a block this tall, never higher than topMin. */
+  topMin: 64, block: 660, bottom: 48,
+  stageMax: 680, compactStage: 190,
+  rail: 3, railSegment: 18, railGap: 4, railLabelGap: 12,
+  title: 34, titleLine: 40, titleTracking: -0.7, compactTitle: 28, compactTitleLine: 34, compactTracking: -0.5,
+  body: 15, bodyLine: 22,
+  headerGap: 22, titleGap: 10, answersGap: 26, actionsGap: 26, optionGap: 8, groupGap: 20, labelGap: 8,
+  tile: 44, tileIcon: 20, option: 58, check: 18, radio: 18, radioDot: 7, button: 38, buttonPad: 22, quietPad: 14,
+  field: 96, linkGap: 18, terminal: 0.78, summaryTitle: 26, summaryLine: 32,
+} as const;
 export const snowfieldArt = {
-  wordmark: '#FFFFFF', cue: '#223B52', cueLine: '#415B70',
+  wordmark: '#FFFFFF', cue: '#FFF3E4', cueLine: '#E9D3BA',
   measure: 1160, copyWidth: 380, sectionInset: 58, rule: 35,
   title: 62, titleLine: 68, compactTitle: 37, compactLine: 43, titleTracking: -2.2, compactTracking: -1.4,
-  introTitle: 56, introLine: 64, bodyLine: 23, folioTracking: 1.3,
+  introTitle: 56, introLine: 64, bodyLine: 23,
 };
 // Ink, frosted controls and the mountain haze used throughout first launch.
 const setupDark = {
@@ -154,7 +175,9 @@ const setupDark = {
   row: '#28394A', rowSubtitle: '#C2CFDA', primary: '#DFEBF5', primaryHover: '#FFFFFF', primaryText: '#17283A',
   button: '#324559', buttonHover: '#40576B', outlinedHover: '#34485C', outlineBorder: '#677F93', outlineText: '#D8E3EC',
   iconContainer: '#35495E', progressTrack: '#54697C', progressFill: '#D4E6F5', radioOn: '#E2EFF9', radioBorder: '#8298AC',
-  radioFill: '#273A4C', glyph: '#CEDBE6',
+  radioFill: '#273A4C', glyph: '#CEDBE6', chosen: '#253546',
+  success: '#86D9A5', danger: '#FF9AA5', notice: 'rgba(22,38,55,0.86)', noticeBorder: '#6B5A3A', lift: '#000000',
+  terminal: '#1C1D20', terminalBorder: '#3A3C42', terminalText: '#E8E9EC', terminalDim: '#8D9099', terminalPrompt: '#9FD7B0',
 } as const;
 export type SetupInk = Record<keyof typeof setupDark, string>;
 export const setupInk: { dark: SetupInk; light: SetupInk } = {
@@ -162,11 +185,14 @@ export const setupInk: { dark: SetupInk; light: SetupInk } = {
   light: {
     canvas: '#A0A5B1', card: '#F8FBFE', cardBorder: '#AFBFCF', stage: '#DFE8F1', stageBorder: '#B1C0CF',
     title: '#101720', subtitle: '#151E29', steps: '#19212B', label: '#222D39',
-    tile: 'rgba(249,252,255,0.76)', tileLit: '#F8FCFF', tileBorder: '#BCCAD6', tileBorderSelected: '#405F7B',
-    row: '#E2EAF2', rowSubtitle: '#475D70', primary: '#20394F', primaryHover: '#34546D', primaryText: '#F6FAFD',
-    button: '#D6E2EC', buttonHover: '#C5D6E4', outlinedHover: '#DCE7F0', outlineBorder: '#90A4B7', outlineText: '#344D63',
-    iconContainer: '#E0EAF2', progressTrack: '#A7B9C9', progressFill: '#3E5E79', radioOn: '#2A455E', radioBorder: '#72899E',
-    radioFill: '#F3F8FC', glyph: '#405970',
+    // Answers are frosted panes that take the backdrop's warmth, edged in light, not white boxes with dark outlines.
+    tile: 'rgba(255,255,255,0.2)', tileLit: 'rgba(255,255,255,0.32)', tileBorder: 'rgba(255,255,255,0.45)', tileBorderSelected: 'rgba(255,255,255,0.92)',
+    row: '#E2EAF2', rowSubtitle: 'rgba(23,25,29,0.62)', primary: '#17191D', primaryHover: '#2D3036', primaryText: '#FFFFFF',
+    button: 'rgba(23,25,29,0.08)', buttonHover: 'rgba(23,25,29,0.12)', outlinedHover: 'rgba(255,255,255,0.4)', outlineBorder: 'rgba(23,25,29,0.22)', outlineText: 'rgba(23,25,29,0.78)',
+    iconContainer: 'rgba(255,255,255,0.42)', progressTrack: 'rgba(16,23,32,0.16)', progressFill: '#17191D', radioOn: '#17191D', radioBorder: 'rgba(23,25,29,0.34)',
+    radioFill: 'rgba(255,255,255,0.32)', glyph: 'rgba(23,25,29,0.72)', chosen: 'rgba(255,255,255,0.62)',
+    success: '#2B7A50', danger: '#A8232F', notice: 'rgba(255,251,243,0.9)', noticeBorder: '#D9C39A', lift: '#0B1520',
+    terminal: '#1C1D20', terminalBorder: '#3A3C42', terminalText: '#E8E9EC', terminalDim: '#8D9099', terminalPrompt: '#9FD7B0',
   },
 };
 /** Older setup colours the source, privacy and finish scenes still draw with. */

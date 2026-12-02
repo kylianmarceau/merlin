@@ -20,7 +20,8 @@ float fogNoise(float2 p) {
 
 float3 mist(float2 uv) {
     float sweep=smoothstep(-.36,1.35,uv.x+.13*sin(3.4*uv.y-.8));
-    float3 c=mix(float3(.455,.474,.525),float3(.732,.748,.791),sweep);
+    // The same dusty Martian air the opening film fades into.
+    float3 c=mix(float3(.50,.365,.275),float3(.86,.70,.55),sweep);
     float cloud=fogNoise(uv*float2(3.4,1.85)+float2(3.6,2.1));
     c+=(cloud-.45)*.072;
     float2 cell=uv*float2(26.4,14.8);

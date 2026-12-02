@@ -6,16 +6,39 @@ export * from './protocol';
 
 type NativeEngine = {
   call(windowId: string, method: string, args: string): Promise<string>;
-  setupImportProfiles(browser: string): Promise<SetupImportProfile[]>;
+  /** Older engines return the list and throw when there is none. */
+  setupImportProfiles(browser: string): Promise<SetupImportProfile[] | SetupImportProfiles>;
   setupImport(windowId: string, browser: string, profile: string, categories: string[]): Promise<SetupImportResult[]>;
+  setupImportSources?(): Promise<string[]>;
+  openImportAccess?(): Promise<boolean>;
   addListener(name: 'browserEvent', listener: (event: { json: string }) => void): { remove(): void };
 };
 
 export type SetupImportProfile = { id: string; name: string };
-export type SetupImportResult = { category: string; count: number; skipped?: number; error?: string };
+/** A browser's profiles, or why there are none: `access` when macOS privacy protection refused the read. */
+export type SetupImportProfiles = { profiles: SetupImportProfile[]; error?: string; access?: boolean };
+/** `found` is how many the source had; `skipped` were already in Merlin. */
+export type SetupImportResult = { category: string; count: number; found?: number; skipped?: number; error?: string; access?: boolean };
 
-export function setupImportProfiles(browser: string) {
-  return requireNativeModule<NativeEngine>('MerlinEngine').setupImportProfiles(browser);
+export async function setupImportProfiles(browser: string): Promise<SetupImportProfiles> {
+  try {
+    const reply = await requireNativeModule<NativeEngine>('MerlinEngine').setupImportProfiles(browser);
+    return Array.isArray(reply) ? { profiles: reply } : reply;
+  } catch (reason) {
+    return { profiles: [], error: reason instanceof Error ? reason.message : String(reason) };
+  }
+}
+
+/** Browsers whose data is on this Mac, whether or not the app is still installed. */
+export async function setupImportSources(): Promise<string[]> {
+  const native = requireNativeModule<NativeEngine>('MerlinEngine');
+  return native.setupImportSources ? native.setupImportSources() : [];
+}
+
+/** Opens Privacy & Security › Full Disk Access. False when this engine can't. */
+export async function openImportAccess(): Promise<boolean> {
+  const native = requireNativeModule<NativeEngine>('MerlinEngine');
+  return native.openImportAccess ? native.openImportAccess() : false;
 }
 
 export function importSetupProfile(windowId: string, browser: string, profile: string, categories: string[]) {

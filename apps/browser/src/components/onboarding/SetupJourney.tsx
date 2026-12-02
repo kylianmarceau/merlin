@@ -1,23 +1,44 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Image, ScrollView, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import { DragRegion, Fade, JourneyPage, SnowJourney, Text, WelcomeFilm, curve, duration, font, geometry, setupGeometry, snowfieldArt as art, space, useTheme } from '../ui';
-import { SecondaryButton, useSetupInk } from './SetupParts';
-import { screenOrder, screens, type Screen } from './setup';
+import { DragRegion, Fade, Glyph, JourneyPage, SnowJourney, Text, WelcomeFilm, curve, duration, font, geometry, setupGeometry, setupLayout as L,
+  snowfieldArt as art, space, useTheme } from '../ui';
+import { TextButton, useSetupInk } from './SetupParts';
+import { chapters, screenOrder, screens, type Screen } from './setup';
 import { Snowfield, wordmark } from './Snowfield';
 
 const poster = require('./flight-poster.jpg');
-const chapters = ['Browser presets', 'Navigation', 'Tab behavior', 'Appearance', 'Search & privacy', 'Pinned sites', 'macOS', 'Command line', 'Your workspace'];
 // A destination for each question, including the short preset and Skip routes.
 const stations = new Map(screenOrder.map((screen, index) => [screen, index + 1]));
 export type JourneyEntry = { screen: Screen; title: string; detail: string };
 
 type Props = {
   opening: boolean; take: number; onEnter(): void; onEdit(screen: Screen): void;
-  entries: JourneyEntry[]; screen: Screen; title: string; detail: string; question: string; preview?: React.ReactNode;
-  children: React.ReactNode; compact: boolean; size: { width: number; height: number };
+  entries: JourneyEntry[]; screen: Screen; title: string; detail: string;
+  /** This question's place in its chapter, for the rail. */
+  step: { index: number; count: number }; preview?: React.ReactNode;
+  /** The answers; then the status line, the actions, and quiet links under them. */
+  children: React.ReactNode; status?: React.ReactNode; actions: React.ReactNode; links?: React.ReactNode;
+  compact: boolean; size: { width: number; height: number };
 };
 
-export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, title, detail, question, preview, children, compact, size }: Props) {
+/** Nine short segments, one a chapter: done ones filled, the current one filled as far as its questions go. */
+function ChapterRail({ chapter, step }: { chapter: number; step: Props['step'] }) {
+  const ink = useSetupInk();
+  return <View accessible accessibilityLabel={`Step ${chapter} of ${chapters.length}, ${chapters[chapter - 1]}`}
+    style={{ flexDirection: 'row', alignItems: 'center', gap: L.railLabelGap }}>
+    <View style={{ flexDirection: 'row', gap: L.railGap }}>
+      {chapters.map((name, index) => {
+        const filled = index + 1 < chapter ? 1 : index + 1 === chapter ? (step.index + 1) / Math.max(1, step.count) : 0;
+        return <View key={name} style={{ width: L.railSegment, height: L.rail, borderRadius: L.rail / 2, overflow: 'hidden', backgroundColor: ink.progressTrack }}>
+          <View style={{ width: `${filled * 100}%`, height: '100%', backgroundColor: ink.progressFill }} />
+        </View>;
+      })}
+    </View>
+    <Text variant="label" weight="semibold" style={{ color: ink.steps }}>{chapters[chapter - 1]}</Text>
+  </View>;
+}
+
+export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, title, detail, step, preview, children, status, actions, links, compact, size }: Props) {
   const ink = useSetupInk();
   const { reduceMotion } = useTheme();
   const scroll = useRef<ScrollView>(null);
@@ -36,7 +57,13 @@ export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, 
   const lastContent = useRef<React.ReactNode>(null);
   const outgoing = useRef<React.ReactNode>(null);
   const openingHeight = Math.max(1, size.height);
-  const headerPad = compact ? 26 : Math.max(46, Math.min(100, size.width * .065));
+  const gutter = Math.max(L.gutterMin, Math.min(L.gutterMax, size.width * L.gutterShare));
+  const columnGap = Math.max(L.gapMin, Math.min(L.gapMax, size.width * L.gapShare));
+  const frame = Math.min(L.frame, size.width - gutter * 2);
+  const stageWidth = Math.min(L.stageMax, frame - L.column - columnGap);
+  const stageHeight = compact ? L.compactStage : Math.max(0, stageWidth / setupGeometry.mockAspect);
+  // Hang the page from a fixed line, so a longer answer list never moves what's above it.
+  const hang = Math.max(L.topMin, (size.height - Math.max(L.block, stageHeight + L.headerGap * 2)) / 2);
   const chapterHeight = Math.max(1, size.height);
   const stopScroll = useCallback(() => { cancelAnimationFrame(tween.current); tween.current = 0; }, []);
   useEffect(() => stopScroll, [stopScroll]);
@@ -107,23 +134,22 @@ export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, 
       station: stations.get(id)!,
     })));
   }, [film, entries, displayed.length, chapterHeight, layoutVersion]);
-  const activeBody = <View style={{ width: '100%', maxWidth: art.measure, alignSelf: 'center', gap: compact ? 22 : 36 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
-      <Text variant="mono" style={{ color: ink.steps, fontSize: font.size.caption, letterSpacing: art.folioTracking }}>{String(screens[screen]).padStart(2, '0')} / 09</Text>
-      <View style={{ height: geometry.hairline, width: art.rule, backgroundColor: ink.progressFill }} />
-      <Text variant="section" style={{ color: ink.steps, letterSpacing: art.folioTracking }}>{chapters[screens[screen] - 1]}</Text>
-      <View style={{ flex: 1 }} />
-      {!!question && <Text variant="mono" style={{ color: ink.steps, fontSize: font.size.caption }}>{question}</Text>}
+  const titleStyle = { fontSize: compact ? L.compactTitle : L.title, lineHeight: compact ? L.compactTitleLine : L.titleLine,
+    letterSpacing: compact ? L.compactTracking : L.titleTracking, fontWeight: font.weight.semibold, color: ink.title } as const;
+  const stage = preview && <View style={{ height: stageHeight, width: compact ? '100%' : stageWidth }}>{preview}</View>;
+  const activeBody = <View style={{ width: frame, alignSelf: 'center', flexDirection: 'row', alignItems: 'flex-start',
+    justifyContent: compact ? 'center' : 'space-between', gap: columnGap }}>
+    <View style={{ width: compact ? '100%' : L.column, maxWidth: compact ? L.compactColumn : undefined }}>
+      <ChapterRail chapter={screens[screen]} step={step} />
+      <Text accessibilityRole="header" style={{ ...titleStyle, marginTop: L.headerGap }}>{title}</Text>
+      <Text style={{ marginTop: L.titleGap, fontSize: L.body, lineHeight: L.bodyLine, color: ink.subtitle }}>{detail}</Text>
+      {compact && stage && <View style={{ marginTop: L.answersGap }}>{stage}</View>}
+      <View style={{ marginTop: L.answersGap, gap: L.optionGap }}>{children}</View>
+      {status && <View style={{ marginTop: L.optionGap * 2 }}>{status}</View>}
+      <View style={{ marginTop: L.actionsGap, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm }}>{actions}</View>
+      {links && <View style={{ marginTop: L.optionGap * 2, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: L.linkGap }}>{links}</View>}
     </View>
-    <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'flex-start', gap: compact ? 20 : Math.min(85, size.width * .065) }}>
-      <View style={{ ...(compact ? {} : { flex: 0.94 }), gap: space.lg }}>
-        <Text accessibilityRole="header" style={{ fontSize: compact ? art.compactTitle : Math.min(art.title, size.width * .047), lineHeight: compact ? art.compactLine : Math.min(art.titleLine, size.width * .052),
-          fontWeight: font.weight.light, letterSpacing: compact ? art.compactTracking : art.titleTracking, color: ink.title }}>{title}</Text>
-        <Text style={{ maxWidth: art.copyWidth, fontSize: font.size.title, lineHeight: art.bodyLine, color: ink.subtitle }}>{detail}</Text>
-        {preview && <View style={{ height: compact ? 150 : Math.min(242, size.height * .30), marginTop: compact ? 0 : 14 }}>{preview}</View>}
-      </View>
-      <View style={{ ...(compact ? {} : { flex: 1 }), gap: space.md }}>{children}</View>
-    </View>
+    {!compact && stage && <View style={{ marginTop: font.line.label + L.headerGap }}>{stage}</View>}
   </View>;
   useLayoutEffect(() => { lastContent.current = activeBody; });
   return <View style={{ flex: 1 }}>
@@ -137,7 +163,7 @@ export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, 
       {film && <View style={{ height: openingHeight }}>
         <Animated.View style={[StyleSheet.absoluteFill, { opacity: filmAlpha, transform: [{ translateY: linger }] }]}>
           <Image accessible={false} source={poster} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
-          <WelcomeFilm key={take} accessible accessibilityRole="image" accessibilityLabel="Snow swirls into the Merlin falcon. Drag through the grains to stir them."
+          <WelcomeFilm key={take} accessible accessibilityRole="image" accessibilityLabel="Sand from a Martian canyon swirls into the Merlin falcon. Drag through the grains to stir them."
             accessibilityHint="Scroll down for setup, press Escape to continue, or M to toggle sound."
             style={StyleSheet.absoluteFill} inView={atOpening} soundEnabled={atOpening && !muted}
             onFinished={() => { setEndedTake(take); onEnter(); }} onToggleMute={() => setMuted(m => !m)} onContinue={() => goTo(openingHeight)} />
@@ -165,14 +191,21 @@ export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, 
           if (pending.current?.id === entry.screen) arrive();
         }}>
           <JourneyPage station={stations.get(entry.screen)!} style={{ minHeight: active ? chapterHeight : Math.max(chapterHeight, frames.current.get(entry.screen)?.height ?? 0),
-          paddingHorizontal: headerPad, paddingTop: Math.min(100, Math.max(56, size.height * .105)), paddingBottom: art.sectionInset,
-          justifyContent: 'center' }}>
+          paddingHorizontal: gutter, paddingTop: hang, paddingBottom: L.bottom,
+          justifyContent: active ? 'flex-start' : 'center' }}>
           {active ? activeBody : departing ? <View pointerEvents="none" accessibilityElementsHidden>{leaving === entry.screen ? outgoing.current : lastContent.current}</View> :
-            <View style={{ alignSelf: 'center', width: '100%', maxWidth: art.measure, alignItems: 'flex-start', gap: space.lg }}>
-              <Text variant="mono" style={{ color: ink.steps }}>{String(screens[entry.screen]).padStart(2, '0')} / 09    {chapters[screens[entry.screen] - 1]}</Text>
-              <Text accessibilityRole="header" style={{ fontSize: compact ? 32 : 43, lineHeight: compact ? 39 : 52, letterSpacing: art.compactTracking, color: ink.title }}>{entry.title}</Text>
-              <Text style={{ color: ink.subtitle, fontSize: font.size.title, lineHeight: art.bodyLine }}>{entry.detail}</Text>
-              <SecondaryButton label={before ? 'Revisit this question' : 'Return to current question'} onPress={() => before ? onEdit(entry.screen) : goTo(frames.current.get(screen)?.y ?? 0)} />
+            <View style={{ alignSelf: 'center', width: frame, alignItems: 'flex-start' }}>
+              <View style={{ width: compact ? '100%' : L.column, gap: L.titleGap }}>
+                <Text variant="label" weight="semibold" style={{ color: ink.steps }}>{chapters[screens[entry.screen] - 1]}</Text>
+                <Text accessibilityRole="header" style={{ fontSize: L.summaryTitle, lineHeight: L.summaryLine, letterSpacing: L.compactTracking,
+                  fontWeight: font.weight.semibold, color: ink.title }}>{entry.title}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+                  {before && <Glyph name="checkmark" size={geometry.iconSmall} weight="bold" color={ink.success} />}
+                  <Text style={{ flex: 1, fontSize: L.body, lineHeight: L.bodyLine, color: ink.subtitle }}>{entry.detail}</Text>
+                </View>
+                <TextButton label={before ? 'Change this answer' : 'Back to the current question'} icon={before ? 'pencil' : 'arrow.down'}
+                  onPress={() => before ? onEdit(entry.screen) : goTo(frames.current.get(screen)?.y ?? 0)} />
+              </View>
             </View>}
           </JourneyPage>
         </Animated.View>;
@@ -185,7 +218,7 @@ export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, 
         <Image accessible={false} source={wordmark} resizeMode="contain" style={{ width: setupGeometry.filmWordmarkWidth, height: setupGeometry.filmWordmarkHeight, tintColor: art.wordmark }} />
       </View>
       {endedTake === take && <View pointerEvents="none" style={{ position: 'absolute', bottom: space.xl, alignSelf: 'center', alignItems: 'center', gap: space.sm }}>
-        <Text variant="mono" style={{ color: art.cue, fontSize: font.size.caption, letterSpacing: art.folioTracking }}>Scroll to set up</Text>
+        <Text variant="body" style={{ color: art.cue }}>Scroll to set up</Text>
         <View style={{ width: geometry.hairline, height: font.line.title, backgroundColor: art.cueLine }} />
       </View>}
     </Animated.View>}

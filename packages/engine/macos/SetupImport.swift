@@ -1,12 +1,16 @@
+import AppKit
+import Compression
 import Foundation
 import SQLite3
-import Compression
 
-/// Read only the browser data a person selected. Credential import stays in
-/// Chromium's password manager, which owns the file picker and authentication.
+/// Read only the browser data a person selected. Databases are read from a
+/// temporary clone, so a browser that is still open (and holds its locks)
+/// doesn't block the import. Credential import stays in Chromium's password
+/// manager, which owns the file picker and authentication.
 enum SetupImport {
   private enum Family { case chromium, firefox, safari }
   private struct Source {
+    let name: String
     let path: String
     let family: Family
   }
@@ -14,29 +18,68 @@ enum SetupImport {
     let id: String
     let name: String
     let directory: URL
+    let used: Date
   }
-  private struct ImportFailure: LocalizedError {
+  struct ImportFailure: LocalizedError {
     let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+    /// macOS privacy protection refused the read; Full Disk Access lifts it.
+    let access: Bool
+    init(_ message: String, access: Bool = false) {
+      errorDescription = message
+      self.access = access
+    }
   }
   private static let sources: [String: Source] = [
-    "arc": Source(path: "Application Support/Arc/User Data", family: .chromium),
-    "dia": Source(path: "Application Support/Dia/User Data", family: .chromium),
-    "chrome": Source(path: "Application Support/Google/Chrome", family: .chromium),
-    "brave": Source(path: "Application Support/BraveSoftware/Brave-Browser", family: .chromium),
-    "edge": Source(path: "Application Support/Microsoft Edge", family: .chromium),
-    "helium": Source(path: "Application Support/net.imput.helium", family: .chromium),
-    "firefox": Source(path: "Application Support/Firefox", family: .firefox),
-    "zen": Source(path: "Application Support/zen", family: .firefox),
-    "safari": Source(path: "Safari", family: .safari),
+    "arc": Source(name: "Arc", path: "Application Support/Arc/User Data", family: .chromium),
+    "dia": Source(name: "Dia", path: "Application Support/Dia/User Data", family: .chromium),
+    "chrome": Source(name: "Chrome", path: "Application Support/Google/Chrome", family: .chromium),
+    "brave": Source(name: "Brave", path: "Application Support/BraveSoftware/Brave-Browser", family: .chromium),
+    "edge": Source(name: "Edge", path: "Application Support/Microsoft Edge", family: .chromium),
+    "helium": Source(name: "Helium", path: "Application Support/net.imput.helium", family: .chromium),
+    "firefox": Source(name: "Firefox", path: "Application Support/Firefox", family: .firefox),
+    "zen": Source(name: "Zen", path: "Application Support/zen", family: .firefox),
+    "safari": Source(name: "Safari", path: "Safari", family: .safari),
   ]
+  /// Folders the source's top-level bookmark roots become, under "Imported from …".
+  static let barFolder = "Bookmarks Bar"
+  private static let window = 90.0 * 86400
+  private static let historyLimit = 10000
+  private static let batchSize = 20
 
   static let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
 
+  /// Browsers whose data folder exists on this Mac, installed or not.
+  static func available(library: URL = library) -> [String] {
+    sources.keys.sorted().filter { id in
+      var folder: ObjCBool = false
+      let root = library.appendingPathComponent(sources[id]!.path)
+      return FileManager.default.fileExists(atPath: root.path, isDirectory: &folder) && folder.boolValue
+    }
+  }
+
   static func list(_ browser: String, library: URL = library) throws -> [[String: String]] {
     guard let source = sources[browser] else { return [] }
-    return try profiles(source, library: library)
-      .map { ["id": $0.id, "name": $0.name] }
+    do {
+      return try profiles(source, library: library).map { ["id": $0.id, "name": $0.name] }
+    } catch {
+      throw failure(error, missing: "Merlin couldn’t find \(source.name) data on this Mac.")
+    }
+  }
+
+  /// The profiles, or why there are none, for the setup assistant.
+  static func describe(_ browser: String, library: URL = library) -> [String: Any] {
+    do {
+      return ["profiles": try list(browser, library: library)]
+    } catch {
+      let reason = failure(error, missing: "")
+      return ["profiles": [[String: String]](), "error": reason.errorDescription ?? "", "access": reason.access]
+    }
+  }
+
+  /// Privacy & Security › Full Disk Access, where a person can let Merlin read Safari's data.
+  static func openAccessSettings() -> Bool {
+    guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") else { return false }
+    return NSWorkspace.shared.open(url)
   }
 
   private static func dictionary(_ url: URL, plist: Bool = false) throws -> [String: Any] {
@@ -48,32 +91,53 @@ enum SetupImport {
     return result
   }
 
+  private static func modified(_ url: URL) -> Date {
+    (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+  }
+
   private static func profiles(_ source: Source, library: URL) throws -> [Profile] {
     let root = library.appendingPathComponent(source.path)
-    if source.family == .safari { return [Profile(id: "default", name: "Safari", directory: root)] }
     let manager = FileManager.default
-    if source.family == .chromium {
+    switch source.family {
+    case .safari:
+      // Reading the folder surfaces macOS's privacy refusal before anything is selected.
+      _ = try manager.contentsOfDirectory(atPath: root.path)
+      return [Profile(id: "default", name: "Safari", directory: root, used: .distantPast)]
+    case .chromium:
       let names = try manager.contentsOfDirectory(atPath: root.path)
       let state = try? dictionary(root.appendingPathComponent("Local State"))
-      let metadata = (state?["profile"] as? [String: Any])?["info_cache"] as? [String: [String: Any]] ?? [:]
-      return names.sorted().compactMap { name in
+      let profile = state?["profile"] as? [String: Any]
+      let metadata = profile?["info_cache"] as? [String: [String: Any]] ?? [:]
+      let lastUsed = profile?["last_used"] as? String
+      let found = names.compactMap { name -> Profile? in
+        guard !["System Profile", "Guest Profile"].contains(name), metadata.isEmpty || metadata[name] != nil else { return nil }
         let directory = root.appendingPathComponent(name)
         let files = (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
-        guard files.contains("Preferences") || files.contains("Bookmarks") || files.contains("History") else { return nil }
-        return Profile(id: name, name: metadata[name]?["name"] as? String ?? name, directory: directory)
+        guard files.contains("Bookmarks") || files.contains("History") || files.contains("Preferences") else { return nil }
+        let used = max(modified(directory.appendingPathComponent("History")), modified(directory.appendingPathComponent("Preferences")))
+        return Profile(id: name, name: metadata[name]?["name"] as? String ?? name, directory: directory, used: used)
       }
-    }
-    let ini = try String(contentsOf: root.appendingPathComponent("profiles.ini"), encoding: .utf8)
-    return ini.components(separatedBy: "[Profile").dropFirst().compactMap { section in
-      var fields = [String: String]()
-      for line in section.components(separatedBy: .newlines).dropFirst() {
-        if line.hasPrefix("[") { break }
-        let pair = line.split(separator: "=", maxSplits: 1)
-        if pair.count == 2 { fields[String(pair[0])] = String(pair[1]) }
+      return found.sorted { a, b in
+        if (a.id == lastUsed) != (b.id == lastUsed) { return a.id == lastUsed }
+        return a.used > b.used
       }
-      guard let path = fields["Path"] else { return nil }
-      let directory = fields["IsRelative"] == "0" ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
-      return Profile(id: path, name: fields["Name"] ?? directory.lastPathComponent, directory: directory)
+    case .firefox:
+      let ini = try String(contentsOf: root.appendingPathComponent("profiles.ini"), encoding: .utf8)
+      let found = ini.components(separatedBy: "[Profile").dropFirst().compactMap { section -> Profile? in
+        var fields = [String: String]()
+        for line in section.components(separatedBy: .newlines).dropFirst() {
+          if line.hasPrefix("[") { break }
+          let pair = line.split(separator: "=", maxSplits: 1)
+          if pair.count == 2 { fields[String(pair[0])] = String(pair[1]) }
+        }
+        guard let path = fields["Path"] else { return nil }
+        let directory = fields["IsRelative"] == "0" ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
+        // A profile that was never opened has no places database and nothing to bring.
+        let places = directory.appendingPathComponent("places.sqlite")
+        guard manager.fileExists(atPath: places.path) else { return nil }
+        return Profile(id: path, name: fields["Name"] ?? directory.lastPathComponent, directory: directory, used: modified(places))
+      }
+      return found.sorted { $0.used > $1.used }
     }
   }
 
@@ -89,7 +153,8 @@ enum SetupImport {
       }
       directory = selected.directory
     } catch {
-      return categories.map { ["category": $0, "count": 0, "error": error.localizedDescription] }
+      let reason = failure(error, missing: "Merlin couldn’t find this browser’s data on this Mac.")
+      return categories.map { ["category": $0, "count": 0, "error": reason.errorDescription ?? "", "access": reason.access] }
     }
 
     return categories.map { category in
@@ -111,23 +176,50 @@ enum SetupImport {
       do {
         let rows: [[String: Any]]
         switch category {
-        case "bookmarks": rows = try bookmarks(directory, source.family)
+        case "bookmarks": rows = try bookmarks(directory, source, browser: browser)
         case "history": rows = try history(directory, source.family)
         case "tabs":
-          if browser == "arc", let sidebar = try? arcTabs(directory) { rows = sidebar }
+          if browser == "arc", let sidebar = try? arcTabs(directory), !sidebar.isEmpty { rows = sidebar }
           else { rows = try tabs(directory, source.family) }
         default: throw ImportFailure("This category uses the native file importer.")
         }
         for row in rows {
           batch.append(row)
-          if batch.count == 4 { try writeBatch() }
+          if batch.count == batchSize { try writeBatch() }
         }
         try writeBatch()
-        return ["category": category, "count": count, "skipped": rows.count - count]
+        return ["category": category, "count": count, "found": rows.count, "skipped": rows.count - count]
       } catch {
-        return ["category": category, "count": count, "error": error.localizedDescription]
+        let reason = failure(error, missing: missing(category, source))
+        // Nothing to read is an empty category, not a failure.
+        if !reason.access, reason.errorDescription == missing(category, source), count == 0 {
+          return ["category": category, "count": 0, "found": 0, "skipped": 0]
+        }
+        return ["category": category, "count": count, "error": reason.errorDescription ?? "", "access": reason.access]
       }
     }
+  }
+
+  private static func missing(_ category: String, _ source: Source) -> String {
+    "No \(category == "tabs" ? "saved tabs" : category) in this \(source.name) profile."
+  }
+
+  /// Turns a file error into words a person can act on, and marks macOS privacy refusals.
+  private static func failure(_ error: Error, missing: String) -> ImportFailure {
+    if let failure = error as? ImportFailure { return failure }
+    let error = error as NSError
+    let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError
+    let posix = error.domain == NSPOSIXErrorDomain ? error.code
+      : underlying?.domain == NSPOSIXErrorDomain ? underlying?.code ?? 0 : 0
+    if (error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoPermissionError)
+      || posix == Int(EPERM) || posix == Int(EACCES) {
+      return ImportFailure("macOS is keeping Merlin from reading this browser’s data.", access: true)
+    }
+    if (error.domain == NSCocoaErrorDomain && [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code))
+      || posix == Int(ENOENT), !missing.isEmpty {
+      return ImportFailure(missing)
+    }
+    return ImportFailure("Merlin couldn’t read this data. Quit the browser and try again.")
   }
 
   private static func sendBatch(_ window: String, _ args: String) -> String {
@@ -143,166 +235,287 @@ enum SetupImport {
     return candidate
   }
 
-  private static func bookmarks(_ directory: URL, _ family: Family) throws -> [[String: Any]] {
-    if family == .firefox {
-      var children = [Int64: [(id: Int64, title: String, url: String, folder: Bool)]]()
-      try query(directory.appendingPathComponent("places.sqlite"), """
-        SELECT b.id, b.parent, COALESCE(b.title,''), COALESCE(p.url,''), b.type
+  // MARK: Bookmarks
+
+  private static func bookmarks(_ directory: URL, _ source: Source, browser: String) throws -> [[String: Any]] {
+    let top = ["Imported from " + source.name]
+    switch source.family {
+    case .firefox:
+      var children = [Int64: [(id: Int64, title: String, url: String, folder: Bool, guid: String)]]()
+      try query(directory.appendingPathComponent("places.sqlite"), [
+        """
+        SELECT b.id, b.parent, COALESCE(b.title,''), COALESCE(p.url,''), b.type, COALESCE(b.guid,'')
         FROM moz_bookmarks b LEFT JOIN moz_places p ON b.fk=p.id
         WHERE b.type IN (1,2) ORDER BY b.parent,b.position
-        """) { row in
+        """,
+      ]) { row in
         children[sqlite3_column_int64(row, 1), default: []].append(
-          (sqlite3_column_int64(row, 0), column(row, 2), column(row, 3), sqlite3_column_int(row, 4) == 2))
+          (sqlite3_column_int64(row, 0), column(row, 2), column(row, 3), sqlite3_column_int(row, 4) == 2, column(row, 5)))
       }
+      // Firefox's roots by their fixed GUIDs; tags repeat bookmarks by tag and are skipped.
+      let roots = ["toolbar_____": [barFolder], "menu________": ["Bookmarks Menu"],
+                   "unfiled_____": [], "mobile______": ["Mobile Bookmarks"]]
       var result = [[String: Any]]()
       func walk(_ parent: Int64, folders: [String]) {
-        guard folders.count < 12 else { return }
+        guard folders.count < 14 else { return }
         for child in children[parent] ?? [] {
-          if child.folder { walk(child.id, folders: child.title.isEmpty ? folders : folders + [child.title]) }
-          else if let url = webURL(child.url) { result.append(bookmark(url, child.title, folders)) }
+          if child.folder {
+            if child.guid == "tags________" { continue }
+            if child.guid == "root________" { walk(child.id, folders: folders); continue }
+            if let mapped = roots[child.guid] { walk(child.id, folders: folders + mapped); continue }
+            walk(child.id, folders: child.title.isEmpty ? folders : folders + [child.title])
+          } else if let url = webURL(child.url) {
+            result.append(bookmark(url, child.title, folders))
+          }
         }
       }
-      walk(0, folders: [])
+      walk(0, folders: top)
+      return result
+    case .safari:
+      let document = try dictionary(directory.appendingPathComponent("Bookmarks.plist"), plist: true)
+      var result = [[String: Any]]()
+      func walk(_ node: [String: Any], folders: [String], depth: Int) {
+        guard depth < 14 else { return }
+        let title = (node["URIDictionary"] as? [String: Any])?["title"] as? String ?? node["Title"] as? String ?? ""
+        if let url = webURL(node["URLString"] as? String) { result.append(bookmark(url, title, folders)) }
+        for child in node["Children"] as? [[String: Any]] ?? [] {
+          let name = child["Title"] as? String ?? ""
+          let nested: [String]
+          if depth == 0, name == "BookmarksBar" { nested = folders + [barFolder] }
+          else if depth == 0, name == "BookmarksMenu" { nested = folders + ["Bookmarks Menu"] }
+          else if depth == 0, name == "com.apple.ReadingList" { nested = folders + ["Reading List"] }
+          else if child["WebBookmarkType"] as? String == "WebBookmarkTypeList" || child["Children"] != nil {
+            nested = name.isEmpty ? folders : folders + [name]
+          } else { nested = folders }
+          if child["Children"] != nil { walk(child, folders: nested, depth: depth + 1) }
+          else if let url = webURL(child["URLString"] as? String) {
+            let leaf = (child["URIDictionary"] as? [String: Any])?["title"] as? String ?? name
+            result.append(bookmark(url, leaf, folders))
+          }
+        }
+      }
+      walk(document, folders: top, depth: 0)
+      return result
+    case .chromium:
+      var result = [[String: Any]]()
+      let file = directory.appendingPathComponent("Bookmarks")
+      if FileManager.default.fileExists(atPath: file.path) || browser != "arc" {
+        let document = try dictionary(file)
+        func walk(_ node: [String: Any], folders: [String], depth: Int) {
+          guard depth < 14 else { return }
+          if let url = webURL(node["url"] as? String) {
+            result.append(bookmark(url, node["name"] as? String ?? "", folders))
+          }
+          for child in node["children"] as? [[String: Any]] ?? [] {
+            let name = child["name"] as? String ?? ""
+            walk(child, folders: child["type"] as? String == "folder" && !name.isEmpty ? folders + [name] : folders, depth: depth + 1)
+          }
+        }
+        let roots = document["roots"] as? [String: Any] ?? [:]
+        for (key, folder) in [("bookmark_bar", [barFolder]), ("other", []), ("synced", ["Mobile Bookmarks"])] {
+          if let root = roots[key] as? [String: Any] { walk(root, folders: top + folder, depth: 0) }
+        }
+      }
+      // Arc keeps its sidebar's pinned tabs and folders outside Chromium's bookmarks.
+      if browser == "arc", let pinned = try? arcSidebar(directory).pinned { result += pinned }
       return result
     }
-    let safari = family == .safari
-    let document = try dictionary(directory.appendingPathComponent(safari ? "Bookmarks.plist" : "Bookmarks"), plist: safari)
-    var result = [[String: Any]]()
-    func walk(_ node: [String: Any], folders: [String], depth: Int) {
-      guard depth < 12 else { return }
-      let title = safari
-        ? (node["URIDictionary"] as? [String: Any])?["title"] as? String ?? node["Title"] as? String ?? ""
-        : node["name"] as? String ?? ""
-      if let url = webURL(node[safari ? "URLString" : "url"] as? String) {
-        result.append(bookmark(url, title, folders))
-      }
-      for child in node[safari ? "Children" : "children"] as? [[String: Any]] ?? [] {
-        walk(child, folders: title.isEmpty ? folders : folders + [title], depth: depth + 1)
-      }
-    }
-    if safari { walk(document, folders: [], depth: 0) }
-    else {
-      let roots = document["roots"] as? [String: [String: Any]] ?? [:]
-      for key in roots.keys.sorted() {
-        if let root = roots[key] { walk(root, folders: [], depth: 0) }
-      }
-    }
-    return result
   }
 
   private static func bookmark(_ url: String, _ title: String, _ folders: [String]) -> [String: Any] {
     ["url": url, "title": String(title.prefix(160)), "folders": folders.map { String($0.prefix(48)) }]
   }
 
+  // MARK: History
+
   private static func history(_ directory: URL, _ family: Family) throws -> [[String: Any]] {
+    let now = Date().timeIntervalSince1970
+    let since = now - window
     let name: String
-    let sql: String
+    let statements: [String]
     switch family {
     case .chromium:
       name = "History"
-      sql = "SELECT url, title, last_visit_time / 1000000.0 - 11644473600, visit_count FROM urls WHERE last_visit_time > 0 ORDER BY last_visit_time DESC"
+      let bound = Int64((since + 11644473600) * 1000000)
+      let select = "SELECT url, title, last_visit_time / 1000000.0 - 11644473600, visit_count FROM urls WHERE last_visit_time > \(bound)"
+      let order = " ORDER BY last_visit_time DESC LIMIT \(historyLimit)"
+      statements = [select + " AND hidden = 0" + order, select + order]
     case .firefox:
       name = "places.sqlite"
-      sql = "SELECT url, title, last_visit_date / 1000000.0, visit_count FROM moz_places WHERE last_visit_date > 0 ORDER BY last_visit_date DESC"
+      statements = ["""
+        SELECT url, title, last_visit_date / 1000000.0, visit_count FROM moz_places
+        WHERE last_visit_date > \(Int64(since * 1000000)) AND hidden = 0
+        ORDER BY last_visit_date DESC LIMIT \(historyLimit)
+        """, """
+        SELECT url, title, last_visit_date / 1000000.0, visit_count FROM moz_places
+        WHERE last_visit_date > \(Int64(since * 1000000)) ORDER BY last_visit_date DESC LIMIT \(historyLimit)
+        """]
     case .safari:
       name = "History.db"
-      sql = """
+      statements = ["""
         SELECT i.url, v.title, v.visit_time + 978307200, i.visit_count FROM history_items i
         JOIN history_visits v ON v.id=(SELECT id FROM history_visits WHERE history_item=i.id ORDER BY visit_time DESC LIMIT 1)
-        ORDER BY v.visit_time DESC
-        """
+        WHERE v.visit_time > \(Int64(since - 978307200))
+        ORDER BY v.visit_time DESC LIMIT \(historyLimit)
+        """]
     }
     var result = [[String: Any]]()
-    try query(directory.appendingPathComponent(name), sql) { row in
+    try query(directory.appendingPathComponent(name), statements) { row in
       guard let url = webURL(column(row, 0)) else { return }
+      let time = sqlite3_column_double(row, 2)
+      guard time > since, time < now + 86400 else { return }
       result.append(["url": url, "title": String(column(row, 1).prefix(160)),
-                     "time": sqlite3_column_double(row, 2), "visits": Int(sqlite3_column_int(row, 3))])
+                     "time": time, "visits": max(1, Int(sqlite3_column_int(row, 3)))])
     }
     return result
   }
 
-  private static func query(_ file: URL, _ sql: String, row: (OpaquePointer) -> Void) throws {
+  /// Runs the first statement the database accepts, against a clone of the
+  /// file and its journal, so the source browser's exclusive lock can't block it.
+  private static func query(_ file: URL, _ statements: [String], row: (OpaquePointer) -> Void) throws {
+    let manager = FileManager.default
+    let folder = manager.temporaryDirectory.appendingPathComponent("merlin-import-" + UUID().uuidString)
+    try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? manager.removeItem(at: folder) }
+    let copy = folder.appendingPathComponent(file.lastPathComponent)
+    try manager.copyItem(at: file, to: copy)
+    for suffix in ["-wal", "-journal"] where manager.fileExists(atPath: file.path + suffix) {
+      try? manager.copyItem(atPath: file.path + suffix, toPath: copy.path + suffix)
+    }
     var database: OpaquePointer?
     defer { sqlite3_close(database) }
-    guard sqlite3_open_v2(file.path, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_PRIVATECACHE, nil) == SQLITE_OK else {
-      throw ImportFailure("Couldn’t read \(file.lastPathComponent). Check macOS access and try again.")
+    guard sqlite3_open_v2(copy.path, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_PRIVATECACHE, nil) == SQLITE_OK else {
+      throw ImportFailure("Merlin couldn’t open \(file.lastPathComponent). Quit the browser and try again.")
     }
-    sqlite3_busy_timeout(database, 1000)
     var statement: OpaquePointer?
     defer { sqlite3_finalize(statement) }
-    guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-      throw ImportFailure("The source database is busy or its format isn’t supported.")
+    for sql in statements {
+      if sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, statement != nil { break }
+      sqlite3_finalize(statement)
+      statement = nil
     }
+    guard let statement else { throw ImportFailure("This version of the browser stores its data in a format Merlin can’t read yet.") }
     var status = sqlite3_step(statement)
     while status == SQLITE_ROW {
       row(statement)
       status = sqlite3_step(statement)
     }
-    guard status == SQLITE_DONE else { throw ImportFailure("Reading the source database was interrupted. Try again.") }
+    guard status == SQLITE_DONE else { throw ImportFailure("Reading the browser’s data was interrupted. Try again.") }
   }
 
   private static func column(_ row: OpaquePointer, _ index: Int32) -> String {
     sqlite3_column_text(row, index).map { String(cString: $0) } ?? ""
   }
 
-  // Arc records its sidebar separately from the Chromium session files.
-  private static func arcTabs(_ directory: URL) throws -> [[String: Any]] {
+  // MARK: Arc
+
+  /// Arc's sidebar: Favorites and each space's Today tabs become tabs, its
+  /// pinned tabs and folders become bookmarks. The archive stores lists as
+  /// alternating identifiers and objects, so every list is filtered by type.
+  private static func arcSidebar(_ directory: URL) throws -> (tabs: [[String: Any]], pinned: [[String: Any]]) {
     let file = directory.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("StorableSidebar.json")
     let archive = try dictionary(file)
-    let containers = (archive["sidebar"] as? [String: Any])?["containers"] as? [[String: Any]] ?? []
-    guard let sidebar = containers.first(where: { $0["spaces"] != nil && $0["items"] != nil }) else {
-      throw ImportFailure("Arc’s sidebar data could not be read.")
-    }
     typealias Item = [String: Any]
+    let containers = ((archive["sidebar"] as? Item)?["containers"] as? [Any] ?? []).compactMap { $0 as? Item }
+    guard let sidebar = containers.first(where: { $0["spaces"] != nil && $0["items"] != nil }) else {
+      throw ImportFailure("Arc’s sidebar couldn’t be read.")
+    }
     var children = [String: [Item]]()
-    for item in sidebar["items"] as? [Item] ?? [] {
+    for case let item as Item in sidebar["items"] as? [Any] ?? [] {
       if let parent = item["parentID"] as? String { children[parent, default: []].append(item) }
     }
     func profileName(_ descriptor: Any?) -> String {
-      let profile = descriptor as? Item
-      let custom = profile?["custom"] as? Item
-      let path = custom?["_0"] as? Item
-      return path?["directoryBasename"] as? String ?? "Default"
-    }
-    var result = [[String: Any]]()
-    var visited = Set<String>()
-    func visit(_ root: String, pinned: Bool, depth: Int = 0) {
-      guard depth < 20, visited.insert(root).inserted else { return }
-      for item in children[root] ?? [] {
-        let data = item["data"] as? Item
-        let tab = data?["tab"] as? Item
-        if let url = webURL(tab?["savedURL"] as? String) {
-          result.append(["url": url, "pinned": pinned])
-        }
-        if let id = item["id"] as? String { visit(id, pinned: pinned, depth: depth + 1) }
-      }
+      let custom = (descriptor as? Item)?["custom"] as? Item
+      return (custom?["_0"] as? Item)?["directoryBasename"] as? String ?? "Default"
     }
     func pairs(_ value: Any?) -> [(Any, Any)] {
       let list = value as? [Any] ?? []
       return stride(from: 0, to: list.count - 1, by: 2).map { (list[$0], list[$0 + 1]) }
     }
-    for (descriptor, id) in pairs(sidebar["topAppsContainerIDs"]) where profileName(descriptor) == directory.lastPathComponent {
-      if let root = id as? String { visit(root, pinned: true) }
-    }
-    for space in sidebar["spaces"] as? [Item] ?? [] where profileName(space["profile"]) == directory.lastPathComponent {
-      for (key, id) in pairs(space["newContainerIDs"]) + pairs(space["containerIDs"]) {
-        let role = key as? String ?? (key as? Item)?.keys.first
-        guard role == "pinned" || role == "unpinned", let root = id as? String else { continue }
-        visit(root, pinned: role == "pinned")
+    var visited = Set<String>()
+    func collect(_ root: String, folders: [String], depth: Int = 0, into rows: inout [(url: String, title: String, folders: [String])]) {
+      guard depth < 14, visited.insert(root).inserted else { return }
+      for item in children[root] ?? [] {
+        let tab = (item["data"] as? Item)?["tab"] as? Item
+        if let url = webURL(tab?["savedURL"] as? String) {
+          let title = item["title"] as? String ?? tab?["savedTitle"] as? String ?? ""
+          rows.append((url, title, folders))
+        }
+        guard let id = item["id"] as? String else { continue }
+        let isFolder = (item["data"] as? Item)?["list"] != nil
+        let name = item["title"] as? String ?? ""
+        collect(id, folders: isFolder && !name.isEmpty ? folders + [name] : folders, depth: depth + 1, into: &rows)
       }
     }
-    return result
+    let profile = directory.lastPathComponent
+    var tabs = [[String: Any]]()
+    var pinned = [[String: Any]]()
+    for (descriptor, id) in pairs(sidebar["topAppsContainerIDs"]) where profileName(descriptor) == profile {
+      var rows = [(url: String, title: String, folders: [String])]()
+      if let root = id as? String { collect(root, folders: [], into: &rows) }
+      tabs += rows.map { ["url": $0.url, "pinned": true] }
+    }
+    let spaces = (sidebar["spaces"] as? [Any] ?? []).compactMap { $0 as? Item }.filter { profileName($0["profile"]) == profile }
+    for (index, space) in spaces.enumerated() {
+      let named = (space["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+      let spaceFolder = spaces.count > 1 ? [named ?? "Space \(index + 1)"] : []
+      for (key, id) in pairs(space["containerIDs"]) + pairs(space["newContainerIDs"]) {
+        let role = key as? String ?? (key as? Item)?.keys.first
+        guard let root = id as? String, role == "pinned" || role == "unpinned" else { continue }
+        var rows = [(url: String, title: String, folders: [String])]()
+        collect(root, folders: [], into: &rows)
+        if role == "pinned" {
+          pinned += rows.map { bookmark($0.url, $0.title, ["Imported from Arc", barFolder] + spaceFolder + $0.folders) }
+        } else {
+          tabs += rows.map { ["url": $0.url, "pinned": false] }
+        }
+      }
+    }
+    return (tabs, pinned)
   }
+
+  private static func arcTabs(_ directory: URL) throws -> [[String: Any]] {
+    try arcSidebar(directory).tabs
+  }
+
+  // MARK: Tabs
 
   private static func tabs(_ directory: URL, _ family: Family) throws -> [[String: Any]] {
     switch family {
     case .safari:
-      let snapshot = try dictionary(directory.appendingPathComponent("LastSession.plist"), plist: true)
-      return (snapshot["SessionWindows"] as? [[String: Any]] ?? []).flatMap { window in
-        (window["TabStates"] as? [[String: Any]] ?? []).compactMap { item in
-          webURL(item["TabURL"] as? String).map { ["url": $0, "pinned": false] }
+      let container = directory.deletingLastPathComponent()
+        .appendingPathComponent("Containers/com.apple.Safari/Data/Library/Safari")
+      var refused: Error?
+      for folder in [container, directory] {
+        do {
+          let snapshot = try dictionary(folder.appendingPathComponent("LastSession.plist"), plist: true)
+          return (snapshot["SessionWindows"] as? [[String: Any]] ?? []).flatMap { window in
+            (window["TabStates"] as? [[String: Any]] ?? []).compactMap { item in
+              webURL(item["TabURL"] as? String).map { ["url": $0, "pinned": false] }
+            }
+          }
+        } catch {
+          if failure(error, missing: "").access { refused = error }
         }
       }
+      // Safari 15 and later keep open tabs and tab groups in SafariTabs.db.
+      let database = container.appendingPathComponent("SafariTabs.db")
+      if FileManager.default.fileExists(atPath: database.path) || refused == nil {
+        do {
+          var result = [[String: Any]]()
+          try query(database, [
+            "SELECT url FROM bookmarks WHERE type = 0 AND deleted = 0 AND url LIKE 'http%' ORDER BY parent, order_index",
+            "SELECT url FROM bookmarks WHERE url LIKE 'http%'",
+          ]) { row in
+            if let url = webURL(column(row, 0)) { result.append(["url": url, "pinned": false]) }
+          }
+          return result
+        } catch {
+          if failure(error, missing: "").access { refused = error }
+        }
+      }
+      if let refused { throw refused }
+      throw ImportFailure("No saved Safari session. Open Safari once, then try again.")
     case .firefox:
       for file in ["sessionstore.jsonlz4", "sessionstore-backups/recovery.jsonlz4", "sessionstore-backups/recovery.baklz4"] {
         guard let data = try? Data(contentsOf: directory.appendingPathComponent(file)),
@@ -316,7 +529,7 @@ enum SetupImport {
           }
         }
       }
-      throw ImportFailure("No readable saved session. Close the source browser and try again.")
+      throw ImportFailure("No readable saved session. Quit the browser and try again.")
     case .chromium:
       let folder = directory.appendingPathComponent("Sessions")
       let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
@@ -327,7 +540,7 @@ enum SetupImport {
         if let data = try? Data(contentsOf: file, options: .mappedIfSafe),
           let rows = chromiumSession(data) { return rows }
       }
-      throw ImportFailure("No readable session. If the browser encrypts its tabs, use its export or bookmark those tabs first.")
+      throw ImportFailure("No readable session. If the browser encrypts its tabs, bookmark them there first.")
     }
   }
 

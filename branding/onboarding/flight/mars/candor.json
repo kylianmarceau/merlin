@@ -1,0 +1,11 @@
+{
+  "dtm": "candor.IMG", "dtmRowOffset": 700, "crop": [1400, 700, 5400, 5500],
+  "far": "candor-far.pgm", "farOrigin": [1400, 700], "farScale": 2.0,
+  "near": "candor-near.pgm", "nearOrigin": [2400, 3700], "nearScale": 4.0,
+  "mola": "candor-mola.i16", "molaWindow": [256, 896, 1792, 1152], "molaTile": [0, 270],
+  "anchor": [3860, 4440], "heading": 200, "metresPerUnit": 32, "groundY": 0.60, "exaggeration": 1.0,
+  "rings": 1400, "spokes": 1000, "nearUnits": 0.15, "farUnits": 1200,
+  "canyonTexels": 1024, "canyonMetres": 64, "reliefSigma": 250, "outsideRelief": 0.7,
+  "palette": [[0, 0.075, 0.06, 0.055], [0.25, 0.25, 0.16, 0.11], [0.5, 0.52, 0.34, 0.21], [0.75, 0.76, 0.55, 0.36], [1, 0.95, 0.82, 0.64]],
+  "sunAzimuth": 288, "sunElevation": 36, "shadowStrength": 0.45, "occlusionStrength": 0.3, "smooth": 1
+}

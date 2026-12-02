@@ -68,11 +68,14 @@ Security**, click **Open Anyway** next to the message about Merlin, then
 **Open**. You only do this once per download, and there is no need to turn
 off Gatekeeper.
 
-On first launch, wind carries snow in from across a mountain valley. A ribbon
-of grains curls through the air and unwinds into the Merlin falcon. Brush the mark to stir a current through the grains. Hold to
+On first launch, the camera settles above a wind-carved dune basin set in West
+Candor Chasma on Mars. Sand streams from the crests, and layered ridges fade
+into the dust beyond them. Sand lifts off the ground, curls
+into a ribbon and unwinds into the Merlin falcon, which rests over the dune and
+casts its shadow on it. Brush the mark to stir a current through the grains. Hold to
 linger, or drag horizontally across it to turn the mark into a ring.
 Release to continue the film. Scroll down from the falcon to enter setup, or press **Escape**.
-Scroll down from the falcon into setup. Each question clears through a diagonal band of frost over a quiet silver background. Scroll back to revisit an earlier choice.
+Scroll down from the falcon into setup. Each question clears through a diagonal band of drifting dust over the warm Martian haze. Scroll back to revisit an earlier choice.
 Choose a familiar browser or **Starting fresh**. A live preview shows where tabs, the address field and favorites will appear.
 You can import data from a source browser on this first screen. **Customize
 more** opens the full set of questions when you choose a preset.

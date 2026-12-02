@@ -135,7 +135,7 @@ def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=F
         merge_directory(shell_app / 'Contents/Helpers', stage / 'Contents/Helpers')
         # Keep Chromium's version, identity and usage descriptions. React needs
         # its own bridge settings but never the template's application delegate.
-        for key in ('NSAppTransportSecurity', 'RCTNewArchEnabled', 'NSDockTilePlugIn'):
+        for key in ('NSAppTransportSecurity', 'RCTNewArchEnabled', 'NSDockTilePlugIn', 'ATSApplicationFontsPath'):
             if key in shell_info:
                 engine_info[key] = shell_info[key]
         version = lambda text: tuple(int(part) for part in text.split('.'))

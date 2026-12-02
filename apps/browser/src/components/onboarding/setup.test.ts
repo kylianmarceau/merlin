@@ -6,9 +6,19 @@ import { browserPreset, makeSetupCode, nextScreen, readProgress, readSetupCode, 
 test('fresh, skipped and customized setups use the full route and respect platform and layout', () => {
   for (const source of ['', 'fresh', 'arc']) {
     const progress = readProgress({ source, custom: true });
-    assert.deepEqual(route(progress, 'side', true), screenOrder);
-    assert.deepEqual(route(progress, 'top', false), screenOrder.filter(screen => screen !== 'address' && screen !== 'material'));
+    assert.deepEqual(route(progress, 'side', true, true), screenOrder);
+    assert.deepEqual(route(progress, 'top', false), screenOrder.filter(screen => !['address', 'material', 'import'].includes(screen)));
   }
+});
+
+test('the import step follows the browser choice only when its data is on this Mac', () => {
+  const arc = readProgress({ source: 'arc', custom: false });
+  assert.equal(nextScreen('source', route(arc, 'side', true, true), 'next'), 'import');
+  assert.equal(nextScreen('import', route(arc, 'side', true, true), 'next'), 'color');
+  assert.equal(nextScreen('source', route(arc, 'side', true, false), 'next'), 'color');
+  // Skipping the browser question skips its import too.
+  assert.equal(nextScreen('source', route(arc, 'side', true, true), 'skip'), 'color');
+  assert.equal(readProgress({ screen: 'import' }).screen, 'import');
 });
 
 test('the preset supplies behavior, while Back and Skip use the current route', () => {

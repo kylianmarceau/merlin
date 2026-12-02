@@ -11,9 +11,15 @@ public final class MerlinEngineModule: Module {
     AsyncFunction("call") { (window: String, method: String, arguments: String) -> String in
       MerlinEngineBridge.callWindow(window, method: method, arguments: arguments)
     }.runOnQueue(.main)
-    AsyncFunction("setupImportProfiles") { (browser: String) in
-      try SetupImport.list(browser)
+    AsyncFunction("setupImportProfiles") { (browser: String) -> [String: Any] in
+      SetupImport.describe(browser)
     }.runOnQueue(DispatchQueue.global(qos: .userInitiated))
+    AsyncFunction("setupImportSources") { () -> [String] in
+      SetupImport.available()
+    }.runOnQueue(DispatchQueue.global(qos: .userInitiated))
+    AsyncFunction("openImportAccess") { () -> Bool in
+      SetupImport.openAccessSettings()
+    }.runOnQueue(.main)
     AsyncFunction("setupImport") { (window: String, browser: String, profile: String, categories: [String]) in
       SetupImport.run(window: window, browser: browser, profile: profile, categories: categories)
     }.runOnQueue(DispatchQueue.global(qos: .userInitiated))
