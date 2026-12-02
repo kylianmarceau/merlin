@@ -70,6 +70,10 @@ Custody:
   Merlin's keychain item. Create a new identity, release with it, and tell
   users in the release notes.
 
+History: the original certificate (0.3.0–0.5.31) was lost with its backup
+in a laptop reset. 0.5.32 (2026-12-02) is the first release signed with its
+replacement; its release notes ask users to install it manually once.
+
 ### Every release
 
 1. Commit everything that should ship. `build-info.txt` records the commit
