@@ -1,4 +1,4 @@
-Merlin 0.5.31, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.32, a keyboard-driven browser for macOS built on Chromium.
 
 > **Updating from 0.5.26 or 0.5.27? Don't use Update and Restart.** Those versions'
 > updater can leave the new app unable to update again. Quit Merlin completely and
@@ -7,6 +7,16 @@ Merlin 0.5.31, a keyboard-driven browser for macOS built on Chromium.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.5.32
+
+* **A new tab page in your space's colour.** The painted falcon is now drawn
+  cleanly at full detail and takes the colour of your space, keeping its
+  brush strokes in any colour, including one you mix yourself. Behind the
+  frosted search card, two faint fields of the same colour drift slowly
+  over a fine grain. With Reduce Motion they stay still.
+
+The separate Chromium `browser_tests` binary was unavailable for this release.
 
 ## What's new in 0.5.31
 

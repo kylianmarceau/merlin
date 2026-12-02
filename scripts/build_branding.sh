@@ -41,9 +41,10 @@ for scale in 1 2; do
   done
 done
 
-# Use the unframed painted falcon on New Tab and in the onboarding preview.
-"$work/render_svg" "$TILE" "$START/merlin-logo.png" 88 0 --falcon-layer
-"$work/render_svg" "$TILE" "$START/merlin-logo@2x.png" 176 0 --falcon-layer
+# New Tab's painted falcon, as three masks the page tints with the space colour.
+swiftc -module-cache-path "$work/swift-cache" -O "$ROOT/scripts/render_start_falcon.swift" -o "$work/render_start_falcon"
+"$work/render_start_falcon" "$TILE" "$START" 108
+"$work/render_start_falcon" "$TILE" "$START" 216 @2x
 
 # The New Tab button uses a small monochrome terminal prompt in both themes.
 render_start_prompt() {

@@ -92,10 +92,10 @@ export function Equaliser({ playing, tone = 'iconSecondary' }: { playing: boolea
  * A soft light behind the new tab page's search card in the workspace
  * colour, breathing slowly, as Dia's area light does. Never takes a click.
  */
-export function AreaLight({ style }: { style?: ViewProps['style'] }) {
+export function AreaLight({ style, color }: { style?: ViewProps['style']; color?: string }) {
   const { colors, reduceMotion } = useTheme();
   const breath = useAreaLight(reduceMotion);
   return <Animated.View pointerEvents="none" style={[style, { opacity: breath }]}>
-    <NativeGradient gradientKind="glow" gradientColors={[colors.areaLight]} style={{ flex: 1 }} />
+    <NativeGradient gradientKind="glow" gradientColors={[color ?? colors.areaLight]} style={{ flex: 1 }} />
   </Animated.View>;
 }

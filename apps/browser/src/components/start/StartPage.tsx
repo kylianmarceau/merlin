@@ -1,22 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Image, Animated, ScrollView, TextInput, View } from 'react-native';
+import { Image, Animated, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { displayHost, isStartUrl } from '../../lib/format';
 import type { Tab } from '../../state/types';
 import { useActions, useBrowser, useSnapshot } from '../../state/window';
-import { Button, Icon, Panel, PopupRow, Text, font, geometry, opacity, radius, space, AreaLight, useEscape, useInteraction, useSettle, useTheme, Pressable } from '../ui';
+import { Button, Glass, Gradient, Icon, Panel, PopupRow, Text, font, geometry, opacity, radius, space, startBackdrop, startFalcon, AreaLight, useEscape, useInteraction, useSettle,
+  useStartDrift, useTheme, Pressable } from '../ui';
 import { Favicon } from '../favicon/Favicon';
 import { suggestionDetail, suggestionIcons, useSearch } from '../omnibox/useSearch';
 
-/** The falcon peeks over the search card. A terminal prompt marks the Go button. */
+/**
+ * The painted falcon, in the space colour, peeks over a frosted search card.
+ * Behind it, two slow fields of the same colour and a fine grain. A terminal
+ * prompt marks the Go button.
+ */
 export function StartPage({ tab }: { tab: Tab }) {
   const snapshot = useSnapshot();
   const actions = useActions();
-  const { colors, reduceMotion } = useTheme();
+  const { colors, reduceMotion, dark, accent, glass } = useTheme();
+  const tones = startFalcon(dark ? 'dark' : 'light', accent, glass.workspaceColor);
   const settle = useSettle(reduceMotion);
   const search = useSearch();
   const input = useRef<TextInput>(null);
-  const [pageHeight, setPageHeight] = useState(0);
-  const artworkHeight = geometry.startFalcon - space.lg;
+  const [page, setPage] = useState({ width: 0, height: 0 });
+  const pageHeight = page.height;
+  const artworkHeight = geometry.startFalcon - geometry.startFalconTuck;
   // Anchor the search field to the viewport so it holds still as results appear.
   const artworkTop = Math.max(space.xl, Math.round(pageHeight * 0.36) - artworkHeight);
   const cardTop = artworkTop + artworkHeight;
@@ -28,17 +35,22 @@ export function StartPage({ tab }: { tab: Tab }) {
   const ready = search.typing;
   const go = () => { search.submit(false); };
   const escape = useEscape(() => { if (actions.escapePopover()) return; search.reset(); input.current?.blur(); });
-  return <View onLayout={e => setPageHeight(e.nativeEvent.layout.height)}
+  return <View onLayout={e => setPage({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
     style={{ flex: 1, overflow: 'hidden', backgroundColor: colors.startBackground }}>
-    <AreaLight style={{ position: 'absolute', top: cardTop + geometry.newTabInput - geometry.areaLight / 2,
+    <AreaLight color={tones.areaLight} style={{ position: 'absolute', top: cardTop + geometry.newTabInput - geometry.areaLight / 2,
       left: 0, right: 0, height: geometry.areaLight }} />
+    <StartBackdrop width={page.width} height={page.height} fields={tones.fields} />
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center', paddingTop: artworkTop,
       paddingBottom: space.huge, paddingHorizontal: space.xl }}>
       <Animated.View style={{ width: geometry.palette, maxWidth: '100%', opacity: settle.opacity,
         transform: [{ scale: settle.scale }] }}>
-        <Image source={require('./merlin-logo.png')} accessible={false} resizeMode="contain"
-          style={{ alignSelf: 'center', width: geometry.startFalcon, height: geometry.startFalcon, marginBottom: -space.lg }} />
-        <Panel fill="surfacePalette" radius="popover" border="surfaceBorder" elevation="card">
+        <StartFalcon tones={[tones.paint, tones.shade, tones.light]} />
+        {/* The card blurs what is behind it, the falcon's tail included. Its edge
+            is drawn over the blur, so the Surface draws only the shadow. */}
+        <Panel fill="fillTransparent" radius="popover" border={null} elevation="popover">
+          <Glass material={dark ? 'hud' : 'popover'} blending="within" tint="surfaceStartCard" radius="popover" style={StyleSheet.absoluteFillObject} />
+          <View pointerEvents="none" style={[StyleSheet.absoluteFillObject,
+            { borderRadius: radius.popover, borderWidth: geometry.hairline, borderColor: colors.surfaceBorder }]} />
           <View style={{ paddingTop: space.sm, paddingHorizontal: space.sm + space.hair, paddingBottom: space.sm + space.hair }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, height: geometry.newTabInput, paddingHorizontal: space.sm }}>
               <Icon name="magnifyingglass" tone="iconSecondary" />
@@ -85,6 +97,47 @@ export function StartPage({ tab }: { tab: Tab }) {
           {others.map(t => <PageLink key={t.id} tab={t} onPress={() => void actions.activateTab(t.id)} />)}
         </View>}
     </ScrollView>
+  </View>;
+}
+
+const falconMasks = [require('./start-falcon-paint.png'), require('./start-falcon-shade.png'), require('./start-falcon-light.png')];
+
+/**
+ * The painted falcon from three template masks (scripts/render_start_falcon.swift),
+ * stacked and tinted: the whole bird, its darker strokes, its pale underside.
+ */
+function StartFalcon({ tones }: { tones: string[] }) {
+  const size = { width: geometry.startFalconWidth, height: geometry.startFalcon };
+  return <View accessible={false} pointerEvents="none" style={{ ...size, alignSelf: 'center', marginBottom: -geometry.startFalconTuck }}>
+    {/* Keyed by colour: React Native on macOS keeps an image's first tint, and
+        the space colour often arrives after the page first draws. */}
+    {falconMasks.map((source, i) => <Image key={i + tones[i]} source={source} accessible={false} resizeMode="contain"
+      style={{ ...size, position: 'absolute', top: 0, left: 0, tintColor: tones[i] }} />)}
+  </View>;
+}
+
+/** Two soft fields of the space colour drifting slowly behind the card, under a fine grain. */
+function StartBackdrop({ width, height, fields }: { width: number; height: number; fields: readonly string[] }) {
+  const { reduceMotion } = useTheme();
+  const drift = [useStartDrift(reduceMotion, 0), useStartDrift(reduceMotion, 1)];
+  if (!width || !height) return null;
+  const { fields: startFields, growth, grainTile, grainOpacity } = startBackdrop;
+  const columns = Math.ceil(width / grainTile), rows = Math.ceil(height / grainTile);
+  return <View pointerEvents="none" style={StyleSheet.absoluteFillObject}>
+    {startFields.map((f, i) => <Animated.View key={i} style={{ position: 'absolute', width: f.width, height: f.height,
+      left: width * f.x + f.dx - f.width / 2, top: height * f.y + f.dy - f.height / 2,
+      transform: [
+        { translateX: drift[i].interpolate({ inputRange: [0, 1], outputRange: [0, f.driftX] }) },
+        { translateY: drift[i].interpolate({ inputRange: [0, 1], outputRange: [0, f.driftY] }) },
+        { scale: drift[i].interpolate({ inputRange: [0, 1], outputRange: [1, growth] }) },
+      ] }}>
+      <Gradient gradientKind="glow" gradientColors={[fields[i]]} style={{ flex: 1 }} />
+    </Animated.View>)}
+    <View style={[StyleSheet.absoluteFillObject, { opacity: grainOpacity }]}>
+      {Array.from({ length: rows * columns }, (_, i) => <Image key={i} source={require('./start-grain.png')} accessible={false}
+        style={{ position: 'absolute', width: grainTile, height: grainTile,
+          left: (i % columns) * grainTile, top: Math.floor(i / columns) * grainTile }} />)}
+    </View>
   </View>;
 }
 
