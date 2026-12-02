@@ -81,7 +81,8 @@ class WelcomeTests(unittest.TestCase):
             wait_until(lambda: browser.snapshot()["welcomeProgress"]["screen"] == "layout",
                        message="the selected source to open navigation")
             wait_until(lambda: position() >= 1.98, message="navigation in the same scroll document")
-            self.assertAlmostEqual(float(command("camera")), 2.0, delta=0.035)
+            # The import screen keeps its camera station even when this route skips it.
+            self.assertAlmostEqual(float(command("camera")), 3.0, delta=0.035)
             command("press Back")
             wait_until(lambda: browser.snapshot()["welcomeProgress"]["screen"] == "source",
                        message="back to the source question")
@@ -96,14 +97,14 @@ class WelcomeTests(unittest.TestCase):
                            message=f"camera arrival at {screen}")
 
             command("press Continue")
-            landed("layout", 2)
+            landed("layout", 3)
             command("press In the sidebar, A vertical list of tabs")
             command("press Continue")
-            landed("address", 3)
+            landed("address", 4)
             command("press Skip")
-            landed("newTab", 5)
+            landed("newTab", 6)
             command("press Skip")
-            landed("color", 11)
+            landed("color", 12)
 
     def test_keyboard_path_finishes_explicitly_and_keeps_choices(self):
         browser = self.launch()
