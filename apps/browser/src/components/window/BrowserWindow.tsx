@@ -125,7 +125,7 @@ export function BrowserWindow() {
     </Panel>
   </View>;
   // One tree for every layout, so the page is never remounted when the tabs move or hide.
-  return <TooltipLayer bounds={bounds} suppress={hoverCard}><View style={{ flex: 1, flexDirection: top ? 'column' : 'row',
+  return <TooltipLayer bounds={bounds} suppress={hoverCard} active={windowKey}><View style={{ flex: 1, flexDirection: top ? 'column' : 'row',
     backgroundColor: colors[shell ? 'sidebarFallback' : 'contentBackground'] }}
     onLayout={e => actions.setWindowSize(e.nativeEvent.layout.width, e.nativeEvent.layout.height)}>
     {/* The traffic lights hide with the tabs, as in Dia, and come back with them when they peek in. */}

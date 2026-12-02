@@ -1,0 +1,123 @@
+"""The tabs across the top under the pointer: what a press hits, and pop-ups that never stay behind.
+
+Presses and hovers go to the window's real views through background_app.m
+(MERLIN_E2E_POINTER): the hit test AppKit and React Native would make, posted
+presses, and a pointer of the instance's own that the shell's hover check
+follows, so enters and leaves arrive as they do from a real pointer.
+"""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from merlin_e2e import Merlin, MerlinTestCase, PageServer, wait_until
+
+
+class TabStripPointerTest(MerlinTestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.server = PageServer()
+        # The commands' file, named to the instance through its environment.
+        cls.pointer_dir = Path(tempfile.mkdtemp(prefix="merlin-e2e-pointer-"))
+        cls.pointer_file = cls.pointer_dir / "pointer"
+        try:
+            cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api, cls.local_state,
+                                 extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file)},
+                                 preferences=cls.preferences)
+        except BaseException:
+            cls.server.close()
+            shutil.rmtree(cls.pointer_dir, ignore_errors=True)
+            raise
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        super().tearDownClass()
+        shutil.rmtree(cls.pointer_dir, ignore_errors=True)
+
+    def pointer(self, command: str) -> str:
+        result = Path(str(self.pointer_file) + ".result")
+        result.unlink(missing_ok=True)
+        self.pointer_file.write_text(command)
+        wait_until(result.exists, message=f"the window to answer {command!r}")
+        return result.read_text()
+
+    def frame(self, label: str) -> tuple[float, float, float, float]:
+        def found() -> str | None:
+            answer = self.pointer(f"find {label}")
+            return None if answer == "none" else answer
+        x, y, w, h = (float(v) for v in self.wait(found, f"{label!r} to be drawn").split())
+        return x, y, w, h
+
+    def open_tabs(self, *names: str) -> list[str]:
+        """Tabs titled `names` after the first, which stays active; returns their accessible labels."""
+        for name in names:
+            self.browser.browserctl("open", url=self.server.url(f"/icon-page?name={name}"), where="background")
+        self.wait(lambda: [t["title"] for t in self.browser.tabs()[1:]] == list(names), "the tabs to load")
+        return list(names)
+
+    def setUp(self) -> None:
+        super().setUp()
+        if self.browser.snapshot()["modal"].get("tabLayout") != "top":
+            self.browser.command("vertical-tabs off")
+            self.wait(lambda: self.browser.snapshot()["modal"].get("tabLayout") == "top", "the tabs to move to the top")
+
+    def test_empty_strip_beside_and_above_the_tabs_moves_the_window(self) -> None:
+        alpha, beta = self.open_tabs("Alpha", "Beta")
+        first = self.browser.tabs()[0]["id"]
+        ax, ay, aw, ah = self.frame(alpha)
+        bx, by, bw, bh = self.frame(beta)
+        px, py, pw, ph = self.frame("New tab")
+        middle = ay + ah / 2
+        self.assertEqual(self.pointer(f"probe {ax + aw / 2} {middle}"), f"label:{alpha}", "a tab takes its own presses")
+        # The last tab's title is laid out far wider than the tab; its hidden
+        # overflow took every press on the empty strip to its right.
+        self.assertEqual(self.pointer(f"probe {px + pw + 60} {middle}"), "drag", "empty strip after the last tab")
+        self.assertEqual(self.pointer(f"probe {(ax + aw + bx) / 2} {middle}"), "drag", "the gap between two tabs")
+        # The strip above and below a tab's pill was the tab's.
+        # The window's top few points are its frame's resize edge, as in any window.
+        self.assertGreater(ay, 3, "the pill sits below the window's top edge")
+        self.assertEqual(self.pointer(f"probe {ax + aw / 2} 3"), "drag", "the strip above a tab, under the resize edge")
+        self.assertEqual(self.pointer(f"probe {bx + bw / 2} {by - 1}"), "drag", "just above a tab")
+        self.assertEqual(self.pointer(f"probe {bx + bw / 2} {by + bh + 1}"), "drag", "just below a tab")
+        # A real press after the last tab leaves the tabs alone.
+        self.pointer(f"click {px + pw + 60} {middle}")
+        time.sleep(0.5)
+        self.assertEqual(self.browser.active_tab()["id"], first, "a press on the empty strip selects no tab")
+        # A real press on a tab still selects it.
+        self.pointer(f"click {bx + bw / 2} {middle}")
+        self.wait(lambda: self.browser.active_tab()["title"] == beta, "a press on a tab to select it")
+
+    def texts(self) -> list[str]:
+        return self.pointer("texts").split("\n")
+
+    def test_a_tooltip_crossed_quickly_never_stays(self) -> None:
+        self.frame("New tab")
+        # Enter and leave before the button has been measured: the tooltip
+        # used to open half a second later and stay until hovered again.
+        self.assertEqual(self.pointer("hover New tab 0"), "ok")
+        time.sleep(1.5)
+        self.assertNotIn("New tab", self.texts(), "no tooltip after the pointer passed by")
+        # Resting on it still shows it, and leaving takes it away.
+        self.pointer("hover New tab 1500")
+        self.wait(lambda: "New tab" in self.texts(), "the tooltip under a resting pointer")
+        self.wait(lambda: "New tab" not in self.texts(), "the tooltip to go when the pointer leaves")
+
+    def test_a_tab_card_crossed_quickly_never_stays(self) -> None:
+        (gamma,) = self.open_tabs("Gamma")
+        self.frame(gamma)
+        def card() -> bool:  # the card shows the tab's address; the strip shows only titles
+            return any("icon-page" in text for text in self.texts())
+        self.pointer(f"hover {gamma} 0")
+        time.sleep(1.5)
+        self.assertFalse(card(), "no card after the pointer passed by")
+        self.pointer(f"hover {gamma} 1500")
+        self.wait(card, "the card under a resting pointer")
+        self.wait(lambda: not card(), "the card to go when the pointer leaves")
+
+
+if __name__ == "__main__":
+    unittest.main()

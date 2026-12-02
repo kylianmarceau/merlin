@@ -68,7 +68,8 @@ function Player({ tab, onDismiss }: { tab: Tab; onDismiss(): void }) {
         backgroundColor: colors[pressed ? 'tabPressed' : 'fillTransparent'] })}>
       <Favicon tab={tab} />
       <Fade style={{ flex: 1 }}>
-        <View style={{ width: geometry.titleRun }}>
+        {/* Laid out far wider than the player and only faded, so it must not take clicks past its end. */}
+        <View pointerEvents="none" style={{ width: geometry.titleRun }}>
           <Text lines={1} ellipsizeMode="clip" tone="tabTextActive" weight="medium">{title}</Text>
           <Text lines={1} ellipsizeMode="clip" variant="caption" tone="textSecondary">{detail}</Text>
         </View>

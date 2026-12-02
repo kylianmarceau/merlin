@@ -40,7 +40,7 @@ export function HoverCardOverlay() {
   const address = tab.displayUrl ?? tab.url;
   const page = !!tab.url && !/^(about|chrome|merlin):/.test(tab.url);
   const act = (fn: () => unknown) => () => { actions.closeHoverCard(); void fn(); };
-  return <Animated.View onMouseEnter={actions.holdHoverCard} onMouseLeave={actions.leaveTab}
+  return <Animated.View onMouseEnter={actions.holdHoverCard} onMouseLeave={actions.releaseHoverCard}
     onLayout={e => setHeight(e.nativeEvent.layout.height)}
     style={{ position: 'absolute', left, top, width, opacity: motion.opacity, transformOrigin: 'left top',
       transform: [{ scale: motion.scale }] }}>

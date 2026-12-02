@@ -1,4 +1,4 @@
-Merlin 0.5.29, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.30, a keyboard-driven browser for macOS built on Chromium.
 
 > **Updating from 0.5.26 or 0.5.27? Don't use Update and Restart.** Those versions'
 > updater can leave the new app unable to update again. Quit Merlin completely and
@@ -7,6 +7,21 @@ Merlin 0.5.29, a keyboard-driven browser for macOS built on Chromium.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.5.30
+
+* **Tooltips and tab cards no longer stay on screen.** Moving the pointer
+  quickly across a button or tab could leave its tooltip or hover card
+  showing until you hovered that control again, even in full screen. They
+  now close as soon as the pointer moves on, and when the window resizes or
+  goes to the back.
+* **The empty tab strip moves the window again.** With tabs across the top,
+  a click to the right of the tabs selected the last tab, and a click between
+  or just above tabs selected a tab instead of dragging the window. That
+  space now moves the window, and a double click zooms it as the title bar
+  does.
+
+The separate Chromium `browser_tests` binary was unavailable for this release.
 
 ## What's new in 0.5.29
 

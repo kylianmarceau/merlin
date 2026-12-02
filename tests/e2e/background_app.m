@@ -15,6 +15,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <CoreLocation/CoreLocation.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <crt_externs.h>
 #include <stdlib.h>
 #include <string.h>
@@ -214,6 +215,151 @@ static void WatchOpeningDrag(NSString* path) {
   }];
 }
 
+// The interface's own pointer handling, on the window's real views: what a
+// press at a point would hit, real presses posted to the window, and the
+// pointer resting on a control and leaving it. The React root is shown while
+// it works, as Chromium hides it in a window launched with -j. Commands, one
+// at a time, in the file:
+//   probe X Y      "drag" (the window's drag region), "label:<accessible label
+//                  of the nearest labelled view>", or "none:<class of the view hit>"
+//   click X Y      a left press and release there
+//   find LABEL     "X Y W H" of the control with that accessible label
+//   hover LABEL MS the pointer rests on that control's middle for MS ms, then
+//                  leaves the window
+//   texts          every piece of text drawn, one per line (a tooltip's too)
+//   snap H PATH    the window's top H points, drawn into a PNG at PATH
+// X and Y are points from the window's top left. The answer goes in <file>.result.
+// The pointer is the instance's own: NSEvent's mouseLocation and the window
+// under it are answered here, never from the real pointer, and the shell's
+// hover check (RCTView ardia_markHoverDirty) sends the enters and leaves as it
+// would when layout or the pointer moves.
+static NSPoint TestPointer = {-100000, -100000};
+static NSInteger TestPointerWindow = 0;
+
+static void InstallTestPointer(void) {
+  method_setImplementation(class_getClassMethod(NSEvent.class, @selector(mouseLocation)),
+      imp_implementationWithBlock(^NSPoint(id self) { return TestPointer; }));
+  method_setImplementation(class_getClassMethod(NSEvent.class, @selector(pressedMouseButtons)),
+      imp_implementationWithBlock(^NSUInteger(id self) { return 0; }));
+  SEL atPoint = @selector(windowNumberAtPoint:belowWindowWithWindowNumber:);
+  Method method = class_getClassMethod(NSWindow.class, atPoint);
+  IMP original = method_getImplementation(method);
+  method_setImplementation(method, imp_implementationWithBlock(^NSInteger(id self, NSPoint point, NSInteger below) {
+    if (NSEqualPoints(point, TestPointer)) return TestPointerWindow;
+    return ((NSInteger (*)(id, SEL, NSPoint, NSInteger))original)(self, atPoint, point, below);
+  }));
+}
+
+static void MoveTestPointer(NSPoint screen, NSInteger window) {
+  TestPointer = screen;
+  TestPointerWindow = window;
+  Class view = NSClassFromString(@"RCTView");
+  SEL dirty = NSSelectorFromString(@"ardia_markHoverDirty");
+  if ([view respondsToSelector:dirty]) ((void (*)(id, SEL))objc_msgSend)(view, dirty);
+}
+static NSView* ShellRoot(NSWindow* window) { return FindTestView(window.contentView, @"RCTRootView"); }
+
+static NSWindow* ShellWindow(void) {
+  for (NSWindow* window in NSApp.windows) {
+    if (window.level == NSNormalWindowLevel && ShellRoot(window)) return window;
+  }
+  return nil;
+}
+
+static void CollectTexts(NSView* view, NSMutableArray<NSString*>* out) {
+  if (view.hidden) return;
+  // React Native macOS gives a text's words as its accessibility value.
+  id words = [NSStringFromClass(view.class) isEqualToString:@"RCTTextView"] ? view.accessibilityValue : nil;
+  if ([words isKindOfClass:NSString.class] && [words length]) [out addObject:words];
+  for (NSView* child in view.subviews) CollectTexts(child, out);
+}
+
+static void WatchPointer(NSString* path) {
+  InstallTestPointer();
+  [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer* timer) {
+    NSString* action = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    if (!action.length) return;
+    NSWindow* window = ShellWindow();
+    if (!window) return;
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    NSView* root = ShellRoot(window);
+    root.hidden = NO;
+    NSView* content = window.contentView;
+    NSArray<NSString*>* words = [action componentsSeparatedByString:@" "];
+    NSString* verb = words.firstObject;
+    NSPoint (^at)(void) = ^{
+      CGFloat x = words[1].doubleValue, y = words[2].doubleValue;
+      return [content convertPoint:NSMakePoint(x, NSHeight(content.bounds) - y) toView:nil];
+    };
+    NSString* rest = words.count > 1 ? [action substringFromIndex:verb.length + 1] : @"";
+    NSString* result = @"ok";
+    if ([verb isEqualToString:@"probe"]) {
+      NSView* hit = [content.superview hitTest:at()];
+      result = [@"none:" stringByAppendingString:hit ? NSStringFromClass(hit.class) : @"nothing"];
+      if ([NSStringFromClass(hit.class) hasSuffix:@"MerlinWindowDragRegion"]) {
+        result = @"drag";
+      } else {
+        for (NSView* view = hit; view; view = view.superview) {
+          if (view.isAccessibilityElement && view.accessibilityLabel.length &&
+              ![NSStringFromClass(view.class) isEqualToString:@"RCTTextView"]) {
+            result = [@"label:" stringByAppendingString:view.accessibilityLabel];
+            break;
+          }
+        }
+      }
+    } else if ([verb isEqualToString:@"click"]) {
+      NSPoint point = at();
+      for (int i = 0; i < 2; ++i) {
+        NSEventType kind = i == 0 ? NSEventTypeLeftMouseDown : NSEventTypeLeftMouseUp;
+        [NSApp postEvent:[NSEvent mouseEventWithType:kind location:point modifierFlags:0
+                                           timestamp:NSProcessInfo.processInfo.systemUptime
+                                        windowNumber:window.windowNumber context:nil eventNumber:0
+                                          clickCount:1 pressure:kind == NSEventTypeLeftMouseDown ? 1 : 0]
+                 atStart:NO];
+      }
+    } else if ([verb isEqualToString:@"find"]) {
+      NSView* view = FindTestView(root, rest);
+      if (!view) {
+        result = @"none";
+      } else {
+        NSRect frame = [view convertRect:view.bounds toView:content];
+        result = [NSString stringWithFormat:@"%g %g %g %g", NSMinX(frame), NSHeight(content.bounds) - NSMaxY(frame),
+                                            NSWidth(frame), NSHeight(frame)];
+      }
+    } else if ([verb isEqualToString:@"hover"]) {
+      NSRange space = [rest rangeOfString:@" " options:NSBackwardsSearch];
+      NSString* label = [rest substringToIndex:space.location];
+      double ms = [rest substringFromIndex:space.location + 1].doubleValue;
+      NSView* view = FindTestView(root, label);
+      if (!view) {
+        result = @"none";
+      } else {
+        NSPoint middle = [view convertPoint:NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds)) toView:nil];
+        MoveTestPointer([window convertPointToScreen:middle], window.windowNumber);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(ms * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+          MoveTestPointer(NSMakePoint(-100000, -100000), 0);
+        });
+      }
+    } else if ([verb isEqualToString:@"snap"]) {
+      // snap H PATH: the window's top H points as a PNG at PATH, drawn by the views themselves.
+      NSRange space = [rest rangeOfString:@" "];
+      CGFloat height = [rest substringToIndex:space.location].doubleValue;
+      NSString* out = [rest substringFromIndex:space.location + 1];
+      NSRect rect = NSMakeRect(0, NSHeight(content.bounds) - height, NSWidth(content.bounds), height);
+      NSBitmapImageRep* bitmap = [content bitmapImageRepForCachingDisplayInRect:rect];
+      [content cacheDisplayInRect:rect toBitmapImageRep:bitmap];
+      [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:out atomically:YES];
+    } else if ([verb isEqualToString:@"texts"]) {
+      NSMutableArray<NSString*>* texts = [NSMutableArray array];
+      CollectTexts(root, texts);
+      result = [texts componentsJoinedByString:@"\n"];
+    } else {
+      result = @"unknown";
+    }
+    [result writeToFile:[path stringByAppendingString:@".result"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  }];
+}
+
 // Simulate only the macOS decision. Chromium still handles the real site
 // request, and the test chooses when macOS answers through its profile file.
 static void MockLocationPermission(NSString *responseFile) {
@@ -278,6 +424,8 @@ __attribute__((constructor)) static void MerlinTestInBackground(void) {
                 if (scroll) WatchSetupScroll(scroll);
                 if ([NSProcessInfo.processInfo.environment[@"MERLIN_E2E_ANSWER_VISIBLE_PROMPT"] isEqual:@"1"])
                   AnswerVisiblePrompt();
+                NSString* pointer = NSProcessInfo.processInfo.environment[@"MERLIN_E2E_POINTER"];
+                if (pointer) WatchPointer(pointer);
                 NSString* flight = NSProcessInfo.processInfo.environment[@"MERLIN_E2E_OPENING_DRAG"];
                 if (flight) WatchOpeningDrag(flight);
                 NSString* prompt_log =
