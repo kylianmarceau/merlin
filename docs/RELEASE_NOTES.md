@@ -1,9 +1,14 @@
 Merlin 0.5.32, a keyboard-driven browser for macOS built on Chromium.
 
-> **Updating from 0.5.26 or 0.5.27? Don't use Update and Restart.** Those versions'
-> updater can leave the new app unable to update again. Quit Merlin completely and
-> [install the latest disk image manually once](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#repairing-an-update).
-> Your browser data is kept.
+> **Install 0.5.32 manually once.** Merlin 0.5.32 is signed with a new release
+> certificate, because the previous one was lost. **Update and Restart** in earlier
+> versions will report that the download doesn't match Merlin's release signature.
+> Quit Merlin completely, then [install the disk image manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+> and choose **Replace**. With Homebrew, run `brew upgrade --cask kylianmarceau/tap/merlin`.
+> Your browser data is kept. On first launch, macOS asks once whether Merlin can
+> use its keychain item: enter your login password and choose **Always Allow**.
+> Camera, microphone and other permissions need to be granted again. Later updates
+> work from Settings as before.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
