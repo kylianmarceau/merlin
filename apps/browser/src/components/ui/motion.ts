@@ -70,6 +70,8 @@ export const duration = {
   grow: 130,
   /** The new tab page's area light breathing in and out (each way). */
   areaLight: 3200,
+  /** The new tab page's two colour fields drifting out and back, each way; unequal so they never move together. */
+  startDrift: [12000, 14500],
   /** A playing tab's equaliser: each bar's rise (and fall), unequal so they never move together. */
   equaliser: [380, 520, 440],
 } as const;
@@ -681,6 +683,25 @@ export function useAreaLight(reduce: boolean) {
   return value;
 }
 const areaLightLow = 0.55;
+
+/**
+ * One of the new tab page's colour fields drifting slowly out and back
+ * (0 ↔ 1, to interpolate into a nudge). Still with reduced motion.
+ */
+export function useStartDrift(reduce: boolean, field: 0 | 1) {
+  const value = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduce) { value.setValue(0); return; }
+    const half = { duration: duration.startDrift[field], easing: Easing.inOut(Easing.sin), useNativeDriver: true };
+    const run = Animated.loop(Animated.sequence([
+      Animated.timing(value, { ...half, toValue: 1 }),
+      Animated.timing(value, { ...half, toValue: 0 }),
+    ]));
+    run.start();
+    return () => { run.stop(); value.setValue(0); };
+  }, [reduce, field, value]);
+  return value;
+}
 
 /** The new tab page's search card as the page opens: from 99% on a slow, soft spring, fading in. Still with reduced motion. */
 export function useSettle(reduce: boolean) {

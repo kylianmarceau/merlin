@@ -98,7 +98,7 @@ export const geometry = {
   /** A drop zone's dashed edge: how far inside the card it is drawn, and how thick, at rest and under the tab; the card's own edge. */
   dropZoneInset: 9.5, dropZoneDash: 2, dropZoneDashActive: 2.33, dropZoneEdge: 0.5,
   sheetWidth: 840, sheetHeight: 640, sheetTall: 780, sheetNav: 208, settingsTab: 56, settingsTabHeight: 56, themePreview: 92, previewSidebar: 42, swatch: 30,
-  suggestions: 8, fileWidth: 26, fileHeight: 32, fileFold: 8, findBar: 300, avatar: 30, historyHost: 170, timeColumn: 54, startColumn: 600, startInput: 48, siteCircle: 44, startFalcon: 88, startPrompt: 18, newTabInput: 52, siteWidth: 64,
+  suggestions: 8, fileWidth: 26, fileHeight: 32, fileFold: 8, findBar: 300, avatar: 30, historyHost: 170, timeColumn: 54, startColumn: 600, startInput: 48, siteCircle: 44, startFalcon: 88, startFalconWidth: 108, startFalconTuck: 9, startPrompt: 18, newTabInput: 52, siteWidth: 64,
 } as const;
 
 /** Preferences use neutral window materials so the miniature previews stand apart. */
@@ -462,6 +462,8 @@ function roles(mode: Mode, accentName: AccentName) {
     surfaceSheetNav: pick(ink[0], darkInk[925]),
     surfaceSheetBody: pick('#F9FAF9', darkInk[900]),
     surfacePalette: pick(ink[0], darkInk[850]),
+    /** The new tab page's frosted search card, over the blur of the colour behind it. */
+    surfaceStartCard: pick('rgba(255, 255, 255, 0.45)', 'rgba(44, 44, 44, 0.2)'),
     surfaceCard: pick(ink[0], 'rgba(255, 255, 255, 0.04)'),
     surfaceCardHover: pick(ink[75], 'rgba(255, 255, 255, 0.07)'),
     surfaceInset: pick('rgba(255, 255, 255, 0.55)', 'rgba(255, 255, 255, 0.05)'),
@@ -674,6 +676,50 @@ function readable(fg: string, bg: string, toward: string, min: number) {
   return colour;
 }
 const white = ink[0], black = ink[1000];
+
+/**
+ * The New Tab page's backdrop. Each colour field: where its centre sits, as a
+ * fraction of the page plus points; its size; how far it drifts. Over them,
+ * a grain tile repeated across the page.
+ */
+export const startBackdrop = {
+  fields: [
+    { x: 0.1, dx: 220, y: 0.14, dy: 160, width: 640, height: 520, driftX: 50, driftY: 24 },
+    { x: 0.94, dx: -200, y: 0.4, dy: 180, width: 600, height: 560, driftX: -40, driftY: -30 },
+  ],
+  /** How much a field grows at the far end of its drift. */
+  growth: 1.05,
+  grainTile: 256,
+  grainOpacity: 0.05,
+} as const;
+
+/** The least contrast a space's own colour keeps on the New Tab page as the falcon's paint. */
+const falconContrast = 3;
+
+/**
+ * New Tab's painted falcon and the colour behind its card, in the space
+ * colour: the space's own colour if it has one, else the accent. The falcon
+ * is three stacked masks (scripts/render_start_falcon.swift): `paint` fills
+ * it, its darker strokes take `shade` and its pale underside `light`. Behind
+ * the frosted card sit two slow colour fields and a light under the card.
+ */
+export function startFalcon(mode: Mode, accent: AccentName, spaceColor?: string) {
+  const dark = mode === 'dark';
+  const a = accentScale[accent][mode];
+  let paint: string = a.base, ring: string = a.ring;
+  if (spaceColor && hex.test(spaceColor)) {
+    // A custom colour can be as dark as the page: lift it until the falcon reads.
+    paint = readable(spaceColor.toUpperCase(), dark ? darkInk[850] : ink[25], dark ? white : black, falconContrast);
+    ring = mixColor(paint, dark ? black : white, dark ? 0.3 : 0.35);
+  }
+  return {
+    paint,
+    shade: mixColor(paint, black, dark ? 0.32 : 0.38),
+    light: mixColor(paint, white, dark ? 0.38 : 0.48),
+    fields: [withAlpha(paint, dark ? 0.135 : 0.153), withAlpha(ring, dark ? 0.09 : 0.117)] as const,
+    areaLight: withAlpha(dark ? paint : ring, dark ? 0.045 : 0.081),
+  };
+}
 
 export type SiteChrome = {
   /** The joined tab and the toolbar under it. */
