@@ -76,7 +76,7 @@ casts its shadow on it. Brush the mark to stir a current through the grains. Hol
 linger, or drag horizontally across it to turn the mark into a ring.
 Release to continue the film. Scroll down from the falcon to enter setup, or press **Escape**.
 Scroll down from the falcon into setup. Each question clears through a diagonal band of drifting dust over the warm Martian haze. Scroll back to revisit an earlier choice.
-Choose a familiar browser or **Starting fresh**. A live preview shows where tabs, the address field and favorites will appear.
+Choose a familiar browser or **Start from scratch**. A live preview shows where tabs, the address field and favorites will appear.
 You can import data from a source browser on this first screen. **Customize
 more** opens the full set of questions when you choose a preset.
 

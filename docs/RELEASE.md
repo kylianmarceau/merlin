@@ -292,7 +292,7 @@ samples come from Simon Dalzell's recordings for the
 [VS Chamber Orchestra Community Edition](https://github.com/sgossner/VSCO-2-CE),
 released under CC0.
 
-Choose a familiar browser preset or **Starting fresh**. **Customize more**
+Choose a familiar browser preset or **Start from scratch**. **Review every setting**
 opens every applicable question. **Continue** saves the current choices and
 **Skip** moves to the next group. Scroll back up to revisit a completed question. Setup resumes where you left off after
 quitting. The preview shows how your choices affect Merlin’s browser window.

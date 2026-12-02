@@ -76,7 +76,7 @@ class WelcomeTests(unittest.TestCase):
             self.assertLess(float(command("camera")), 0.025)
             command("escape")
             wait_until(lambda: position() >= 0.99, message="keyboard descent to browser presets")
-            command("press Starting fresh")
+            command("press Start from scratch")
             command("press Continue")
             wait_until(lambda: browser.snapshot()["welcomeProgress"]["screen"] == "layout",
                        message="the selected source to open navigation")
