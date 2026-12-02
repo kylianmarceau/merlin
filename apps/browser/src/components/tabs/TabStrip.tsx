@@ -10,14 +10,19 @@ import { StripGroupChip, chipWidth } from './TabGroups';
 import { Favicon } from '../favicon/Favicon';
 import { SoundButton, tabTitle as rowTitle } from './TabRow';
 import { useSiteChrome } from './siteChrome';
+import { useTabHover } from './tabHover';
 import { DownloadsButton } from './WindowButtons';
 import { SpaceChip, SpaceHint, useSpaceSlide } from './Spaces';
 import { dropBefore, dropPlace, itemSlot, layoutStrip, reflow, type Slot, type StripItem, type StripLayout, type StripMetrics } from './stripLayout';
 
 const rowTop = (geometry.strip - geometry.stripTabHeight) / 2;
 const rowBand = { position: 'absolute', top: rowTop, height: geometry.stripTabHeight } as const;
-const tabFace = { ...rowBand, left: 0, right: 0, borderRadius: radius.tab };
-const pinFace = { ...tabFace, top: rowTop + geometry.stripPinInset, height: geometry.stripTabHeight - geometry.stripPinInset * 2,
+// A tab's own view is only its pill, rowTop down the strip: the strip above
+// and below it is empty space, which moves the window and zooms it on a
+// double click. Inside a tab, its shapes are placed from the pill's top.
+const tabBand = { position: 'absolute', top: 0, height: geometry.stripTabHeight } as const;
+const tabFace = { ...tabBand, left: 0, right: 0, borderRadius: radius.tab };
+const pinFace = { ...tabFace, top: geometry.stripPinInset, height: geometry.stripTabHeight - geometry.stripPinInset * 2,
   left: geometry.stripPinInset, right: geometry.stripPinInset, borderRadius: radius.tab - geometry.stripPinInset };
 const tabTop = geometry.strip - geometry.joinedTab;
 const metrics: StripMetrics = {
@@ -255,9 +260,14 @@ function StripTitle({ title, available, active, sleeping, secondary }: {
   title: string; available: number; active: boolean; sleeping?: boolean; secondary?: boolean;
 }) {
   const fade = Math.min(geometry.stripTitleFadeMax, Math.max(geometry.stripTitleFadeMin, available / 3));
+  // The title is laid out far wider than the tab and only faded out, and a
+  // view takes clicks wherever it is laid out, faded or not: without this the
+  // last tab's title took every click on the empty strip to its right.
   return <Fade style={{ flex: 1, minWidth: 0, opacity: sleeping ? opacity.sleeping : 1 }} endLength={fade}>
-    <Text variant="row" lines={1} ellipsizeMode="clip" style={{ width: geometry.titleRun }}
-      tone={active ? 'tabTextActive' : secondary ? 'textSecondary' : 'tabText'} weight={active ? 'medium' : undefined}>{title}</Text>
+    <View pointerEvents="none">
+      <Text variant="row" lines={1} ellipsizeMode="clip" style={{ width: geometry.titleRun }}
+        tone={active ? 'tabTextActive' : secondary ? 'textSecondary' : 'tabText'} weight={active ? 'medium' : undefined}>{title}</Text>
+    </View>
   </Fade>;
 }
 
@@ -305,21 +315,17 @@ const StripTab = React.memo(function StripTab({ tab, slot, active, pinned, dragF
   const trailing = geometry.stripCloseInset + (Number(showSound) + Number(closeOn || close.mounted)) * geometry.iconButton;
   const titleRoom = slot.width - geometry.stripLabelInset - geometry.favicon - geometry.stripLabelGap - trailing;
   const face = pinned ? pinFace : tabFace;
-  const hover = (on: boolean) => {
-    setHovered(on);
-    if (!on) { actions.leaveTab(); return; }
-    ref.current?.measureInWindow((x0, y0, w, h) => actions.hoverTab(tab.id, { x: x0, y: y0, width: w, height: h }, 'below'));
-  };
+  // The card sits under the strip, not just under the pill.
+  const card = useTabHover(tab.id, ref, 'below', rowTop);
+  const hover = (on: boolean) => { setHovered(on); card.hover(on); };
   // A tab that slides under a resting pointer (its neighbour closed) moves
   // its card along once it has settled, rather than leaving it where the
   // tab was when the pointer met it.
-  const hoveredNow = useRef(hovered);
-  hoveredNow.current = hovered;
-  useTimeout(() => { if (hoveredNow.current) hover(true); }, reduceMotion ? duration.instant : duration.slide, [slot.x, slot.width]);
+  useTimeout(() => { if (card.hovered) card.hover(true); }, reduceMotion ? duration.instant : duration.slide, [slot.x, slot.width]);
   const label = `${tab.pinned ? 'Pinned: ' : ''}${title}${tab.loading ? ', loading' : ''}${tab.muted ? ', muted' : tab.audible ? ', playing audio' : ''}${
     tab.engine === 'webkit' ? ', in WebKit' : ''}`;
   const body = <Animated.View ref={ref} {...pan.panHandlers} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}
-    style={{ position: 'absolute', top: 0, left: x, width, height: geometry.strip, zIndex: dragging ? 2 : undefined }}>
+    style={{ position: 'absolute', top: rowTop, left: x, width, height: geometry.stripTabHeight, zIndex: dragging ? 2 : undefined }}>
     <Animated.View style={{ flex: 1, opacity: there.progress }}>
       {dragging && <View pointerEvents="none" style={{ ...face, backgroundColor: dragFill }} />}
       {pill && !pinned && !dragging && <Panel fill="tabActive" radius="tab" elevation="tab" border="tabActiveBorder" style={tabFace} />}
@@ -349,7 +355,7 @@ const StripTab = React.memo(function StripTab({ tab, slot, active, pinned, dragF
         </Pressable>
       </ContextMenu>
       {focused && <View pointerEvents="none" style={{ ...face, borderWidth: geometry.focusRing, borderColor: colors.focusRing }} />}
-      {!iconOnly && <View pointerEvents="box-none" style={{ ...rowBand, right: geometry.stripCloseInset, flexDirection: 'row', alignItems: 'center' }}>
+      {!iconOnly && <View pointerEvents="box-none" style={{ ...tabBand, right: geometry.stripCloseInset, flexDirection: 'row', alignItems: 'center' }}>
         {/* A muted tab's icon says so; its unmute button waits for the pointer. */}
         {showSound && <SoundButton tab={tab} title={title} />}
         {(closeOn || close.mounted) && <Animated.View pointerEvents={closeOn ? 'auto' : 'none'}
@@ -360,7 +366,7 @@ const StripTab = React.memo(function StripTab({ tab, slot, active, pinned, dragF
       </View>}
       {/* An icon-only tab (pinned, or crowded) shows its sound as a small badge you can press. */}
       {iconOnly && showSound && <View style={{ position: 'absolute', right: -space.hair,
-        top: (geometry.strip - space.xs) / 2 - geometry.iconButton }}>
+        top: (geometry.strip - space.xs) / 2 - geometry.iconButton - rowTop }}>
         <SoundButton tab={tab} title={title} />
       </View>}
     </Animated.View>
@@ -393,7 +399,7 @@ const StripSplit = React.memo(function StripSplit({ tabs, slot, activeId, pinned
   const gap = pinned ? metrics.pinGap : metrics.gap;
   const sideWidth = (slot.width - gap * (tabs.length - 1)) / tabs.length;
   const body = <Animated.View
-    style={{ position: 'absolute', top: 0, left: x, width, height: geometry.strip, zIndex: dragging ? 2 : undefined }}>
+    style={{ position: 'absolute', top: rowTop, left: x, width, height: geometry.stripTabHeight, zIndex: dragging ? 2 : undefined }}>
     {dragging && <View pointerEvents="none" style={{ ...(pinned ? pinFace : tabFace), backgroundColor: dragFill }} />}
     {active && pinned && !dragging && <View pointerEvents="none" style={{ ...pinFace,
       backgroundColor: glass.on ? colors.fillTransparent : colors.tabActive }}>
@@ -449,7 +455,7 @@ function SplitSide({ tab, first, focused, inActive, width, pinned, gap, lifted, 
         {!iconOnly && <StripTitle title={title} available={titleRoom} active={focused} secondary={inActive} sleeping={tab.discarded} />}
       </Pressable>
     </ContextMenu>
-    {closing && <View pointerEvents="box-none" style={{ ...rowBand, right: geometry.stripCloseInset, justifyContent: 'center' }}>
+    {closing && <View pointerEvents="box-none" style={{ ...tabBand, right: geometry.stripCloseInset, justifyContent: 'center' }}>
       <StripClose title={title} focusable onFocus={() => setCloseFocused(true)} onBlur={() => setCloseFocused(false)}
         onPress={() => void actions.closeTab(tab.id)} />
     </View>}
@@ -487,6 +493,8 @@ function ScrolledLane({ layout, activeSlot, still, children }: React.PropsWithCh
     <ScrollView ref={scroller} horizontal showsHorizontalScrollIndicator={false} scrollEnabled={!still} scrollEventThrottle={16}
       onScroll={e => { offset.current = e.nativeEvent.contentOffset.x; seen(offset.current); }} onContentSizeChange={reveal}
       contentContainerStyle={{ width: content, height: geometry.strip + geometry.hairline }}>
+      {/* The scroll view sits over the strip's own drag region, so the lane's empty space carries one too. */}
+      <DragRegion style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
       <View pointerEvents="box-none" style={{ position: 'absolute', left: ear, top: 0, bottom: 0, width: layout.end }}>{children}</View>
     </ScrollView>
   </Fade>;

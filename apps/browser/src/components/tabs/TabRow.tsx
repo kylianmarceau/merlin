@@ -12,6 +12,7 @@ import {
   useInteraction, useTheme, type ShadowName,
 } from '../ui';
 import { Favicon } from '../favicon/Favicon';
+import { useTabHover } from './tabHover';
 
 const glowElevation: Record<'full' | 'soft' | 'off', ShadowName> = { full: 'tabGlow', soft: 'tab', off: 'none' };
 
@@ -104,11 +105,8 @@ export const TabRow = React.memo(function TabRow({ tab, active, onReorder, onSte
   const title = tabTitle(tab);
   // A muted tab's icon says so; its unmute button waits for the pointer.
   const sound = (tab.audible && !tab.muted) || (tab.muted && hovered);
-  const hover = (on: boolean) => {
-    setHovered(on);
-    if (!on) { actions.leaveTab(); return; }
-    ref.current?.measureInWindow((x, y, width, height) => actions.hoverTab(tab.id, { x, y, width, height }, 'right'));
-  };
+  const card = useTabHover(tab.id, ref, 'right');
+  const hover = (on: boolean) => { setHovered(on); card.hover(on); };
   return <ContextMenu onOpen={() => { actions.closeHoverCard(); void actions.tabMenu(tab.id); }}>
     <Animated.View ref={(view: View | null) => { ref.current = view; if (active) onActive?.(view); }} {...pan.panHandlers}
       onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}
@@ -140,9 +138,12 @@ export const TabRow = React.memo(function TabRow({ tab, active, onReorder, onSte
           paddingLeft: geometry.tabRowInset }}>
         <Favicon tab={tab} busy={tab.loading && !active} badges />
         {/* The title dissolves at its end instead of stopping at an ellipsis, as in Dia and Ardia. */}
+        {/* Laid out far wider than the row and only faded, so it must not take clicks past the row's end. */}
         <Fade style={{ flex: 1 }}>
-          <Text lines={1} ellipsizeMode="clip" style={{ width: geometry.titleRun }}
-            tone={active ? 'tabTextActive' : tab.discarded ? 'textTertiary' : 'tabText'} weight={active ? 'medium' : undefined}>{title}</Text>
+          <View pointerEvents="none">
+            <Text lines={1} ellipsizeMode="clip" style={{ width: geometry.titleRun }}
+              tone={active ? 'tabTextActive' : tab.discarded ? 'textTertiary' : 'tabText'} weight={active ? 'medium' : undefined}>{title}</Text>
+          </View>
         </Fade>
       </Pressable>
       {sound && <SoundButton tab={tab} title={title} />}
@@ -204,9 +205,10 @@ export const FavouriteTile = React.memo(function FavouriteTile({ tab, active, wi
   const shown = useRef(false);
   useEffect(() => { shown.current = true; }, []);
   const ring = active ? pinnedTileRing(tab.color, dark) : null;
+  const card = useTabHover(tab.id, ref, 'below');
   const hover = (on: boolean) => {
-    if (on) { handlers.onHoverIn(); ref.current?.measureInWindow((x, y, w, h) => actions.hoverTab(tab.id, { x, y, width: w, height: h }, 'below')); }
-    else { handlers.onHoverOut(); actions.leaveTab(); }
+    if (on) handlers.onHoverIn(); else handlers.onHoverOut();
+    card.hover(on);
   };
   const tile = <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={`Pinned: ${title}${tab.muted ? ', muted' : tab.audible ? ', playing audio' : ''}`}
     accessibilityState={{ selected: active }}

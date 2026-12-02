@@ -20,6 +20,7 @@ import {
 } from './store';
 import type { BookmarkItem, MediaAction } from '../platform/protocol';
 import { awayFromHome } from './pinned';
+import { createHoverGate } from '../lib/hover';
 import { createSpaces } from './spaceManager';
 import { dataLeftUnused, dataOf, homeData, listNames, maxSpaces, savedNameFor, sharingWith, spaceIcons } from './spaces';
 import type { WorkspaceTheme } from './workspaceTheme';
@@ -79,16 +80,15 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       if (tone && store.getState().iconTones[key] !== tone) store.setState(s => ({ iconTones: { ...s.iconTones, [key]: tone } }));
     });
   };
-  // Hover cards: the timer that opens the next one, the one that closes the
-  // shown one, and until when the next opens at once.
-  let cardOpen: ReturnType<typeof setTimeout> | null = null;
-  let cardClose: ReturnType<typeof setTimeout> | null = null;
-  let cardWarmUntil = 0;
-  const clearCardTimers = () => {
-    if (cardOpen) clearTimeout(cardOpen);
-    if (cardClose) clearTimeout(cardClose);
-    cardOpen = cardClose = null;
-  };
+  // Hover cards: one gate for the window keeps the card in step with the tab
+  // the pointer is on (lib/hover.ts), so a card measured after the pointer
+  // moved on never opens, and nothing can leave one behind.
+  const cards = createHoverGate<string, Pick<HoverCard, 'anchor' | 'side'>>({
+    open: hoverTiming.open, warm: hoverTiming.warm, close: hoverTiming.close,
+    show: (tabId, { anchor, side }) => store.setState({ hoverCard: { tabId, anchor, side } }),
+    hide: () => { if (store.getState().hoverCard) store.setState({ hoverCard: null }); },
+    shown: () => store.getState().hoverCard?.tabId ?? null,
+  });
   let peekClose: ReturnType<typeof setTimeout> | null = null;
   // A native menu (a tab's right-click menu) covers the peeking tabs, which
   // reads as the pointer leaving them, and an animation started while it
@@ -265,33 +265,22 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       for (const t of below) if (!(await actions.closeTab(t.id))) break;
     },
 
-    // Hover cards over tabs and pinned tiles.
-    /** The pointer came to a tab; its card opens after a rest, or at once if one was just showing. */
-    hoverTab(tabId: string, anchor: Rect, side: HoverCard['side']) {
-      clearCardTimers();
-      const shown = store.getState().hoverCard;
-      const show = () => { cardOpen = null; store.setState({ hoverCard: { tabId, anchor, side } }); };
-      if (shown || Date.now() < cardWarmUntil) show();
-      else cardOpen = setTimeout(show, hoverTiming.open);
-    },
-    /** The pointer left a tab, or the card: the card closes shortly unless the pointer comes back. */
-    leaveTab() {
-      if (cardOpen) { clearTimeout(cardOpen); cardOpen = null; }
-      if (cardClose || !store.getState().hoverCard) return;
-      cardClose = setTimeout(() => {
-        cardClose = null;
-        cardWarmUntil = Date.now() + hoverTiming.warm;
-        store.setState({ hoverCard: null });
-      }, hoverTiming.close);
-    },
+    // Hover cards over tabs and pinned tiles. A tab says when the pointer
+    // enters it (enterTab), then where its card goes once measured (hoverTab).
+    /** The pointer came to a tab. */
+    enterTab(tabId: string) { cards.enter(tabId); },
+    /** The tab under the pointer was measured: its card opens after a rest, or at once if one was just showing. */
+    hoverTab(tabId: string, anchor: Rect, side: HoverCard['side']) { cards.place(tabId, { anchor, side }); },
+    /** The pointer left a tab: its card closes shortly unless the pointer reaches it. */
+    leaveTab(tabId: string) { cards.leave(tabId); },
+    /** A tab went away (closed, or its row unmounted) while the pointer was on it. */
+    forgetTab(tabId: string) { cards.forget(tabId); },
     /** The pointer is on the card itself: it stays. */
-    holdHoverCard() { if (cardClose) { clearTimeout(cardClose); cardClose = null; } },
-    /** A press, a drag or a scroll: the card goes at once, and the next one waits again. */
-    closeHoverCard() {
-      clearCardTimers();
-      cardWarmUntil = 0;
-      if (store.getState().hoverCard) store.setState({ hoverCard: null });
-    },
+    holdHoverCard() { cards.hold(); },
+    /** The pointer left the card: it closes shortly unless the pointer is back on its tab. */
+    releaseHoverCard() { cards.release(); },
+    /** A press, a drag, a scroll, a resize or the window going to the back: the card goes at once, and the next one waits again. */
+    closeHoverCard() { cards.dismiss(); },
 
     // The hidden tabs peeking in from the window's edge.
     /** The pointer reached the edge, or came back to the peeking tabs. */
@@ -314,6 +303,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
     /** Window activity, screen edges and the native title bar's clickable depth. */
     setWindowFacts({ key, leftEdge, topEdge, windowButtonsMaxCenter }: WindowStateEvent['nativeEvent']) {
       const s = store.getState();
+      if (!key && s.windowKey) cards.dismiss();
       if (s.windowKey !== key || s.screenEdges.left !== leftEdge || s.screenEdges.top !== topEdge || s.windowButtonsMaxCenter !== windowButtonsMaxCenter)
         store.setState({ windowKey: key, screenEdges: { left: leftEdge, top: topEdge }, windowButtonsMaxCenter });
     },
@@ -875,7 +865,10 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
     },
     setWindowSize(width: number, height: number) {
       const old = store.getState().windowSize;
-      if (old.width !== width || old.height !== height) store.setState({ windowSize: { width, height } });
+      if (old.width === width && old.height === height) return;
+      // The tabs move out from under a card when the window resizes (full screen, a zoom).
+      cards.dismiss();
+      store.setState({ windowSize: { width, height } });
     },
     dismissStatusMessage: (message: StatusMessage) => dismissStatusMessage(store, message),
     reportError: fail,
