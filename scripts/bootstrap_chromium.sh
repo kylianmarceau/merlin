@@ -69,7 +69,10 @@ fi
 
 # Release builds use Google's PGO profile (build/args.release.gn).
 grep -q checkout_pgo_profiles "$CHROMIUM_DIR/.gclient" ||
-  sed -i '' 's/"custom_vars": {}/"custom_vars": {"checkout_pgo_profiles": True}/' "$CHROMIUM_DIR/.gclient"
+  sed -i '' -E "s/([\"'])custom_vars([\"']): \{\}/\1custom_vars\2: {\1checkout_pgo_profiles\1: True}/" "$CHROMIUM_DIR/.gclient"
+# fetch writes the key with single quotes; fail loudly rather than build without PGO.
+grep -q checkout_pgo_profiles "$CHROMIUM_DIR/.gclient" ||
+  { echo "Could not enable checkout_pgo_profiles in $CHROMIUM_DIR/.gclient; add it to custom_vars." >&2; exit 1; }
 
 cd "$CHROMIUM_DIR/src"
 echo "==> checking out tag $TAG"
