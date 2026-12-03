@@ -181,9 +181,6 @@ export function TabStrip({ floating = false }: {
     {snapshot.private && <View style={{ height: geometry.strip, justifyContent: 'center', marginRight: space.sm }}>
       <Icon name="eye.slash" tone="iconSecondary" size="small" />
     </View>}
-    {!floating && <View style={{ height: geometry.strip, justifyContent: 'center', marginRight: space.xs }}>
-      <SpaceChip />
-    </View>}
     <View style={{ flex: 1, height: geometry.strip }} pointerEvents="box-none" onLayout={e => setRoom(e.nativeEvent.layout.width)}>
       <Animated.View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: slide.opacity,
         transform: [{ translateX: slide.x }] }}>
@@ -196,6 +193,9 @@ export function TabStrip({ floating = false }: {
       </Animated.View>
       <SpaceHint hint={slide.hint} x={slide.x} width={room} />
     </View>
+    {!floating && <View style={{ height: geometry.strip, justifyContent: 'center', marginLeft: space.xs, marginRight: space.xs }}>
+      <SpaceChip />
+    </View>}
     <View style={{ justifyContent: 'center' }}>
       <DownloadsButton />
     </View>
