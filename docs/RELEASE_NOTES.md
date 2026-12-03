@@ -19,6 +19,9 @@ or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux a
 * **Downloads opens cleanly over the command palette.** Opening Downloads,
   or another sheet, right after a palette such as Bookmarks could leave the
   palette on top of the sheet. The palette now always closes first.
+* **The space button moves to the end of the tab strip.** With tabs across
+  the top, the button that shows and switches your space now sits after the
+  tabs, beside Downloads, instead of before the first tab.
 
 The separate Chromium `browser_tests` binary was unavailable for this release.
 
