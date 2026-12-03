@@ -257,6 +257,27 @@ export function rememberFavicon(store: BrowserStore, key: string, url: string) {
   });
 }
 
+/**
+ * A menu shortcut can open a sheet while the command palette still owns
+ * keyboard input: the palette is retired before the sheet takes the focus.
+ * Chromium sends `panel.open` at once but holds snapshots back for up to a
+ * frame, so the snapshot shown may not have the palette open yet. Then a
+ * current one is asked for, and the palette goes if it shows it open while
+ * the sheet is still up. That snapshot is made after the sheet opened, so a
+ * palette opened later, on purpose, is never closed by a stale one.
+ */
+function retirePalette(store: BrowserStore, engine: EngineClient, panel: PanelName, live: () => boolean, fail: (e: unknown) => void) {
+  const cancel = () => void engine.call('modal.palette.key', { key: 'cancel' }).catch(fail);
+  if (store.getState().snapshot?.modal.palette?.visible) { cancel(); return; }
+  void engine.call('window.snapshot', {}).then(current => {
+    if (!live()) return;
+    acceptSnapshot(store, current);
+    const state = store.getState();
+    const showing = panel === 'extensions' ? state.popover === panel : state.panel === panel;
+    if (showing && state.snapshot?.modal.palette?.visible) cancel();
+  }).catch(fail);
+}
+
 export function attachEngine(store: BrowserStore, engine: EngineClient) {
   let disposed = false;
   const fail = (e: unknown) => {
@@ -280,10 +301,7 @@ export function attachEngine(store: BrowserStore, engine: EngineClient) {
         case 'address.revert': store.setState(s => ({ addressRevert: s.addressRevert + 1, omnibox: null })); break;
         case 'command.open': store.setState({ panel: 'command', popover: null }); break;
         case 'panel.open':
-          // A menu shortcut can open a sheet while the command palette still
-          // owns keyboard input. Retire the palette before focusing the sheet.
-          if (store.getState().snapshot?.modal.palette?.visible)
-            void engine.call('modal.palette.key', { key: 'cancel' }).catch(fail);
+          retirePalette(store, engine, event.panel, () => !disposed, fail);
           openNativePanel(store, event.panel);
           break;
         case 'history.swipe': store.setState({ historySwipe: event }); break;

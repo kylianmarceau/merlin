@@ -75,6 +75,46 @@ test('opening settings from the native menu dismisses an active command palette'
   assert.equal(store.getState().panel, 'settings');
   dispose();
 });
+test('a sheet that opens before the snapshot showing the palette still dismisses it, and never a palette opened afterwards', async () => {
+  // Chromium sends panel.open at once but snapshots up to a frame later.
+  const withPalette = (revision: number): Snapshot => {
+    const base = snapshot(revision);
+    return { ...base, modal: { ...base.modal, palette: {
+      visible: true, prompt: 'Bookmarks', placeholder: '', text: '', rows: [], selected: -1, error: '', status: '',
+    } } };
+  };
+  let listener!: (event: EngineEvent) => void;
+  let current = snapshot(1);
+  const calls: string[] = [];
+  const client = new EngineClient('w', { call: (_window, method, args) => {
+    calls.push(method + ' ' + args);
+    return Promise.resolve(JSON.stringify({ ok: true, value: method === 'window.snapshot' ? current : null }));
+  }, subscribe: l => { listener = l; return () => {}; } });
+  const store = createBrowserStore('w');
+  const dispose = attachEngine(store, client);
+  const settle = () => new Promise(r => setImmediate(r));
+  await settle();
+  assert.equal(store.getState().snapshot?.revision, 1);
+  // The palette has opened in Chromium; its snapshot has not arrived yet.
+  current = withPalette(2);
+  calls.length = 0;
+  listener({ type: 'panel.open', windowId: 'w', panel: 'downloads' });
+  assert.equal(store.getState().panel, 'downloads');
+  await settle();
+  assert.deepEqual(calls, ['window.snapshot {}', 'modal.palette.key {"key":"cancel"}']);
+
+  // No palette when the sheet opened: one the person opens later stays.
+  store.setState({ panel: null });
+  current = snapshot(3);
+  listener({ type: 'snapshot', snapshot: current });
+  calls.length = 0;
+  listener({ type: 'panel.open', windowId: 'w', panel: 'history' });
+  await settle();
+  listener({ type: 'snapshot', snapshot: withPalette(4) });
+  await settle();
+  assert.deepEqual(calls, ['window.snapshot {}']);
+  dispose();
+});
 test('native menu commands open the matching panel or popover', () => {
   const store = createBrowserStore('w');
   openNativePanel(store, 'extensions');
