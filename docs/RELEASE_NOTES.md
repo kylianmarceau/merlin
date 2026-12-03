@@ -1,4 +1,4 @@
-Merlin 0.5.33, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.34, a keyboard-driven browser for macOS built on Chromium.
 
 > **Updating from 0.5.31 or earlier? Install manually once.** Since 0.5.32, Merlin
 > is signed with a new release certificate, because the previous one was lost.
@@ -13,6 +13,23 @@ Merlin 0.5.33, a keyboard-driven browser for macOS built on Chromium.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.5.34
+
+* **Address suggestions that put the site first.** Suggestions in the
+  address field, on the new tab page and in the new-tab pop-up are now
+  ordered as Ardia's command bar orders them. Type the start of a site
+  you've visited, such as "netfli", and the field completes to
+  netflix.com, so Enter opens it. A page whose title or address clearly
+  matches what you typed also opens on Enter. Below the search for your
+  text come your matching pages and open tabs, then up to two sites the
+  search engine suggests, then up to four suggested searches. Searches no
+  longer push the site you meant to the bottom of the list.
+* **Enter switches to an open tab.** When the top suggestion is a page
+  already open in another tab, Enter in the address field switches to it,
+  as clicking that row does.
+
+The separate Chromium `browser_tests` binary was unavailable for this release.
 
 ## What's new in 0.5.33
 
