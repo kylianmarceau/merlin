@@ -57,7 +57,8 @@ fi
 [[ -n "$password" ]] || die "the backup needs a password"
 # -legacy: macOS's security tool reads only the older PKCS#12 encryption.
 legacy=(); openssl pkcs12 -help 2>&1 | grep -q -- -legacy && legacy=(-legacy)
-openssl pkcs12 -export "${legacy[@]}" -inkey "$work/key.pem" -in "$work/cert.pem" \
+# ${legacy[@]+...}: macOS's bash 3.2 treats an empty array as unbound under set -u.
+openssl pkcs12 -export ${legacy[@]+"${legacy[@]}"} -inkey "$work/key.pem" -in "$work/cert.pem" \
   -name "$NAME" -passout "pass:$password" -out "$work/identity.p12"
 security import "$work/identity.p12" -k "$KEYCHAIN" -P "$password" -T /usr/bin/codesign >/dev/null
 cp "$work/identity.p12" "$backup"
