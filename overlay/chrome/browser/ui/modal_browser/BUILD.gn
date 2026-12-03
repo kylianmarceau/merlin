@@ -41,13 +41,32 @@ source_set("config_file") {
   public_deps = [ "//base" ]
 }
 
-# Unit tests of the parts that need only //base:
+# How the address field orders Chromium's suggestions, as Ardia's command
+# bar does. Needs no browser, so its unit tests run on their own.
+source_set("suggestion_order") {
+  sources = [
+    "merlin_suggestion_order.cc",
+    "merlin_suggestion_order.h",
+  ]
+  public_deps = [ "//url" ]
+  deps = [
+    "//base",
+    "//base:i18n",
+    "//components/url_formatter",
+  ]
+}
+
+# Unit tests of the parts that need no browser:
 #   autoninja -C out/Release chrome/browser/ui/modal_browser:modal_browser_unittests
 #   out/Release/modal_browser_unittests
 test("modal_browser_unittests") {
-  sources = [ "config_file_unittest.cc" ]
+  sources = [
+    "config_file_unittest.cc",
+    "merlin_suggestion_order_unittest.cc",
+  ]
   deps = [
     ":config_file",
+    ":suggestion_order",
     "//base",
     "//base/test:run_all_unittests",
     "//base/test:test_support",
@@ -197,6 +216,7 @@ source_set("modal_browser") {
     ":design_tokens",
     ":process_policy",
     ":router",
+    ":suggestion_order",
     ":theme",
     "//base",
     "//chrome/browser/ui/tabs:tab_strip",
