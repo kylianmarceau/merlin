@@ -1333,8 +1333,9 @@ char* Call(const char* window, const char* method, const char* json) {
         : Error("The suggestions changed; choose one again");
   }
   if (name == shell::method::kOmniboxEnter) {
-    // Enter opens the top suggestion when the field still shows it, as in
-    // Chromium's address bar, so a page readied for it is used.
+    // Enter opens the top suggestion when the field still shows it, so a
+    // page readied for it is used. As in Ardia, that may be an open tab,
+    // which it switches to: the highlighted row is what Enter does.
     const auto* query = args->FindString("queryId");
     const auto* text = args->FindString("text");
     const auto new_tab = args->FindBool("newTab");
@@ -1342,7 +1343,7 @@ char* Call(const char* window, const char* method, const char* json) {
     if (state->suggestions && ValidToken(query) && *query == state->suggest_query) {
       const auto& results = state->suggestions->results();
       if (const auto* top = state->suggestions->DefaultFor(base::UTF8ToUTF16(*text)); top && !results.empty() &&
-          top == &results.front() && top->kind != modal_browser::MerlinSuggestions::Kind::kTab &&
+          top == &results.front() &&
           state->OpenSuggestion(*query, 0, /*url=*/nullptr, *new_tab))
         return Ok();
     }

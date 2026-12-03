@@ -25,8 +25,11 @@ class WebContents;
 namespace modal_browser {
 
 // What the start page's field suggests while the user types: Chromium's
-// own address-bar engine (history, bookmarks, open tabs and the search
-// engine's suggestions), so the results match what Chromium would offer.
+// own address-bar engine finds the pages and searches (history, bookmarks,
+// open tabs and the search engine's suggestions), and they are ordered as
+// Ardia's command bar orders them (see merlin_suggestion_order.h): a
+// visited site completes the field as soon as its name is typed, so Enter
+// opens it, and the pages that match come before the engine's searches.
 //
 // Like Chromium's address bar, it also gets the likely destination ready
 // before Enter (see SetTarget): it connects to the site early, fetches the
@@ -51,7 +54,7 @@ class MerlinSuggestions : public AutocompleteController::Observer {
     // For the first suggestion: the rest of the text the field may complete
     // to ("be.com" after "youtu"). Empty for the others.
     std::u16string inline_completion;
-    // Whether this is what Enter opens in Chromium's address bar.
+    // Whether this is what Enter opens: the first row, when there is one.
     bool is_default = false;
   };
 
@@ -97,9 +100,10 @@ class MerlinSuggestions : public AutocompleteController::Observer {
                        bool default_match_changed) override;
 
  private:
-  // Readies the default match in the target tab, as ChromeOmniboxClient
-  // does in OnResultChanged and OnTextChanged.
-  void Prepare(const AutocompleteResult& result, bool default_match_changed);
+  // Readies what Enter opens in the target tab, as ChromeOmniboxClient
+  // does for the default match in OnResultChanged and OnTextChanged.
+  void Prepare(const AutocompleteResult& result,
+               const AutocompleteMatch* default_match);
 
   const raw_ptr<Profile> profile_;
   Callback on_results_;
@@ -109,6 +113,9 @@ class MerlinSuggestions : public AutocompleteController::Observer {
   // Matches typed but never opened count as misses at the next Opened(),
   // as they do for Chromium's address bar.
   std::u16string text_;
+  bool prevent_inline_ = false;
+  // Where Enter went for the last results, to tell when it changes.
+  GURL default_destination_;
   // Whether the predictor holds matches not yet learned from.
   bool learning_ = false;
   // Whether the predictor has yet to be asked about `text_`.

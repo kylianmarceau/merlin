@@ -4,12 +4,16 @@
 
 #include "chrome/browser/ui/modal_browser/merlin_suggestions.h"
 
+#include <algorithm>
+#include <optional>
 #include <utility>
 
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
+#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/predictors/autocomplete_action_predictor.h"
 #include "chrome/browser/predictors/autocomplete_action_predictor_factory.h"
 #include "chrome/browser/predictors/loading_predictor.h"
@@ -19,7 +23,9 @@
 #include "chrome/browser/preloading/prefetch/search_prefetch/search_prefetch_service_factory.h"
 #include "chrome/browser/preloading/search_preload/search_preload_service.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/modal_browser/merlin_suggestion_order.h"
 #include "chrome/browser/ui/modal_browser/merlin_urls.h"
+#include "components/bookmarks/browser/bookmark_model.h"
 #include "components/omnibox/browser/autocomplete_classifier.h"
 #include "components/omnibox/browser/autocomplete_controller_config.h"
 #include "components/omnibox/browser/autocomplete_enums.h"
@@ -70,6 +76,42 @@ bool Shown(const AutocompleteMatch& match) {
   }
 }
 
+// What history knows of a page: its visits, and how long ago the last one
+// was. Chromium's history providers record them on their matches, and a
+// match that merged several (a site the engine suggests that is also in
+// history) keeps the others as duplicates.
+void ReadVisits(const AutocompleteMatch& match, SuggestionCandidate& c) {
+  int visits = 0;
+  if (base::StringToInt(match.GetAdditionalInfoForDebugging("visit count"),
+                        &visits) &&
+      visits > c.visits) {
+    c.visits = visits;
+  }
+  // Recorded as "N hours ago".
+  const std::string last = match.GetAdditionalInfoForDebugging("last visit");
+  int hours = 0;
+  if (base::StringToInt(last.substr(0, last.find(' ')), &hours)) {
+    const double days = std::max(hours, 0) / 24.0;
+    if (c.days_since_visit < 0 || days < c.days_since_visit) {
+      c.days_since_visit = days;
+    }
+  }
+  for (const AutocompleteMatch& duplicate : match.duplicate_matches) {
+    ReadVisits(duplicate, c);
+  }
+}
+
+bool IsEngineSite(const AutocompleteMatch& match) {
+  return match.type == AutocompleteMatchType::kNavsuggest ||
+         match.type == AutocompleteMatchType::kNavsuggestPersonalized;
+}
+
+GURL WithoutRef(const GURL& url) {
+  GURL::Replacements no_ref;
+  no_ref.ClearRef();
+  return url.ReplaceComponents(no_ref);
+}
+
 }  // namespace
 
 MerlinSuggestions::MerlinSuggestions(Profile* profile, Callback on_results)
@@ -104,6 +146,7 @@ void MerlinSuggestions::Query(const std::u16string& text,
   input.set_prevent_inline_autocomplete(prevent_inline || internal.is_valid());
   input.set_focus_type(metrics::OmniboxFocusType::INTERACTION_DEFAULT);
   text_ = text;
+  prevent_inline_ = prevent_inline;
   recommend_ = true;
   controller_->Start(input);
 }
@@ -155,7 +198,7 @@ ui::PageTransition MerlinSuggestions::FromAddressBar(
 }
 
 void MerlinSuggestions::Prepare(const AutocompleteResult& result,
-                                bool default_match_changed) {
+                                const AutocompleteMatch* default_match) {
   content::WebContents* contents = target_.get();
   if (!contents || text_.empty()) {
     return;
@@ -176,9 +219,12 @@ void MerlinSuggestions::Prepare(const AutocompleteResult& result,
   if (auto* preload = SearchPreloadService::GetForProfile(profile_)) {
     preload->OnAutocompleteResultChanged(contents, result);
   }
-  // Once per keystroke and whenever the top match changes, as Chromium's
+  // Once per keystroke and whenever what Enter opens changes, as Chromium's
   // address bar asks.
-  const AutocompleteMatch* match = result.default_match();
+  const AutocompleteMatch* match = default_match;
+  const GURL destination = match ? match->destination_url : GURL();
+  const bool default_match_changed = destination != default_destination_;
+  default_destination_ = destination;
   if (!match || !(recommend_ || default_match_changed)) {
     return;
   }
@@ -207,44 +253,111 @@ void MerlinSuggestions::Prepare(const AutocompleteResult& result,
   }
 }
 
-void MerlinSuggestions::OnResultChanged(AutocompleteController* controller,
-                                        bool default_match_changed) {
-  Prepare(controller->result(), default_match_changed);
-  results_.clear();
-  for (const AutocompleteMatch& match : controller->result()) {
-    if (results_.size() == kMaxSuggestions) {
-      break;
-    }
+void MerlinSuggestions::OnResultChanged(
+    AutocompleteController* controller,
+    bool /*default_match_changed: Enter's row is Merlin's own*/) {
+  const AutocompleteResult& result = controller->result();
+  const AutocompleteMatch* chromium_default = result.default_match();
+  auto* bookmarks = BookmarkModelFactory::GetForBrowserContext(profile_);
+  const GURL current =
+      target_ ? WithoutRef(target_->GetLastCommittedURL()) : GURL();
+
+  // Chromium finds the pages and searches; they are ordered as Ardia
+  // orders its own.
+  std::vector<const AutocompleteMatch*> matches;
+  SuggestionOrderInput input;
+  input.text = text_;
+  input.prevent_inline = prevent_inline_;
+  input.limit = kMaxSuggestions;
+  input.engine_pending = !controller->done();
+  for (const AutocompleteMatch& match : result) {
     if (!Shown(match)) {
       continue;
     }
-    Suggestion s;
-    s.destination = match.destination_url;
-    s.transition = FromAddressBar(match.transition);
+    const size_t index = matches.size();
+    matches.push_back(&match);
+    SuggestionCandidate c;
+    c.url = match.destination_url;
     if (AutocompleteMatch::IsSearchType(match.type)) {
-      s.kind = Kind::kSearch;
-      s.title = match.contents;
+      c.source = SuggestionCandidate::Source::kSearch;
+      c.title = match.contents;
     } else {
-      s.kind = match.has_tab_match.value_or(false) ||
-                       match.type == AutocompleteMatchType::kOpenTab
-                   ? Kind::kTab
-                   : Kind::kUrl;
-      s.title = match.description.empty() ? match.contents : match.description;
-      s.detail = match.contents;
+      c.title = match.description;
+      ReadVisits(match, c);
+      c.bookmarked = bookmarks && bookmarks->IsBookmarked(c.url);
+      c.open_tab = match.has_tab_match.value_or(false) ||
+                   match.type == AutocompleteMatchType::kOpenTab;
+      c.current = current.is_valid() && WithoutRef(c.url) == current;
+      // A site the engine suggests that the user has been to is a page of
+      // their history, ranked as one.
+      c.source = match.type == AutocompleteMatchType::kUrlWhatYouTyped
+                     ? SuggestionCandidate::Source::kAddress
+                 : IsEngineSite(match) && c.visits == 0 && !c.bookmarked
+                     ? SuggestionCandidate::Source::kEngineSite
+                     : SuggestionCandidate::Source::kPage;
+    }
+    if (&match == chromium_default && match.allowed_to_be_default_match) {
+      if (c.source == SuggestionCandidate::Source::kSearch) {
+        input.typed_search = index;
+      } else {
+        input.address_default = index;
+        input.address_completion = match.inline_autocompletion;
+      }
+    }
+    input.candidates.push_back(std::move(c));
+  }
+  if (!input.typed_search) {
+    for (size_t i = 0; i < matches.size(); ++i) {
+      if (matches[i]->type == AutocompleteMatchType::kSearchWhatYouTyped) {
+        input.typed_search = i;
+        break;
+      }
+    }
+  }
+
+  results_.clear();
+  // What Enter opens, as a match the predictor can be asked about.
+  std::optional<AutocompleteMatch> enter;
+  for (const OrderedSuggestion& row : OrderSuggestions(input)) {
+    Suggestion s;
+    s.destination = row.destination;
+    s.inline_completion = row.inline_completion;
+    s.is_default = row.is_default;
+    const AutocompleteMatch* match =
+        row.candidate ? matches[*row.candidate] : nullptr;
+    if (!match) {
+      // A site's home page, completed from a visited page of it.
+      s.kind = Kind::kUrl;
+      s.title = ShownAddress(row.destination);
+    } else if (AutocompleteMatch::IsSearchType(match->type)) {
+      s.kind = Kind::kSearch;
+      s.title = match->contents;
+      s.transition = FromAddressBar(match->transition);
+    } else {
+      s.kind = input.candidates[*row.candidate].open_tab ? Kind::kTab
+                                                         : Kind::kUrl;
+      s.title =
+          match->description.empty() ? match->contents : match->description;
+      s.detail = match->contents;
+      s.transition = FromAddressBar(match->transition);
       if (s.destination.SchemeIs("chrome")) {
         s.detail = base::UTF8ToUTF16(MerlinDisplayUrl(s.destination));
-        if (match.description.empty())
+        if (match->description.empty())
           s.title = s.detail;
       }
     }
-    // Only the default match may complete the field, as in Chromium.
-    if (results_.empty() && match.allowed_to_be_default_match &&
-        &match == controller->result().default_match()) {
-      s.inline_completion = match.inline_autocompletion;
-      s.is_default = true;
+    if (s.is_default) {
+      enter = match ? *match : AutocompleteMatch();
+      if (!match) {
+        enter->type = AutocompleteMatchType::kHistoryUrl;
+      }
+      enter->destination_url = s.destination;
+      enter->inline_autocompletion = s.inline_completion;
+      enter->allowed_to_be_default_match = true;
     }
     results_.push_back(std::move(s));
   }
+  Prepare(result, enter ? &*enter : nullptr);
   on_results_.Run(results_);
 }
 

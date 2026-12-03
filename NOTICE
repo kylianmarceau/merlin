@@ -3,7 +3,8 @@ Copyright 2026 The Merlin Authors
 
 Merlin is licensed under the BSD 3-Clause licence (see LICENSE).
 
-Portions of the macOS shell are adapted from Ardia
+Portions of the macOS shell, and how the address field orders its
+suggestions, are adapted from Ardia
 (https://github.com/ardia-browser/ardia), Copyright 2026 Mantra Patel,
 licensed under the Apache License, Version 2.0
 (https://www.apache.org/licenses/LICENSE-2.0):
@@ -31,11 +32,17 @@ licensed under the Apache License, Version 2.0
   and motion.ts: setup's buttons, option cards, radios and checks (from
   Ardia's onboarding Buttons.tsx, OptionCard.tsx, ChoiceCard.tsx and
   Parts.tsx, and its onboarding tokens).
+- overlay/chrome/browser/ui/modal_browser/merlin_suggestion_order.cc: the
+  order of the address field's suggestions, which page completes the field
+  and what Enter opens, and how pages are scored (from Ardia's
+  packages/core/src/suggest.ts, pageMatch.ts and pageText.ts).
 
-All of it comes from Ardia's own source files (apps/browser, packages/shell
-and the root patches/ folder), which Ardia licenses under Apache-2.0. None comes
-from Ardia's engine patches (engine/), which are GPL-3.0.
+All of it comes from Ardia's own source files (apps/browser, packages/shell,
+packages/core and the root patches/ folder), which Ardia licenses under
+Apache-2.0. None comes from Ardia's engine patches (engine/), which are
+GPL-3.0.
 
 The adapted files carry a notice saying so. Changes: renamed, reduced to
 what Merlin uses, solid Classic surfaces, Merlin's colour handling, and
-setup's previews drawn with Merlin's own tabs, toolbar, pages and sites.
+setup's previews drawn with Merlin's own tabs, toolbar, pages and sites,
+and the suggestion order rewritten in C++ over Chromium's own matches.
