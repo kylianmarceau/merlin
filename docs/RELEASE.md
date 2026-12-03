@@ -73,6 +73,10 @@ Custody:
 History: the original certificate (0.3.0–0.5.31) was lost with its backup
 in a laptop reset. 0.5.32 (2026-12-02) is the first release signed with its
 replacement; its release notes ask users to install it manually once.
+By the maintainer's choice, the replacement has no `.p12` backup: it exists
+only in the login keychain of the Mac that packages releases. Export it
+(Keychain Access, **My Certificates**, Export) before resetting or replacing
+that Mac, or the next release changes the certificate again.
 
 ### Every release
 
