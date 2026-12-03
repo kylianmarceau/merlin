@@ -1,8 +1,9 @@
-Merlin 0.5.32, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.33, a keyboard-driven browser for macOS built on Chromium.
 
-> **Install 0.5.32 manually once.** Merlin 0.5.32 is signed with a new release
-> certificate, because the previous one was lost. **Update and Restart** in earlier
-> versions will report that the download doesn't match Merlin's release signature.
+> **Updating from 0.5.31 or earlier? Install manually once.** Since 0.5.32, Merlin
+> is signed with a new release certificate, because the previous one was lost.
+> From 0.5.32, **Update and Restart** works as usual. In earlier versions it
+> reports that the download doesn't match Merlin's release signature.
 > Quit Merlin completely, then [install the disk image manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
 > and choose **Replace**. With Homebrew, run `brew upgrade --cask kylianmarceau/tap/merlin`.
 > Your browser data is kept. On first launch, macOS asks once whether Merlin can
@@ -12,6 +13,14 @@ Merlin 0.5.32, a keyboard-driven browser for macOS built on Chromium.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.5.33
+
+* **Downloads opens cleanly over the command palette.** Opening Downloads,
+  or another sheet, right after a palette such as Bookmarks could leave the
+  palette on top of the sheet. The palette now always closes first.
+
+The separate Chromium `browser_tests` binary was unavailable for this release.
 
 ## What's new in 0.5.32
 
