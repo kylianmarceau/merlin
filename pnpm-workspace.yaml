@@ -9,3 +9,17 @@ patchedDependencies:
   expo-constants@18.0.14: pnpm-patches/expo-constants@18.0.14.patch
   expo-modules-core@3.0.30: pnpm-patches/expo-modules-core@3.0.30.patch
   react-native-macos@0.81.9: pnpm-patches/react-native-macos@0.81.9.patch
+
+overrides:
+  postcss@8.4.49: 8.5.23
+  metro@0.83.3: 0.83.8
+  minimatch@>=7 <11.0.8: 11.0.8
+  glob@>=13 <14.0.6: 14.0.6
+  cross-spawn@7.0.6: 7.1.0
+  fast-xml-parser@4.5.7: 5.12.1
+  ws@6.2.6: 6.2.7
+  ws@7.5.13: 7.5.14
+  ws@8.22.2: 8.23.0
+  node-forge@1.4.3: 1.4.4
+  terser@5.51.2: 5.51.3
+  tar@7.5.22: 8.0.2
