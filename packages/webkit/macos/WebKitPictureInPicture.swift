@@ -46,10 +46,10 @@ final class WebKitPictureInPicture: NSObject, WKScriptMessageHandler {
         clearTimeout(timer);
         resolve(result);
       };
-      // The proprietary mode can change while the system is still animating.
-      // Keep the source layer until WebKit confirms entry. Older players can
-      // report only the proprietary mode, so also check it after a deadline.
-      const didEnter = event => { if (event.isTrusted) done(true); };
+      // WebKit confirms entry with this event, which it marks untrusted, so
+      // check the video's own state rather than the event's. Older players
+      // can report only the proprietary mode: check it after a deadline.
+      const didEnter = () => { if (isFloating(video)) done(true); };
       const timer = setTimeout(() => done(isFloating(video)), 1000);
       video.addEventListener('enterpictureinpicture', didEnter);
       enter(video).catch(() => done(false));

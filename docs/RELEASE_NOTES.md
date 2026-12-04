@@ -1,4 +1,4 @@
-Merlin 0.5.34, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.35, a keyboard-driven browser for macOS built on Chromium.
 
 > **Updating from 0.5.31 or earlier? Install manually once.** Since 0.5.32, Merlin
 > is signed with a new release certificate, because the previous one was lost.
@@ -13,6 +13,19 @@ Merlin 0.5.34, a keyboard-driven browser for macOS built on Chromium.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.5.35
+
+* **Instant Picture in Picture.** When you switch away from a playing
+  video, it now floats immediately. The floating window appears at once
+  instead of fading in over half a second, and the video keeps playing
+  smoothly through the switch instead of freezing for a moment.
+* **WebKit video comes back right away.** On Netflix and other sites that
+  open in WebKit, switching back to the tab while the video is still
+  floating out now returns it to the page immediately. Before, it stayed
+  floating for up to a second.
+
+The separate Chromium `browser_tests` binary was unavailable for this release.
 
 ## What's new in 0.5.34
 

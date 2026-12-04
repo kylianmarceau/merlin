@@ -50,6 +50,29 @@ class AutoPipTest(MerlinTestCase):
         self.browser.browserctl("focus", tab=1)
         self.wait(lambda: not self.floating(session), "the video to return to its page", timeout=5)
 
+    def test_video_floats_at_once_and_keeps_playing(self) -> None:
+        session = self.play()
+        self.browser.browserctl("open", url=self.server.url("/doc"), where="tab")
+        self.wait(lambda: self.floating(session), "the video to float", timeout=5)
+        self.browser.browserctl("focus", tab=1)
+        self.wait(lambda: not self.floating(session), "the video to return to its page", timeout=5)
+        self.browser.eval("""(() => {
+          const v = document.getElementById('v');
+          window.handoff = [];
+          v.addEventListener('enterpictureinpicture', () => handoff.push(['floated', Date.now()]), { once: true });
+          document.addEventListener('visibilitychange', () => handoff.push([document.visibilityState, Date.now()]));
+        })()""", session)
+        time.sleep(0.5)
+        left = time.time() * 1000
+        self.browser.browserctl("focus", tab=2)
+        self.wait(lambda: self.floating(session), "the video to float", timeout=5)
+        time.sleep(0.3)
+        events = dict(self.browser.eval("handoff", session))
+        # Requested as the tab goes, not after a delay.
+        self.assertLess(events["floated"] - left, 400, events)
+        # The page keeps drawing the video until the floating window shows it.
+        self.assertGreaterEqual(events.get("hidden", float("inf")), events["floated"], events)
+
     def test_video_follows_window_visibility(self) -> None:
         session = self.play()
         try:
@@ -224,6 +247,20 @@ class WebKitRepeatAutoPipTest(WebKitVideoCase):
         self.wait(lambda: self.mode() == "picture-in-picture", "the same player to float again", timeout=5)
         self.browser.browserctl("focus", tab=1)
         self.wait(lambda: self.reports().count("returned") == 2, "the player to return again", timeout=5)
+
+
+@unittest.skipUnless(os.environ.get("MERLIN_E2E_PIP") == "1", "shows a floating window; set MERLIN_E2E_PIP=1")
+class WebKitQuickReturnAutoPipTest(WebKitVideoCase):
+    def test_coming_back_during_the_float_returns_the_video_at_once(self) -> None:
+        self.play()
+        self.leave()
+        self.wait(lambda: self.mode() == "picture-in-picture", "the WebKit video to float", timeout=5)
+        # While macOS still moves it out of the page: it comes straight back,
+        # without waiting for the float to settle.
+        back = time.monotonic()
+        self.browser.browserctl("focus", tab=1)
+        self.wait(lambda: self.mode() == "inline", "the WebKit video to return to its page", timeout=5)
+        self.assertLess(time.monotonic() - back, 0.8)
 
 
 @unittest.skipUnless(os.environ.get("MERLIN_E2E_PIP") == "1", "shows a floating window; set MERLIN_E2E_PIP=1")

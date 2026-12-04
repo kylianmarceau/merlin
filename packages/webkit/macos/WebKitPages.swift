@@ -183,7 +183,7 @@ final class WebKitPages {
 
   private func finishParking(_ page: WebKitPage) {
     let view = page.webView
-    guard requestingPiP !== page, pendingPiP !== page, let window = view.window,
+    guard requestingPiP !== page, pendingPiP !== page, settlingPiP !== page, let window = view.window,
           view.superview === parking.object(forKey: window) else { return }
     view.isHidden = true
   }
@@ -197,6 +197,10 @@ final class WebKitPages {
   private weak var floated: WebKitPage?
   private var returningPiP = false
   private weak var pendingPiP: WebKitPage?
+  /// How long macOS takes to move a video from its page into the floating
+  /// window (about half a second, measured), with a margin.
+  private static let floatAnimation: TimeInterval = 0.8
+  private weak var settlingPiP: WebKitPage?
 
   var autoPip = true {
     didSet {
@@ -272,9 +276,20 @@ final class WebKitPages {
       page.floatVideo { [weak self, weak page] opened in
         guard let self, let page, self.requestingPiP === page else { return }
         self.requestingPiP = nil
-        self.finishParking(page)
-        guard opened, !page.isClosed else { return }
+        guard opened, !page.isClosed else {
+          self.finishParking(page)
+          return
+        }
+        // The player is floating: coming back to the tab now returns it at
+        // once. The system still animates it out of the page, from the
+        // page's own video layer, so hide the page once that has finished.
         self.floated = page
+        self.settlingPiP = page
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.floatAnimation) { [weak self, weak page] in
+          guard let self, let page, self.settlingPiP === page else { return }
+          self.settlingPiP = nil
+          self.finishParking(page)
+        }
         if !self.autoPip || self.seen(page) { self.returnVideo(in: page) }
       }
     }
@@ -337,6 +352,7 @@ final class WebKitPages {
     if floated === page { floated = nil }
     if requestingPiP === page { requestingPiP = nil }
     if pendingPiP === page { pendingPiP = nil }
+    if settlingPiP === page { settlingPiP = nil }
     page.close()
     if page.ephemeral, let session = privateSession {
       session.pages.remove(tabId)

@@ -1918,6 +1918,13 @@ void MerlinAutoPipWindowSightChanged(BrowserWindowInterface* browser,
   }
 }
 
+void MerlinAutoPipWillHide(BrowserWindowInterface* browser,
+                           content::WebContents* contents) {
+  if (auto* state = FindWindow(WindowId(browser).c_str())) {
+    state->auto_pip.WillHide(contents);
+  }
+}
+
 void RevealActivePage(BrowserWindowInterface* browser, bool start_page) {
   if (!Enabled() || !browser) return;
   auto* state = FindWindow(WindowId(browser).c_str());
