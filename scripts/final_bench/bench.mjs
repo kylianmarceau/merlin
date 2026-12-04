@@ -913,7 +913,9 @@ async function suiteRelease(B) {
     const blank = await d.newTab("about:blank");
     await only(blank);
     await front(d.pid);
-    await sleep(10000);
+    // The longest New Tab entrance motion takes 14.5 seconds. Let it settle
+    // before either the footprint or the resting energy sample starts.
+    await sleep(20000);
     await footprint("new-tab");
     await idle("new-tab-visible", 20);
     await hideApp(d.pid);
