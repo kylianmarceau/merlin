@@ -13,6 +13,14 @@ final class WebKitPages {
   /// asks for a page and lays out its view in the same update.
   let hosts = NSHashTable<MerlinWebKitPageView>.weakObjects()
   private var pages: [String: WebKitPage] = [:]
+  private struct SleepingPage {
+    let url: URL
+    let data: String
+    let ephemeral: Bool
+    let interaction: Any
+  }
+  private var sleeping: [String: SleepingPage] = [:]
+  private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
   /// Private windows share an in-memory session only within their originating profile.
   private var privateSessions: [String: PrivateSession] = [:]
 
@@ -52,6 +60,7 @@ final class WebKitPages {
   /// A space's data was deleted: its WebKit pages close and its store goes.
   func removeData(_ data: String, completion: @escaping (String?) -> Void) {
     guard !data.isEmpty, data != Self.homeData else { return completion("Home's data can't be removed") }
+    sleeping = sleeping.filter { $0.value.data != data }
     for (tabId, page) in pages where page.data == data { close(tabId: tabId) }
     dataStores[data] = nil
     iconCaches.removeValue(forKey: data)?.invalidate()
@@ -119,6 +128,9 @@ final class WebKitPages {
     guard !kinds.isEmpty, !isPrivate || session != nil else { return completion() }
     let store = session?.store ?? self.store(for: data)
     let key = data.isEmpty ? Self.homeData : data
+    if types.contains("cookies") {
+      sleeping = sleeping.filter { !($0.value.ephemeral == isPrivate && $0.value.data == key) }
+    }
     for page in pages.values where page.ephemeral == isPrivate && page.data == key {
       page.forgetIcon(since: since, site: site)
     }
@@ -234,6 +246,11 @@ final class WebKitPages {
   }
 
   private init() {
+    pressure.setEventHandler { [weak self] in
+      guard let self, !self.pages.isEmpty else { return }
+      self.emit?("memoryPressure", ["critical": self.pressure.data.contains(.critical)])
+    }
+    pressure.activate()
     sightObserver = NotificationCenter.default.addObserver(
       forName: Notification.Name("MerlinWindowSightDidChange"), object: nil, queue: nil
     ) { [weak self] note in
@@ -247,6 +264,7 @@ final class WebKitPages {
   }
 
   deinit {
+    pressure.cancel()
     if let sightObserver { NotificationCenter.default.removeObserver(sightObserver) }
   }
 
@@ -354,6 +372,22 @@ final class WebKitPages {
     scheduleSightUpdate(for: page)
   }
 
+  /// The native view must still be parked after the media query returns.
+  func sleep(tabId: String, expectedURL: String, completion: @escaping (Bool) -> Void) {
+    guard let page = pages[tabId], page.webView.url?.absoluteString == expectedURL else { return completion(false) }
+    page.webView.requestMediaPlaybackState { [weak self, weak page] playback in
+      guard let self, let page, self.pages[tabId] === page,
+            page.webView.url?.absoluteString == expectedURL, let url = page.webView.url,
+            page.permitsSleep, playback == .none, !(page.webView.superview is MerlinWebKitPageView),
+            self.requestingPiP !== page, self.floated !== page, self.settlingPiP !== page, self.pendingPiP !== page,
+            let interaction = page.webView.interactionState else { return completion(false) }
+      let record = SleepingPage(url: url, data: page.data, ephemeral: page.ephemeral, interaction: interaction)
+      self.close(tabId: tabId)
+      self.sleeping[tabId] = record
+      completion(true)
+    }
+  }
+
   /// `data` is the tab's space data ("" keeps the page's own, for a page it already has).
   func load(tabId: String, url: String, ephemeral: Bool, data: String = "") {
     guard let target = URL(string: url), let scheme = target.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }
@@ -361,17 +395,23 @@ final class WebKitPages {
       page.load(target)
       return
     }
+    let restore = sleeping.removeValue(forKey: tabId)
     close(tabId: tabId)
     let pageData = data.isEmpty ? Self.homeData : data
     let page = WebKitPage(tabId: tabId, ephemeral: ephemeral, data: pageData,
                           configuration: configuration(ephemeral: ephemeral, data: pageData))
     pages[tabId] = page
     if ephemeral { openPrivateSession(pageData).pages.insert(tabId) }
-    page.load(target)
+    if let restore, restore.url == target, restore.data == pageData, restore.ephemeral == ephemeral {
+      page.webView.interactionState = restore.interaction
+    } else {
+      page.load(target)
+    }
     for host in hosts.allObjects where host.tabID == tabId { host.bind() }
   }
 
   func close(tabId: String) {
+    sleeping.removeValue(forKey: tabId)
     guard let page = pages.removeValue(forKey: tabId) else { return }
     page.sightUpdate?.cancel()
     if floated === page { floated = nil }
@@ -393,6 +433,7 @@ final class WebKitPages {
     if open {
       openPrivateSession(key).windows.insert(windowId)
     } else if let session = privateSessions[key], session.windows.remove(windowId) != nil, session.windows.isEmpty {
+      sleeping = sleeping.filter { !($0.value.ephemeral && $0.value.data == key) }
       for tabId in session.pages { close(tabId: tabId) }
       endPrivateSessionIfUnused(key)
     }
@@ -509,6 +550,12 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   private var observations: [NSKeyValueObservation] = []
   private var queued = false
   private var lastMainMethod = "GET"
+  private var hadEdits = false
+  var permitsSleep: Bool {
+    !closed && !crashed && !hadEdits && lastMainMethod == "GET" && popups.isEmpty &&
+      !webView.isLoading && !webView.pageIsEditing && webView.cameraCaptureState == .none &&
+      webView.microphoneCaptureState == .none
+  }
   private var crashed = false
   private var closed = false
   private var favicon: String?
@@ -527,6 +574,14 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     webView.navigationDelegate = self
     webView.uiDelegate = self
     configuration.userContentController.add(self, contentWorld: Self.editFocusWorld, name: Self.editFocusMessage)
+    // Keep edited documents awake, including edits in cross-origin frames.
+    configuration.userContentController.addUserScript(WKUserScript(source: """
+      (() => {
+        const edited = () => window.webkit.messageHandlers.editorFocus.postMessage('edited');
+        for (const event of ['beforeinput', 'input', 'change', 'submit'])
+          addEventListener(event, edited, {capture: true, once: true});
+      })()
+      """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.editFocusWorld))
     configuration.userContentController.addUserScript(WKUserScript(source: Self.editFocusScript,
       injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.editFocusWorld))
     webView.allowsBackForwardNavigationGestures = true
@@ -581,6 +636,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   }
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    if message.name == Self.editFocusMessage, message.body as? String == "edited" { hadEdits = true; return }
     if message.name == Self.editFocusMessage, message.frameInfo.isMainFrame, let editing = message.body as? Bool {
       webView.pageIsEditing = editing
     }

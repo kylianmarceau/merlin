@@ -12,7 +12,8 @@ import { dropOutcome, type DropTarget, type SplitSide } from './tabDrag';
 import { beforeIdFor, overZone, placeAt, slotAt, type GridZone } from './favouriteGrid';
 import { withLook, type TabLook } from './tabLooks';
 import { tabUnits } from './splits';
-import { moveSite, navigateWebKitTab, runPageCommand, webKitTab } from './webkit';
+import { canSleepTab } from './webkitModel';
+import { moveSite, navigateWebKitTab, runPageCommand, sleepWebKitTab, webKitTab } from './webkit';
 import { groupColors, type Appearance, type Calls, type DownloadAction, type EngineClient, type GroupColor, type Method, type Request,
   type Requests } from '../platform/protocol';
 import { currentSuggestions, moveSelection, startQuery, suggestionChoice } from './omnibox';
@@ -653,6 +654,10 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
         ...(home && awayFromHome(tab, home) ? [{ id: 'home', title: 'Back to Pinned Page', symbol: 'arrow.uturn.backward' as const }] : []),
         { id: 'duplicate', title: 'Duplicate Tab', enabled: !!tab.url, symbol: 'doc.on.doc' },
         { id: 'reload', title: 'Reload Tab', symbol: 'arrow.clockwise' },
+        ...(tab.keepAwake !== undefined && !tab.sharedFrom ? [
+          { id: 'sleep', title: 'Sleep This Tab', enabled: canSleepTab(tab, snap?.activeTabId ?? null) },
+          { id: 'awake', title: 'Keep Tab Awake', checked: tab.keepAwake, enabled: !tab.discarded },
+        ] : []),
         ...(tab.audible || tab.muted ? [{ id: 'mute', title: tab.muted ? 'Unmute Tab' : 'Mute Tab',
           symbol: (tab.muted ? 'speaker.wave.2' : 'speaker.slash') as 'speaker.wave.2' | 'speaker.slash' }] : []),
         { separator: true },
@@ -704,6 +709,14 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
         case 'bookmark': await actions.bookmarkTab(tabId); break;
         case 'home': await actions.returnToPinnedPage(tabId); break;
         case 'reload': await actions.reloadTab(tabId); break;
+        case 'sleep':
+          if (webKitTab(tabId)) {
+            try {
+              if (!await sleepWebKitTab(tabId)) showStatusMessage(store, 'This tab is in use or has protected content.', false);
+            } catch (e) { fail(e); }
+          } else await run('tabs.sleep', { tabId });
+          break;
+        case 'awake': await run('tabs.keepAwake', { tabId, awake: !tab.keepAwake }); break;
         case 'mute': await actions.muteTab(tabId, !tab.muted); break;
         case 'copy': await actions.copyTabLink(tabId); break;
         case 'below': await actions.closeTabsBelow(tabId); break;

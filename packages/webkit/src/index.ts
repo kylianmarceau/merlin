@@ -11,6 +11,7 @@ export type WebKitPageState = {
 };
 export type WebKitCommand = 'back' | 'forward' | 'reload' | 'reloadFromOrigin' | 'stop';
 export type WebKitEvent =
+  | { type: 'memoryPressure'; critical: boolean }
   | { type: 'pageState'; state: WebKitPageState }
   /** A link or script on the page opened a window, or a file to download. */
   | { type: 'openTab'; tabId: string; url: string; download: boolean; retry: boolean; peek: boolean; groupLink: boolean }
@@ -26,6 +27,7 @@ type NativeWebKit = {
   removeData(data: string): Promise<void>;
   command(tabId: string, command: WebKitCommand): Promise<void>;
   focus(tabId: string): Promise<void>;
+  sleep(tabId: string, url: string): Promise<boolean>;
   close(tabId: string): Promise<void>;
   privateWindow(windowId: string, open: boolean, data: string): Promise<void>;
   autoPip(on: boolean): Promise<void>;
@@ -41,6 +43,7 @@ export const loadWebKitPage = (tabId: string, url: string, ephemeral: boolean, d
 export const removeWebKitData = (data: string) => module().removeData(data);
 export const webKitCommand = (tabId: string, command: WebKitCommand) => module().command(tabId, command);
 export const focusWebKitPage = (tabId: string) => module().focus(tabId);
+export const sleepWebKitPage = (tabId: string, url: string) => module().sleep(tabId, url);
 export const closeWebKitPage = (tabId: string) => module().close(tabId);
 /** A private window opened or closed: WebKit's private session ends with the last one. */
 export const setPrivateWindow = (windowId: string, open: boolean, data: string) => module().privateWindow(windowId, open, data);
@@ -53,6 +56,7 @@ const optional = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 
 /** Checks what the native side sent; anything malformed is dropped. */
 export function parseWebKitEvent(name: string, body: Record<string, unknown>): WebKitEvent | null {
+  if (name === 'memoryPressure') return { type: 'memoryPressure', critical: body.critical === true };
   const tabId = str(body.tabId);
   if (!tabId) return null;
   switch (name) {
@@ -72,7 +76,7 @@ export function parseWebKitEvent(name: string, body: Record<string, unknown>): W
 
 /** Every page's events, for the whole app (all windows share one bridge). */
 export function subscribeWebKit(listener: (event: WebKitEvent) => void): () => void {
-  const subscriptions = (['pageState', 'openTab', 'pageKey', 'pageError', 'toolbarDirection'] as const).map(name =>
+  const subscriptions = (['memoryPressure', 'pageState', 'openTab', 'pageKey', 'pageError', 'toolbarDirection'] as const).map(name =>
     module().addListener(name, body => {
       const event = parseWebKitEvent(name, body ?? {});
       if (event) listener(event);

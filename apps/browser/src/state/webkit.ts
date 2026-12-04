@@ -6,7 +6,7 @@ import { createStore } from 'zustand/vanilla';
 import { engineFor, siteOf, type PageEngine } from '../lib/engines';
 import type { EngineClient, Snapshot } from '../platform/protocol';
 import {
-  closeWebKitPage, focusWebKitPage, loadWebKitPage, setPrivateWindow, setWebKitAutoPip, subscribeWebKit, webKitCommand, type WebKitCommand,
+  closeWebKitPage, focusWebKitPage, loadWebKitPage, setPrivateWindow, setWebKitAutoPip, sleepWebKitPage, subscribeWebKit, webKitCommand, type WebKitCommand,
   type WebKitEvent,
 } from '../platform/webkit';
 import { privateSession, sitePrefs } from './privateSitePrefs';
@@ -14,7 +14,7 @@ import { shellPrefs } from './shellPrefs';
 import { loadEnginePrefs, setSiteEngine } from './shellPrefsStorage';
 import { acceptSnapshot, refreshOverlay, rememberFavicon, showStatusMessage, type BrowserStore } from './store';
 import {
-  backLeavesWebKit, decide, engineOverlay, iconKey, leaveTimeoutMs, overlayCache, overlaySnapshot, type WebKitTab,
+  backLeavesWebKit, canSleepTab, decide, engineOverlay, iconKey, leaveTimeoutMs, overlayCache, overlaySnapshot, type WebKitTab,
 } from './webkitModel';
 
 export const webkitTabs = createStore<Record<string, WebKitTab>>()(() => ({}));
@@ -313,7 +313,54 @@ function listenToPages() {
   }
 }
 
+const pendingSleep = new Set<string>();
+
+export async function sleepWebKitTab(tabId: string): Promise<boolean> {
+  const wk = pages()[tabId];
+  const window = wk && windows.get(wk.windowId);
+  const snapshot = window?.store.getState().engineSnapshot;
+  const tab = snapshot?.tabs.find(t => t.id === tabId);
+  if (!wk || !window || !snapshot || !tab || wk.base === null || wk.deferred || wk.asleep ||
+      pendingSleep.has(tabId) || !canSleepTab({ ...tab, url: wk.url, loading: wk.loading }, snapshot.activeTabId)) return false;
+  pendingSleep.add(tabId);
+  try {
+    if (!await sleepWebKitPage(tabId, wk.url)) return false;
+    if (!pages()[tabId]) return true;
+    patch(tabId, { asleep: true, loading: false });
+    // Selection may have changed while WebKit was checking playback.
+    reconcile(window.store, window.engine);
+    return true;
+  } finally {
+    pendingSleep.delete(tabId);
+  }
+}
+
+let trimming = false;
+async function trimWebKitPages(critical: boolean) {
+  if (trimming) return;
+  trimming = true;
+  try {
+    let remaining = critical ? 3 : 1;
+    for (const { store, engine } of windows.values()) {
+      const snapshot = store.getState().engineSnapshot;
+      if (!snapshot || !snapshot.tabs.some(t => pages()[t.id] && !t.sharedFrom)) continue;
+      const prefs = await engine.request('settings.get', {});
+      if (!prefs.memorySaver) continue;
+      for (const tab of snapshot.tabs) {
+        if (tab.sharedFrom) continue;
+        if (await sleepWebKitTab(tab.id) && --remaining === 0) return;
+      }
+    }
+  } finally {
+    trimming = false;
+  }
+}
+
 function onPageEvent(event: WebKitEvent) {
+  if (event.type === 'memoryPressure') {
+    void trimWebKitPages(event.critical).catch(() => {});
+    return;
+  }
   const tabId = event.type === 'pageState' ? event.state.tabId : event.tabId;
   const wk = pages()[tabId];
   if (!wk || wk.asleep || wk.deferred) return;

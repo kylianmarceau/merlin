@@ -596,7 +596,7 @@ export function validateSnapshot(value: unknown, windowId: string): Snapshot {
           playing: isBool, title: isString, artist: isString, canNext: isBool, canPrevious: isBool })) ||
         (tab.zoom !== undefined && !fields(tab.zoom, {
           percent: v => typeof v === 'number' && Number.isFinite(v) && v > 0, default: isBool })) ||
-        [tab.muted, tab.bookmarked, tab.discarded].some(x => x !== undefined && typeof x !== 'boolean')) {
+        [tab.muted, tab.bookmarked, tab.discarded, tab.keepAwake].some(x => x !== undefined && typeof x !== 'boolean')) {
       throw new Error('Invalid tab snapshot');
     }
     ids.add(tab.id);

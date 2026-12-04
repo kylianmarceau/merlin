@@ -12,7 +12,7 @@ import ExpoModulesCore
 public final class MerlinWebKitModule: Module {
   public func definition() -> ModuleDefinition {
     Name("MerlinWebKit")
-    Events("pageState", "openTab", "pageKey", "pageError", "toolbarDirection")
+    Events("memoryPressure", "pageState", "openTab", "pageKey", "pageError", "toolbarDirection")
 
     OnCreate { [weak self] in
       WebKitPages.shared.emit = { [weak self] name, body in self?.sendEvent(name, body) }
@@ -39,6 +39,10 @@ public final class MerlinWebKitModule: Module {
     // Keys go to the page again, after the address field or a panel.
     AsyncFunction("focus") { (tabId: String) in
       WebKitPages.shared.page(tabId)?.focus()
+    }.runOnQueue(.main)
+
+    AsyncFunction("sleep") { (tabId: String, url: String, promise: Promise) in
+      WebKitPages.shared.sleep(tabId: tabId, expectedURL: url) { promise.resolve($0) }
     }.runOnQueue(.main)
 
     // The tab closed or went back to Chromium: the page and its media stop.

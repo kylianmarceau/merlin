@@ -32,6 +32,13 @@ export type WebKitTab = {
   leaveTries: number;
 };
 
+/** Both menus and pressure events spare live views and protected tabs. Each
+ * engine checks its own media, forms and capture state again at discard. */
+export function canSleepTab(tab: Tab, activeId: string | null) {
+  return tab.id !== activeId && !tab.sharedFrom && !tab.split && !tab.pinned && tab.keepAwake === false &&
+    !tab.discarded && !tab.audible && !tab.media?.playing && !tab.loading && !!siteOf(tab.url);
+}
+
 /** How long Chromium has to settle on the site before the shell asks again. */
 export const leaveTimeoutMs = 3000;
 /** After this many tries a tab with no page before the site goes to a blank page, even mid-load. */
@@ -114,7 +121,7 @@ export function overlayTab(tab: Tab, wk: WebKitTab): Tab {
     ...tab, url, title: wk.title || hostTitle(url), loading: wk.loading, crashed: wk.crashed,
     canGoBack: wk.canGoBack || backLeavesWebKit(wk), canGoForward: wk.canGoForward,
     // Chromium's tab behind is on another page, or the start page; none of its state shows.
-    audible: false, start: false, discarded: !!wk.asleep, toolbarHidden: wk.toolbarHidden, color: wk.color, surface: wk.surface, favicon: wk.faviconKey ?? '', engine: 'webkit',
+    audible: false, start: false, discarded: !!(wk.asleep || wk.deferred), toolbarHidden: wk.toolbarHidden, color: wk.color, surface: wk.surface, favicon: wk.faviconKey ?? '', engine: 'webkit',
     // Nor its address formatting or security, which describe that other page.
     displayUrl: undefined, displayHost: undefined, security: undefined, restoreInWebKit: undefined, userInitiated: undefined,
   };

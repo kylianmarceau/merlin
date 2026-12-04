@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { engineFor } from '../lib/engines';
 import type { Snapshot, Tab } from '../platform/protocol';
 import {
-  backLeavesWebKit, decide, engineOverlay, iconKey, leaveTimeoutMs, overlayCache, overlaySnapshot, overlayTab, type WebKitTab,
+  backLeavesWebKit, canSleepTab, decide, engineOverlay, iconKey, leaveTimeoutMs, overlayCache, overlaySnapshot, overlayTab, type WebKitTab,
 } from './webkitModel';
 
 const engineOf = (url: string) => engineFor(url, { protectedVideoInWebKit: true, siteEngines: {} });
@@ -135,4 +135,15 @@ test('M16: a navigation the person starts behind WebKit shows, even on the page 
   // To another WebKit site, WebKit follows either way.
   assert.deepEqual(decide(tab('https://www.netflix.com/title/9', { userInitiated: true }), shown, engineOf, 0),
     { kind: 'follow', url: 'https://www.netflix.com/title/9' });
+});
+
+test('a tab can sleep only after leaving it and while its lifecycle is unprotected', () => {
+  const live = tab('https://example.com/', { keepAwake: false });
+  assert.equal(canSleepTab(live, 'other'), true);
+  assert.equal(canSleepTab(live, live.id), false);
+  for (const change of [{ pinned: true }, { split: 'group' }, { loading: true }, { audible: true },
+    { keepAwake: true }, { keepAwake: undefined }, { discarded: true }, { url: 'about:blank' }, { sharedFrom: 'peer' }]) {
+    assert.equal(canSleepTab({ ...live, ...change }, 'other'), false);
+  }
+  assert.equal(overlayTab(live, wk({ deferred: true })).discarded, true);
 });
