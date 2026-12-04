@@ -1354,8 +1354,108 @@ index 7f1aeff436b8a51514254b72d1fb1fd1ee3b1553..dd2851fec59498902a78204041d994ed
  }
  
  - (void)setNeedsLayout
+diff --git a/React/Views/ScrollView/RCTScrollView.m b/React/Views/ScrollView/RCTScrollView.m
+index eb79ff32614392cb16e6eb3dbec6cc5b037fe27a..e0aee0c66030a8e29c279133399f1b0ddcc8ef78 100644
+--- a/React/Views/ScrollView/RCTScrollView.m
++++ b/React/Views/ScrollView/RCTScrollView.m
+@@ -740,13 +740,23 @@ - (void)viewDidMoveToWindow
+   NSNotificationCenter *defaultCenter = [NSNotificationCenter defaultCenter];
+   if ([self window] == nil) {
+     // Unregister for bounds change notifications
++    // [Ardia: every clip view's, as RCTView's removal here used to do for it (it now removes only its own).
+     [defaultCenter removeObserver:self
+                              name:NSViewBoundsDidChangeNotification
+-                           object:_scrollView.contentView];
++                           object:nil];
++    // Ardia]
+     [defaultCenter removeObserver:self
+                              name:NSPreferredScrollerStyleDidChangeNotification
+                            object:nil];
+   } else {
++    // [Ardia: AppKit calls this again each time the view is re-added in the same window: register once.
++    [defaultCenter removeObserver:self
++                             name:NSViewBoundsDidChangeNotification
++                           object:_scrollView.contentView];
++    [defaultCenter removeObserver:self
++                             name:NSPreferredScrollerStyleDidChangeNotification
++                           object:nil];
++    // Ardia]
+     // Register for bounds change notifications so we can track scrolling
+     [defaultCenter addObserver:self
+                       selector:@selector(scrollViewDocumentViewBoundsDidChange:)
+diff --git a/React/Views/UIView+React.m b/React/Views/UIView+React.m
+index 30c4f1e53e7b94016c8ed1b425587753fc80c2ce..1fe8dd641c9c0135f43960e4cc57a0fae4cc8655 100644
+--- a/React/Views/UIView+React.m
++++ b/React/Views/UIView+React.m
+@@ -191,9 +191,38 @@ - (void)setReactZIndex:(NSInteger)reactZIndex
+ 
+ - (void)didUpdateReactSubviews
+ {
++#if TARGET_OS_OSX // [macOS
++  // [Ardia: -addSubview: on a view that is already a subview takes it out and puts it back (it leaves and re-enters
++  // the window, its layer is rebuilt), so re-adding every child whenever one was inserted or removed cost a closed
++  // tab ~58 of them, 7-9 ms. The children end up in the same order, after any non-React subviews, as before; the
++  // ones already in place are left alone and the rest are put in order by -setSubviews:. Ardia]
++  NSArray<RCTPlatformView *> *wanted = self.reactSubviews;
++  NSArray<NSView *> *current = self.subviews;
++  if (current.count >= wanted.count &&
++      [[current subarrayWithRange:NSMakeRange(current.count - wanted.count, wanted.count)] isEqualToArray:wanted]) {
++    return;
++  }
++  NSMutableArray<NSView *> *unique = [NSMutableArray arrayWithCapacity:wanted.count];
++  NSMutableSet<NSView *> *react = [NSMutableSet setWithCapacity:wanted.count];
++  for (NSView *view in wanted.reverseObjectEnumerator) {
++    if (![react containsObject:view]) {
++      [react addObject:view];
++      [unique insertObject:view atIndex:0];
++    }
++  }
++  NSMutableArray<NSView *> *order = [NSMutableArray arrayWithCapacity:current.count + wanted.count];
++  for (NSView *view in current) {
++    if (![react containsObject:view]) {
++      [order addObject:view];
++    }
++  }
++  [order addObjectsFromArray:unique];
++  [self setSubviews:order];
++#else // macOS]
+   for (RCTPlatformView *subview in self.reactSubviews) { // [macOS]
+     [self addSubview:subview];
+   }
++#endif // [macOS]
+ }
+ 
+ - (void)didSetProps:(__unused NSArray<NSString *> *)changedProps
+@@ -306,7 +335,15 @@ static void updateTransform(RCTPlatformView *view) // [macOS]
+     transform = view.reactTransform;
+   }
+ 
++#if TARGET_OS_OSX // [Ardia: RCTUIView keeps the transform and puts it back after AppKit resets the layer's.
++  if ([view isKindOfClass:[RCTUIView class]]) {
++    ((RCTUIView *)view).transform3D = transform;
++  } else {
++    view.layer.transform = transform;
++  }
++#else
+   view.layer.transform = transform;
++#endif // Ardia]
+   // Enable edge antialiasing in rotation, skew, or perspective transforms
+   view.layer.allowsEdgeAntialiasing = transform.m12 != 0.0f || transform.m21 != 0.0f || transform.m34 != 0.0f;
+ }
+diff --git a/React/Views/RCTView.h b/React/Views/RCTView.h
+index 152e76da136756ebc962ece4cc84e84df7cfce0e..3a8ed01e8c721e307c09a5971e18dbb0ba34da0c 100644
+--- a/React/Views/RCTView.h
++++ b/React/Views/RCTView.h
+@@ -169,6 +169,7 @@ extern const UIAccessibilityTraits SwitchAccessibilityTrait;
+ // `allowsVibrancy` is readonly on NSView, so let's create a new property to make it assignable
+ // that we can set through JS and the getter for `allowsVibrancy` can read in RCTView.
+ @property (nonatomic, assign) BOOL allowsVibrancyInternal;
++@property (nonatomic, assign) BOOL merlinHidesAccessibilityChildren;
+ 
+ @property (nonatomic, copy) RCTDirectEventBlock onMouseEnter;
+ @property (nonatomic, copy) RCTDirectEventBlock onMouseLeave;
 diff --git a/React/Views/RCTView.m b/React/Views/RCTView.m
-index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..7e39f1484d3fe407e3ddc0ef5e733540d4251006 100644
+index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..5d1db45b1cc52784f35f25181035fc91403d5957 100644
 --- a/React/Views/RCTView.m
 +++ b/React/Views/RCTView.m
 @@ -136,6 +136,24 @@ - (RCTPlatformView *)react_findClipView // [macOS]
@@ -1393,7 +1493,34 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..7e39f1484d3fe407e3ddc0ef5e733540
  #endif // macOS]
    NSMutableDictionary<NSString *, NSDictionary *> *accessibilityActionsNameMap;
    NSMutableDictionary<NSString *, NSDictionary *> *accessibilityActionsLabelMap;
-@@ -784,60 +805,39 @@ - (void)viewDidMoveToWindow
+@@ -292,6 +313,26 @@ - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+ 
+ #pragma mark - Accessibility
+ 
++#if TARGET_OS_OSX
++- (NSArray *)accessibilityChildren
++{
++  return self.merlinHidesAccessibilityChildren ? @[] : [super accessibilityChildren];
++}
++
++- (NSArray *)accessibilityChildrenInNavigationOrder
++{
++  return self.merlinHidesAccessibilityChildren ? @[] : [super accessibilityChildrenInNavigationOrder];
++}
++
++- (void)setMerlinHidesAccessibilityChildren:(BOOL)hidden
++{
++  if (_merlinHidesAccessibilityChildren != hidden) {
++    _merlinHidesAccessibilityChildren = hidden;
++    NSAccessibilityPostNotification(self, NSAccessibilityLayoutChangedNotification);
++  }
++}
++#endif
++
+ - (NSString *)accessibilityLabel
+ {
+   NSString *label = super.accessibilityLabel;
+@@ -784,60 +825,39 @@ - (void)viewDidMoveToWindow
    // scroll event occurs either due to trackpad/gesture based scrolling or a scrollwheel event
    // both of which would not cause the mouseExited to be invoked.
  
@@ -1472,7 +1599,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..7e39f1484d3fe407e3ddc0ef5e733540
  }
  #endif // macOS]
  
-@@ -951,6 +951,9 @@ - (void)setRemoveClippedSubviews:(BOOL)removeClippedSubviews
+@@ -951,6 +971,9 @@ - (void)setRemoveClippedSubviews:(BOOL)removeClippedSubviews
  
  - (void)didUpdateReactSubviews
  {
@@ -1482,7 +1609,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..7e39f1484d3fe407e3ddc0ef5e733540
    if (_removeClippedSubviews) {
      [self updateClippedSubviews];
    } else {
-@@ -1196,10 +1199,18 @@ - (void)reactSetFrame:(CGRect)frame
+@@ -1196,10 +1219,18 @@ - (void)reactSetFrame:(CGRect)frame
    // be rendered as a stretchable image, we'll need to re-render.
    // TODO: detect up-front if re-rendering is necessary
    CGSize oldSize = self.bounds.size;
@@ -1501,7 +1628,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..7e39f1484d3fe407e3ddc0ef5e733540
  }
  
  - (void)displayLayer:(CALayer *)layer
-@@ -1248,17 +1259,8 @@ - (void)displayLayer:(CALayer *)layer
+@@ -1248,17 +1279,8 @@ - (void)displayLayer:(CALayer *)layer
    RCTUIColor *backgroundColor = _backgroundColor;
  #endif // macOS]
  
@@ -1521,7 +1648,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..7e39f1484d3fe407e3ddc0ef5e733540
  
    if (useIOSBorderRendering) {
      layer.cornerRadius = cornerRadii.topLeftHorizontal;
-@@ -1514,6 +1516,20 @@ - (BOOL)acceptsFirstResponder
+@@ -1514,6 +1536,20 @@ - (BOOL)acceptsFirstResponder
  	return [self focusable] || [super acceptsFirstResponder];
  }
  
@@ -1542,7 +1669,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..7e39f1484d3fe407e3ddc0ef5e733540
  - (void)updateTrackingAreas
  {
    BOOL hasMouseHoverEvent = self.onMouseEnter || self.onMouseLeave;
-@@ -1522,20 +1538,200 @@ - (void)updateTrackingAreas
+@@ -1522,20 +1558,200 @@ - (void)updateTrackingAreas
    if (!wouldRecreateIdenticalTrackingArea) {
      if (_trackingArea) {
        [self removeTrackingArea:_trackingArea];
@@ -1744,7 +1871,7 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..7e39f1484d3fe407e3ddc0ef5e733540
  - (void)mouseEntered:(NSEvent *)event
  {
    _hasMouseOver = YES;
-@@ -1768,7 +1964,7 @@ - (BOOL)handleKeyboardEvent:(NSEvent *)event {
+@@ -1768,7 +1984,7 @@ - (BOOL)handleKeyboardEvent:(NSEvent *)event {
    static const char kRCTViewKeyboardEventEmittedKey = 0;
    NSNumber *emitted = objc_getAssociatedObject(event, &kRCTViewKeyboardEventEmittedKey);
    BOOL alreadyEmitted = [emitted boolValue];
@@ -1753,108 +1880,16 @@ index 0a4efc1fff0a6e32ea1634ab5f863c211f452409..7e39f1484d3fe407e3ddc0ef5e733540
      [_eventDispatcher sendEvent:keyboardEvent];
      objc_setAssociatedObject(event, &kRCTViewKeyboardEventEmittedKey, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
    }
-diff --git a/React/Views/ScrollView/RCTScrollView.m b/React/Views/ScrollView/RCTScrollView.m
-index eb79ff32614392cb16e6eb3dbec6cc5b037fe27a..e0aee0c66030a8e29c279133399f1b0ddcc8ef78 100644
---- a/React/Views/ScrollView/RCTScrollView.m
-+++ b/React/Views/ScrollView/RCTScrollView.m
-@@ -740,13 +740,23 @@ - (void)viewDidMoveToWindow
-   NSNotificationCenter *defaultCenter = [NSNotificationCenter defaultCenter];
-   if ([self window] == nil) {
-     // Unregister for bounds change notifications
-+    // [Ardia: every clip view's, as RCTView's removal here used to do for it (it now removes only its own).
-     [defaultCenter removeObserver:self
-                              name:NSViewBoundsDidChangeNotification
--                           object:_scrollView.contentView];
-+                           object:nil];
-+    // Ardia]
-     [defaultCenter removeObserver:self
-                              name:NSPreferredScrollerStyleDidChangeNotification
-                            object:nil];
-   } else {
-+    // [Ardia: AppKit calls this again each time the view is re-added in the same window: register once.
-+    [defaultCenter removeObserver:self
-+                             name:NSViewBoundsDidChangeNotification
-+                           object:_scrollView.contentView];
-+    [defaultCenter removeObserver:self
-+                             name:NSPreferredScrollerStyleDidChangeNotification
-+                           object:nil];
-+    // Ardia]
-     // Register for bounds change notifications so we can track scrolling
-     [defaultCenter addObserver:self
-                       selector:@selector(scrollViewDocumentViewBoundsDidChange:)
-diff --git a/React/Views/UIView+React.m b/React/Views/UIView+React.m
-index 30c4f1e53e7b94016c8ed1b425587753fc80c2ce..1fe8dd641c9c0135f43960e4cc57a0fae4cc8655 100644
---- a/React/Views/UIView+React.m
-+++ b/React/Views/UIView+React.m
-@@ -191,9 +191,38 @@ - (void)setReactZIndex:(NSInteger)reactZIndex
- 
- - (void)didUpdateReactSubviews
- {
-+#if TARGET_OS_OSX // [macOS
-+  // [Ardia: -addSubview: on a view that is already a subview takes it out and puts it back (it leaves and re-enters
-+  // the window, its layer is rebuilt), so re-adding every child whenever one was inserted or removed cost a closed
-+  // tab ~58 of them, 7-9 ms. The children end up in the same order, after any non-React subviews, as before; the
-+  // ones already in place are left alone and the rest are put in order by -setSubviews:. Ardia]
-+  NSArray<RCTPlatformView *> *wanted = self.reactSubviews;
-+  NSArray<NSView *> *current = self.subviews;
-+  if (current.count >= wanted.count &&
-+      [[current subarrayWithRange:NSMakeRange(current.count - wanted.count, wanted.count)] isEqualToArray:wanted]) {
-+    return;
-+  }
-+  NSMutableArray<NSView *> *unique = [NSMutableArray arrayWithCapacity:wanted.count];
-+  NSMutableSet<NSView *> *react = [NSMutableSet setWithCapacity:wanted.count];
-+  for (NSView *view in wanted.reverseObjectEnumerator) {
-+    if (![react containsObject:view]) {
-+      [react addObject:view];
-+      [unique insertObject:view atIndex:0];
-+    }
-+  }
-+  NSMutableArray<NSView *> *order = [NSMutableArray arrayWithCapacity:current.count + wanted.count];
-+  for (NSView *view in current) {
-+    if (![react containsObject:view]) {
-+      [order addObject:view];
-+    }
-+  }
-+  [order addObjectsFromArray:unique];
-+  [self setSubviews:order];
-+#else // macOS]
-   for (RCTPlatformView *subview in self.reactSubviews) { // [macOS]
-     [self addSubview:subview];
-   }
-+#endif // [macOS]
- }
- 
- - (void)didSetProps:(__unused NSArray<NSString *> *)changedProps
-@@ -306,7 +335,15 @@ static void updateTransform(RCTPlatformView *view) // [macOS]
-     transform = view.reactTransform;
-   }
- 
-+#if TARGET_OS_OSX // [Ardia: RCTUIView keeps the transform and puts it back after AppKit resets the layer's.
-+  if ([view isKindOfClass:[RCTUIView class]]) {
-+    ((RCTUIView *)view).transform3D = transform;
-+  } else {
-+    view.layer.transform = transform;
-+  }
-+#else
-   view.layer.transform = transform;
-+#endif // Ardia]
-   // Enable edge antialiasing in rotation, skew, or perspective transforms
-   view.layer.allowsEdgeAntialiasing = transform.m12 != 0.0f || transform.m21 != 0.0f || transform.m34 != 0.0f;
- }
 diff --git a/React/Views/RCTViewManager.m b/React/Views/RCTViewManager.m
+index d6a40e42d9328fbc2f82c5e2ee1a00666a246aa5..082353ad085c7c9c8620ff71eb902a564cd1b0b5 100644
 --- a/React/Views/RCTViewManager.m
 +++ b/React/Views/RCTViewManager.m
-@@ -222,6 +222,13 @@
+@@ -222,6 +222,8 @@ - (RCTShadowView *)shadowView
      accessibilityIgnoresInvertColors,
      reactAccessibilityElement.shouldAccessibilityIgnoresInvertColors,
      BOOL)
 +#else
-+RCT_CUSTOM_VIEW_PROPERTY(accessibilityElementsHidden, BOOL, RCTView)
-+{
-+  BOOL hidden = json && [RCTConvert BOOL:json];
-+  [view setAccessibilityChildren:hidden ? @[] : nil];
-+  [view setAccessibilityChildrenInNavigationOrder:hidden ? @[] : nil];
-+}
++RCT_REMAP_VIEW_PROPERTY(accessibilityElementsHidden, merlinHidesAccessibilityChildren, BOOL)
  #endif // [macOS]
  RCT_REMAP_VIEW_PROPERTY(onAccessibilityAction, reactAccessibilityElement.onAccessibilityAction, RCTDirectEventBlock)
  RCT_REMAP_VIEW_PROPERTY(onAccessibilityTap, reactAccessibilityElement.onAccessibilityTap, RCTDirectEventBlock)
