@@ -1,0 +1,10 @@
+diff --git a/chrome/app/framework.order b/chrome/app/framework.order
+--- a/chrome/app/framework.order
++++ b/chrome/app/framework.order
+@@ -32,5 +32,6 @@
+ # Merlin's engine interface, loaded by the React Native shell host.
+ _MerlinEngineGetAPI
++_MerlinSameSite
+ 
+ # _ChromeMain must be listed last.  That's the whole point of this file.
+ _ChromeMain
