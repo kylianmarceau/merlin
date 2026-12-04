@@ -101,12 +101,10 @@ that Mac, or the next release changes the certificate again.
 3. Test the assembled app: `scripts/check.sh`, then
    `scripts/run_e2e_tests.sh`, which also covers the ad blocker switched
    off, without lists, with a list that fails to load, before its rules
-   are ready and overloaded (`test_adblock_states`). The ad blocker's
-   Chromium browser tests need a development build (`out/Modal` from
-   [`build/args.modal.gn`](../build/args.modal.gn), with
-   `autoninja -C out/Modal browser_tests`) and its disk space; where you
-   have one, run `scripts/run_browser_tests.sh` too and say in the release
-   notes whether it ran. Run `python3 scripts/test_shell_update.py` on a macOS
+   are ready and overloaded (`test_adblock_states`). For the native
+   blocker suite, run `autoninja -C ~/chromium/src/out/Release merlin_adblock_browser_tests`
+   and then `MERLIN_BROWSER_TESTS_OUT=out/Release scripts/run_browser_tests.sh`.
+   Record the result in the release notes. Run `python3 scripts/test_shell_update.py` on a macOS
    desktop session to exercise consecutive native updates with quarantine
    intact on the input images. The browser e2e runner clears quarantine from
    its own test copy at startup.
