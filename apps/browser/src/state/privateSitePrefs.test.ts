@@ -27,3 +27,14 @@ test('Private choices end with the last window from the same profile', () => {
   assert.equal(privateSession({ private: true, windowId: 'a', privateData: 'Profile 1' }), 'Profile 1');
   assert.equal(privateSession({ private: false, windowId: 'a' }), null);
 });
+
+test('private sessions inherit routing until a local change, independently of folders', () => {
+  const site = 'https://video.test';
+  const prefs = { ...defaultShellPrefs, siteEngines: { [site]: 'webkit' as const },
+    privateSessions: changePrivateSitePrefs({}, 'Default', { favouriteFolders: [] }) };
+  assert.equal(sitePrefs(prefs, 'Default').siteEngines[site], 'webkit');
+  const edited = { ...prefs, privateSessions: changePrivateSitePrefs(prefs.privateSessions, 'Default', { siteEngines: {} }) };
+  assert.equal(sitePrefs(edited, 'Default').siteEngines[site], undefined);
+  assert.equal(sitePrefs(edited, 'Profile 1').siteEngines[site], 'webkit');
+  assert.equal(sitePrefs(edited, null).siteEngines[site], 'webkit');
+});

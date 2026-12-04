@@ -4,7 +4,7 @@ import type { Snapshot } from '../platform/protocol';
 import type { ShellPrefs } from './shellPrefs';
 
 export type SitePrefs = Pick<ShellPrefs, 'favouriteFolders' | 'siteEngines'>;
-export type PrivateSitePrefs = Record<string, SitePrefs>;
+export type PrivateSitePrefs = Record<string, Partial<SitePrefs>>;
 const empty: SitePrefs = { favouriteFolders: [], siteEngines: {} };
 
 export function privateSession(snapshot: Pick<Snapshot, 'private' | 'privateData' | 'windowId'> | null) {
@@ -13,11 +13,18 @@ export function privateSession(snapshot: Pick<Snapshot, 'private' | 'privateData
 }
 
 export function sitePrefs(prefs: ShellPrefs, session: string | null): SitePrefs {
-  return session ? prefs.privateSessions[session] ?? empty : prefs;
+  if (!session) return prefs;
+  const choices = prefs.privateSessions[session];
+  // Existing routing preferences keep working in private windows. Editing or
+  // forgetting them creates a session-local copy; it never changes disk.
+  return {
+    siteEngines: choices?.siteEngines ?? prefs.siteEngines,
+    favouriteFolders: choices?.favouriteFolders ?? empty.favouriteFolders,
+  };
 }
 
 export function changePrivateSitePrefs(sessions: PrivateSitePrefs, session: string, change: Partial<SitePrefs>): PrivateSitePrefs {
-  return { ...sessions, [session]: { ...(sessions[session] ?? empty), ...change } };
+  return { ...sessions, [session]: { ...sessions[session], ...change } };
 }
 
 export class PrivateSessionWindows {
