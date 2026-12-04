@@ -860,19 +860,20 @@ async function suiteRelease(B) {
     }
     await sleep(1600);
   };
-  const idle = async (label, seconds) => {
-    const visible = label.endsWith("-visible");
+  const measureWithFocus = async (row, label, visible, sample) => {
     for (let attempt = 1; attempt <= 2; attempt++) {
       await setFrontIfNeeded(visible);
       const frontBefore = await isFront();
-      const ledger = await activity(B, d.pid, seconds);
+      const values = await sample();
       const frontAfter = await isFront();
       const valid = frontBefore === visible && frontAfter === visible;
-      await write(valid ? "idle" : "idle-focus-mismatch", { label, attempt, frontBefore, frontAfter, ...ledger });
-      if (valid) return;
+      await write(valid ? row : row + "-focus-mismatch", { label, attempt, frontBefore, frontAfter, ...values });
+      if (valid) return values;
     }
     throw Error(`Window focus did not match ${label} after two samples`);
   };
+  const idle = (label, seconds) => measureWithFocus("idle", label, label.endsWith("-visible"),
+    () => activity(B, d.pid, seconds));
   const only = async id => {
     await d.activate(id);
     for (const tab of await d.tabs()) if (tab.id !== id) await d.close(tab.id);
@@ -882,7 +883,31 @@ async function suiteRelease(B) {
       await sleep(50);
     }
   };
+  const measureVideo = async () => {
+    const video = await openTab(d, "video");
+    await only(video.tab);
+    await front(d.pid);
+    const frames = () => d.eval(video.tab, "document.querySelector('video').getVideoPlaybackQuality().totalVideoFrames");
+    await d.eval(video.tab, "document.querySelector('video').play()");
+    await sleep(2500);
+    const result = await measureWithFocus("video", "video-visible", true, async () => {
+      const before = await frames();
+      const ledger = await activity(B, d.pid, 20);
+      return { ...ledger, decodedFrames: (await frames()) - before };
+    });
+    if (result.decodedFrames === 0) throw Error("Video playback did not advance");
+  };
   try {
+    if (args["video-only"] === "1") {
+      if (!VIDEO) throw Error("Supply a local file with --video for a playback retest");
+      const id = newId("video-warmup");
+      const start = await d.launch({ url: cards(id), profile: join(profile, "video") });
+      await paint(id);
+      // As with the settled static page, allow first-launch maintenance to finish.
+      await sleep(Math.max(0, start + 120000 - Date.now()));
+      await measureVideo();
+      return;
+    }
     await d.launch({ profile: join(profile, "intro"), firstRun: true });
     await front(d.pid);
     await sleep(25000); // The film and its idle GPU retirement have finished.
@@ -992,21 +1017,7 @@ async function suiteRelease(B) {
         await footprint("post-close", { cycle, elapsedS: (Date.now() - closed) / 1000, tabs: 1 });
       }
     }
-    if (VIDEO) {
-      const video = await openTab(d, "video");
-      await only(video.tab);
-      await front(d.pid);
-      const frames = () => d.eval(video.tab, "document.querySelector('video').getVideoPlaybackQuality().totalVideoFrames");
-      await d.eval(video.tab, "document.querySelector('video').play()");
-      await sleep(2500);
-      await setFrontIfNeeded(true);
-      const before = await frames();
-      const frontBefore = await isFront();
-      const ledger = await activity(B, d.pid, 20);
-      const decodedFrames = (await frames()) - before;
-      await write("video", { ...ledger, frontBefore, frontAfter: await isFront(), decodedFrames });
-      if (decodedFrames === 0) throw Error("Video playback did not advance");
-    }
+    if (VIDEO) await measureVideo();
     await d.quit();
     // Compare the same warm profile in fresh processes. Leaving all list
     // selections intact exercises the global switch rather than empty lists.
