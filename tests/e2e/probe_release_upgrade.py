@@ -1,0 +1,96 @@
+"""Replace a disposable copy of one Merlin release with another and reopen its profile."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+
+from merlin_e2e import E2E_BUNDLE_ID, ROOT, macho_uuids
+from test_space_data import PasswordManagerCase
+
+
+class ReleaseUpgrade(PasswordManagerCase):
+    def replace_test_app(self) -> None:
+        current = self.browser.app
+        source = Path(os.environ["MERLIN_UPGRADE_APP"]).expanduser().resolve(strict=True)
+        # Only the runner's own disposable bundle can be replaced.
+        self.assertEqual(current.parent.parent, Path(tempfile.gettempdir()).resolve())
+        self.assertTrue(current.parent.name.startswith("merlin-e2e-app."))
+        self.assertEqual(current.name, "Merlin.app")
+
+        def info(app):
+            return plistlib.loads((app / "Contents/Info.plist").read_bytes())
+
+        before, after = info(current), info(source)
+        self.assertEqual(before["CFBundleIdentifier"], E2E_BUNDLE_ID)
+        self.assertEqual(after["CFBundleIdentifier"], "io.github.kylianmarceau.merlin")
+        self.assertNotEqual(before["MerlinVersion"], after["MerlinVersion"])
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", source], check=True)
+        with tempfile.TemporaryDirectory(dir=current.parent) as stage:
+            replacement = Path(stage) / "Merlin.app"
+            subprocess.run(["ditto", source, replacement], check=True)
+            subprocess.run(["xattr", "-dr", "com.apple.quarantine", replacement], check=True)
+            subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CFBundleIdentifier {E2E_BUNDLE_ID}",
+                            replacement / "Contents/Info.plist"], check=True)
+            subprocess.run([sys.executable, ROOT / "scripts/sign_app.py", replacement],
+                           check=True, stdout=subprocess.DEVNULL)
+            self.assertEqual(macho_uuids(source / "Contents/MacOS/Merlin"),
+                             macho_uuids(replacement / "Contents/MacOS/Merlin"))
+
+            def replace_after_exit():
+                backup = Path(stage) / "Previous.app"
+                current.rename(backup)
+                try:
+                    replacement.rename(current)
+                except OSError:
+                    backup.rename(current)
+                    raise
+
+            self.browser.restart(replace_after_exit)
+        self.assertEqual(info(current)["MerlinVersion"], after["MerlinVersion"])
+        print(f"Profile reopened after replacing {before['MerlinVersion']} with {after['MerlinVersion']}", flush=True)
+
+    def test_existing_profile(self):
+        browser = self.browser
+        self.save_credential(browser.active_session(), "upgrade-fixture")
+        page = browser.open("/page?upgrade-saved-article")
+        browser.eval("document.cookie = 'upgrade=kept; max-age=3600'")
+
+        def saved_urls(method):
+            reply = browser.shell_call(method, {"text": "upgrade-saved-article"})
+            self.assertTrue(reply.get("ok"), reply)
+            return [item.get("url") for item in reply["result"]["items"]]
+
+        bookmark = browser.shell_call("tabs.bookmark", {"tabId": browser.snapshot()["activeTabId"], "bookmarked": True})
+        self.assertTrue(bookmark.get("ok"), bookmark)
+        self.wait(lambda: page in saved_urls("bookmarks.search"), "the bookmark on the previous release")
+        config = "[options]\nscroll_step = 100\n"
+        browser.write_config(config)
+        workspaces = ["research", "reading"]
+        for name in workspaces:
+            browser.command(f"space save {name}")
+            self.wait(lambda: (browser.workspace_dir / f"{name}.json").exists(), f"saved workspace {name}")
+        self.wait(lambda: page in saved_urls("history.search"), "the visit on the previous release")
+
+        self.replace_test_app()
+        self.assertEqual(browser.active_tab()["url"], page)
+        self.assertEqual(browser.eval("document.cookie"), "upgrade=kept")
+        self.assertIn(page, saved_urls("bookmarks.search"))
+        self.assertIn(page, saved_urls("history.search"))
+        self.assertEqual(browser.config_file.read_text(), config)
+        self.press("j")
+        self.wait(lambda: browser.scroll_y() == 100, "the configured scroll distance on the new release")
+        listed = browser.browserctl("workspace", action="list")
+        self.assertTrue(listed.get("ok"), listed)
+        for name in workspaces:
+            self.assertIn(name, json.dumps(listed["result"]))
+            saved = json.loads((browser.workspace_dir / f"{name}.json").read_text())
+            self.assertIn(page, [tab["url"] for tab in saved["tabs"]])
+        session = browser.active_session()
+        self.load(session, self.manager_url)
+        self.assertEqual(self.saved_users(session), ["upgrade-fixture"])

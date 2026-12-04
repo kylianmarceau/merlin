@@ -157,7 +157,7 @@ class SpaceDataTest(SpaceCase):
         self.wait(lambda: not self.pages_with_other_data(), "the Work window to close", timeout=20)
 
 
-class SpaceReopenTest(SpaceCase):
+class PasswordManagerCase(SpaceCase):
     manager_url = "chrome://password-manager/passwords"
 
     def saved_users(self, session: str) -> list[str]:
@@ -185,6 +185,8 @@ class SpaceReopenTest(SpaceCase):
         self.browser.eval(f"{save}.click()", session)
         self.wait(lambda: self.saved_users(session) == [username], "only this profile's saved login")
 
+
+class SpaceReopenTest(PasswordManagerCase):
     def test_command_close_reopens_the_same_data_after_quit(self) -> None:
         self.save_credential(self.browser.active_session(), "home-fixture")
         data, work, home_url = self.show_work()

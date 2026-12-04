@@ -128,6 +128,22 @@ local provider redirects a popup back to the requesting site. The opener
 checks the callback’s origin, window and state. A second test registers and
 uses a resident passkey on localhost with Chromium’s virtual authenticator.
 
+## Profile retention across releases
+
+Set both app paths to absolute paths to app bundles from the respective disk images.
+
+```bash
+MERLIN_APP=/path/to/previous/Merlin.app MERLIN_UPGRADE_APP=/path/to/candidate/Merlin.app \
+  MERLIN_E2E_DOMAIN_SUFFIX=upgrade scripts/run_e2e_tests.sh --allow-other-build probe_release_upgrade
+```
+
+The probe saves a URL bookmark, a credential in Chromium’s test keychain, a
+login cookie, history, two workspaces and a custom scroll distance. It quits
+the previous version, replaces the runner’s temporary app and reopens the same
+profile. It checks the restored tab, saved data and actual scroll behavior.
+The macOS login keychain and system permission prompts have separate checks
+in the [installation qualification record](../../docs/install-qualification.md).
+
 ## Mixed-engine session restore
 
 ```bash
