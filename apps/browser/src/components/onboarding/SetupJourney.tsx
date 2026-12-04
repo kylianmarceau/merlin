@@ -46,6 +46,7 @@ export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, 
   const [muted, setMuted] = useState(false);
   const [endedTake, setEndedTake] = useState(-1);
   const [atOpening, setAtOpening] = useState(opening);
+  const [chapterInView, setChapterInView] = useState(!opening);
   const frames = useRef(new Map<Screen, { y: number; height: number }>());
   const [layoutVersion, setLayoutVersion] = useState(0);
   const offset = useRef(0);
@@ -112,11 +113,13 @@ export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, 
     if (previousTake.current === take) return;
     previousTake.current = take;
     setAtOpening(true);
+    setChapterInView(false);
     goTo(0);
   }, [take, goTo]);
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = event.nativeEvent.contentOffset.y;
     offset.current = y;
+    setChapterInView(!opening || y > 0);
     const inFilm = opening && y < openingHeight * .97;
     setAtOpening(inFilm);
     if (opening && !inFilm) onEnter();
@@ -136,7 +139,7 @@ export function SetupJourney({ opening, take, onEnter, onEdit, entries, screen, 
   }, [film, entries, displayed.length, chapterHeight, layoutVersion]);
   const titleStyle = { fontSize: compact ? L.compactTitle : L.title, lineHeight: compact ? L.compactTitleLine : L.titleLine,
     letterSpacing: compact ? L.compactTracking : L.titleTracking, fontWeight: font.weight.semibold, color: ink.title } as const;
-  const stage = preview && <View style={{ height: stageHeight, width: compact ? '100%' : stageWidth }}>{preview}</View>;
+  const stage = preview && <View style={{ height: stageHeight, width: compact ? '100%' : stageWidth }}>{(!film || chapterInView) && preview}</View>;
   const activeBody = <View style={{ width: frame, alignSelf: 'center', flexDirection: 'row', alignItems: 'flex-start',
     justifyContent: compact ? 'center' : 'space-between', gap: columnGap }}>
     <View style={{ width: compact ? '100%' : L.column, maxWidth: compact ? L.compactColumn : undefined }}>
