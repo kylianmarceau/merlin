@@ -1,4 +1,4 @@
-Merlin 0.5.35, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.36-beta.2, a keyboard-driven browser for macOS built on Chromium.
 
 > **Updating from 0.5.31 or earlier? Install manually once.** Since 0.5.32, Merlin
 > is signed with a new release certificate, because the previous one was lost.
@@ -13,6 +13,35 @@ Merlin 0.5.35, a keyboard-driven browser for macOS built on Chromium.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.5.36-beta.2
+
+* **Reopen a closed Space.** `:space close` keeps the Space’s data.
+  Reopen it with `:space go` and its name. Permanent deletion asks for
+  confirmation and tracks cleanup in both page engines.
+* **Private windows respect Spaces.** Private WebKit windows share sign-ins
+  within their originating profile until its last private window closes.
+  Changes to site engine choices and favourite folders stay in that private session.
+* **Less work at rest.** New Tab artwork settles after its entrance. Quiet
+  New Tab in Appearance keeps it still from the start. The welcome film
+  releases its graphics resources while it waits for input.
+* **More control over tab memory.** Restored background WebKit pages load
+  when selected. Eligible background tabs have a Sleep This Tab action.
+  Keep Tab Awake exempts a tab from automatic sleep. Refresh the sleeping
+  tab count in Performance settings to see how many tabs are asleep.
+* **Clearer WebKit site controls.** Forget a site from its address menu.
+  When a download needs Chromium, choose Retry Download in Chromium. The
+  destination may ask you to sign in again.
+* **A shorter route through setup.** Start browsing with defaults from the
+  first setup question. Automatic update checks are optional, and the main
+  menu shows when an update is available. Settings and Library keep the
+  covered page out of the accessibility tree while the sheet is open.
+* **Lighter large libraries.** Library renders rows as they come into view.
+  Switching tabs reuses the recent-download list, and disabling global
+  blocking releases the filter matcher.
+
+This candidate uses Chromium 159.0.8154.34. The package’s Build info
+records the engine freshness check and the source and binary identities.
 
 ## What's new in 0.5.35
 

@@ -24,10 +24,9 @@ a Developer ID identity or Apple notarization.
   release. `package_mac.sh` refuses the old `local.*` placeholder.
 - [x] The source repository and release downloads are public (2026-11-15).
   The public Homebrew tap is `kylianmarceau/homebrew-tap`.
-- [ ] Turn on **Settings > Security > Private vulnerability reporting** on
-  GitHub. The README, release notes and [SECURITY.md](../SECURITY.md) send
-  security reports there; until
-  it is on, the Security tab has no **Report a vulnerability** button.
+- [x] GitHub private vulnerability reporting is enabled. The repository API
+  confirmed the setting on 2026-12-04. Report issues privately using
+  the link in [SECURITY.md](../SECURITY.md).
 
 ### Signing identity
 
