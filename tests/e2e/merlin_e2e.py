@@ -1181,9 +1181,20 @@ class Merlin:
         if len(self.tabs()) > 1:
             keep = self.active_tab()["url"]
             pages = self.cdp.pages()
-            kept = next((p for p in pages if p["url"] == keep), pages[0])
+            kept = next((p for p in pages if p["url"] == keep), None)
+            if kept is None:
+                # A WebKit tab's Chromium target is parked at about:blank.
+                # Several targets can be parked, and their order is arbitrary.
+                # Start reset on a known Chromium page before closing them.
+                target = self.cdp.call("Target.createTarget", {"url": self.server.url("/page")})
+                keep_id = target["targetId"]
+                self.cdp.call("Target.activateTarget", {"targetId": keep_id})
+                wait_until(lambda: self.active_tab()["url"] == self.server.url("/page"),
+                           message="the reset tab to become active")
+            else:
+                keep_id = kept["targetId"]
             for page in pages:
-                if page["targetId"] != kept["targetId"]:
+                if page["targetId"] != keep_id:
                     with contextlib.suppress(CdpError):
                         self.cdp.call("Target.closeTarget", {"targetId": page["targetId"]})
             wait_until(lambda: len(self.tabs()) == 1, message="the other tabs to close")
