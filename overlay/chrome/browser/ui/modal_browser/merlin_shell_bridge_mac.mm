@@ -39,7 +39,9 @@
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
+#include "components/performance_manager/public/performance_manager.h"
 #include "chrome/browser/sessions/exit_type_service.h"
 #include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/ui/modal_browser/merlin_urls.h"
@@ -838,6 +840,8 @@ Dict WindowState::DescribeTab(TabStripModel* strip, int i) {
     .Set("canGoBack", contents->GetController().CanGoBack())
     .Set("canGoForward", contents->GetController().CanGoForward())
     .Set("favicon", FaviconKey(contents)).Set("start", ShowsStartPage(contents));
+  if (auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents))
+    entry.Set("keepAwake", !unit->IsAutoDiscardable());
   if (auto media = Media(contents); !media.is_none()) entry.Set("media", std::move(media));
   if (const auto* zoom = zoom::ZoomController::FromWebContents(contents))
     entry.Set("zoom", Dict().Set("percent", zoom->GetZoomPercent()).Set("default", zoom->IsAtDefaultZoom()));
@@ -1650,6 +1654,30 @@ char* Call(const char* window, const char* method, const char* json) {
     controller->find_bar()->SetFindTextAndSelectedRange(value, gfx::Range(value.size()));
     controller->OnUserChangedFindText(value);
     find_in_page::FindTabHelper::FromWebContents(contents)->StartFinding(value, *forward, false, true);
+  } else if (name == shell::method::kTabsKeepAwake) {
+    auto awake = args->FindBool("awake");
+    auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents);
+    if (!unit || !awake) return Error("This tab's sleep setting is unavailable");
+    unit->SetAutoDiscardable(!*awake);
+    state->Changed();
+  } else if (name == shell::method::kTabsSleep) {
+    using performance_manager::policies::CanDiscardResult;
+    using performance_manager::policies::DiscardEligibilityPolicy;
+    constexpr auto reason = mojom::LifecycleUnitDiscardReason::PROACTIVE;
+    auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents);
+    if (!unit || !unit->IsAutoDiscardable() || index == strip->active_index() ||
+        strip->IsTabPinned(index) || strip->GetSplitForTab(index) ||
+        modal_browser::ShowsWebKit(contents) || contents->IsLoading() ||
+        contents->GetCurrentlyPlayingVideoCount() || contents->IsCurrentlyAudible())
+      return Error("This tab is in use or is being kept awake");
+    const auto page = performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(contents);
+    auto* policy = DiscardEligibilityPolicy::GetFromGraph(performance_manager::PerformanceManager::GetGraph());
+    // Use Memory Saver's form, media, capture and site protections. A direct
+    // user request only waives the time since the tab was last visible.
+    if (!page || !policy || policy->CanDiscard(page.get(), reason, /*ignore_recent_visibility=*/true)
+            != CanDiscardResult::kEligible || !unit->DiscardTab(reason))
+      return Error("This tab has protected content or unsaved changes");
+    state->Changed();
   } else if (name == shell::method::kTabsBookmark) {
     // The page the tab shows (WebKit's, not Chromium's hidden one) goes into
     // the Bookmarks Bar folder, which the bar and the sidebar show; without

@@ -23,6 +23,8 @@ inline constexpr char kTabsCreate[] = "tabs.create";
 inline constexpr char kTabsActivate[] = "tabs.activate";
 inline constexpr char kTabsClose[] = "tabs.close";
 inline constexpr char kTabsPin[] = "tabs.pin";
+inline constexpr char kTabsSleep[] = "tabs.sleep";
+inline constexpr char kTabsKeepAwake[] = "tabs.keepAwake";
 inline constexpr char kTabsBookmark[] = "tabs.bookmark";
 inline constexpr char kTabsMute[] = "tabs.mute";
 inline constexpr char kTabsMedia[] = "tabs.media";
@@ -105,7 +107,7 @@ inline constexpr char kSpacesDeleteData[] = "spaces.deleteData";
 // nativeOnly
 inline constexpr char kApplicationWindows[] = "application.windows";
 inline constexpr char kTestShell[] = "test.shell";
-inline constexpr std::array<std::string_view, 58> kCalls = {
+inline constexpr std::array<std::string_view, 60> kCalls = {
     kWindowSnapshot,
     kFindQuery,
     kFindClose,
@@ -115,6 +117,8 @@ inline constexpr std::array<std::string_view, 58> kCalls = {
     kTabsActivate,
     kTabsClose,
     kTabsPin,
+    kTabsSleep,
+    kTabsKeepAwake,
     kTabsBookmark,
     kTabsMute,
     kTabsMedia,

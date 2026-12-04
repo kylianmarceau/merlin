@@ -10,6 +10,8 @@ export const callMethods = [
   'tabs.activate',
   'tabs.close',
   'tabs.pin',
+  'tabs.sleep',
+  'tabs.keepAwake',
   'tabs.bookmark',
   'tabs.mute',
   'tabs.media',

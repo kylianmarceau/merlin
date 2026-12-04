@@ -37,6 +37,8 @@ export type Tab = {
   bookmarked?: boolean;
   /** Memory Saver put it to sleep; it reloads when shown. Absent from older engines. */
   discarded?: boolean;
+  /** Present when the engine can protect this tab from automatic discarding. */
+  keepAwake?: boolean;
   /** Changes when the page's icon does; empty when it has none. Fetch with favicons.get. */
   favicon?: string;
   /** The page's renderer has gone; the shell shows a reload view instead. */
@@ -193,6 +195,8 @@ export type Calls = {
   'tabs.create': { args: { url?: string; opener?: string; peek?: boolean }; result: null };
   'tabs.activate': { args: { tabId: string }; result: null };
   'tabs.close': { args: { tabId: string }; result: null };
+  'tabs.sleep': { args: { tabId: string }; result: null };
+  'tabs.keepAwake': { args: { tabId: string; awake: boolean }; result: null };
   'tabs.pin': { args: { tabId: string; pinned: boolean }; result: null };
   /** Saves the page into the Bookmarks Bar folder, or with `bookmarked` false removes its bookmarks; without it, toggles. */
   'tabs.bookmark': { args: { tabId: string; bookmarked?: boolean }; result: null };
