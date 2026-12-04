@@ -65,7 +65,10 @@ the affected launch passes with a failing exit status.
 The suite measures the actual New Tab, a static page and the unattended
 welcome film. The static page is sampled again after the browser has been
 open for two minutes so that startup disk and network activity can settle.
-Check the foreground flags for visible and hidden samples.
+The idle sampler checks whether the test window has the expected focus at
+both ends of each interval. If focus is wrong, it keeps that observation as
+`idle-focus-mismatch`, restores the requested state and repeats once.
+Use `--welcome-only 1` to repeat just the welcome film measurements.
 CPU energy comes from the macOS process ledger. An exit during the sample
 loses that process’s final interval. Each sample counts starts and exits.
 Whole-device battery measurements require a separate controlled run.

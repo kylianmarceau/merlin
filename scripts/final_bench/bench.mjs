@@ -849,10 +849,29 @@ async function suiteRelease(B) {
   // suppress animation and give a misleading visible-window result.
   const isFront = async () => (await info("osascript", ["-l", "JavaScript", "-e",
     `ObjC.import('AppKit'); String($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)`])) === String(d.pid);
+  const setFrontIfNeeded = async visible => {
+    if ((await isFront()) === visible) return;
+    if (visible) {
+      // Launch Services can activate the existing, uniquely identified copy
+      // even if macOS declined an activation request from osascript.
+      await run("open", ["-a", B.app]);
+    } else {
+      await hideApp(d.pid);
+    }
+    await sleep(1600);
+  };
   const idle = async (label, seconds) => {
-    const frontBefore = await isFront();
-    const ledger = await activity(B, d.pid, seconds);
-    await write("idle", { label, frontBefore, frontAfter: await isFront(), ...ledger });
+    const visible = label.endsWith("-visible");
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      await setFrontIfNeeded(visible);
+      const frontBefore = await isFront();
+      const ledger = await activity(B, d.pid, seconds);
+      const frontAfter = await isFront();
+      const valid = frontBefore === visible && frontAfter === visible;
+      await write(valid ? "idle" : "idle-focus-mismatch", { label, attempt, frontBefore, frontAfter, ...ledger });
+      if (valid) return;
+    }
+    throw Error(`Window focus did not match ${label} after two samples`);
   };
   const only = async id => {
     await d.activate(id);
@@ -867,12 +886,14 @@ async function suiteRelease(B) {
     await d.launch({ profile: join(profile, "intro"), firstRun: true });
     await front(d.pid);
     await sleep(25000); // The film and its idle GPU retirement have finished.
+    await setFrontIfNeeded(true);
     await footprint("intro");
     await idle("intro-visible", 20);
     await hideApp(d.pid);
     await sleep(1600);
     await idle("intro-hidden", 12);
     await d.quit();
+    if (args["welcome-only"] === "1") return;
 
     const launches = [], runProfile = join(profile, "normal");
     const missingShell = [];
@@ -949,6 +970,7 @@ async function suiteRelease(B) {
         await footprint("loaded", { tabs, cycle });
         if (cycle === 1 && tabs === 10) {
           const latency = [];
+          await setFrontIfNeeded(true);
           const frontBefore = await isFront();
           const ledger = await activity(B, d.pid, 12, async seconds => {
             for (let i = 0; i < seconds; i++) {
@@ -977,6 +999,7 @@ async function suiteRelease(B) {
       const frames = () => d.eval(video.tab, "document.querySelector('video').getVideoPlaybackQuality().totalVideoFrames");
       await d.eval(video.tab, "document.querySelector('video').play()");
       await sleep(2500);
+      await setFrontIfNeeded(true);
       const before = await frames();
       const frontBefore = await isFront();
       const ledger = await activity(B, d.pid, 20);
