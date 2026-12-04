@@ -74,6 +74,25 @@ class RoutingTest(WebKitCase):
         self.wait(lambda: not [p for p in self.browser.cdp.pages() if p["url"].startswith(self.webkit_url("/"))],
                   "Chromium's tab to leave the site")
 
+    def test_explicit_download_retry_fetches_in_chromium(self) -> None:
+        page = self.webkit_url("/page?download-retry")
+        self.browser.browserctl("open", url=page, where="tab")
+        self.webkit_load("/page?download-retry")
+        self.wait(lambda: self.browser.active_tab()["url"] == page, "WebKit to own the tab")
+        tab_id = self.browser.snapshot()["activeTabId"]
+        download, _ = self.server.paced_download("webkit-retry.bin")
+        self.addCleanup(download.drop)
+        download.allow()
+        path = "/paced/webkit-retry.bin"
+        reply = self.browser.shell_call("downloads.retryWebKit", {"tabId": tab_id, "url": self.webkit_url(path)})
+        self.assertTrue(reply["ok"], reply)
+        output = self.browser.downloads / "webkit-retry.bin"
+        self.wait(lambda: output.exists() and output.stat().st_size == len(download.body), "Chromium to save the retry")
+        self.assertEqual(output.read_bytes(), download.body)
+        self.assertTrue(self.server.chromium_requests(path))
+        self.assertFalse(self.server.webkit_requests(path))
+        self.assertEqual(self.browser.active_tab()["url"], page)
+
     def test_other_sites_stay_in_chromium(self) -> None:
         url = self.server.url("/page?chromium=1", "chromium.test")
         self.browser.browserctl("open", url=url, where="tab")

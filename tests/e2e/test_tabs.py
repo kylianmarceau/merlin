@@ -81,12 +81,52 @@ class TabsTest(MerlinTestCase):
         self.wait(lambda: snapshot()["activeTabId"] == tab["id"], "the pin to be selectable again")
         self.assertEqual(snapshot()["tabs"][0]["url"], tab["url"])
 
+    def test_sleep_respects_activity_and_keep_awake(self) -> None:
+        first = self.browser.snapshot()["activeTabId"]
+        self.assertFalse(self.browser.shell_call("tabs.sleep", {"tabId": first})["ok"])
+        # A fresh background page has no form edits, sound or DevTools session.
+        url = self.server.url("/doc?sleep")
+        self.browser.browserctl("open", url=url, where="background")
+
+        def background():
+            return next((tab for tab in self.browser.snapshot()["tabs"] if tab["url"] == url and not tab["loading"]), None)
+
+        tab_id = self.wait(background, "the background page to finish loading")["id"]
+        self.assertTrue(self.browser.shell_call("tabs.keepAwake", {"tabId": tab_id, "awake": True})["ok"])
+        self.assertTrue(background()["keepAwake"])
+        self.assertFalse(self.browser.shell_call("tabs.sleep", {"tabId": tab_id})["ok"])
+        self.assertTrue(self.browser.shell_call("tabs.keepAwake", {"tabId": tab_id, "awake": False})["ok"])
+        self.wait(lambda: self.browser.shell_call("tabs.sleep", {"tabId": tab_id})["ok"], "the idle tab to accept sleep")
+        self.wait(lambda: (tab := background()) and tab["discarded"], "the sleeping tab state")
+        self.assertEqual(self.browser.snapshot()["activeTabId"], first)
+        self.assertTrue(self.browser.shell_call("tabs.activate", {"tabId": tab_id})["ok"])
+        self.assertEqual(self.browser.active_tab()["url"], url)
+
+    def test_sleep_preserves_a_background_form(self) -> None:
+        tab_id = self.browser.snapshot()["activeTabId"]
+        self.browser.focus("t")
+        self.press("note")
+        self.wait(lambda: self.browser.eval("document.getElementById('t').value") == "note", "the edited field")
+        # Detach the inspecting client so DevTools cannot protect this tab.
+        session = self.browser.active_session()
+        self.browser.cdp.call("Target.detachFromTarget", {"sessionId": session})
+        self.browser.cdp.sessions = {key: live for key, live in self.browser.cdp.sessions.items() if live != session}
+        self.browser.browserctl("open", url=self.server.url("/doc?form-parked"), where="tab")
+        self.wait(lambda: self.browser.snapshot()["activeTabId"] != tab_id, "the edited tab to leave the foreground")
+        self.assertFalse(self.browser.shell_call("tabs.sleep", {"tabId": tab_id})["ok"])
+        self.assertTrue(self.browser.shell_call("tabs.activate", {"tabId": tab_id})["ok"])
+        self.assertEqual(self.browser.eval("document.getElementById('t').value"), "note")
+
     def test_vsplit_shows_two_pages(self) -> None:
         page = self.server.url("/page")
         doc = self.server.url("/doc")
         self.browser.command(f"vsplit {doc}")
         self.wait(lambda: len(self.browser.tabs()) == 2, "the split's second tab")
         self.wait(lambda: self.visibility(doc) == "visible", "the new half to show")
+        split = self.browser.snapshot()
+        other = next(t for t in split["tabs"] if t["id"] != split["activeTabId"])
+        self.assertFalse(self.browser.shell_call("tabs.sleep", {"tabId": other["id"]})["ok"])
+        self.assertFalse(other["discarded"])
         self.assertEqual(self.visibility(page), "visible", "both halves show at once")
         self.assertTrue(self.browser.tabs()[1]["active"], "the new half has focus")
 
