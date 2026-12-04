@@ -77,7 +77,7 @@ linger, or drag horizontally across it to turn the mark into a ring.
 Release to continue the film. Scroll down from the falcon to enter setup, or press **Escape**.
 Scroll down from the falcon into setup. Each question clears through a diagonal band of drifting dust over the warm Martian haze. Scroll back to revisit an earlier choice.
 Choose a familiar browser or **Start from scratch**. A live preview shows where tabs, the address field and favorites will appear.
-You can import data from a source browser on this first screen. **Customize
+Choose **Start browsing with defaults** to open a page immediately. You can also import data from a source browser on this first screen. **Customize
 more** opens the full set of questions when you choose a preset.
 
 Choose **Start browsing** to use your workspace or **Take the Tour** to
@@ -90,7 +90,7 @@ and favorite sites to another installation. You can replay the guide from
 Open **Settings › General**, click **Check Now**, then choose **Update and
 Restart**. Merlin downloads the release from GitHub, verifies it and
 reopens when installation finishes. Turn on **Check for updates
-automatically** to check every eight hours while Merlin is running.
+automatically** during setup or in General to check every eight hours while Merlin is running. When a release is available, the Merlin menu opens its update details.
 Installation starts when you choose **Update and Restart**.
 
 If you are on 0.5.31 or earlier, install one current release manually. The signing
@@ -215,6 +215,12 @@ records a macro and `@a` replays it. Counts work too, as in `5j`.
 
 **Scripting.** `merlin` controls the running browser from a terminal,
 Neovim or a script. See [Merlin CLI](#merlin-cli).
+
+**Tab activity.** Right-click a background tab and choose **Sleep This Tab** to
+free its page until you return. **Keep Tab Awake** exempts a tab from automatic
+sleep. In **Settings › Performance**, **Refresh** shows how many tabs in the
+current view are sleeping and when the count was taken. Turn on **Quiet New Tab**
+in **Settings › Appearance** for still artwork from the moment a new tab opens.
 
 **Looks.** **Settings › Appearance** offers ten workspace colours, Glass (Liquid
 Glass, on macOS 26) or Classic surfaces (macOS 14 and 15 always draw
@@ -399,7 +405,7 @@ them all in one table, with how each is tested:
   `merlin` and session restore keep the WebKit page itself, and Clear
   browsing data clears both engines. A site's sign-in pop-ups open in their
   own window. Right-click a tab to move a site between engines (every tab on
-  it moves), or turn this off in **Settings › General › Protected video**.
+  it moves), or turn this off in **Settings › General › Protected video**. For a WebKit download, open its site menu and choose **Retry Download in Chromium** when available. If the download requires a sign-in, reopen its site in Chromium and sign in there.
 - **No profiles.** Spaces with their own data and private windows keep
   browsing apart; there's no profile picker, guest mode or Chrome sign-in.
 - **No Reading mode or side panels.** Extensions that use a side panel or

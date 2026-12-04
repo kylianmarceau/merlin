@@ -33,12 +33,14 @@ Netflix and other sites that need DRM open in WebKit, macOS's own engine,
 which plays them with FairPlay and talks to the sites' own licence servers.
 WebKit keeps its cookies and site data apart from Chromium's, in Merlin's
 WebKit store on this Mac, and makes no Safe Browsing lookups. Private windows
-share a WebKit session that is never written to disk and ends with the last
-private window, as Chromium's does: its pages close, its data is removed and
-the next private window starts a new one. The icons of WebKit pages are fetched apart from both
-engines, with no cookies or credentials: normal pages' icons are cached in
-`~/Library/Caches/io.github.kylianmarceau.merlin/WebKitIcons`, private
-pages' only in memory for their session.
+from the same profile share an in-memory WebKit session. Closing that profile’s
+last private window ends the session. Private favourite folders and site-engine
+choices have the same lifetime. A private window opened from a Space with
+dedicated data uses its own profile’s session.
+WebKit fetches icons without cookies or credentials. Normal windows cache
+icons by profile and site in
+`~/Library/Caches/io.github.kylianmarceau.merlin/WebKitIconsByProfile`.
+Private windows hold icons in memory.
 
 Settings › Privacy › Clear browsing data clears Chromium's data and WebKit
 pages' together (history, cookies and site data, cache, over a time range),
@@ -81,8 +83,8 @@ launch.
 | Native blocker lists, source revisions/digests/retrieval times, serialized engine and previous snapshot | Chromium profile's `MerlinAdblock/current` and `current.previous` | within the user-owned profile | after a validated generation is built; atomic publication, at most two 64 MiB snapshots plus temporary staging |
 | Blocker enablement, list selection, automatic-update setting, last successful refresh and exact-host site exceptions | Chromium profile preferences (`merlin.adblock.*`) | Chromium profile permissions | explicit settings, commands or site-control changes; refresh time after a successful update |
 | Configuration | `~/.config/modal_browser/config.toml` (or `$XDG_CONFIG_HOME`) | replaced atomically (Chromium's `ImportantFileWriter`, 0600) | when you save in Settings › Config File, or flip a switch that writes an `[options]` value (Settings › Keys › Modal browsing) |
-| A space's own data: its cookies and site data, logins, passwords, history, bookmarks, extensions, favourites and the session of its windows | its own Chromium profile folder beside `Default` in `~/Library/Application Support/Merlin` (`Profile 1`, `Profile 2`…), listed in `Local State` | Chromium profile permissions | when a space with its own data is made and used; the folder is deleted with the last space that uses it. Home's data (`Default`) is never deleted |
-| WebKit pages' cookies and site data, and their icons | WebKit's store for the app, `~/Library/WebKit/io.github.kylianmarceau.merlin`; icons in `~/Library/Caches/io.github.kylianmarceau.merlin/WebKitIcons` | user-owned | as WebKit pages load; never for private windows |
+| A space's own data: its cookies and site data, logins, passwords, history, bookmarks, extensions, favourites and the session of its windows | its own Chromium profile folder beside `Default` in `~/Library/Application Support/Merlin` (`Profile 1`, `Profile 2`…), listed in `Local State` | Chromium profile permissions | when a space with its own data is made and used. Closing a space preserves the folder. Confirming deletion of its last owner removes it. Home's data (`Default`) is never deleted |
+| WebKit pages' cookies and site data, and their icons | WebKit's store for the app, `~/Library/WebKit/io.github.kylianmarceau.merlin`; icons in `~/Library/Caches/io.github.kylianmarceau.merlin/WebKitIconsByProfile` | user-owned | as WebKit pages load; never for private windows |
 | A space's own WebKit cookies and site data | a WebKit store of its own under `~/Library/WebKit/io.github.kylianmarceau.merlin`, named by an identifier derived from the space's data folder name | user-owned | as WebKit pages of that space load; removed with the space's data |
 | Shell preferences: appearance, layout, warnings, update channel and the sites you moved between Chromium and WebKit (hostnames only) | macOS defaults, `~/Library/Preferences/io.github.kylianmarceau.merlin.plist`, keys `MerlinShell.*` | user-owned | when you change a setting; a default value is never written |
 
