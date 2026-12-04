@@ -476,6 +476,8 @@ class ReactBrowserWindow final : public BrowserWindow,
       NSResponder* focus = window.firstResponder;
       if (view && [focus isKindOfClass:NSView.class] && [(NSView*)focus isDescendantOf:view])
         [window makeFirstResponder:nil];
+      // A video about to float keeps painting until it has (merlin_auto_pip.h).
+      MerlinAutoPipWillHide(browser_, page);
       page->WasHidden();
     }
     for (auto* page : now) page->WasShown();

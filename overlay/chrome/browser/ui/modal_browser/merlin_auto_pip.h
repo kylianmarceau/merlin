@@ -2,6 +2,7 @@
 #ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_AUTO_PIP_H_
 #define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_AUTO_PIP_H_
 
+#include <memory>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
@@ -29,18 +30,32 @@ class MerlinAutoPip {
   void TabsChanged();
   void PreferenceChanged();
 
+  // The window is about to hide `contents` for a tab switch. A video playing
+  // with sound keeps painting until its floating window shows it, so the
+  // video never freezes on the way out.
+  void WillHide(content::WebContents* contents);
+
  private:
+  class Hold;
+
   void Update();
+  void ReleaseFinished();
 
   const raw_ptr<BrowserWindowInterface> browser_;
   bool window_visible_ = false;
   std::vector<base::WeakPtr<content::WebContents>> seen_;
+  std::vector<std::unique_ptr<Hold>> holds_;
   base::OneShotTimer tab_change_;
+  base::WeakPtrFactory<MerlinAutoPip> weak_factory_{this};
 };
 
 // Called by the AppKit window when its visibility changes.
 void MerlinAutoPipWindowSightChanged(BrowserWindowInterface* browser,
                                       bool visible);
+
+// Called by the window before a tab switch hides `contents`.
+void MerlinAutoPipWillHide(BrowserWindowInterface* browser,
+                           content::WebContents* contents);
 
 }  // namespace modal_browser
 
