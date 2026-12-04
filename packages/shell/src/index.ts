@@ -58,6 +58,7 @@ export const VisualEffect = view<VisualEffectProps>('VisualEffect');
 
 export type SurfaceProps = ViewProps & {
   surfaceTurn?: { page: string; offset: number; milliseconds: number };
+  surfaceSheetFocus?: boolean;
   surfaceFill?: string; surfaceRadius?: number; surfaceBorderColor?: string; surfaceBorderWidth?: number;
   surfaceShadowColor?: string; surfaceShadowOpacity?: number; surfaceShadowRadius?: number; surfaceShadowOffsetY?: number;
 };

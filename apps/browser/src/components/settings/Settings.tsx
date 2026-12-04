@@ -50,7 +50,7 @@ export function Settings({ open, showUpdates, windowHeight }: { open: boolean; s
   const release = useUpdates(s => s.version);
   return <PaletteScope roles={settingsPalette[dark ? 'dark' : 'light']}>
     <SheetFrame windowHeight={windowHeight} open={open} title="Settings" fill="surfaceSheet" width={settingsGeometry.width} height={settingsGeometry.height}
-      onClose={actions.closePanel} onClosed={actions.focusPage}>
+      onClose={actions.closePanel}>
       <SettingsLayout section={section} query={query} version={release} icon={icon} canBack={history.index > 0} canForward={history.index + 1 < history.pages.length}
         onStep={by => dispatch({ type: 'step', by })} onSearch={query => dispatch({ type: 'search', query })}
         onSection={section => dispatch({ type: 'open', section })} onClose={actions.closePanel}>

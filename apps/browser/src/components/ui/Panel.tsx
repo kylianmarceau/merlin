@@ -11,6 +11,7 @@ export type PanelProps = {
   glass?: boolean;
   /** With `glass`, the minimum backing across Transparency settings. */
   glassFloor?: number;
+  surfaceSheetFocus?: boolean;
   children?: React.ReactNode; accessibilityLabel?: string; accessibilityViewIsModal?: boolean;
 };
 
@@ -21,7 +22,7 @@ export type PanelProps = {
  * an opaque panel with an edge and a shadow when it chooses Classic.
  */
 export function Panel({ fill = 'surfacePopover', radius = 'popover', border = 'surfaceBorder', elevation = 'popover', glass = false,
-  glassFloor = legibleGlass, style, children, ...rest }: PanelProps) {
+  glassFloor = legibleGlass, style, children, surfaceSheetFocus, ...rest }: PanelProps) {
   const { colors, dark, glass: look } = useTheme();
   const drop = shadow[elevation];
   const r = radii[radius];
@@ -29,7 +30,7 @@ export function Panel({ fill = 'surfacePopover', radius = 'popover', border = 's
     <PopoverSurface radius={r} elevation={elevation} glassFloor={glassFloor} />
     {children}
   </View>;
-  return <Surface {...rest} style={style} surfaceFill={colors[fill]} surfaceRadius={r}
+  return <Surface {...rest} surfaceSheetFocus={surfaceSheetFocus} style={style} surfaceFill={colors[fill]} surfaceRadius={r}
     surfaceBorderColor={border ? colors[border] : undefined} surfaceBorderWidth={border ? geometry.hairline : 0}
     surfaceShadowColor={colors.shadowColor} surfaceShadowOpacity={dark ? Math.min(1, drop.opacity * 2) : drop.opacity}
     surfaceShadowRadius={drop.radius} surfaceShadowOffsetY={drop.offsetY}>

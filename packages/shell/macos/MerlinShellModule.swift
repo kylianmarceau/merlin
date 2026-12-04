@@ -141,6 +141,7 @@ public final class MerlinShellSurfaceModule: Module {
     Name("MerlinShellSurface")
     View(MerlinSurface.self) {
       // Prefixed so React Native's own view props never handle them.
+      Prop("surfaceSheetFocus") { (view, value: Bool) in view.sheetFocus = value }
       Prop("surfaceTurn") { (view, value: MerlinSurfaceTurn) in view.turn(to: value) }
       Prop("surfaceFill") { (view, value: String?) in view.plateFill = ShellColor.parse(value) }
       Prop("surfaceRadius") { (view, value: Double) in view.plateRadius = value }

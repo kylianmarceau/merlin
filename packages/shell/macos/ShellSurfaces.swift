@@ -63,6 +63,60 @@ final class MerlinSurface: ExpoView {
   var dropRadius: Double = 0 { didSet { needsLayout = true } }
   var dropOffsetY: Double = 0 { didSet { needsLayout = true } }
 
+  var sheetFocus = false { didSet { updateSheetFocus() } }
+  private weak var opener: NSView?
+  private var tabMonitor: Any?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    updateSheetFocus()
+  }
+
+  override func viewWillMove(toWindow next: NSWindow?) {
+    if next !== window { endSheetFocus() }
+    super.viewWillMove(toWindow: next)
+  }
+
+  private func focusView(in window: NSWindow) -> NSView? {
+    if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+       let field = editor.delegate as? NSView { return field }
+    return window.firstResponder as? NSView
+  }
+
+  private func updateSheetFocus() {
+    guard sheetFocus, let window else { endSheetFocus(); return }
+    guard tabMonitor == nil else { return }
+    opener = focusView(in: window)
+    tabMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, let window = self.window, event.window === window, event.keyCode == 48,
+            event.modifierFlags.intersection([.control, .command, .option]).isEmpty,
+            let current = self.focusView(in: window), current.isDescendant(of: self) else { return event }
+      let back = event.modifierFlags.contains(.shift)
+      var candidate = back ? current.previousValidKeyView : current.nextValidKeyView
+      if candidate?.isDescendant(of: self) == true { return event }
+      var visited = Set<ObjectIdentifier>()
+      while let view = candidate, visited.insert(ObjectIdentifier(view)).inserted {
+        if view.isDescendant(of: self) {
+          window.makeFirstResponder(view)
+          break
+        }
+        candidate = back ? view.previousValidKeyView : view.nextValidKeyView
+      }
+      return nil
+    }
+  }
+
+  private func endSheetFocus() {
+    guard let monitor = tabMonitor else { return }
+    NSEvent.removeMonitor(monitor)
+    tabMonitor = nil
+    if let window, let current = focusView(in: window), current.isDescendant(of: self),
+       let opener, opener.window === window, !opener.isDescendant(of: self) {
+      window.makeFirstResponder(opener)
+    }
+    opener = nil
+  }
+
   private var currentPage: String?
 
   func turn(to next: MerlinSurfaceTurn) {
