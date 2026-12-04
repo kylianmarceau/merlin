@@ -121,6 +121,13 @@ Use separate E2E domain suffixes for concurrent runs. For a timing comparison,
 repeat on the same machine and append `--allow-other-build` when measuring
 a known earlier build. The runner records each build's commit and binary UUIDs.
 
+## Sign-in fixtures
+
+Run `scripts/run_e2e_tests.sh test_signin` to exercise Chromium sign-in. A
+local provider redirects a popup back to the requesting site. The opener
+checks the callback’s origin, window and state. A second test registers and
+uses a resident passkey on localhost with Chromium’s virtual authenticator.
+
 ## Mixed-engine session restore
 
 ```bash
