@@ -17,6 +17,8 @@ export type WebKitTab = {
   windowId: string;
   /** The pinned page was closed and will load again when selected. */
   asleep?: boolean;
+  /** The session supplied this tab's metadata; its WebKit view awaits first selection. */
+  deferred?: boolean;
   /**
    * What Chromium's own tab shows behind the WebKit page once it has left
    * the site: the page before it, or the start page. Null until it has.

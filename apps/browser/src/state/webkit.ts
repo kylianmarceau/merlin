@@ -135,10 +135,10 @@ function reconcile(store: BrowserStore, engine: EngineClient) {
     if (wk && wk.windowId !== store.windowId) patch(tab.id, { windowId: store.windowId });
     if (!wk && !prefsReady) continue;
     const visible = tab.id === snapshot.activeTabId || (!!activeSplit && activeSplit === tab.split);
-    if (wk?.asleep) {
+    if (wk?.asleep || (wk?.deferred && tab.url === wk.base)) {
       if (visible) {
         if (engineOf(wk.url) === 'webkit') {
-          patch(tab.id, { asleep: false, loading: true });
+          patch(tab.id, { asleep: false, deferred: false, loading: true });
           void loadWebKitPage(tab.id, wk.url, snapshot.private, snapshot.data ?? '').catch(() => {});
         } else {
           remove(tab.id);
@@ -168,7 +168,7 @@ function reconcile(store: BrowserStore, engine: EngineClient) {
         break;
       case 'follow':
         void loadWebKitPage(tab.id, step.url, snapshot.private, snapshot.data ?? '').catch(() => {});
-        patch(tab.id, { url: step.url, base: null, leavingSince: now, leaveTries: 0 });
+        patch(tab.id, { url: step.url, deferred: false, base: null, leavingSince: now, leaveTries: 0 });
         void leave(store, engine, tab.id);
         break;
       case 'close': remove(tab.id); break;
@@ -176,7 +176,7 @@ function reconcile(store: BrowserStore, engine: EngineClient) {
         remove(tab.id);
         if (step.url !== tab.url) void engine.call('navigation.open', { tabId: tab.id, text: step.url }).catch(() => {});
         break;
-      case 'restore': restore(store, tab.id, tab.url, step.url, step.title, snapshot.private); break;
+      case 'restore': restore(store, tab.id, tab.url, step.url, step.title, snapshot.private, visible); break;
       case 'decline':
         if (declined.has(tab.id)) break;
         declined.add(tab.id);
@@ -197,11 +197,12 @@ const declined = new Set<string>();
  * A tab the session restored showing `url` in WebKit: it shows there again,
  * over the page Chromium restored behind it, which it needn't leave.
  */
-function restore(store: BrowserStore, tabId: string, base: string, url: string, title: string, ephemeral: boolean) {
+function restore(store: BrowserStore, tabId: string, base: string, url: string, title: string, ephemeral: boolean, visible: boolean) {
   webkitTabs.setState({ [tabId]: {
-    url, title, loading: true, canGoBack: false, canGoForward: false, crashed: false,
+    url, title, deferred: !visible, loading: visible, canGoBack: false, canGoForward: false, crashed: false,
     windowId: store.windowId, base, leavingSince: Date.now(), leaveTries: 0,
   } });
+  if (!visible) return;
   loadWebKitPage(tabId, url, ephemeral, store.getState().engineSnapshot?.data ?? '').catch(() => {
     unavailable = true;
     remove(tabId);
@@ -309,7 +310,7 @@ function listenToPages() {
 function onPageEvent(event: WebKitEvent) {
   const tabId = event.type === 'pageState' ? event.state.tabId : event.tabId;
   const wk = pages()[tabId];
-  if (!wk || wk.asleep) return;
+  if (!wk || wk.asleep || wk.deferred) return;
   const window = windows.get(wk.windowId);
   switch (event.type) {
     case 'pageState': {

@@ -335,6 +335,10 @@ class SessionRestoreTest(WebKitCase):
     """A WebKit tab comes back in WebKit, at its own address, when Merlin starts again."""
 
     def test_quit_and_restore(self) -> None:
+        background = self.webkit_url("/page?background-restore=1")
+        self.browser.browserctl("open", url=background, where="tab")
+        self.webkit_load("/page?background-restore=1")
+        self.wait(lambda: self.browser.active_tab()["url"] == background, "the background tab metadata")
         url = self.webkit_url("/page?restore=1")
         self.browser.browserctl("open", url=url, where="tab")
         self.webkit_load("/page?restore=1")
@@ -343,7 +347,13 @@ class SessionRestoreTest(WebKitCase):
         self.server.clear()
         self.browser.restart()
         self.webkit_load("/page?restore=1")
-        self.wait(lambda: url in [t["url"] for t in self.browser.tabs()], "the restored tab's WebKit address")
+        self.wait(lambda: self.browser.active_tab()["url"] == url, "the restored active tab")
+        tab = self.wait(lambda: next((t for t in self.browser.tabs() if t["url"] == background), None),
+                        "the background tab's saved address")
+        self.assertFalse(self.server.webkit_requests("/page?background-restore=1"))
+        reply = self.browser.shell_call("tabs.activate", {"tabId": str(tab["id"])})
+        self.assertTrue(reply.get("ok"), reply)
+        self.webkit_load("/page?background-restore=1")
 
 
 class NavigationTest(WebKitCase):
