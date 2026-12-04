@@ -24,8 +24,8 @@ class CompactPromptTest(unittest.TestCase):
         server = PageServer()
         self.addCleanup(server.close)
         engines = {server.url("", "wk.localhost"): "webkit"}
-        browser = Merlin(server, extra_args=["--window-size=600,400", "-MerlinShell.siteEngines",
-                                              json.dumps(json.dumps(engines))],
+        browser = Merlin(server, extra_args=["--window-size=600,400"],
+                         shell_preferences={"siteEngines": json.dumps(engines)},
                          extra_env={"MERLIN_E2E_ANSWER_VISIBLE_PROMPT": "1"})
         self.addCleanup(browser.close)
         browser.browserctl("open", url=server.url("/wk-long-prompt", "wk.localhost"), where="tab")

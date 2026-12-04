@@ -147,7 +147,7 @@ class WorkspaceAutosaveTest(MerlinTestCase):
     """A window holding a saved space saves each change the space records."""
 
     # Closing a window with several tabs asks first; these tests close one.
-    extra_args = ["-MerlinShell.warnBeforeClosingWindow", "off"]
+    shell_preferences = {"warnBeforeClosingWindow": "off"}
 
     def saved(self, name: str) -> dict:
         path = self.browser.workspace_dir / f"{name}.json"

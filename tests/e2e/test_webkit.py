@@ -1,7 +1,7 @@
 """Tabs the shell shows in WebKit.
 
 A fixture host is routed to WebKit through the shell's engine preferences,
-given for this process only (`-MerlinShell.siteEngines`). WebKit resolves
+in the test bundle’s preferences domain (`MerlinShell.siteEngines`). WebKit resolves
 hosts itself, without Chromium's --host-resolver-rules, so its fixtures are
 on `*.localhost`, which macOS resolves to this Mac. The server tells WebKit's
 requests from Chromium's by their user agent: Chromium's tab loads the
@@ -15,10 +15,10 @@ import time
 import uuid
 from pathlib import Path
 
-from merlin_e2e import Merlin, MerlinTestCase, PageServer
+from merlin_e2e import E2E_BUNDLE_ID, Merlin, MerlinTestCase, PageServer
 
-# Where URLSession.shared caches for the app: the person's, never the tests'.
-SHARED_CACHE = Path.home() / "Library/Caches/io.github.kylianmarceau.merlin"
+# Where URLSession.shared would write if a request escaped the test copy's icon cache.
+SHARED_CACHE = Path.home() / "Library/Caches" / E2E_BUNDLE_ID
 
 
 def files_mentioning(folder: Path, text: str) -> list[Path]:
@@ -43,10 +43,9 @@ class WebKitCase(MerlinTestCase):
     def setUpClass(cls) -> None:
         cls.server = PageServer()
         engines = {f"http://{host}:{cls.server.port}": "webkit" for host in cls.hosts}
-        # A quoted property-list string: NSArgumentDomain would read bare JSON as a dictionary.
-        args = ["-MerlinShell.siteEngines", json.dumps(json.dumps(engines))]
         try:
-            cls.browser = Merlin(cls.server, [*cls.extra_args, *args], cls.shell_api)
+            cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api,
+                                 shell_preferences={**cls.shell_preferences, "siteEngines": json.dumps(engines)})
         except BaseException:
             cls.server.close()
             raise

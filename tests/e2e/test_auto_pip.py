@@ -167,9 +167,9 @@ class WebKitVideoCase(MerlinTestCase):
 
         cls.server.respond = serve
         engines = {f"http://{cls.host}:{cls.server.port}": "webkit"}
-        args = ["-MerlinShell.siteEngines", json.dumps(json.dumps(engines))]
         try:
-            cls.browser = Merlin(cls.server, args, cls.shell_api, preferences=cls.preferences)
+            cls.browser = Merlin(cls.server, shell_api=cls.shell_api, preferences=cls.preferences,
+                                 shell_preferences={"siteEngines": json.dumps(engines)})
         except BaseException:
             cls.server.close()
             raise

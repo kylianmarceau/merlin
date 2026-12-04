@@ -6,10 +6,10 @@ from merlin_e2e import Merlin, PageServer, wait_until
 
 
 class OnboardingBehaviorTests(unittest.TestCase):
-    def launch(self, *extra_args):
+    def launch(self, **shell_preferences):
         server = PageServer()
         self.addCleanup(server.close)
-        browser = Merlin(server, extra_args=list(extra_args))
+        browser = Merlin(server, shell_preferences=shell_preferences)
         self.addCleanup(browser.close)
         return browser, server
 
@@ -45,7 +45,7 @@ class OnboardingBehaviorTests(unittest.TestCase):
         self.assertEqual(next(item for item in result["engines"] if item["id"] == result["engine"])["setupKey"], "kagi")
 
     def test_shared_tab_moves_as_the_same_live_page_and_survives_source_window_close(self):
-        browser, server = self.launch("-MerlinShell.sharedTabs", "on", "-MerlinShell.warnBeforeClosingWindow", "off")
+        browser, server = self.launch(sharedTabs="on", warnBeforeClosingWindow="off")
         page = browser.open("/doc?shared")
         original = browser.active_session()
         browser.eval("globalThis.sharedProbe = 42", original)
@@ -69,7 +69,7 @@ class OnboardingBehaviorTests(unittest.TestCase):
     def test_modified_links_follow_the_selected_shortcuts_after_restart(self):
         for name, modifier in (("shift", 8), ("option", 1)):
             with self.subTest(peek=name):
-                browser, server = self.launch("-MerlinShell.peekModifier", name, "-MerlinShell.groupLinkTabs", "on")
+                browser, server = self.launch(peekModifier=name, groupLinkTabs="on")
                 browser.restart()
                 opener = browser.open("/hints")
                 target = server.url("/one")

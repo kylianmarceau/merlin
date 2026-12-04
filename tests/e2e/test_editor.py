@@ -12,7 +12,7 @@ from merlin_e2e import MerlinTestCase
 
 class EditorTest(MerlinTestCase):
     # Closing a window with several tabs asks first; a test closes one.
-    extra_args = ["-MerlinShell.warnBeforeClosingWindow", "off"]
+    shell_preferences = {"warnBeforeClosingWindow": "off"}
 
     def use_editor(self, script: str) -> None:
         # The editor is a shell script that writes the file and exits, as

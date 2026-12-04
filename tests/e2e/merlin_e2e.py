@@ -43,6 +43,7 @@ import threading
 import time
 import unittest
 import urllib.parse
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -52,9 +53,6 @@ DEFAULT_APPS = [
     Path("/Applications/Merlin.app"),
 ]
 
-
-# Where WebKit keeps the app's identified data stores, one folder per store.
-WEBKIT_STORES = Path.home() / "Library/WebKit/io.github.kylianmarceau.merlin"
 
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 from source_state import mismatch, source_state  # noqa: E402
@@ -149,6 +147,9 @@ if _domain_suffix:
     if not re.fullmatch(r"[a-z0-9-]+", _domain_suffix):
         raise ValueError("Invalid E2E domain suffix")
     E2E_BUNDLE_ID += "." + _domain_suffix
+
+# WebKit keeps the test copy's identified stores under its own bundle ID.
+WEBKIT_STORES = Path.home() / "Library/WebKit" / E2E_BUNDLE_ID / "WebsiteDataStore"
 
 
 def app_path() -> Path:
@@ -820,7 +821,8 @@ class Merlin:
     def __init__(self, server: PageServer, extra_args: Optional[list[str]] = None,
                  shell_api: bool = True, local_state: Optional[dict] = None,
                  extra_env: Optional[dict] = None, preferences: Optional[dict] = None,
-                 first_run: bool = False, existing_profile: bool = False) -> None:
+                 first_run: bool = False, existing_profile: bool = False,
+                 shell_preferences: Optional[dict[str, str]] = None) -> None:
         self.server = server
         self.shell_api = shell_api
         self.app = app_path()
@@ -857,10 +859,6 @@ class Merlin:
             *([] if first_run else ["--no-first-run"]), "--no-default-browser-check",
             # Never touch the login keychain of whoever runs the tests.
             "--use-mock-keychain", "--password-store=basic",
-            # NSArgumentDomain overrides only this process, without changing
-            # the person's saved preferences. These tests observe real tabs;
-            # the React new-tab pop-up is covered by the shell's unit tests.
-            "-MerlinShell.newTabPopup", "off",
             f"--host-resolver-rules=MAP *.test 127.0.0.1, MAP pagead2.googlesyndication.com 127.0.0.1",
             "--window-size=1280,900",
             # A hidden window is occluded; keep its pages running at full speed.
@@ -869,7 +867,6 @@ class Merlin:
             # browserctl shell-call: the React shell's own API (shell_call).
             *(["--merlin-test-shell-api"] if shell_api else []),
             *(extra_args or []),
-            "about:blank",
         ]
         env = {"XDG_CONFIG_HOME": str(self.config_home), "XDG_DATA_HOME": str(self.data_home),
                "DYLD_INSERT_LIBRARIES": str(background_library(self.dir)),
@@ -889,14 +886,18 @@ class Merlin:
         # Each instance starts with the interface's settings and spaces unset;
         # a relaunch within a test keeps them, as a restart keeps a person's.
         subprocess.run(["defaults", "delete", E2E_BUNDLE_ID], capture_output=True)
+        # Keep fixture preferences in the isolated bundle domain. Passing
+        # their values on the command line makes Chromium open them as URLs.
+        for key, value in {"newTabPopup": "off", **(shell_preferences or {})}.items():
+            subprocess.run(["defaults", "write", E2E_BUNDLE_ID, f"MerlinShell.{key}", "-string", value], check=True)
         try:
-            self._launch()
+            self._launch("about:blank")
         except BaseException:
             self.close()
             raise
 
-    def _launch(self) -> None:
-        subprocess.run(self._launch_command, check=True)
+    def _launch(self, *urls: str) -> None:
+        subprocess.run([*self._launch_command, *urls], check=True)
         self._connect()
 
     def restart(self, after_quit: Optional[Callable[[], None]] = None) -> None:
@@ -1219,11 +1220,10 @@ class Merlin:
                        timeout=15, message="Merlin to quit")
         subprocess.run(["pkill", "-f", "--", marker], capture_output=True)
         # WebKit keeps the run's own store (WKWebsiteDataStore(forIdentifier:)) in the app's container.
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, ValueError):
             store = (self.webkit_folder / "webkit-store-id").read_text().strip()
             if store:
-                for path in WEBKIT_STORES.glob(f"*/{store}"):
-                    shutil.rmtree(path, ignore_errors=True)
+                shutil.rmtree(WEBKIT_STORES / str(uuid.UUID(store)), ignore_errors=True)
         shutil.rmtree(self.dir, ignore_errors=True)
         shutil.rmtree(self.socket_dir, ignore_errors=True)
 
@@ -1234,6 +1234,7 @@ class MerlinTestCase(unittest.TestCase):
     browser: Merlin
     server: PageServer
     extra_args: list[str] = []
+    shell_preferences: dict[str, str] = {}
     shell_api = True
     local_state: dict = {}
     # Profile preferences the instance starts with, such as {"merlin": {"auto_pip": False}}.
@@ -1244,7 +1245,7 @@ class MerlinTestCase(unittest.TestCase):
         cls.server = PageServer()
         try:
             cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api, cls.local_state,
-                                 preferences=cls.preferences)
+                                 preferences=cls.preferences, shell_preferences=cls.shell_preferences)
         except BaseException:
             cls.server.close()
             raise
