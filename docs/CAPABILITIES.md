@@ -19,14 +19,14 @@ Chromium.
 | Playing DRM video (FairPlay) | Supported | By hand, on a DRM site |
 | Picture in picture: right-click a video to enter or exit, or let video playing with sound float when its tab is left (Settings › General › Float videos when you switch tabs) | Supported for videos WebKit can present in Picture in Picture | Automatic mode in e2e `test_auto_pip` (opt-in); Netflix by hand |
 | Choosing the engine per site; moving a site between engines (right-click a tab) | Supported | `pnpm ui:test` (routing and moving back to Chromium); e2e `test_webkit` (navigations behind a WebKit page) |
-| Private windows: one WebKit session in memory that ends with the last private window | Supported | e2e `test_webkit` |
+| Private windows: an in-memory WebKit session per originating profile, released with its last private window | Supported | e2e `test_webkit` |
 | Clear browsing data and "Forget this site" | Supported in both engines at once | e2e `test_webkit` |
 | Site icons | Supported, fetched without cookies or credentials, kept apart from Chromium's | e2e `test_webkit` |
 | The page's address and title in `merlin`, bookmarks, `:yank`, workspaces and session restore | Supported | e2e `test_webkit` |
 | Sign-in pop-ups that keep `window.opener` | Supported for the same site; another site's opens a tab | e2e `test_webkit` |
 | Modal keys (Normal mode, counts, sequences) | Unavailable: browser shortcuts still reach the shell | By hand |
 | Hints, find in page, `:edit` and the outline | Unavailable: they refuse rather than act on the hidden Chromium page | e2e `test_webkit` |
-| Downloads | Fallback: handed to Chromium, which downloads without WebKit's cookies, so a download that needs the site's sign-in can fail | By hand |
+| Downloads | WebKit stops the download. Reopen the site in Chromium to retry. Chromium has its own cookies and the site may ask you to sign in again | By hand |
 | Ad blocking | Unavailable: Merlin's blocker is built into Chromium | Not tested (nothing to test) |
 | Extensions | Unavailable: extensions run only in Chromium tabs | Not tested (nothing to test) |
 | Chromium's settings: site permissions, cookies, saved passwords, autofill, Safe Browsing, HTTPS-First | Unavailable: they apply to Chromium tabs only. WebKit keeps its own cookies and site data | By hand |

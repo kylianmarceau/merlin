@@ -61,7 +61,7 @@
   </div>
   <div class="wrap">
     <div class="hero-copy">
-      <a class="pill reveal" href="https://github.com/kylianmarceau/merlin/releases/latest" id="relPill"><b id="relVer">0.5.23</b><span>Settings, redesigned for macOS</span><span aria-hidden="true">→</span></a>
+      <a class="pill reveal" href="https://github.com/kylianmarceau/merlin/releases/latest" id="relPill"><b id="relVer">Merlin</b><span>Latest release</span><span aria-hidden="true">→</span></a>
       <h1 class="h-display reveal d1">Fly the web<br><em>from the <span class="stroke">home row.<svg viewBox="0 0 300 20" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M3 13 C 50 5, 95 15, 150 9 S 245 5, 297 11"/></svg></span></em></h1>
       <p class="lede reveal d2">Merlin is a Chromium browser for macOS that you can drive entirely from the keyboard. Vim keys, link hints, spaces and splits, with every site working just as it does in Chrome.</p>
       <div class="hero-cta reveal d3">
@@ -260,7 +260,7 @@
       </ul>
     </div>
 
-    <p class="method">Measured on November 25, 2026, on a MacBook Air with an Apple M2, 16 GB of memory and macOS 27.2.1, on AC power with charging paused. Versions: Merlin 0.5.16, Ardia 0.2.48, Dia 1.58.2, Zen 1.24.3b, each installed from /Applications with a clean test profile and default settings, including its built-in ad blocker. Memory is the macOS physical footprint of the browser and all its helpers, with the same local test page in every tab and a load beacon confirming each one. Launch figures are medians of three; tab and window figures are medians of six or twelve. Speedometer, JetStream and MotionMark are one completed pass each. Power is the change in each browser's macOS CPU-energy counter over 45 seconds; whole-Mac GPU power comes from powermetrics. Your Mac, your sites and your settings will give different numbers.</p>
+    <p class="method">Measured on November 25, 2026, on a MacBook Air with an Apple M2, 16 GB of memory and macOS 27.2.1, on AC power with charging paused. Versions: Merlin 0.5.16, Ardia 0.2.48, Dia 1.58.2, Zen 1.24.3b, launched from /Applications. The harness used dedicated profiles where supported. Dia used its existing profile. Memory is the macOS physical footprint of the browser and all its helpers, with the same local test page in every tab and a load beacon confirming each one. Launch figures are medians of three; tab and window figures are medians of six or twelve. Speedometer, JetStream and MotionMark are one completed pass each. Power is the change in each browser's macOS CPU-energy counter over 45 seconds; whole-Mac GPU power comes from powermetrics. Your Mac, your sites and your settings will give different numbers.</p>
   </div>
 </section>
 
@@ -331,7 +331,7 @@
       <li class="reveal d1"><b>Approve it once.</b> In System Settings › Privacy &amp; Security, click Open Anyway next to the message about Merlin, then Open. Gatekeeper stays on.</li>
       <li class="reveal d2"><b>Watch the night pass.</b> A short painted film plays, then you choose a browser you know or start fresh, and bring your data across.</li>
     </ol>
-    <div class="req"><span>Apple Silicon (M1 or later)</span><span>macOS 14 Sonoma or later</span><span>Chromium <span id="chromiumVer">157</span></span><span>Updates follow Chromium security fixes within days</span></div>
+    <div class="req"><span>Apple Silicon (M1 or later)</span><span>macOS 14 Sonoma or later</span><span>Chromium <span id="chromiumVer">159</span></span><span>Updates follow Chromium security fixes within days</span></div>
   </div>
 </section>
 
@@ -348,7 +348,7 @@
       <details><summary>Will my extensions and passwords work?</summary><div class="a"><p>Yes. Merlin is Chromium underneath, so extensions from the Chrome Web Store, password autofill, PDFs and DevTools behave as they do in Chrome. You can import bookmarks, passwords and history from another browser the first time you open it.</p></div></details>
       <details><summary>Why does macOS ask me to approve it?</summary><div class="a"><p>Merlin is signed by its author but not notarized by Apple, so macOS asks you to allow it once in System Settings › Privacy &amp; Security. You don't need to turn off Gatekeeper. The source and the build scripts are on GitHub, and each release has a checksum you can compare.</p></div></details>
       <details><summary>What's missing compared with Chrome?</summary><div class="a"><p>Merlin has no Google API keys, so there's no Safe Browsing lookup, Google Sync, Translate or spell-check downloads. Certificate warnings still work. Streaming services with DRM play in WebKit inside the tab, where link hints and the ad blocker don't reach.</p></div></details>
-      <details><summary>How do updates work?</summary><div class="a"><p>Merlin doesn't update itself. Run <code>brew upgrade --cask kylianmarceau/tap/merlin</code>, or download the new release and replace the app; your data is kept. Releases aim to follow a Chromium security fix within three days, and within a day for bugs exploited in the wild.</p></div></details>
+      <details><summary>How do updates work?</summary><div class="a"><p>Open Settings › General and choose Check Now, then Update and Restart. You can opt into a check every eight hours. If you are on 0.5.31 or earlier, install the latest release manually once because the signing identity changed. Homebrew users can also run <code>brew upgrade --cask kylianmarceau/tap/merlin</code>. Your browsing data stays in place. Releases aim to follow a Chromium security fix within three days, and within a day for bugs exploited in the wild.</p></div></details>
       <details><summary>Why “Merlin”?</summary><div class="a"><p>A merlin is a small, fast falcon that wins by agility, not size. That's how a keyboard browser should feel.</p></div></details>
     </div>
   </div>

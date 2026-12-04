@@ -9,7 +9,7 @@
 <p>
   <a href="https://github.com/kylianmarceau/merlin/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kylianmarceau/merlin?label=release&color=c2410c"></a>
   <img alt="Platform" src="https://img.shields.io/badge/macOS_14+-Apple_Silicon-292524">
-  <img alt="Chromium" src="https://img.shields.io/badge/Chromium-157-292524">
+  <img alt="Chromium" src="https://img.shields.io/badge/Chromium-159-292524">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-BSD--3--Clause-292524"></a>
 </p>
 
@@ -92,6 +92,9 @@ Restart**. Merlin downloads the release from GitHub, verifies it and
 reopens when installation finishes. Turn on **Check for updates
 automatically** to check every eight hours while Merlin is running.
 Installation starts when you choose **Update and Restart**.
+
+If you are on 0.5.31 or earlier, install one current release manually. The signing
+identity changed in 0.5.32. Subsequent releases can update through Settings.
 
 If Settings only offers **View Release**, or an update leaves Merlin unable
 to update again, follow the [manual repair steps](docs/RELEASE.md#repairing-an-update).
