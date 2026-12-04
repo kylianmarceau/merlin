@@ -7,7 +7,7 @@ that were deleted with the Views interface in `5729e15`, and they need no
 Chromium checkout or `browser_tests` build.
 
 ```bash
-scripts/run_e2e_tests.sh                    # everything, about 45 seconds
+scripts/run_e2e_tests.sh                    # complete default suite
 scripts/run_e2e_tests.sh test_hints         # one module
 MERLIN_APP=/path/to/Merlin.app scripts/run_e2e_tests.sh
 MERLIN_E2E_PIP=1 scripts/run_e2e_tests.sh test_auto_pip   # shows a floating window
@@ -120,6 +120,19 @@ removes the newest item and verifies its replacement. Set
 Use separate E2E domain suffixes for concurrent runs. For a timing comparison,
 repeat on the same machine and append `--allow-other-build` when measuring
 a known earlier build. The runner records each build's commit and binary UUIDs.
+
+## Mixed-engine session restore
+
+```bash
+MERLIN_E2E_DOMAIN_SUFFIX=mixed scripts/run_e2e_tests.sh probe_mixed_restore
+```
+
+This probe opens five Chromium and five WebKit pages on localhost, then
+quits with a WebKit tab active. It checks all ten restored addresses in order
+and verifies that the four background WebKit pages wait for selection before
+making a request. Its JSON records the time from relaunch to the active
+page’s DOMContentLoaded event and the activation time for each deferred page.
+The app runs hidden in the E2E harness.
 
 ## Blocker memory
 
