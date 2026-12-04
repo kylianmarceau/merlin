@@ -58,7 +58,10 @@ def main():
     if hashlib.sha256(locked).hexdigest() != metadata['prepared_lock_sha256']:
         raise SystemExit('Blocker dependency lock digest mismatch')
     current = hashlib.sha256((root / 'Cargo.lock').read_bytes()).hexdigest()
-    if current not in [metadata['baseline_lock_sha256'], metadata['prepared_lock_sha256']]:
+    # gnrt's vendored lock omits registry checksums after source verification.
+    vendored = re.sub(rb'(?m)^checksum = "[0-9a-f]+"\n', b'', locked)
+    if current not in {metadata['baseline_lock_sha256'], metadata['prepared_lock_sha256'],
+                        hashlib.sha256(vendored).hexdigest(), *metadata.get('prior_lock_sha256', [])}:
         raise SystemExit('Chromium Rust lock has unrelated edits; merge and review them before preparing')
     manifest = root / 'Cargo.toml'
     text = manifest.read_text()

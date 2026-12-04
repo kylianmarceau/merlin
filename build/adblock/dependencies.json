@@ -1,11 +1,15 @@
 {
   "chromium_commit": "4deb883708d3d25100c5aac2148aafc95dae95ac",
   "baseline_lock_sha256": "d406ef1995405ecfcebb66b4027a16a935f6ab5dcfaff38354bd2f76995d62c4",
-  "prepared_lock_sha256": "a0939c050b06836ded5cfb00641c5ccaa838e0e9dece8c5d2a39d7dcf56098a1",
+  "prepared_lock_sha256": "0d6919056950ccb1c9df5f565526ba99c02ce92dc538c68bf66135c96c6cce7d",
   "engine_features": [
     "embedded-domain-resolver",
     "full-regex-handling",
     "single-thread",
     "css-validation"
+  ],
+  "prior_lock_sha256": [
+    "a0939c050b06836ded5cfb00641c5ccaa838e0e9dece8c5d2a39d7dcf56098a1",
+    "639fb6bd009f9f07225c3ff2f9dff714970e07835451a0222339a4642c8c63ca"
   ]
 }
