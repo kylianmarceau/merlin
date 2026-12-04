@@ -3,6 +3,7 @@
 
 #include <deque>
 #include <map>
+#include <memory>
 #include <string>
 
 #include "base/containers/flat_set.h"
@@ -177,6 +178,7 @@ class Service : public KeyedService {
     bool finished = false;
   };
   std::map<int64_t, NavigationCount> navigation_counts_;
+  std::unique_ptr<Bundle> fixture_for_testing_;
   bool testing_rules_ = false;
   // --merlin-test-adblock-hold (end-to-end tests only): rules never load, so
   // the service stays initializing and pages load unblocked.

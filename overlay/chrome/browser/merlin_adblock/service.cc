@@ -162,18 +162,16 @@ Service::Service(Profile* profile)
       hold_rules_for_testing_(HoldRulesForTesting()),
       test_rules_path_(TestRulesPath()) {
   pref_changes_.Init(profile_->GetPrefs());
-  for (const char* pref : {kEnabledPref, kExceptionsPref})
-    pref_changes_.Add(pref, base::BindRepeating(
-                                [](base::WeakPtr<Service> self) {
-                                  if (!self)
-                                    return;
-                                  self->PublishGate();
-                                  self->InvalidateResourceCaches();
-                                },
-                                weak_factory_.GetWeakPtr()));
-  pref_changes_.Add(
-      kListsPref,
-      base::BindRepeating(&Service::Initialize, weak_factory_.GetWeakPtr()));
+  pref_changes_.Add(kExceptionsPref, base::BindRepeating(
+      [](base::WeakPtr<Service> self) {
+        if (self) {
+          self->PublishGate();
+          self->InvalidateResourceCaches();
+        }
+      }, weak_factory_.GetWeakPtr()));
+  for (const char* pref : {kEnabledPref, kListsPref})
+    pref_changes_.Add(pref, base::BindRepeating(&Service::Initialize,
+                                                weak_factory_.GetWeakPtr()));
   if (base::FeatureList::IsEnabled(kMerlinAdblock)) {
     content::SetWebSocketConnectionPolicy(
         profile_, base::BindRepeating(&CheckHandshake,
@@ -196,10 +194,11 @@ Service* Service::Get(content::BrowserContext* context) {
 }
 void Service::Initialize() {
   const uint64_t configuration = ++configuration_;
+  ++install_request_;
   InvalidateResourceCaches();
   if (!base::FeatureList::IsEnabled(kMerlinAdblock))
     return;
-  if (Groups().empty()) {
+  if (!profile_->GetPrefs()->GetBoolean(kEnabledPref) || Groups().empty()) {
     state_ = Readiness::kDisabled;
     evaluator_.reset();
     startup_timer_.Stop();
@@ -228,6 +227,10 @@ void Service::Initialize() {
   PublishGate();
   if (!test_rules_path_.empty()) {
     LoadTestRules(configuration);
+    return;
+  }
+  if (fixture_for_testing_) {
+    Install(*fixture_for_testing_, {});
     return;
   }
   auto read_cache = profile_->GetOriginalProfile()
@@ -310,12 +313,19 @@ void Service::Installed(scoped_refptr<Evaluator> candidate,
       std::move(done).Run(false);
     return;
   }
+  // A manual refresh can validate and cache new lists while blocking is off.
+  // Drop its temporary evaluator once validation completes.
+  if (state_ == Readiness::kDisabled) {
+    if (done)
+      std::move(done).Run(ok);
+    return;
+  }
   startup_timer_.Stop();
   if (ok) {
     evaluator_ = std::move(candidate);
     ++generation_;
     state_ = Readiness::kReady;
-  } else if (generation_ == 0)
+  } else if (!evaluator_)
     state_ = Readiness::kDegraded;
   PublishGate();
   ReleaseWaiters();
@@ -578,6 +588,8 @@ void Service::SetRulesForTesting(std::string rules,
   Bundle bundle;
   bundle.sources.push_back({"fixture", std::move(rules), 0});
   bundle.resources = std::move(resources);
+  if (test_rules_path_.empty())
+    fixture_for_testing_ = std::make_unique<Bundle>(bundle);
   Install(std::move(bundle), std::move(done));
 }
 void Service::CountBlocked(content::GlobalRenderFrameHostId id,

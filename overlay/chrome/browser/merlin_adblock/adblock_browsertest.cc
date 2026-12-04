@@ -1380,9 +1380,13 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                        ExistingControlledDocumentUsesLiveProtectionSettings) {
   Rules("/cached-ad$script\n/synthetic-ad$script");
   service()->SetEnabled(false);
+  EXPECT_EQ(nullptr, service()->evaluator_for_testing());
   ControlledPage();
   EXPECT_EQ("loaded", Script(contents(), "/cached-ad"));
   service()->SetEnabled(true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return service()->readiness() == Readiness::kReady;
+  }));
   EXPECT_EQ("blocked", Script(contents(), "/synthetic-ad"));
   service()->ToggleSite(Url("/sw-page", "localhost"));
   EXPECT_EQ("loaded", Script(contents(), "/synthetic-ad"));
