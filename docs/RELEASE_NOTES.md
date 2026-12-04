@@ -45,6 +45,17 @@ records the engine freshness check and the source and binary identities.
 All 47 native content-blocking browser tests and all 23 native modal
 browser unit tests passed on Apple Silicon.
 
+An isolated, re-signed copy from the disk image passed 210 end-to-end tests,
+including desktop downloads and Picture in Picture. Replacing the public
+0.5.34 app in a disposable profile preserved bookmarks, history, workspaces,
+a saved credential in the test keychain and a custom scroll setting.
+
+On a 16 GiB M2, the resting welcome screen used 249 MiB, down from 794 MiB
+on 0.5.34. After the New Tab entrance finished, CPU use fell from 8.38% to
+0.52% of one core. The 100-tab workload used 2,417 MiB against 2,400 MiB on
+0.5.34. Five warm launches took a median 665 ms to show a window, compared
+with 604 ms on 0.5.34. These measurements used local pages on AC power.
+
 ## What's new in 0.5.35
 
 * **Instant Picture in Picture.** When you switch away from a playing
