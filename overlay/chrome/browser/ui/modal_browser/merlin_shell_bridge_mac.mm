@@ -128,6 +128,7 @@
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/host_zoom_map.h"
 #include "mojo/public/cpp/bindings/receiver.h"
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "services/media_session/public/cpp/media_metadata.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 
@@ -1954,6 +1955,13 @@ namespace {
 void ReleaseString(char* json) { free(json); }
 const MerlinEngineAPI kAPI = {1, sizeof(MerlinEngineAPI), Call, ReleaseString, Subscribe, Unsubscribe, AttachPage, DetachPage};
 }  // namespace
+
+// Synchronous lookup for WebKit popup policy, using Chromium's public suffix list.
+extern "C" __attribute__((visibility("default"))) bool MerlinSameSite(const char* opener, const char* target) {
+  const GURL first(opener), second(target);
+  return first.is_valid() && second.is_valid() && first.SchemeIsHTTPOrHTTPS() && second.SchemeIsHTTPOrHTTPS() &&
+      net::registry_controlled_domains::SameDomainOrHost(first, second, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+}
 
 extern "C" __attribute__((visibility("default"))) const MerlinEngineAPI* MerlinEngineGetAPI(uint32_t version) {
   return version == 1 ? &kAPI : nullptr;

@@ -403,6 +403,11 @@ class NavigationTest(WebKitCase):
         self.assertEqual(report.path, "/opener-report?title=Opener")
         self.assertEqual(len(self.browser.tabs()), before + 1, "the pop-up opened a tab")
 
+    def test_a_same_site_popup_moving_to_another_site_becomes_a_tab(self) -> None:
+        target = self.webkit_url("/popup-destination", "wk2.localhost")
+        self.browser.browserctl("open", url=self.webkit_url("/opener-page?open=/popup-moved"), where="tab")
+        self.wait(lambda: any(tab["url"] == target for tab in self.browser.tabs()), "the destination site's tab")
+
     def test_another_sites_window_opens_as_a_tab(self) -> None:
         before = len(self.browser.tabs())
         target = self.webkit_url("/page?other=1", "wk2.localhost")

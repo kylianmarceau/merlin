@@ -538,6 +538,8 @@ class PageServer:
   const answer = prompt('A long question. '.repeat(500), 'answer');
   fetch('/wk-prompt-result/' + encodeURIComponent(answer));
 }, 500);</script>""", {}
+        if path == "/popup-moved":
+            return 302, html, b"", {"Location": self.url("/popup-destination", "wk2.localhost")}
         if path.startswith("/opener-page"):
             # Opens /opener-child (or ?open=<url>) as soon as it loads.
             target = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("open", ["/opener-child"])[0]

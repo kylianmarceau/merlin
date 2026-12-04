@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Darwin
 import WebKit
 
 /// Every tab's WebKit page, by the tab's ID, and how they are configured.
@@ -749,24 +750,19 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     return nil
   }
 
-  /// Whether `target` is on the page's site. An empty or about:blank window
-  /// is the opener's own, until it navigates. Sites are compared by their
-  /// last two labels, or three under a short second-level label (co.uk).
-  static func sameSite(_ target: URL?, as page: URL?) -> Bool {
-    guard let pageHost = page?.host?.lowercased(), page?.scheme == "https" || page?.scheme == "http" else { return false }
-    guard let target, let host = target.host?.lowercased() else {
-      return target == nil || target?.absoluteString == "about:blank" || target?.absoluteString.isEmpty == true
-    }
-    guard target.scheme == "https" || target.scheme == "http" else { return false }
-    return site(host) == site(pageHost)
-  }
+  /// Chromium and WebKit agree on registrable domains, including private registries.
+  /// The host loads the Chromium framework globally before starting the shell.
+  private typealias SiteComparison = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Bool
+  private static let compareSites: SiteComparison? = {
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "MerlinSameSite") else { return nil }
+    return unsafeBitCast(symbol, to: SiteComparison.self)
+  }()
 
-  private static func site(_ host: String) -> String {
-    let labels = host.split(separator: ".")
-    if labels.count <= 2 || host.allSatisfy({ $0.isNumber || $0 == "." }) { return host }
-    let second = labels[labels.count - 2]
-    let keep = second.count <= 3 && labels.count >= 3 && ["co", "com", "org", "net", "gov", "ac", "edu", "ne", "or"].contains(String(second)) ? 3 : 2
-    return labels.suffix(keep).joined(separator: ".")
+  static func sameSite(_ target: URL?, as page: URL?) -> Bool {
+    guard let page, let pageHost = page.host, ["http", "https"].contains(page.scheme?.lowercased()) else { return false }
+    guard let target, !target.absoluteString.isEmpty, target.absoluteString != "about:blank" else { return true }
+    guard let host = target.host, ["http", "https"].contains(target.scheme?.lowercased()) else { return false }
+    return compareSites?(page.absoluteString, target.absoluteString) ?? (host.lowercased() == pageHost.lowercased())
   }
 
   func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -880,11 +876,13 @@ final class WebKitPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowD
   let webView: WKWebView
   private let window: NSWindow
   private weak var opener: WebKitPage?
+  private let openerURL: URL?
   private var observation: NSKeyValueObservation?
   private var closing = false
 
   init(opener: WebKitPage, configuration: WKWebViewConfiguration, features: WKWindowFeatures, parent: NSWindow?) {
     self.opener = opener
+    openerURL = opener.webView.url
     let width = CGFloat(features.width?.doubleValue ?? 500), height = CGFloat(features.height?.doubleValue ?? 640)
     let size = NSSize(width: min(max(width, 320), 1600), height: min(max(height, 240), 1200))
     webView = WKWebView(frame: NSRect(origin: .zero, size: size), configuration: configuration)
@@ -931,8 +929,31 @@ final class WebKitPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowD
 
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-    let scheme = action.request.url?.scheme?.lowercased() ?? ""
-    decisionHandler(["http", "https", "about", "data", "blob"].contains(scheme) ? .allow : .cancel)
+    let url = action.request.url
+    if action.targetFrame?.isMainFrame == true && !WebKitPage.sameSite(url, as: openerURL) {
+      decisionHandler(.cancel)
+      routeOutsidePopup(url)
+    } else {
+      let scheme = url?.scheme?.lowercased() ?? ""
+      decisionHandler(["http", "https", "about", "data", "blob"].contains(scheme) ? .allow : .cancel)
+    }
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+               decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    let url = response.response.url
+    if response.isForMainFrame && !WebKitPage.sameSite(url, as: openerURL) {
+      decisionHandler(.cancel)
+      routeOutsidePopup(url)
+    } else {
+      decisionHandler(.allow)
+    }
+  }
+
+  private func routeOutsidePopup(_ url: URL?) {
+    guard !closing else { return }
+    if let url, ["http", "https"].contains(url.scheme?.lowercased()) { opener?.openTab(url) }
+    close()
   }
 }
 

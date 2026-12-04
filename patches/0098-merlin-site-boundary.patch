@@ -1,0 +1,8 @@
+diff --git a/chrome/app/framework.exports b/chrome/app/framework.exports
+--- a/chrome/app/framework.exports
++++ b/chrome/app/framework.exports
+@@ -20,3 +20,4 @@
+ _ChromeMain
+ _ChromeWebAppShortcutCopierMain
+ _MerlinEngineGetAPI
++_MerlinSameSite

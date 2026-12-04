@@ -45,6 +45,7 @@ checkout changes; it fails on conflicts rather than resetting files.
 | 0078 `merlin-rounded-pip-window` | Rounds the frameless picture-in-picture window and its shadow |
 | 0093 `merlin-auto-pip-page-visibility` | Automatic picture in picture follows the shell's page visibility (`merlin_auto_pip.cc`) instead of Chromium's tab and occlusion signals, and reports whether a page was asked to float |
 | 0097 `merlin-instant-pip-window` | The floating video window appears at once on macOS, without Chromium's half-second fade-in |
+| 0098 `merlin-site-boundary` | Exposes Chromium’s public suffix comparison for WebKit popup routing |
 | 0094 `merlin-no-reading-mode-voices` | The React shell doesn't register the component with reading mode's voices (`WasmTtsEngine`, about 23 MB): it has no reading mode (0072) |
 
 ### Name, icons and visible strings
