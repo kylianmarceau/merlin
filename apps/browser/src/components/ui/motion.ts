@@ -70,7 +70,7 @@ export const duration = {
   grow: 130,
   /** The new tab page's area light breathing in and out (each way). */
   areaLight: 3200,
-  /** The new tab page's two colour fields drifting out and back, each way; unequal so they never move together. */
+  /** The new tab page’s two colour fields ease into place at different speeds. */
   startDrift: [12000, 14500],
   /** A playing tab's equaliser: each bar's rise (and fall), unequal so they never move together. */
   equaliser: [380, 520, 440],
@@ -664,42 +664,34 @@ export function useBreathe(on: boolean, reduce: boolean) {
   return value;
 }
 
-/**
- * The new tab page's area light: it brightens and dims slowly while the page
- * shows (0.55 ↔ 1), as Dia's breathing light does. Steady with reduced motion.
- */
-export function useAreaLight(reduce: boolean) {
+/** One breath as the new tab appears. At rest its light needs no animation clock. */
+export function useAreaLight(still: boolean) {
   const value = useRef(new Animated.Value(1)).current;
   useEffect(() => {
-    if (reduce) { value.setValue(1); return; }
-    const half = { duration: duration.areaLight, easing: Easing.inOut(Easing.sin), useNativeDriver: true };
-    const run = Animated.loop(Animated.sequence([
-      Animated.timing(value, { ...half, toValue: areaLightLow }),
+    value.setValue(1);
+    if (still) return;
+    const half = { duration: duration.areaLight, easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false };
+    const run = Animated.sequence([
+      Animated.timing(value, { ...half, toValue: 0.55 }),
       Animated.timing(value, { ...half, toValue: 1 }),
-    ]));
+    ]);
     run.start();
     return () => run.stop();
-  }, [reduce, value]);
+  }, [still, value]);
   return value;
 }
-const areaLightLow = 0.55;
 
-/**
- * One of the new tab page's colour fields drifting slowly out and back
- * (0 ↔ 1, to interpolate into a nudge). Still with reduced motion.
- */
-export function useStartDrift(reduce: boolean, field: 0 | 1) {
+/** One outward drift at the original speed, holding the painted field where it settles. */
+export function useStartDrift(still: boolean, field: 0 | 1) {
   const value = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (reduce) { value.setValue(0); return; }
-    const half = { duration: duration.startDrift[field], easing: Easing.inOut(Easing.sin), useNativeDriver: true };
-    const run = Animated.loop(Animated.sequence([
-      Animated.timing(value, { ...half, toValue: 1 }),
-      Animated.timing(value, { ...half, toValue: 0 }),
-    ]));
+    value.setValue(0);
+    if (still) return;
+    const run = Animated.timing(value, { toValue: 1, duration: duration.startDrift[field],
+      easing: Easing.inOut(Easing.sin), useNativeDriver: true, isInteraction: false });
     run.start();
-    return () => { run.stop(); value.setValue(0); };
-  }, [reduce, field, value]);
+    return () => run.stop();
+  }, [still, field, value]);
   return value;
 }
 

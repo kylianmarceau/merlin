@@ -34,6 +34,7 @@ const d = defaultShellPrefs;
 /** Every simple preference, how it is saved, and its default. */
 const codecs: { [K in Exclude<keyof ShellPrefs, 'siteEngines' | 'protectedVideoInWebKit' | 'favouriteFolders' | 'spaces' | 'spacesLoaded'>]: Codec<ShellPrefs[K]> } = {
   newTabPopup: flag(d.newTabPopup),
+  quietNewTab: flag(d.quietNewTab),
   // Unset is the default, Match. Soft was the default before it and saved
   // nothing, so those windows move to Match too.
   toolbarColor: oneOf(['match', 'soft', 'vivid', 'workspace', 'white'], d.toolbarColor),

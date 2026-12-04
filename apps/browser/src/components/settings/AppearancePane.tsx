@@ -94,6 +94,8 @@ export function AppearancePane({ p, set, icons }: { p: Preferences | null; set: 
         <Toggle capsule label="Tint the window with the site colour" value={prefs.shellFollowsSite} onChange={on => void setShellFollowsSite(on)} /></FormRow>}
       <FormRow title="Open new tabs as a pop-up" detail="Search over the current page; the tab opens once you choose where to go.">
         <Toggle capsule label="Open new tabs as a pop-up" value={prefs.newTabPopup} onChange={on => void setNewTabPopup(on)} /></FormRow>
+      <FormRow title="Quiet New Tab" detail="Keep the artwork and search card still when a new tab opens.">
+        <Toggle capsule label="Quiet New Tab" value={prefs.quietNewTab} onChange={on => void setShellPref('quietNewTab', on)} /></FormRow>
       <FormRow title="New tabs open" detail="Choose where a new blank tab lands. Links you open keep their place.">
         <Segmented label="New tabs open" value={prefs.newTabPosition} onChange={v => void setShellPref('newTabPosition', v)}
           options={[{ value: 'end', label: 'Last' }, { value: 'top', label: 'First' },

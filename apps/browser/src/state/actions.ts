@@ -301,11 +301,11 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       }, hoverTiming.peekClose);
     },
     /** Window activity, screen edges and the native title bar's clickable depth. */
-    setWindowFacts({ key, leftEdge, topEdge, windowButtonsMaxCenter }: WindowStateEvent['nativeEvent']) {
+    setWindowFacts({ key, ambientMotion, leftEdge, topEdge, windowButtonsMaxCenter }: WindowStateEvent['nativeEvent']) {
       const s = store.getState();
       if (!key && s.windowKey) cards.dismiss();
-      if (s.windowKey !== key || s.screenEdges.left !== leftEdge || s.screenEdges.top !== topEdge || s.windowButtonsMaxCenter !== windowButtonsMaxCenter)
-        store.setState({ windowKey: key, screenEdges: { left: leftEdge, top: topEdge }, windowButtonsMaxCenter });
+      if (s.windowKey !== key || s.ambientMotion !== ambientMotion || s.screenEdges.left !== leftEdge || s.screenEdges.top !== topEdge || s.windowButtonsMaxCenter !== windowButtonsMaxCenter)
+        store.setState({ windowKey: key, ambientMotion, screenEdges: { left: leftEdge, top: topEdge }, windowButtonsMaxCenter });
     },
     endPeek() {
       if (peekClose) { clearTimeout(peekClose); peekClose = null; }

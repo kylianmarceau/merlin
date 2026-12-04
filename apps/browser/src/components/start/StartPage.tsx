@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Image, Animated, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { displayHost, isStartUrl } from '../../lib/format';
 import type { Tab } from '../../state/types';
+import { useShellPrefs } from '../../state/shellPrefs';
 import { useActions, useBrowser, useSnapshot } from '../../state/window';
 import { Button, Glass, Gradient, Icon, Panel, PopupRow, Text, font, geometry, opacity, radius, space, startBackdrop, startFalcon, AreaLight, useEscape, useInteraction, useSettle,
   useStartDrift, useTheme, Pressable } from '../ui';
@@ -18,7 +19,10 @@ export function StartPage({ tab }: { tab: Tab }) {
   const actions = useActions();
   const { colors, reduceMotion, dark, accent, glass } = useTheme();
   const tones = startFalcon(dark ? 'dark' : 'light', accent, glass.workspaceColor);
-  const settle = useSettle(reduceMotion);
+  const ambient = useBrowser(s => s.windowKey && s.ambientMotion);
+  const quiet = useShellPrefs(s => s.quietNewTab);
+  const still = reduceMotion || quiet || !ambient;
+  const settle = useSettle(still);
   const search = useSearch();
   const input = useRef<TextInput>(null);
   const [page, setPage] = useState({ width: 0, height: 0 });
@@ -37,9 +41,9 @@ export function StartPage({ tab }: { tab: Tab }) {
   const escape = useEscape(() => { if (actions.escapePopover()) return; search.reset(); input.current?.blur(); });
   return <View onLayout={e => setPage({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
     style={{ flex: 1, overflow: 'hidden', backgroundColor: colors.startBackground }}>
-    <AreaLight color={tones.areaLight} style={{ position: 'absolute', top: cardTop + geometry.newTabInput - geometry.areaLight / 2,
+    <AreaLight still={still} color={tones.areaLight} style={{ position: 'absolute', top: cardTop + geometry.newTabInput - geometry.areaLight / 2,
       left: 0, right: 0, height: geometry.areaLight }} />
-    <StartBackdrop width={page.width} height={page.height} fields={tones.fields} />
+    <StartBackdrop still={still} width={page.width} height={page.height} fields={tones.fields} />
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center', paddingTop: artworkTop,
       paddingBottom: space.huge, paddingHorizontal: space.xl }}>
       <Animated.View style={{ width: geometry.palette, maxWidth: '100%', opacity: settle.opacity,
@@ -117,9 +121,8 @@ function StartFalcon({ tones }: { tones: string[] }) {
 }
 
 /** Two soft fields of the space colour drifting slowly behind the card, under a fine grain. */
-function StartBackdrop({ width, height, fields }: { width: number; height: number; fields: readonly string[] }) {
-  const { reduceMotion } = useTheme();
-  const drift = [useStartDrift(reduceMotion, 0), useStartDrift(reduceMotion, 1)];
+function StartBackdrop({ width, height, fields, still }: { still: boolean; width: number; height: number; fields: readonly string[] }) {
+  const drift = [useStartDrift(still, 0), useStartDrift(still, 1)];
   if (!width || !height) return null;
   const { fields: startFields, growth, grainTile, grainOpacity } = startBackdrop;
   const columns = Math.ceil(width / grainTile), rows = Math.ceil(height / grainTile);

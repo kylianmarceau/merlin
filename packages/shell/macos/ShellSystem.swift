@@ -335,6 +335,12 @@ final class MerlinWindowState: ExpoView {
         self?.reportState()
       })
     }
+    for (name, object) in [(NSWindow.didChangeOcclusionStateNotification, window as AnyObject?),
+                           (.NSProcessInfoPowerStateDidChange, nil)] {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+        self?.reportState()
+      })
+    }
     titleWatch = window.observe(\.title, options: [.new]) { [weak self] _, _ in
       DispatchQueue.main.async { self?.applyTitle() }
     }
@@ -348,7 +354,7 @@ final class MerlinWindowState: ExpoView {
     onFullScreen(["fullScreen": window?.styleMask.contains(.fullScreen) ?? false])
   }
 
-  private var lastState: (key: Bool, leftEdge: Bool, topEdge: Bool, windowButtonsMaxCenter: Double)?
+  private var lastState: (key: Bool, ambientMotion: Bool, leftEdge: Bool, topEdge: Bool, windowButtonsMaxCenter: Double)?
   private func reportState() {
     guard let window else { return }
     let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? .zero
@@ -356,13 +362,14 @@ final class MerlinWindowState: ExpoView {
     let slack: CGFloat = 2
     let state = (
       key: window.isKeyWindow && NSApp.isActive,
+      ambientMotion: window.occlusionState.contains(.visible) && !ProcessInfo.processInfo.isLowPowerModeEnabled,
       leftEdge: frame.minX <= screen.minX + slack,
       topEdge: frame.maxY >= screen.maxY - slack,
       windowButtonsMaxCenter: Double(windowButtonsMaxCenter(in: window))
     )
     if let lastState, state == lastState { return }
     lastState = state
-    onWindowState(["key": state.key, "leftEdge": state.leftEdge, "topEdge": state.topEdge,
+    onWindowState(["key": state.key, "ambientMotion": state.ambientMotion, "leftEdge": state.leftEdge, "topEdge": state.topEdge,
                    "windowButtonsMaxCenter": state.windowButtonsMaxCenter])
   }
 

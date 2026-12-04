@@ -26,6 +26,7 @@ export type ExternalLinks = 'tab' | 'compact';
 export type ShellPrefs = {
   /** New tabs start as a pop-up over the current page instead of a page of their own. */
   newTabPopup: boolean;
+  quietNewTab: boolean;
   /** How the active tab and toolbar take the site's colour with tabs on top: "match", "soft", "vivid" or "white". */
   toolbarColor: 'match' | 'soft' | 'vivid' | 'workspace' | 'white';
   /** The window shell takes the site's colour too, instead of the workspace colour. */
@@ -99,7 +100,7 @@ export const SIDEBAR_WIDTH = { min: 180, max: 400, default: 190 } as const;
 export const GLASS_DEFAULTS = { tintAmount: 0.8, transparency: 0.5 } as const;
 
 export const defaultShellPrefs: ShellPrefs = {
-  newTabPopup: false, toolbarColor: 'match', shellFollowsSite: false, protectedVideoInWebKit: true, siteEngines: {}, favouriteFolders: [], spaces: [], spacesLoaded: false,
+  newTabPopup: false, quietNewTab: false, toolbarColor: 'match', shellFollowsSite: false, protectedVideoInWebKit: true, siteEngines: {}, favouriteFolders: [], spaces: [], spacesLoaded: false,
   workspaceTheme: null, interfaceStyle: 'glass', glassTintWithTheme: false, glassTintAmount: GLASS_DEFAULTS.tintAmount,
   glassTransparency: GLASS_DEFAULTS.transparency,
   addressBar: 'sidebar', commandBarPlacement: 'field', compactToolbar: false,

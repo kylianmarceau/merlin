@@ -75,6 +75,8 @@ export type BrowserState = {
   peeking: boolean;
   /** The window is in front (key); its shell dims a little when it isn't, as macOS sidebars do. */
   windowKey: boolean;
+  /** macOS reports visible window content and normal power mode. */
+  ambientMotion: boolean;
   /** Which of the window's edges meet the screen's: there the pointer stops, so the peek strip can stay thin. */
   screenEdges: { left: boolean; top: boolean };
   /** Deepest center that keeps each native window button inside its clickable title bar. */
@@ -101,7 +103,7 @@ export function initialState(): BrowserState {
   return {
     snapshot: null, engineSnapshot: null, connectionError: null, panel: null, popover: null, revealedPromptId: null, statusMessage: null,
     addressFocus: 0, addressRevert: 0, omnibox: null, favicons: {}, iconTones: {}, anchors: {}, windowSize: { width: 0, height: 0 },
-    downloadLandings: 0, tabDrag: null, panes: {}, favouriteZone: null, pinDrop: null, recentTabs: [], groupDialog: null, openFolder: null, hoverCard: null, peeking: false, windowKey: true, screenEdges: { left: true, top: true }, historySwipe: null, tabLooks: {}, pinnedHomes: {},
+    downloadLandings: 0, tabDrag: null, panes: {}, favouriteZone: null, pinDrop: null, recentTabs: [], groupDialog: null, openFolder: null, hoverCard: null, peeking: false, windowKey: true, ambientMotion: true, screenEdges: { left: true, top: true }, historySwipe: null, tabLooks: {}, pinnedHomes: {},
     windowButtonsMaxCenter: 0, activeSpace: null, lastSelected: {}, allTabs: [], spaceMove: null,
     failInRender: false,
   };
