@@ -13,7 +13,7 @@
 import { spawn, execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { createReadStream, statSync } from "node:fs";
-import { mkdir, writeFile, appendFile, rm, copyFile, access, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, writeFile, appendFile, rm, copyFile, access, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
@@ -30,11 +30,16 @@ for (let i = 2; i < process.argv.length; i++) {
   args[k] = process.argv[++i];
 }
 if (!args.out) throw Error("--out DIR required");
-const OUT = resolve(args.out);
+await mkdir(resolve(args.out), { recursive: true });
+const OUT = await realpath(resolve(args.out));
 const WORK = join(OUT, "work");
 await mkdir(WORK, { recursive: true });
 const ROUNDS = Number(args.rounds), LAUNCHES = Number(args.launches);
 const SUITES = new Set(args.suites.split(","));
+const releaseRun = SUITES.has("release");
+if (releaseRun && (SUITES.size !== 1 || args.browsers !== "merlin")) {
+  throw Error("Use --suites release --browsers merlin to measure the dedicated release copy.");
+}
 const PROBE = args.probe || join(OUT, "probe");
 const WINDOW_PROBE = join(OUT, "window_onscreen");
 const VIDEO = args.video;
@@ -94,6 +99,9 @@ const server = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   const html = (body) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); res.end(body); };
   switch (url.pathname) {
+    case "/cards": return html(`<meta charset="utf-8"><title>Merlin local audit</title>${PAGE_JS}
+      <style>main{display:grid;grid-template-columns:repeat(8,1fr);gap:4px}article{background:#efe9d8;padding:8px;font:15px system-ui}</style>
+      <h1>Local page</h1><main>${Array.from({ length: 64 }, (_, i) => `<article>Audit card ${i}<p>Text for the local page fixture.</p></article>`).join("")}</main>`);
     case "/bench": return html(benchPage());
     case "/lite": return html(litePage());
     case "/long": return html(longPage());
@@ -132,8 +140,8 @@ const server = createServer((req, res) => {
     }
   }
 });
-await new Promise((r) => server.listen(9462, "127.0.0.1", r));
-const LOCAL = "http://127.0.0.1:9462";
+await new Promise((r) => server.listen(releaseRun ? 0 : 9462, "127.0.0.1", r));
+const LOCAL = `http://127.0.0.1:${server.address().port}`;
 function waitBeacon(pred, ms = 30000) {
   return new Promise((resolve, reject) => {
     const check = () => { const b = beacons.find(pred); if (b) { beaconWaiters.delete(check); clearTimeout(timer); resolve(b); return true; } return false; };
@@ -236,7 +244,7 @@ class Driver {
   constructor(B) { this.B = B; }
   // Starts the browser through LaunchServices like a user would. `url` is the
   // link handed over by another app; without it the browser restores.
-  async launch({ url, profile, restore }) {
+  async launch({ url, profile, restore, firstRun = false, trace }) {
     const B = this.B;
     this.profile = profile;
     this.port = 23000 + (portSeq++ % 2000);
@@ -245,7 +253,12 @@ class Driver {
     if (B.key === "merlin") {
       for (const d of ["xdg", "data", "wk"]) await mkdir(join(profile, d), { recursive: true });
       env.push(`XDG_CONFIG_HOME=${profile}/xdg`, `XDG_DATA_HOME=${profile}/data`, `MERLIN_WEBKIT_TEST_FOLDER=${profile}/wk`, `MODAL_BROWSER_SOCKET=${profile}/browserctl.sock`);
-      argv.push(`--user-data-dir=${profile}/ud`, `--remote-debugging-port=${this.port}`, "--remote-allow-origins=*", ...CHROMIUM_FRESH);
+      if (releaseRun) {
+        const fresh = CHROMIUM_FRESH.filter(arg => !(firstRun && arg === "--no-first-run") && !arg.startsWith("--window-size="));
+        await rm(join(profile, "ud", "DevToolsActivePort"), { force: true });
+        argv.push(`--user-data-dir=${profile}/ud`, "--remote-debugging-port=0", ...fresh, "--window-size=1150,780");
+        if (trace) env.push(`MERLIN_STARTUP_TRACE=${trace}`);
+      } else argv.push(`--user-data-dir=${profile}/ud`, `--remote-debugging-port=${this.port}`, "--remote-allow-origins=*", ...CHROMIUM_FRESH);
       if (restore) argv.push("--restore-last-session");
     } else if (B.key === "brave") {
       argv.push(`--user-data-dir=${profile}/ud`, `--remote-debugging-port=${this.port}`, "--remote-allow-origins=*", ...CHROMIUM_FRESH);
@@ -260,8 +273,9 @@ class Driver {
     }
     const openArgs = ["-n", "-a", B.app, ...env.flatMap((e) => ["--env", e])];
     if (!B.fresh) openArgs.splice(0, 1); // single-instance apps: plain open -a
-    if (url) openArgs.push(url);
+    if (url && !releaseRun) openArgs.push(url);
     openArgs.push("--args", ...argv);
+    if (url && releaseRun) openArgs.push(url);
     const t0 = Date.now();
     await run("open", openArgs);
     this.pid = undefined;
@@ -279,6 +293,11 @@ class Driver {
     if (this.B.proto === "cdp") {
       let ws;
       while (!ws && Date.now() < end) {
+        if (releaseRun) {
+          const portFile = await readFile(join(this.profile, "ud", "DevToolsActivePort"), "utf8").catch(() => "");
+          this.port = Number(portFile.split("\n")[0]);
+          if (!this.port) { await sleep(30); continue; }
+        }
         ws = await fetch(`http://127.0.0.1:${this.port}/json/version`).then((r) => r.json()).then((j) => j.webSocketDebuggerUrl).catch(() => null);
         if (!ws) await sleep(50);
       }
@@ -785,26 +804,163 @@ async function suiteWeb(B, round, which) {
   }
 }
 
+// Real New Tab, unattended welcome film, startup milestones and the footprint
+// left by repeated close/reopen cycles. The renderer beacons make every page
+// count and tab-open timing conditional on an actual paint.
+async function suiteRelease(B) {
+  const cycles = Number(args.cycles ?? 2);
+  const recovery = (args.recovery ?? "15,30,300,900").split(",").map(Number);
+  if (!Number.isInteger(LAUNCHES) || LAUNCHES < 1 || !Number.isInteger(cycles) || cycles < 1 ||
+      recovery.some((s, i) => !Number.isFinite(s) || s <= 0 || (i > 0 && s <= recovery[i - 1]))) {
+    throw Error("Use positive launch/cycle counts and ascending recovery seconds.");
+  }
+  const profile = await mkdtemp(join(WORK, "release-"));
+  const d = new Driver(B);
+  const write = (row, data) => record({ row, browser: B.key, ...data });
+  const timings = values => ({
+    n: values.length, median: median(values),
+    p95: [...values].sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1],
+  });
+  const assembly = JSON.parse(await readFile(join(B.app, "Contents/Resources/merlin-shell-build.json"), "utf8"));
+  const info = async (cmd, argv) => (await run(cmd, argv)).stdout.trim();
+  await write("environment", { sourceCommit: assembly.sourceCommit, sourceChanges: assembly.sourceChanges,
+    hostUUIDs: assembly.shell.uuids, engineUUIDs: assembly.engine.uuids, cpu: await info("sysctl", ["-n", "machdep.cpu.brand_string"]),
+    memoryBytes: Number(await info("sysctl", ["-n", "hw.memsize"])), os: await info("sw_vers", ["-productVersion"]),
+    power: await info("pmset", ["-g", "batt"]), settings: await info("pmset", ["-g", "custom"]) });
+  const cards = id => `${LOCAL}/cards?id=${id}`;
+  const paint = async id => {
+    const [fcp] = await Promise.all(["fcp", "load"].map(k => waitBeacon(b => b.id === id && b.k === k)));
+    return fcp.t;
+  };
+  const footprint = async (label, data = {}) => {
+    const samples = [];
+    for (let i = 0; i < 3; i++) {
+      if (i) await sleep(900);
+      samples.push(await memory(B, d.pid));
+    }
+    await write("footprint", { label, ...data, medianMiB: median(samples.map(s => s.total_mb)), samples });
+  };
+  // Record focus with the sample: an app hidden or covered by the tester can
+  // suppress animation and give a misleading visible-window result.
+  const isFront = async () => (await info("osascript", ["-l", "JavaScript", "-e",
+    `ObjC.import('AppKit'); String($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)`])) === String(d.pid);
+  const idle = async (label, seconds) => {
+    const frontBefore = await isFront();
+    const ledger = await activity(B, d.pid, seconds);
+    await write("idle", { label, frontBefore, frontAfter: await isFront(), ...ledger });
+  };
+  const only = async id => {
+    await d.activate(id);
+    for (const tab of await d.tabs()) if (tab.id !== id) await d.close(tab.id);
+    const until = Date.now() + 10000;
+    while ((await d.tabs()).length !== 1) {
+      if (Date.now() > until) throw Error("Extra tabs remained after closing");
+      await sleep(50);
+    }
+  };
+  try {
+    await d.launch({ profile: join(profile, "intro"), firstRun: true });
+    await front(d.pid);
+    await sleep(25000); // The film and its idle GPU retirement have finished.
+    await footprint("intro");
+    await idle("intro-visible", 20);
+    await hideApp(d.pid);
+    await sleep(1600);
+    await idle("intro-hidden", 12);
+    await d.quit();
+
+    const launches = [], runProfile = join(profile, "normal");
+    for (let pass = 0; pass <= LAUNCHES; pass++) {
+      const id = newId("launch"), trace = join(profile, `startup-${pass}.log`);
+      const t0 = await d.launch({ url: cards(id), profile: runProfile, trace });
+      const fcp = await paint(id), windowAt = await d.windowAt;
+      if (!windowAt) throw Error("No visible browser window recorded");
+      const traceEnd = Date.now() + 15000;
+      let appeared;
+      do {
+        appeared = /^content-appeared ([\d.]+)/m.exec(await readFile(trace, "utf8").catch(() => ""));
+        if (!appeared) await sleep(50);
+      } while (!appeared && Date.now() < traceEnd);
+      if (!appeared) throw Error("React shell did not report its first content");
+      const sample = { windowMs: windowAt - t0, fcpMs: fcp - t0, shellFromProcessStartMs: Number(appeared[1]) };
+      await write("launch", { pass, warm: pass > 0, ...sample });
+      if (pass) launches.push(sample);
+      if (pass < LAUNCHES) { await sleep(pass ? 800 : 6500); await d.quit(); }
+    }
+    await write("warm-launch-summary", Object.fromEntries(Object.keys(launches[0]).map(k => [k, timings(launches.map(s => s[k]))])));
+    const blank = await d.newTab("about:blank");
+    await only(blank);
+    await front(d.pid);
+    await sleep(10000);
+    await footprint("new-tab");
+    await idle("new-tab-visible", 20);
+    await hideApp(d.pid);
+    await sleep(1600);
+    await idle("new-tab-hidden", 12);
+    await unhideApp(d.pid);
+    await front(d.pid);
+    const id = newId("base");
+    await d.navigate(blank, cards(id));
+    await paint(id);
+    await sleep(5500);
+    await footprint("static", { tabs: 1 });
+    await idle("static-visible", 20);
+    for (let cycle = 1; cycle <= cycles; cycle++) {
+      const opens = [];
+      for (const tabs of [10, 25, 100]) {
+        while (opens.length < tabs - 1) {
+          const id = newId("tab"), start = Date.now();
+          await d.newTab(cards(id));
+          opens.push((await paint(id)) - start);
+        }
+        if ((await d.tabs()).filter(tab => tab.url.startsWith(LOCAL + "/cards?")).length !== tabs)
+          throw Error(`Failed to load all ${tabs} fixture tabs`);
+        await sleep(3500);
+        await footprint("loaded", { tabs, cycle });
+      }
+      await write("tab-open-fcp-ms", { cycle, ...timings(opens) });
+      await only(blank);
+      const closed = Date.now();
+      for (const s of recovery.filter(s => cycle === cycles || s <= 30)) {
+        await sleep(Math.max(0, closed + 1000 * s - Date.now()));
+        await footprint("post-close", { cycle, elapsedS: (Date.now() - closed) / 1000, tabs: 1 });
+      }
+    }
+  } finally {
+    if (d.pid) await d.quit();
+    await dropProfile(profile);
+  }
+}
+
 // ------------------------------------------------------------------ main
 const order = args.browsers.split(",");
 // Merlin keeps its interface settings and Spaces in its app's preferences
 // domain, so a run under Merlin's own bundle ID would write into the
 // maintainer's Merlin. Bench an APFS clone as io.github.kylianmarceau.merlin.bench
 // instead (ad hoc signed, as the e2e runner does), starting from an empty domain.
-const BENCH_ID = "io.github.kylianmarceau.merlin.bench";
+const releaseCopy = releaseRun ? await mkdtemp(join(WORK, "candidate-")) : null;
+const BENCH_ID = "io.github.kylianmarceau.merlin.bench" + (releaseRun ? `.run${process.pid}-${Date.now()}` : "");
+if (releaseRun) {
+  await Promise.all([
+    run("xcrun", ["clang", "-O2", join(HERE, "probe.c"), "-o", PROBE]),
+    run("xcrun", ["swiftc", "-O", join(HERE, "../lib/window_onscreen.swift"), "-o", WINDOW_PROBE]),
+  ]);
+}
 if (order.includes("merlin")) {
   const B = BROWSERS.merlin;
   if (!B.app) throw Error("--merlin APP required");
   const plist = join(B.app, "Contents/Info.plist");
   const { stdout } = await run("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleIdentifier", plist]);
   if (stdout.trim() !== BENCH_ID) {
-    const copy = join(WORK, "app", "Merlin.app");
-    await rm(join(WORK, "app"), { recursive: true, force: true });
-    await mkdir(join(WORK, "app"), { recursive: true });
+    const directory = releaseCopy || join(WORK, "app");
+    const copy = join(directory, "Merlin.app");
+    if (!releaseCopy) await rm(directory, { recursive: true, force: true });
+    await mkdir(directory, { recursive: true });
     await run("cp", ["-cR", B.app, copy]);
     await run("xattr", ["-dr", "com.apple.quarantine", copy]).catch(() => {});
     await run("/usr/libexec/PlistBuddy", ["-c", `Set :CFBundleIdentifier ${BENCH_ID}`, join(copy, "Contents/Info.plist")]);
-    await run("python3", [join(HERE, "..", "sign_app.py"), copy], { maxBuffer: 1 << 24 });
+    const signing = releaseRun ? ["--runtime", "--entitlements", args.entitlements || join(HOME, "chromium/src/chrome/app")] : [];
+    await run("python3", [join(HERE, "..", "sign_app.py"), copy, ...signing], { maxBuffer: 1 << 24 });
     log("merlin", `benching ${copy} as ${BENCH_ID}`);
     B.app = B.bundle = copy;
     B.binPath = join(copy, "Contents/MacOS", B.bin);
@@ -818,6 +974,18 @@ for (const k of order) {
   if ((await pidsOf(B.binPath)).length) throw Error(`${B.name} is already running; quit it first`);
 }
 await record({ row: "meta", browsers: Object.fromEntries(order.map((k) => [k, BROWSERS[k].app])), rounds: ROUNDS, launches: LAUNCHES, suites: [...SUITES] });
+if (releaseRun) {
+  const B = BROWSERS.merlin;
+  try {
+    await suiteRelease(B);
+  } finally {
+    server.close();
+    await run("defaults", ["delete", BENCH_ID]).catch(() => {});
+    await rm(releaseCopy, { recursive: true, force: true });
+  }
+  await record({ row: "done" });
+  process.exit(0);
+}
 for (const k of order) { log("template", k); await prepareTemplate(BROWSERS[k]); }
 
 async function guarded(B, name, fn) {

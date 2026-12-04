@@ -39,6 +39,34 @@ setup in its own profile. Check the sidebar and top-tab previews, keyboard
 and VoiceOver focus after Continue and Back, and immediate changes with
 Reduce Motion enabled. Narrow the window to check scrolling and the footer.
 
+## Release performance
+
+Run on an idle Mac with its display awake. This uses an isolated, hardened
+copy of the assembled app, a fresh preference domain and a local 64-card page.
+Specify a fresh results directory. Set `--entitlements` to the Chromium
+checkout’s `src/chrome/app` directory if it lives outside `~/chromium`.
+
+```sh
+node scripts/final_bench/bench.mjs --suites release --browsers merlin \
+  --merlin apps/browser/build/assembled/Merlin.app --out /tmp/merlin-release-bench \
+  --launches 5
+```
+
+`results.jsonl` records the app’s assembly commit and binary UUIDs, hardware,
+OS and power settings. Launch samples distinguish the first visible window,
+page first contentful paint and React’s first content. The React timestamp
+starts at process creation. The first two start at the launch request.
+The first launch uses a new profile and subsequent launches reuse it.
+
+The suite measures the actual New Tab, a static page and the unattended
+welcome film. Check the foreground flags for visible and hidden samples.
+CPU energy is the macOS process ledger. Whole-device battery measurements
+require a separate controlled run. Two cycles load 100 tabs, confirm a paint
+and load from each, then close 99. The last cycle samples recovery at 15 and
+30 seconds, 5 minutes and 15 minutes. Raw footprints are summed over Merlin
+and its helpers. `--cycles` sets the number of cycles and `--recovery` accepts
+comma-separated sampling times in seconds.
+
 ## Continuous integration
 
 `.github/workflows/check.yml` runs `scripts/check.sh` on macOS for every
