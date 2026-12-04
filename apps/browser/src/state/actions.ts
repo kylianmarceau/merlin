@@ -80,7 +80,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
   /** Notes whether an icon is one dark or light colour (GitHub's black mark), so it can be drawn light on the dark shell. */
   const learnTone = (key: string, url: string) => {
     void imageTone(url).then(tone => {
-      if (tone && store.getState().iconTones[key] !== tone) store.setState(s => ({ iconTones: { ...s.iconTones, [key]: tone } }));
+      if (tone && store.getState().favicons[key] === url && store.getState().iconTones[key] !== tone) store.setState(s => ({ iconTones: { ...s.iconTones, [key]: tone } }));
     });
   };
   // Hover cards: one gate for the window keeps the card in step with the tab

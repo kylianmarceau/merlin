@@ -66,11 +66,22 @@ function SymbolSlot({ large, name }: { large: boolean; name: SymbolName }) {
   </View>;
 }
 
+// A mounted row can keep drawing its icon after the shared cache evicts it.
+function useVisibleIcon(key: string) {
+  const icon = useBrowser(s => s.favicons[key]);
+  const tone = useBrowser(s => s.iconTones[key]);
+  const previous = React.useRef<{ key: string; icon: string; tone?: IconTone } | null>(null);
+  useEffect(() => {
+    if (icon !== undefined) previous.current = { key, icon, tone };
+    else if (previous.current?.key !== key) previous.current = null;
+  }, [key, icon, tone]);
+  return icon === undefined && previous.current?.key === key ? previous.current : { icon, tone };
+}
+
 function PageIcon({ tab, large }: { tab: Tab; large: boolean }) {
   const actions = useActions();
   const key = tab.favicon ?? '';
-  const url = useBrowser(s => (key ? s.favicons[key] : undefined));
-  const tone = useBrowser(s => (key ? s.iconTones[key] : undefined));
+  const { icon: url, tone } = useVisibleIcon(key);
   useEffect(() => { if (key && !url) actions.loadFavicon(tab.id, key); }, [actions, tab.id, key, url]);
   const fallback = tab.audible ? 'speaker.wave.2' : isStartUrl(tab.url) ? 'magnifyingglass' : 'globe';
   return <IconSlot large={large} url={url} tone={tone} fallback={fallback} fallbackTone={tab.loading && !tab.audible ? 'tabLoading' : 'iconSecondary'} />;
@@ -108,8 +119,7 @@ function IconSlot({ large, url, tone, fallback, fallbackTone }: {
 export const PageFavicon = React.memo(function PageFavicon({ url, large = false }: { url?: string; large?: boolean }) {
   const actions = useActions();
   const key = url ? `page:${url}` : '';
-  const icon = useBrowser(s => (key ? s.favicons[key] : undefined));
-  const tone = useBrowser(s => (key ? s.iconTones[key] : undefined));
+  const { icon, tone } = useVisibleIcon(key);
   useEffect(() => { if (url && icon === undefined) actions.loadPageFavicon(url); }, [actions, url, icon]);
   return <IconSlot large={large} url={icon || undefined} tone={tone} fallback="globe" fallbackTone="iconSecondary" />;
 });

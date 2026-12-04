@@ -93,11 +93,15 @@ final class MerlinMenus: NSObject, NSMenuItemValidation {
 // Whether an icon is all one dark (or one light) colour, judged from its
 // opaque pixels, so a black GitHub mark can be drawn light on a dark shell.
 enum IconTone {
-  private static var cache: [Int: String] = [:]
+  private static let cache: NSCache<NSNumber, NSString> = {
+    let cache = NSCache<NSNumber, NSString>()
+    cache.countLimit = 300
+    return cache
+  }()
 
   static func tone(dataURL: String) -> String? {
-    let key = dataURL.hashValue
-    if let hit = cache[key] { return hit }
+    let key = NSNumber(value: dataURL.hashValue)
+    if let hit = cache.object(forKey: key) { return hit as String }
     guard let comma = dataURL.firstIndex(of: ","), let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
           let image = NSBitmapImageRep(data: data)?.cgImage else { return nil }
     let side = 16
@@ -118,7 +122,7 @@ enum IconTone {
     guard count > 0 else { return nil }
     let share = { (n: Int) in Double(n) / Double(count) }
     let tone = share(coloured) > 0.1 ? "colour" : share(dark) > 0.8 ? "dark" : share(light) > 0.8 ? "light" : "mixed"
-    cache[key] = tone
+    cache.setObject(tone as NSString, forKey: key)
     return tone
   }
 }

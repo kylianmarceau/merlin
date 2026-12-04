@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { FlatList, SectionList, View } from 'react-native';
 import { formatDay, formatTime } from '../../lib/format';
 import { errorText, type ActionResult } from '../../lib/result';
 import type { BookmarkItem, BookmarkView, HistoryItem } from '../../state/types';
@@ -135,32 +135,33 @@ function History({ onOpen }: { onOpen(url: string): void }) {
     } catch (e) { setError(errorText(e)); }
   };
   const days = useMemo(() => {
-    const groups: { day: string; items: HistoryItem[] }[] = [];
+    const groups: { key: string; data: HistoryItem[] }[] = [];
     for (const item of foldRepeats(items)) {
       const day = formatDay(item.time);
-      if (groups[groups.length - 1]?.day !== day) groups.push({ day, items: [] });
-      groups[groups.length - 1].items.push(item);
+      if (groups[groups.length - 1]?.key !== day) groups.push({ key: day, data: [] });
+      groups[groups.length - 1].data.push(item);
     }
     return groups;
   }, [items]);
   return <Box flex={1}>
     <Header query={query} onQuery={setQuery} placeholder="Search history" />
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={listStyle}>
-      {error && !items.length && !loading && <LoadFailed what="history" error={error} onRetry={() => void load()} />}
-      {error && !!items.length && <Notice tone="error">{error}</Notice>}
-      {!loading && !items.length && !error && <EmptyState icon="clock" title={text ? 'Nothing matches' : 'No history yet'}
-        detail={text ? 'Try other words.' : 'Pages you visit appear here.'} />}
-      {days.map(group => <Box key={group.day} gap="hair" marginBottom="sm">
-        <Box row padX="sm" padTop="md" padBottom="xs">
-          <Text variant="group" flex={1}>{group.day}</Text>
-          <Text variant="caption" tone="textTertiary">{group.items.length === 1 ? '1 visit' : `${group.items.length} visits`}</Text>
-        </Box>
-        {group.items.map(item => <HistoryRow key={`${item.url}:${item.time}`} item={item} onOpen={() => onOpen(item.url)}
-          onRemove={() => void remove(item)} />)}
-      </Box>)}
-      {loading && <Box center pad="md"><Spinner /></Box>}
-      {!loading && !done && !!items.length && <Button label="Show Older" variant="ghost" onPress={() => void load(items[items.length - 1].time)} />}
-    </ScrollView>
+    <SectionList style={{ flex: 1 }} contentContainerStyle={listStyle} sections={days}
+      stickySectionHeadersEnabled={false} windowSize={5} initialNumToRender={24}
+      keyExtractor={item => `${item.url}:${item.time}`}
+      ListHeaderComponent={<>
+        {error && !items.length && !loading && <LoadFailed what="history" error={error} onRetry={() => void load()} />}
+        {error && !!items.length && <Notice tone="error">{error}</Notice>}
+        {!loading && !items.length && !error && <EmptyState icon="clock" title={text ? 'Nothing matches' : 'No history yet'}
+          detail={text ? 'Try other words.' : 'Pages you visit appear here.'} />}
+      </>}
+      renderSectionHeader={({ section }) => <Box row padX="sm" padTop="md" padBottom="xs">
+        <Text variant="group" flex={1}>{section.key}</Text>
+        <Text variant="caption" tone="textTertiary">{section.data.length === 1 ? '1 visit' : `${section.data.length} visits`}</Text>
+      </Box>}
+      renderItem={({ item }) => <HistoryRow item={item} onOpen={() => onOpen(item.url)} onRemove={() => void remove(item)} />}
+      renderSectionFooter={() => <View style={{ height: space.sm }} />}
+      ListFooterComponent={loading ? <Box center pad="md"><Spinner /></Box> : !done && items.length > 0
+        ? <Button label="Show Older" variant="ghost" onPress={() => void load(items[items.length - 1].time)} /> : null} />
   </Box>;
 }
 
@@ -206,28 +207,28 @@ function Bookmarks({ onOpen }: { onOpen(url: string): void }) {
           onPress={() => setFolderId(crumb.id || undefined)} />
       </React.Fragment>)}
     </Box>}
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={listStyle}>
+    <FlatList style={{ flex: 1 }} contentContainerStyle={listStyle} data={view?.items ?? []}
+      windowSize={5} initialNumToRender={24} keyExtractor={item => item.id} ListHeaderComponent={<>
       {action.error && <Notice tone="error">{action.error}</Notice>}
       {!view && loadError && <LoadFailed what={text ? 'search results' : 'your bookmarks'} error={loadError} onRetry={retry} />}
       {view && loadError && <Notice tone="error">{loadError}</Notice>}
       {!view && !loadError && <Box center pad="md"><Spinner /></Box>}
       {view && !view.items.length && <EmptyState icon="bookmark" title={text ? 'No bookmarks match' : 'This folder is empty'} />}
-      {view?.items.map((item, index) => <ListRow key={item.id} title={item.title || item.url || 'Untitled'}
+      </>} renderItem={({ item, index }) => <ListRow title={item.title || item.url || 'Untitled'}
         detail={item.folder ? `${item.count ?? 0} items` : [item.domain, item.where].filter(Boolean).join(' · ')}
         leading={item.folder ? <Icon name="folder" tone="accent" size="small" /> : <PageFavicon url={item.url} />}
         onPress={() => { if (item.folder) { setQuery(''); setFolderId(item.id); } else if (item.url) onOpen(item.url); }}
-        actions={bookmarkRowActions(item, { index, count: view.items.length, searching: !!text }, {
+        actions={bookmarkRowActions(item, { index, count: (view?.items.length ?? 0), searching: !!text }, {
           move: delta => move(item, delta), edit: () => setEditing(item),
           remove: () => void mutate(() => action.run('bookmarks.remove', { id: item.id })),
         })}
         hoverTrailing={item.editable ? <View style={{ flexDirection: 'row' }}>
           {!text && <IconButton label="Move up" icon="arrow.up" size="small" disabled={index === 0} onPress={() => move(item, -1)} />}
-          {!text && <IconButton label="Move down" icon="arrow.down" size="small" disabled={index === view.items.length - 1} onPress={() => move(item, 1)} />}
+          {!text && <IconButton label="Move down" icon="arrow.down" size="small" disabled={index === (view?.items.length ?? 0) - 1} onPress={() => move(item, 1)} />}
           <IconButton label={`Edit ${item.title}`} icon="pencil" size="small" onPress={() => setEditing(item)} />
           <IconButton label={`Delete ${item.title}`} icon="trash" size="small" onPress={() => void mutate(() => action.run('bookmarks.remove', { id: item.id }))} />
         </View> : undefined}
-        trailing={item.folder ? <Text tone="textTertiary">›</Text> : undefined} />)}
-    </ScrollView>
+        trailing={item.folder ? <Text tone="textTertiary">›</Text> : undefined} />} />
     {editing && <BookmarkEditor item={editing === 'new-folder' ? null : editing} busy={action.busy} error={action.error}
       onCancel={() => { setEditing(null); action.clearError(); }}
       onSave={async (title, url) => {
@@ -282,15 +283,15 @@ function Downloads() {
     <Header query={query} onQuery={setQuery} placeholder="Search downloads">
       <Button label="Open Folder" icon="folder" onPress={() => void actions.openDownloadsFolder()} />
     </Header>
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space.xl }}>
+    <FlatList style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space.xl }} data={shown} keyExtractor={d => d.id}
+      windowSize={5} initialNumToRender={24} ListHeaderComponent={<>
       {all.error && !shown.length && <LoadFailed what="your downloads" error={all.error} onRetry={all.reload} />}
       {all.error && !!shown.length && <Box padX="lg" padBottom="sm"><Notice tone="error">
         {`Older downloads couldn’t be loaded: ${all.error}`}</Notice></Box>}
       {!all.error && all.loading && !all.data && !shown.length && <Box center pad="md"><Spinner /></Box>}
       {!all.error && all.data && !shown.length && <EmptyState icon="arrow.down.to.line"
         title={q ? 'No downloads match' : 'No downloads'} detail={q ? undefined : 'Files you download appear here.'} />}
-      {shown.map(d => <DownloadRow key={d.id} download={d} onAction={a => void actions.downloadAction(d.id, a)}
-        onMenu={() => void actions.downloadMenu(d.id)} />)}
-    </ScrollView>
+      </>} renderItem={({ item: d }) => <DownloadRow download={d} onAction={a => void actions.downloadAction(d.id, a)}
+        onMenu={() => void actions.downloadMenu(d.id)} />} />
   </Box>;
 }

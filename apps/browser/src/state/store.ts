@@ -253,9 +253,15 @@ export function openNativePanel(store: BrowserStore, panel: PanelName) {
 const faviconLimit = 300;
 export function rememberFavicon(store: BrowserStore, key: string, url: string) {
   store.setState(s => {
-    const keys = Object.keys(s.favicons);
-    const kept = keys.length >= faviconLimit ? Object.fromEntries(keys.slice(-faviconLimit / 2).map(k => [k, s.favicons[k]])) : s.favicons;
-    return { favicons: { ...kept, [key]: url } };
+    if (s.favicons[key] === url) return s;
+    const favicons = { ...s.favicons, [key]: url };
+    const keys = Object.keys(favicons);
+    if (keys.length <= faviconLimit) return { favicons };
+    const oldest = keys[0];
+    delete favicons[oldest];
+    const iconTones = { ...s.iconTones };
+    delete iconTones[oldest];
+    return { favicons, iconTones };
   });
 }
 
