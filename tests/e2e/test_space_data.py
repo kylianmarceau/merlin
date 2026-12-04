@@ -8,9 +8,12 @@ window of their own, swapped into the Merlin window's place
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import json
+import subprocess
 import unittest
 
-from merlin_e2e import MerlinTestCase
+from merlin_e2e import E2E_BUNDLE_ID, MerlinTestCase
 
 
 class SpaceDataTest(MerlinTestCase):
@@ -110,6 +113,76 @@ class SpaceDataTest(MerlinTestCase):
         self.assertTrue(deleted.get("ok"), deleted)
         self.wait(lambda: not self.pages_with_other_data(), "the Work window to close", timeout=20)
         self.assertTrue(any(p["url"] == page for p in self.pages()), "Home's window stays")
+
+    def show_work(self) -> tuple[str, str, str]:
+        home_url = self.browser.open("/page?home")
+        self.home_context = next(p["browserContextId"] for p in self.pages() if p["url"] == home_url)
+        data = self.browser.shell_call("spaces.newData", {"name": "Work"})["result"]
+        self.assertTrue(self.browser.shell_call("spaces.showData", {"spaceId": "sworke2e", "data": data}).get("ok"))
+        self.wait(lambda: self.on_screen() == [data], "Work on screen")
+        target = self.wait(lambda: next(iter(self.pages_with_other_data()), None), "a Work page")
+        session = self.browser.cdp.session_for(target["targetId"])
+        self.load(session, self.browser.server.url("/page?work"))
+        self.browser.eval("document.cookie = 'who=work; max-age=3600'", session)
+        return data, session, home_url
+
+    def test_command_close_reopens_the_same_data_after_quit(self) -> None:
+        data, _, home_url = self.show_work()
+
+        def catalog():
+            read = subprocess.run(["defaults", "read", E2E_BUNDLE_ID, "MerlinShell.spaces"],
+                                  capture_output=True, text=True)
+            return json.loads(read.stdout) if read.returncode == 0 else []
+
+        self.wait(lambda: any(s.get("data") == data for s in catalog()), "Work's Space record")
+        self.browser.command("space rename DurableWork")
+        self.wait(lambda: any(s["name"] == "DurableWork" for s in catalog()), "Work to be renamed")
+        parent = self.browser.shell_call("bookmarks.folder")["result"]["folderId"]
+        made = self.browser.shell_call("bookmarks.createFolder", {"parentId": parent, "title": "Kept from Work"})
+        self.assertTrue(made.get("ok"), made)
+        self.browser.command("space close")
+        self.wait(lambda: any(s["name"] == "DurableWork" and s.get("closed") for s in catalog()), "the closed Space")
+        self.wait(lambda: self.on_screen() == ["Default"], "Home after closing Work")
+        self.browser.restart()
+        # DevTools context IDs may change every time the browser launches.
+        home = self.wait(lambda: next((p for p in self.pages() if p["url"] == home_url), None), "Home's restored tab")
+        self.home_context = home["browserContextId"]
+        self.browser.command("space go DurableWork")
+        self.wait(lambda: self.on_screen() == [data], "Work reopened with the original data")
+        self.wait(lambda: any(s["name"] == "DurableWork" and not s.get("closed") for s in catalog()), "the reopened Space")
+        target = self.wait(lambda: next(iter(self.pages_with_other_data()), None), "Work's reopened page")
+        work = self.browser.cdp.session_for(target["targetId"])
+        self.load(work, self.browser.server.url("/page?work"))
+        self.assertEqual(self.cookie_in(work), "who=work")
+        folder = self.browser.shell_call("bookmarks.folder")["result"]
+        self.assertTrue(any(b["title"] == "Kept from Work" for b in folder["items"]))
+
+    def test_a_page_can_cancel_profile_deletion_and_allow_retry(self) -> None:
+        data, work, _ = self.show_work()
+        cdp = self.browser.cdp
+        cdp.call("Page.enable", session=work)
+        cdp.call("Runtime.evaluate", {"userGesture": True, "expression":
+            "document.body.appendChild(document.createElement('textarea')).value = 'unsaved'; "
+            "onbeforeunload = e => { e.preventDefault(); e.returnValue = ''; }"}, work)
+
+        def unload_dialog():
+            cdp.call("Browser.getVersion")
+            return any(e.get("sessionId") == work and e["method"] == "Page.javascriptDialogOpening"
+                       and e["params"]["type"] == "beforeunload" for e in cdp.events)
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            removal = worker.submit(self.browser.shell_call, "spaces.deleteData", {"data": data})
+            self.wait(unload_dialog, "an unsaved page to ask before deletion")
+            cdp.call("Page.handleJavaScriptDialog", {"accept": False}, work)
+            refused = removal.result(timeout=10)
+        self.assertFalse(refused.get("ok"), refused)
+        self.assertIn("cancelled", refused["error"])
+        self.assertEqual(self.cookie_in(work), "who=work")
+        self.assertEqual(self.browser.eval("document.querySelector('textarea').value", work), "unsaved")
+        self.browser.eval("onbeforeunload = null", work)
+        retry = self.browser.shell_call("spaces.deleteData", {"data": data})
+        self.assertTrue(retry.get("ok"), retry)
+        self.wait(lambda: not self.pages_with_other_data(), "the Work window to close", timeout=20)
 
     def test_a_window_carries_on_when_its_data_has_no_tabs_and_closes_whole(self) -> None:
         page = self.browser.open("/page")
