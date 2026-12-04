@@ -1,0 +1,35 @@
+diff --git a/chrome/browser/picture_in_picture/picture_in_picture_widget_fade_animator.cc b/chrome/browser/picture_in_picture/picture_in_picture_widget_fade_animator.cc
+index 52d6e42964..130dfb36c8 100644
+--- a/chrome/browser/picture_in_picture/picture_in_picture_widget_fade_animator.cc
++++ b/chrome/browser/picture_in_picture/picture_in_picture_widget_fade_animator.cc
+@@ -25,6 +25,22 @@ void PictureInPictureWidgetFadeAnimator::AnimateShowWindow(
+     return;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Merlin: a floating video appears at once, at full opacity, as Safari's
++  // does. Chromium's half-second fade made a tab switch feel slow.
++  widget->SetVisibilityChangedAnimationsEnabled(false);
++  widget->SetOpacity(1.0f);
++  switch (show_type) {
++    case WidgetShowType::kNone:
++      break;
++    case WidgetShowType::kShowActive:
++      widget->Show();
++      break;
++    case WidgetShowType::kShowInactive:
++      widget->ShowInactive();
++      break;
++  }
++#else
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Only disable the show/hide animations. On Aura,
+   // `SetVisibilityChangedAnimationsEnabled(false)` disables all window
+@@ -40,6 +56,7 @@ void PictureInPictureWidgetFadeAnimator::AnimateShowWindow(
+ 
+   ++fade_in_calls_count_;
+   fade_animator_->FadeIn();
++#endif  // BUILDFLAG(IS_MAC)
+ }
+ 
+ void PictureInPictureWidgetFadeAnimator::CancelAndReset() {
