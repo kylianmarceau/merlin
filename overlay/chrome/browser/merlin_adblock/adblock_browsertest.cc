@@ -669,7 +669,14 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest, ShellControlsToggleBlocking) {
   Rules("||ads.test^$script");
   ASSERT_TRUE(content::NavigateToURL(contents(), Url("/page")));
   auto* controller = modal_browser::ModalBrowserController::From(browser());
-  ASSERT_TRUE(controller);
+  // The native test executable creates a Chromium window without the React
+  // host. Attach the same per-window controller the host normally installs.
+  std::unique_ptr<modal_browser::ModalBrowserController> test_controller;
+  if (!controller) {
+    test_controller =
+        std::make_unique<modal_browser::ModalBrowserController>(browser());
+    controller = test_controller.get();
+  }
   controller->RunBrowserCommand("adblock", "site toggle");
   EXPECT_FALSE(service()->EnabledFor(Url("/page")));
   EXPECT_TRUE(service()->EnabledFor(Url("/page", "sub.news.test")));
@@ -681,7 +688,8 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest, ShellControlsToggleBlocking) {
   controller->RunBrowserCommand("adblock", "off");
   EXPECT_EQ(Readiness::kDisabled, service()->readiness());
   controller->RunBrowserCommand("adblock", "on");
-  EXPECT_EQ(Readiness::kReady, service()->readiness());
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return service()->readiness() == Readiness::kReady; }));
   Profile* profile = browser()->GetProfile();
   modal_browser::SetMerlinPreference(profile, controller, "adblock",
                                      base::Value(false));
