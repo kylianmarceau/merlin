@@ -1078,7 +1078,9 @@ final class IconFetcher: NSObject, URLSessionDataDelegate {
   private var done: [Int: (String?) -> Void] = [:]
 
   static func httpCache(_ directory: URL) -> URLCache {
-    URLCache(memoryCapacity: 32 * 1024, diskCapacity: 1024 * 1024, directory: directory)
+    // CFNetwork keeps capacities below 5 MiB entirely in memory. The
+    // per-profile host limit bounds the number of these disk caches.
+    URLCache(memoryCapacity: 32 * 1024, diskCapacity: 5 * 1024 * 1024, directory: directory)
   }
 
   /// `cache` is the folder for a disk cache; nil keeps nothing on disk.
