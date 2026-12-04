@@ -57,6 +57,9 @@ OS and power settings. Launch samples distinguish the first visible window,
 page first contentful paint and React’s first content. The React timestamp
 starts at process creation. The first two start at the launch request.
 The first launch uses a new profile and subsequent launches reuse it.
+The output directory keeps each launch trace. If React omits a milestone the
+runner records a null value, completes the other measurements and reports
+the affected launch passes with a failing exit status.
 
 The suite measures the actual New Tab, a static page and the unattended
 welcome film. Check the foreground flags for visible and hidden samples.
@@ -64,7 +67,8 @@ CPU energy is the macOS process ledger. Whole-device battery measurements
 require a separate controlled run. Two cycles load 100 tabs, confirm a paint
 and load from each, then close 99. The last cycle samples recovery at 15 and
 30 seconds, 5 minutes and 15 minutes. Raw footprints are summed over Merlin
-and its helpers. `--cycles` sets the number of cycles and `--recovery` accepts
+and its helpers. `--cycles 0` skips tab scaling and recovery for a shorter
+retest of startup and idle surfaces. `--recovery` accepts
 comma-separated sampling times in seconds. Four warm relaunches then measure the
 same static page with global blocking on, off, off and on while keeping the
 selected lists. The ten-tab pass also records switch latency to the second

@@ -810,9 +810,9 @@ async function suiteWeb(B, round, which) {
 async function suiteRelease(B) {
   const cycles = Number(args.cycles ?? 2);
   const recovery = (args.recovery ?? "15,30,300,900").split(",").map(Number);
-  if (!Number.isInteger(LAUNCHES) || LAUNCHES < 1 || !Number.isInteger(cycles) || cycles < 1 ||
+  if (!Number.isInteger(LAUNCHES) || LAUNCHES < 1 || !Number.isInteger(cycles) || cycles < 0 ||
       recovery.some((s, i) => !Number.isFinite(s) || s <= 0 || (i > 0 && s <= recovery[i - 1]))) {
-    throw Error("Use positive launch/cycle counts and ascending recovery seconds.");
+    throw Error("Use a positive launch count, a nonnegative cycle count and ascending recovery seconds.");
   }
   const profile = await mkdtemp(join(WORK, "release-"));
   const d = new Driver(B);
@@ -870,8 +870,10 @@ async function suiteRelease(B) {
     await d.quit();
 
     const launches = [], runProfile = join(profile, "normal");
+    const missingShell = [];
     for (let pass = 0; pass <= LAUNCHES; pass++) {
-      const id = newId("launch"), trace = join(profile, `startup-${pass}.log`);
+      const id = newId("launch"), trace = join(OUT, `startup-${pass}.log`);
+      await writeFile(trace, "");
       const t0 = await d.launch({ url: cards(id), profile: runProfile, trace });
       const fcp = await paint(id), windowAt = await d.windowAt;
       if (!windowAt) throw Error("No visible browser window recorded");
@@ -881,14 +883,17 @@ async function suiteRelease(B) {
         appeared = /^content-appeared ([\d.]+)/m.exec(await readFile(trace, "utf8").catch(() => ""));
         if (!appeared) await sleep(50);
       } while (!appeared && Date.now() < traceEnd);
-      if (!appeared) throw Error("React shell did not report its first content");
-      const sample = { windowMs: windowAt - t0, fcpMs: fcp - t0, shellFromProcessStartMs: Number(appeared[1]) };
+      if (!appeared) missingShell.push(pass);
+      const sample = { windowMs: windowAt - t0, fcpMs: fcp - t0, shellFromProcessStartMs: appeared ? Number(appeared[1]) : null };
       await write("launch", { pass, warm: pass > 0, ...sample });
       if (pass) launches.push(sample);
       await sleep(pass ? 800 : 6500);
       await d.quit();
     }
-    await write("warm-launch-summary", Object.fromEntries(Object.keys(launches[0]).map(k => [k, timings(launches.map(s => s[k]))])));
+    await write("warm-launch-summary", Object.fromEntries(Object.keys(launches[0]).map(k => {
+      const values = launches.map(s => s[k]).filter(v => v !== null);
+      return [k, values.length ? timings(values) : { n: 0, median: null, p95: null }];
+    })));
     // Timing instrumentation writes React events to disk. Start the idle and
     // tab-scaling passes without it, with the same warmed profile.
     const warmId = newId("warm");
@@ -982,6 +987,7 @@ async function suiteRelease(B) {
       await footprint("blocking", { enabled, pass, tabs: 1 });
       await d.quit();
     }
+    if (missingShell.length) throw Error(`React shell did not report its first content on launch passes ${missingShell.join(", ")}; see startup traces in ${OUT}`);
   } finally {
     if (d.pid) await d.quit();
     await dropProfile(profile);
