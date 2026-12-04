@@ -14,7 +14,7 @@ import plistlib
 import subprocess
 from pathlib import Path
 
-from source_state import ENGINE_SOURCES, SHELL_SOURCES, source_state
+from source_state import ENGINE_SOURCES, SHELL_SOURCES, product_mismatch, source_state
 
 KEY = 'MerlinBuild'
 ENGINE_BINARY = 'Contents/Frameworks/Merlin Framework.framework/Merlin Framework'
@@ -58,7 +58,7 @@ def stamp(app: Path, product: str, repo: Path, before: dict | None = None) -> di
     changed while it ran, the build may mix the two, so nothing is stamped.
     """
     state = source_state(repo, PRODUCTS[product])
-    if before is not None and before != state:
+    if before is not None and product_mismatch(before, state, repo, PRODUCTS[product]):
         raise ValueError(f'the {product} sources changed while it was building '
                          f'({before["sourceCommit"][:12]} → {state["sourceCommit"][:12]}); build it again')
     record = {'product': product, **state, 'uuids': macho_uuids(binary(app, product))}
