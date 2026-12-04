@@ -144,6 +144,11 @@ _verified: dict[Path, bool] = {}
 # interface keeps its settings and spaces in the app's preferences domain,
 # and the tests start each instance with that domain empty.
 E2E_BUNDLE_ID = "io.github.kylianmarceau.merlin.e2e"
+_domain_suffix = os.environ.get("MERLIN_E2E_DOMAIN_SUFFIX")
+if _domain_suffix:
+    if not re.fullmatch(r"[a-z0-9-]+", _domain_suffix):
+        raise ValueError("Invalid E2E domain suffix")
+    E2E_BUNDLE_ID += "." + _domain_suffix
 
 
 def app_path() -> Path:
@@ -893,8 +898,8 @@ class Merlin:
         subprocess.run(self._launch_command, check=True)
         self._connect()
 
-    def restart(self) -> None:
-        """Quits Merlin as Command-Q does and starts it again with the same profile, config and data."""
+    def restart(self, after_quit: Optional[Callable[[], None]] = None) -> None:
+        """Cleanly quit, optionally prepare fixture data, then restart with the same profile."""
         processes = self.cdp.call("SystemInfo.getProcessInfo")["processInfo"]
         pid = next(item["id"] for item in processes if item["type"] == "browser")
         # Launch Services parents the process. A disappearing window and a
@@ -916,6 +921,8 @@ class Merlin:
         wait_until(lambda: subprocess.run(["pgrep", "-f", "--", marker], capture_output=True).returncode != 0,
                    timeout=30, message="Merlin to quit")
         (self.profile / "DevToolsActivePort").unlink(missing_ok=True)
+        if after_quit:
+            after_quit()
         self._launch()
 
     def crash_and_restart(self) -> None:

@@ -102,6 +102,25 @@ fixture page (`MerlinTestCase.reset`).
   does something else meanwhile (switch tabs through browserctl) on another
   thread, while the key press waits on the busy page.
 
+## Download-history performance
+
+Run the snapshot probe against a specified assembled app.
+
+```bash
+MERLIN_APP=apps/browser/build/assembled/Merlin.app MERLIN_E2E_DOMAIN_SUFFIX=downloads \
+  scripts/run_e2e_tests.sh probe_download_snapshots
+```
+
+The probe seeds 5,000 completed downloads from one real local download in its
+own profile, relaunches, verifies the ten most recent results and reads 300
+window snapshots. Its JSON result gives the median and p95 round-trip time
+over browserctl and browser-process CPU milliseconds per snapshot. It also
+removes the newest item and verifies its replacement. Set
+`MERLIN_PROBE_DOWNLOADS` and `MERLIN_PROBE_SNAPSHOTS` to vary the workload.
+Use separate E2E domain suffixes for concurrent runs. For a timing comparison,
+repeat on the same machine and append `--allow-other-build` when measuring
+a known earlier build. The runner records each build's commit and binary UUIDs.
+
 ## Limits
 
 - **The A key can't be sent.** Its macOS key code is 0, which DevTools reads

@@ -59,6 +59,12 @@ hardened=0; quarantined=0
 [[ "$(codesign -dv "$MERLIN_E2E_BUILD_CHECKED" 2>&1)" == *flags=*runtime* ]] && hardened=1
 # grep without -q: with pipefail, -q's early exit would fail the pipeline.
 [[ "$(xattr -r -l "$MERLIN_E2E_BUILD_CHECKED" 2>/dev/null)" == *com.apple.quarantine* ]] && quarantined=1
+# Give concurrent probes separate shell preferences and WebKit domains.
+bundle_id="io.github.kylianmarceau.merlin.e2e"
+if [[ -n "${MERLIN_E2E_DOMAIN_SUFFIX:-}" ]]; then
+  [[ "$MERLIN_E2E_DOMAIN_SUFFIX" =~ ^[a-z0-9-]+$ ]] || { echo "Invalid E2E domain suffix" >&2; exit 1; }
+  bundle_id="$bundle_id.$MERLIN_E2E_DOMAIN_SUFFIX"
+fi
 copy_dir="$(mktemp -d "${TMPDIR:-/tmp}/merlin-e2e-app.XXXXXX")"
 copy_dir="$(cd "$copy_dir" && pwd -P)"  # the harness compares resolved paths
 # End any instance still running from the copy before deleting it: an app
@@ -70,10 +76,10 @@ trap 'pkill -9 -f -- "$copy_dir/Merlin.app/" 2>/dev/null || true
 cp -cR "$MERLIN_E2E_BUILD_CHECKED" "$copy_dir/" 2>/dev/null ||
   ditto "$MERLIN_E2E_BUILD_CHECKED" "$copy_dir/Merlin.app"
 xattr -dr com.apple.quarantine "$copy_dir/Merlin.app"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.kylianmarceau.merlin.e2e" "$copy_dir/Merlin.app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $bundle_id" "$copy_dir/Merlin.app/Contents/Info.plist"
 # The new bundle ID needs a new signature (ad hoc, without the hardened runtime).
 python3 ../../scripts/sign_app.py "$copy_dir/Merlin.app" >/dev/null
-echo "copy:      testing $copy_dir/Merlin.app as io.github.kylianmarceau.merlin.e2e"
+echo "copy:      testing $copy_dir/Merlin.app as $bundle_id"
 if (( hardened )); then
   echo "hardened:  the app has the hardened runtime; the copy is signed without it"
 fi
