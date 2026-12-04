@@ -17,9 +17,11 @@
 # FindMovesWhenObscuring. The BrowserView DevTools size tests must retain
 # default/restored window sizes, so they must not receive that size override.
 #
-# Extra arguments after the filter go to browser_tests.
+# MERLIN_BROWSER_TESTS_OUT selects the build directory relative to Chromium
+# src (default out/Modal). Extra arguments after the filter go to the binary.
 set -euo pipefail
 CHROMIUM_DIR="${CHROMIUM_DIR:-$HOME/chromium}"
+out="${MERLIN_BROWSER_TESTS_OUT:-out/Modal}"
 filter="${1:-MerlinAdblock*BrowserTest.*}"
 shift || true
 extra=()
@@ -34,5 +36,9 @@ if [[ "$filter" == FindInPageControllerTest.* ]]; then
   extra+=(--window-size=1280,900)
 fi
 cd "$CHROMIUM_DIR/src"
-exec out/Modal/browser_tests --headless '--screen-info={1680x1050}' ${extra[@]+"${extra[@]}"} \
+binary="$out/browser_tests"
+if [[ ${#extra[@]} -eq 0 && -x "$out/merlin_adblock_browser_tests" ]]; then
+  binary="$out/merlin_adblock_browser_tests"
+fi
+exec "$binary" --headless '--screen-info={1680x1050}' ${extra[@]+"${extra[@]}"} \
   --gtest_filter="$filter" --test-launcher-jobs=1 --test-launcher-retry-limit=0 "$@"

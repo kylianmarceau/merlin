@@ -1,3 +1,5 @@
+import("//testing/test.gni")
+
 source_set("merlin_adblock") {
   sources = [
     "cache.cc",
@@ -81,4 +83,21 @@ source_set("browser_tests") {
     "//ui/menus",
     "//ui/views",
   ]
+}
+
+# Run the same integration tests as Chromium's aggregate browser_tests binary
+# when only Merlin's blocker needs qualifying on macOS.
+if (is_mac) {
+  test("merlin_adblock_browser_tests") {
+    deps = [
+      ":browser_tests",
+      "//chrome:packed_resources",
+      "//chrome/test/base:browser_tests_runner",
+    ]
+    data_deps = [
+      "//chrome",
+      "//chrome:browser_tests_pak",
+      "//chrome:chrome_framework",
+    ]
+  }
 }

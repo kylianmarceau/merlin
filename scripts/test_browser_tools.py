@@ -106,16 +106,18 @@ class UpstreamCheckerTest(unittest.TestCase):
 
 
 class BrowserRunnerTest(unittest.TestCase):
-    def run_runner(self, *args):
+    def run_runner(self, *args, out="out/Modal", standalone=False):
         with tempfile.TemporaryDirectory() as directory:
-            binary = Path(directory) / "src/out/Modal/browser_tests"
+            binary = Path(directory) / "src" / out / "browser_tests"
             binary.parent.mkdir(parents=True)
             binary.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
-                              "print(json.dumps({'args': sys.argv[1:]}))\n")
+                              "print(json.dumps({'args': sys.argv[1:], 'binary': os.path.basename(sys.argv[0])}))\n")
             binary.chmod(0o755)
+            if standalone:
+                binary.with_name("merlin_adblock_browser_tests").symlink_to(binary)
             result = subprocess.run(
                 ["/bin/bash", str(ROOT / "scripts/run_browser_tests.sh"), *args],
-                env={**os.environ, "CHROMIUM_DIR": directory},
+                env={**os.environ, "CHROMIUM_DIR": directory, "MERLIN_BROWSER_TESTS_OUT": out},
                 capture_output=True, text=True, check=True)
             return json.loads(result.stdout)
 
@@ -126,6 +128,12 @@ class BrowserRunnerTest(unittest.TestCase):
         self.assertEqual(filters, "MerlinAdblock*BrowserTest.*")
         self.assertNotIn("--modal-browser-upstream-defaults", result["args"])
         self.assertNotIn("--disable-features=MerlinAdblock", result["args"])
+
+    def test_dedicated_binary_in_a_release_build_only_handles_merlin_suites(self):
+        self.assertEqual(self.run_runner(out="out/Release", standalone=True)["binary"],
+                         "merlin_adblock_browser_tests")
+        mixed = self.run_runner("MerlinAdblockBrowserTest.*:BrowserViewTest.*", out="out/Release", standalone=True)
+        self.assertEqual(mixed["binary"], "browser_tests")
 
     def test_explicit_merlin_suite_keeps_merlin_defaults_and_extra_arguments(self):
         result = self.run_runner("MerlinAdblockBrowserTest.*", "--gtest_repeat=2")

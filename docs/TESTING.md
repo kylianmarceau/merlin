@@ -14,7 +14,7 @@ suite covers it, is in [CAPABILITIES.md](CAPABILITIES.md).
 | `python3 -m unittest discover -s scripts -p 'test_*.py'` | Python | Assembly refuses stale or colliding inputs, build stamps and dSYM matching, shipped notices, the shell vocabulary, the upstream checker |
 | `scripts/fuzz.sh` | Rust | The core's parsers (JSON, `config.toml`, the `browserctl` protocol, key notation, `:open` targets) never panic on any input, and what they accept reads back the same. CI runs each target for 60 seconds a day; `cargo test` runs the same checks over seeds and mutations. See [fuzz/README.md](../fuzz/README.md) |
 | `out/Release/modal_browser_unittests` | Chromium checkout | The parts of the overlay that need only `//base`: `config.toml` changes run read, change, write as one step on one sequence, so options set at once all land; a whole-file save from an older revision is refused; `SetOption` keeps the rest of the file |
-| `scripts/run_browser_tests.sh` | Chromium build (`out/Modal`, `browser_tests`) | The ad blocker's browser tests inside Chromium; with a filter, upstream suites under Chromium's defaults |
+| `scripts/run_browser_tests.sh` | Chromium build with `merlin_adblock_browser_tests` or `browser_tests` | The ad blocker's browser tests inside Chromium. The aggregate executable also runs upstream suites under Chromium's defaults. |
 | `scripts/run_e2e_tests.sh` | Assembled `Merlin.app` | About 160 tests through the real app: keys and modes, input methods and dead keys, hints, tabs and splits, config, `browserctl` and workspaces, private windows, session restore and crash recovery, the interface recovering from its own failures, the editor, downloads, prompts and page dialogs, the address field and site panel, ad blocking in each of its states, lean defaults, groups, Peek, WebKit tabs, picture in picture (opt-in) and identity. See [tests/e2e/README.md](../tests/e2e/README.md) |
 | Release checklist | Assembled app, by hand | React surfaces the end-to-end tests can't see (`apps/browser/README.md`, "Release checklist") and the install test in [RELEASE.md](RELEASE.md) and [install-qualification.md](install-qualification.md) |
 
@@ -147,18 +147,20 @@ scroll state. Its 30 scenarios cover:
 ## Browser tests (in Chromium)
 
 ```bash
-autoninja -C ~/chromium/src/out/Modal chrome browser_tests
+autoninja -C ~/chromium/src/out/Modal merlin_adblock_browser_tests
 scripts/run_browser_tests.sh
+autoninja -C ~/chromium/src/out/Modal browser_tests
 scripts/run_browser_tests.sh 'BrowserViewTest.*:BrowserCommandsTest.*:BrowserCommandControllerBrowserTest.*'
 scripts/run_browser_tests.sh 'FindInPageControllerTest.*'
 ```
 
-The default suite is the ad blocker's (`MerlinAdblock*BrowserTest.*`).
-`run_browser_tests.sh` runs headless and in the background: it passes
-`--headless` and sets `MODAL_TESTS_IN_BACKGROUND=1`, so each test process is
-a background app that never takes focus. Tests run serially with retries
-off, and use a temporary `browserctl` socket, workspace directory and config
-file, so a browser you are running is never touched. For upstream suites the
+The default suite is the ad blocker's (`MerlinAdblock*BrowserTest.*`). The
+dedicated macOS executable links the same fixture and Chromium test launcher
+used by `browser_tests`. To run against a release build, build the target in
+`out/Release` and set `MERLIN_BROWSER_TESTS_OUT=out/Release` on the runner.
+The runner passes `--headless` and runs tests serially with retries off.
+The blocker fixture uses a temporary `browserctl` socket, workspace directory
+and config file. For upstream suites the
 runner adds `--modal-browser-upstream-defaults`, which turns Merlin's
 defaults back to Chromium's; the Find suite gets a 1280 by 900 window so the
 find bar can move beside a match.
