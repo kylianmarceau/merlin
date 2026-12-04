@@ -385,7 +385,7 @@ class Driver {
       if (i === 99) await run("pkill", ["-9", "-f", B.app + "/"]).catch(() => {});
       await sleep(100);
     }
-    this.cdp = this.bidi = null;
+    this.cdp = this.bidi = this.pid = null;
     await sleep(2000);
   }
 }
@@ -885,9 +885,15 @@ async function suiteRelease(B) {
       const sample = { windowMs: windowAt - t0, fcpMs: fcp - t0, shellFromProcessStartMs: Number(appeared[1]) };
       await write("launch", { pass, warm: pass > 0, ...sample });
       if (pass) launches.push(sample);
-      if (pass < LAUNCHES) { await sleep(pass ? 800 : 6500); await d.quit(); }
+      await sleep(pass ? 800 : 6500);
+      await d.quit();
     }
     await write("warm-launch-summary", Object.fromEntries(Object.keys(launches[0]).map(k => [k, timings(launches.map(s => s[k]))])));
+    // Timing instrumentation writes React events to disk. Start the idle and
+    // tab-scaling passes without it, with the same warmed profile.
+    const warmId = newId("warm");
+    await d.launch({ url: cards(warmId), profile: runProfile });
+    await paint(warmId);
     const blank = await d.newTab("about:blank");
     await only(blank);
     await front(d.pid);
@@ -925,6 +931,26 @@ async function suiteRelease(B) {
         await sleep(Math.max(0, closed + 1000 * s - Date.now()));
         await footprint("post-close", { cycle, elapsedS: (Date.now() - closed) / 1000, tabs: 1 });
       }
+    }
+    await d.quit();
+    // Compare the same warm profile in fresh processes. Leaving all list
+    // selections intact exercises the global switch rather than empty lists.
+    const prefs = join(runProfile, "ud", "Default", "Preferences");
+    for (const [pass, enabled] of [true, false, false, true].entries()) {
+      const settings = JSON.parse(await readFile(prefs, "utf8"));
+      settings.merlin ??= {};
+      settings.merlin.adblock ??= {};
+      settings.merlin.adblock.enabled = enabled;
+      await writeFile(prefs, JSON.stringify(settings));
+      const id = newId("protection");
+      await d.launch({ profile: runProfile, url: cards(id) });
+      await paint(id);
+      const target = (await d.tabs()).find(t => t.url === cards(id));
+      await only(target.id);
+      await front(d.pid);
+      await sleep(10000);
+      await footprint("blocking", { enabled, pass, tabs: 1 });
+      await d.quit();
     }
   } finally {
     if (d.pid) await d.quit();

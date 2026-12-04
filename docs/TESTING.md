@@ -65,7 +65,9 @@ require a separate controlled run. Two cycles load 100 tabs, confirm a paint
 and load from each, then close 99. The last cycle samples recovery at 15 and
 30 seconds, 5 minutes and 15 minutes. Raw footprints are summed over Merlin
 and its helpers. `--cycles` sets the number of cycles and `--recovery` accepts
-comma-separated sampling times in seconds.
+comma-separated sampling times in seconds. Four warm relaunches then measure the
+same static page with global blocking on, off, off and on while keeping the
+selected lists.
 
 ## Continuous integration
 
