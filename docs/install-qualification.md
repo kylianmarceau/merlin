@@ -83,4 +83,27 @@ fine, for example with UTM or Tart). macOS version: ______
 - [ ] Hints, the command palette, a split view and a workspace work.
 - [ ] Quits and relaunches cleanly.
 
+## 5. Everyday browsing
+
+Use a dedicated test profile and test accounts. Record the macOS version,
+page engine and result for each check. Keep account details out of the record.
+
+- [ ] With VoiceOver speaking, finish the first setup screen using defaults.
+  In the full setup, each preview reads as a single summary. Open Settings
+  and Library by keyboard, traverse their contents, dismiss them and record
+  where focus returns.
+- [ ] With a Japanese or Chinese input source, compose and confirm text in
+  the address field, a Settings search field and a web form. The unfinished
+  composition survives suggestion updates.
+- [ ] Save and fill a test password, then sign in with a hardware passkey.
+  Complete an OAuth sign-in that opens a popup and returns to the site.
+- [ ] Start a signed-in download on a WebKit tab. Retry from Chromium,
+  sign in there if the site requests it and check the downloaded file.
+  Play FairPlay video on a supported subscription site in WebKit. Switch
+  tabs, exercise Picture in Picture and return to the same playback position.
+- [ ] Create a dedicated Space with a bookmark, a login cookie and saved
+  test credentials. Close it with `:space close`, quit, reopen it and verify
+  the data. Cancel deletion with an unsaved form, verify its contents, then
+  confirm deletion and check that the other Space retains its data.
+
 ## Notes
