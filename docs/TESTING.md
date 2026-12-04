@@ -67,7 +67,11 @@ and load from each, then close 99. The last cycle samples recovery at 15 and
 and its helpers. `--cycles` sets the number of cycles and `--recovery` accepts
 comma-separated sampling times in seconds. Four warm relaunches then measure the
 same static page with global blocking on, off, off and on while keeping the
-selected lists.
+selected lists. The ten-tab pass also records switch latency to the second
+animation frame over twelve switches, one per second. To exercise local video
+playback, supply an H.264 file with `--video /path/to/fixture.mp4` (the
+generator in `scripts/final_bench/make_video.swift` makes a 1080p30 clip).
+The video result includes the number of frames played during measurement.
 
 ## Continuous integration
 

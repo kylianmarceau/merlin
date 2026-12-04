@@ -913,16 +913,32 @@ async function suiteRelease(B) {
     await idle("static-visible", 20);
     for (let cycle = 1; cycle <= cycles; cycle++) {
       const opens = [];
+      const switchTabs = [{ tab: blank, id }];
       for (const tabs of [10, 25, 100]) {
         while (opens.length < tabs - 1) {
           const id = newId("tab"), start = Date.now();
-          await d.newTab(cards(id));
+          const tab = await d.newTab(cards(id));
           opens.push((await paint(id)) - start);
+          if (switchTabs.length < 10) switchTabs.push({ tab, id });
         }
         if ((await d.tabs()).filter(tab => tab.url.startsWith(LOCAL + "/cards?")).length !== tabs)
           throw Error(`Failed to load all ${tabs} fixture tabs`);
         await sleep(3500);
         await footprint("loaded", { tabs, cycle });
+        if (cycle === 1 && tabs === 10) {
+          const latency = [];
+          const frontBefore = await isFront();
+          const ledger = await activity(B, d.pid, 12, async seconds => {
+            for (let i = 0; i < seconds; i++) {
+              const start = Date.now();
+              const ms = await switchTo(d, switchTabs[i % switchTabs.length]);
+              if (ms !== null) latency.push(ms);
+              await sleep(Math.max(0, 1000 - (Date.now() - start)));
+            }
+          });
+          await write("tab-switch", { tabs, frontBefore, frontAfter: await isFront(), ...ledger,
+            requestToSecondFrameMs: latency.length ? timings(latency) : null });
+        }
       }
       await write("tab-open-fcp-ms", { cycle, ...timings(opens) });
       await only(blank);
@@ -931,6 +947,20 @@ async function suiteRelease(B) {
         await sleep(Math.max(0, closed + 1000 * s - Date.now()));
         await footprint("post-close", { cycle, elapsedS: (Date.now() - closed) / 1000, tabs: 1 });
       }
+    }
+    if (VIDEO) {
+      const video = await openTab(d, "video");
+      await only(video.tab);
+      await front(d.pid);
+      const frames = () => d.eval(video.tab, "document.querySelector('video').getVideoPlaybackQuality().totalVideoFrames");
+      await d.eval(video.tab, "document.querySelector('video').play()");
+      await sleep(2500);
+      const before = await frames();
+      const frontBefore = await isFront();
+      const ledger = await activity(B, d.pid, 20);
+      const decodedFrames = (await frames()) - before;
+      await write("video", { ...ledger, frontBefore, frontAfter: await isFront(), decodedFrames });
+      if (decodedFrames === 0) throw Error("Video playback did not advance");
     }
     await d.quit();
     // Compare the same warm profile in fresh processes. Leaving all list
