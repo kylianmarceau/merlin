@@ -81,11 +81,14 @@ function Terminal({ installed }: { installed: boolean }) {
 export function SetupPreview({ values: v, screen }: { values: SetupValues; screen: Screen; compact?: boolean }) {
   const system = useColorScheme();
   const mode = v.appearance.mode === 'system' ? system === 'dark' ? 'dark' : 'light' : v.appearance.mode;
+  const shape = shapeFor(screen, v, mode === 'dark');
+  const summary = screen === 'cli' ? 'Preview of the Merlin command line'
+    : `Preview of your Merlin setup, ${shape.top ? 'tabs on top' : 'tabs in the sidebar'}, ${shape.addressInSidebar ? 'address in the sidebar' : 'address in the toolbar'}, ${mode} appearance`;
   const translucent = v.shell.interfaceStyle === 'glass';
   const look = { on: v.glassAvailable && translucent, translucent, tint: v.shell.glassTintWithTheme ? v.shell.glassTintAmount : 0,
     transparency: v.shell.glassTransparency, workspaceColor: v.shell.workspaceTheme?.stops[0] };
   return <TypefaceScope value={null}><PaletteScope roles={palette(mode, v.appearance.accent)}><GlassScope look={look}>
-    <View pointerEvents="none" accessible accessibilityLabel="Preview of your Merlin setup" style={{ flex: 1, ...centered }}>
+    <View pointerEvents="none" accessible accessibilityLabel={summary} accessibilityElementsHidden style={{ flex: 1, ...centered }}>
       {screen === 'cli' ? <Terminal installed={v.installed} /> : <MockStage v={v} screen={screen} dark={mode === 'dark'} />}
     </View>
   </GlassScope></PaletteScope></TypefaceScope>;

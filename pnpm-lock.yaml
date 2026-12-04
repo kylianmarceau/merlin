@@ -12,7 +12,7 @@ patchedDependencies:
     hash: 337a95f8c8d761424dcab431b793da289b11d26d5748341e27ea6b66b3430719
     path: pnpm-patches/expo-modules-core@3.0.30.patch
   react-native-macos@0.81.9:
-    hash: e5c8d63a37397085445d9c9c4c768591c7f1c919c007bb69df03ab925cb49e0f
+    hash: 2fea0e284455d2d9e6aa1155d1b2af9016d2362ddf464bde04d430e10d08692d
     path: pnpm-patches/react-native-macos@0.81.9.patch
 
 importers:
@@ -44,7 +44,7 @@ importers:
         version: 0.81.6(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react@19.1.4)
       react-native-macos:
         specifier: 0.81.9
-        version: 0.81.9(patch_hash=e5c8d63a37397085445d9c9c4c768591c7f1c919c007bb69df03ab925cb49e0f)(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react-native@0.81.6(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react@19.1.4))(react@19.1.4)
+        version: 0.81.9(patch_hash=2fea0e284455d2d9e6aa1155d1b2af9016d2362ddf464bde04d430e10d08692d)(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react-native@0.81.6(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react@19.1.4))(react@19.1.4)
       zustand:
         specifier: 5.0.8
         version: 5.0.8(@types/react@19.1.17)(react@19.1.4)
@@ -6689,7 +6689,7 @@ snapshots:
 
   react-is@18.3.1: {}
 
-  react-native-macos@0.81.9(patch_hash=e5c8d63a37397085445d9c9c4c768591c7f1c919c007bb69df03ab925cb49e0f)(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react-native@0.81.6(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react@19.1.4))(react@19.1.4):
+  react-native-macos@0.81.9(patch_hash=2fea0e284455d2d9e6aa1155d1b2af9016d2362ddf464bde04d430e10d08692d)(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react-native@0.81.6(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react@19.1.4))(react@19.1.4):
     dependencies:
       '@jest/create-cache-key-function': 29.7.0
       '@react-native-macos/virtualized-lists': 0.81.9(@types/react@19.1.17)(react-native@0.81.6(@babel/core@7.29.13)(@react-native-community/cli@20.0.0(typescript@5.9.3))(@react-native/metro-config@0.81.6(@babel/core@7.29.13))(@types/react@19.1.17)(react@19.1.4))(react@19.1.4)

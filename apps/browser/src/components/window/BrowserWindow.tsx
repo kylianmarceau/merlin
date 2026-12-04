@@ -57,6 +57,7 @@ export function BrowserWindow() {
   const zeroInFullScreen = useShellPrefs(p => p.pageFrameZeroInFullScreen);
   const zeroWhenHidden = useShellPrefs(p => p.pageFrameZeroWhenTabsHidden);
   const hideToolbarOnScroll = useShellPrefs(p => p.hideToolbarOnScroll);
+  const sheetOpen = useBrowser(s => s.panel === 'settings' || s.panel === 'history' || s.panel === 'bookmarks' || s.panel === 'downloads');
   const toolbarFocused = useBrowser(s => !!s.omnibox || !!s.panel);
   const addressInToolbar = useShellPrefs(p => p.addressBar === 'toolbar');
   const compactToolbar = useShellPrefs(p => p.compactToolbar);
@@ -125,9 +126,9 @@ export function BrowserWindow() {
     </Panel>
   </View>;
   // One tree for every layout, so the page is never remounted when the tabs move or hide.
-  return <TooltipLayer bounds={bounds} suppress={hoverCard} active={windowKey}><View style={{ flex: 1, flexDirection: top ? 'column' : 'row',
-    backgroundColor: colors[shell ? 'sidebarFallback' : 'contentBackground'] }}
+  return <TooltipLayer bounds={bounds} suppress={hoverCard} active={windowKey}><View style={{ flex: 1, backgroundColor: colors[shell ? 'sidebarFallback' : 'contentBackground'] }}
     onLayout={e => actions.setWindowSize(e.nativeEvent.layout.width, e.nativeEvent.layout.height)}>
+    <View collapsable={false} accessibilityElementsHidden={sheetOpen} style={{ flex: 1, flexDirection: top ? 'column' : 'row' }}>
     {/* The traffic lights hide with the tabs, as in Dia, and come back with them when they peek in. */}
     <FullScreenWatch onChange={setMacFullScreen} onState={actions.setWindowFacts} windowButtons={!peekable || peeking || macFullScreen}
       windowButtonsCenter={buttonsCenter}
@@ -153,6 +154,7 @@ export function BrowserWindow() {
       style={top ? { position: 'absolute', top: 0, left: 0, right: 0, height: edgeStrip }
         : { position: 'absolute', top: 0, bottom: 0, left: 0, width: edgeStrip }} />}
     {peekable && (top ? <StripPeek /> : <SidebarPeek width={sidebarWidth} headerHeight={(sidebarPeekCenter - sidebarPeekInset) * 2} />)}
+    </View>
     <Overlays />
   </View></TooltipLayer>;
 }

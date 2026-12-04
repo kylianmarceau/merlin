@@ -1841,3 +1841,20 @@ index 30c4f1e53e7b94016c8ed1b425587753fc80c2ce..1fe8dd641c9c0135f43960e4cc57a0fa
    // Enable edge antialiasing in rotation, skew, or perspective transforms
    view.layer.allowsEdgeAntialiasing = transform.m12 != 0.0f || transform.m21 != 0.0f || transform.m34 != 0.0f;
  }
+diff --git a/React/Views/RCTViewManager.m b/React/Views/RCTViewManager.m
+--- a/React/Views/RCTViewManager.m
++++ b/React/Views/RCTViewManager.m
+@@ -222,6 +222,13 @@
+     accessibilityIgnoresInvertColors,
+     reactAccessibilityElement.shouldAccessibilityIgnoresInvertColors,
+     BOOL)
++#else
++RCT_CUSTOM_VIEW_PROPERTY(accessibilityElementsHidden, BOOL, RCTView)
++{
++  BOOL hidden = json && [RCTConvert BOOL:json];
++  [view setAccessibilityChildren:hidden ? @[] : nil];
++  [view setAccessibilityChildrenInNavigationOrder:hidden ? @[] : nil];
++}
+ #endif // [macOS]
+ RCT_REMAP_VIEW_PROPERTY(onAccessibilityAction, reactAccessibilityElement.onAccessibilityAction, RCTDirectEventBlock)
+ RCT_REMAP_VIEW_PROPERTY(onAccessibilityTap, reactAccessibilityElement.onAccessibilityTap, RCTDirectEventBlock)
