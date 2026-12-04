@@ -19,7 +19,7 @@ import {
   type BrowserId, type Progress, type Screen, type SetupPreferences,
 } from './setup';
 
-type ShellPatch = Partial<SetupPreferences & Pick<ShellPrefs, 'workspaceTheme'>>;
+type ShellPatch = Partial<SetupPreferences & Pick<ShellPrefs, 'workspaceTheme' | 'updateChecks'>>;
 
 function saveShell(patch: ShellPatch) {
   return Promise.all(Object.entries(patch).map(([key, value]) =>
@@ -245,6 +245,12 @@ export function SetupWizard({ firstRun, onEnter }: { firstRun: boolean; onEnter(
     });
   }
 
+  function startBrowsing() {
+    void perform(async () => {
+      if (!await actions.advanceWelcome('browse')) throw new Error('Merlin couldn’t close setup.');
+    });
+  }
+
   const compact = size.width < setupGeometry.compactWidth;
   const question = visible.filter(item => screens[item] === group);
   const back = <Back disabled={busy || importer.busy} onPress={() => void advance('back')} />;
@@ -275,10 +281,7 @@ export function SetupWizard({ firstRun, onEnter }: { firstRun: boolean; onEnter(
   } else if (screen === 'finish') {
     actionsRow = <>
       {back}
-      <PrimaryButton label="Start browsing" disabled={busy}
-        onPress={() => void perform(async () => {
-          if (!await actions.advanceWelcome('browse')) throw new Error('Merlin couldn’t close setup.');
-        })} />
+      <PrimaryButton label="Start browsing" disabled={busy} onPress={startBrowsing} />
       <SecondaryButton label="Take the Tour" disabled={busy}
         onPress={() => void perform(async () => {
           if (!await actions.advanceWelcome('tutorial')) throw new Error('Merlin couldn’t open the field guide.');
@@ -293,6 +296,8 @@ export function SetupWizard({ firstRun, onEnter }: { firstRun: boolean; onEnter(
         disabled={busy || screen === 'source' && !progress.source || screen === 'system' && !hostOptions}
         onPress={() => void advance('next')} />
       {skip}
+      {screen === 'source' && <SecondaryButton label={entries.length === 1 && !snapshot.welcomeProgress?.source ? 'Start browsing with defaults' : 'Start browsing'}
+        disabled={busy} onPress={startBrowsing} />}
     </>;
     if (screen === 'source') links = <>
       <TextButton label="Use a setup code" icon="doc.on.doc" onPress={() => { setError(''); setCodeEntry(true); }} />

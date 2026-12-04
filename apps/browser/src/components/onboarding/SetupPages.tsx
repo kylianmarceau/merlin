@@ -35,7 +35,7 @@ export const headings: Record<Screen, [string, string]> = {
   siteColor: ['Choose a toolbar colour', 'Keep your workspace colour or let each site tint the toolbar.'],
   details: ['Set the finishing details', 'Choose an app icon, toolbar behavior, and bookmarks bar.'],
   search: ['Choose a search engine', 'Merlin uses it when you enter search terms.'],
-  privacy: ['Set your privacy controls', 'Merlin collects zero telemetry. You can manage blocking and list updates here.'],
+  privacy: ['Set your privacy controls', 'Choose what Merlin blocks and which updates it checks for.'],
   favorites: ['Pin your favorite sites', 'Keep the sites you visit most within reach when you open Merlin.'],
   system: ['Make Merlin at home', 'Choose how Merlin fits into macOS. Continue applies the selected changes.'],
   links: ['Open links from other apps', 'Choose where links from Mail, Messages, and other apps appear.'],
@@ -71,7 +71,7 @@ export type SetupValues = {
   customize: boolean;
 };
 
-type SetupKey = keyof SetupPreferences | 'workspaceTheme';
+type SetupKey = keyof SetupPreferences | 'workspaceTheme' | 'updateChecks';
 type PageActions = {
   option<K extends SetupKey>(key: K, value: ShellPrefs[K]): void;
   appearance(patch: Partial<Appearance>): void;
@@ -383,6 +383,8 @@ export function SetupPage({ screen, values: v, actions: a, busy }: {
         value={v.blocking.enabled} disabled={!v.blockingAvailable} onChange={enabled => a.blocking({ enabled })} />
       <Switch icon="arrow.clockwise" label="Update filter lists automatically" detail="Fetch new lists as the old ones expire"
         value={v.blocking.automatic} disabled={!v.blockingAvailable} onChange={automatic => a.blocking({ automatic })} />
+      <Switch icon="arrow.down.circle" label="Check for Merlin updates automatically" detail="Check GitHub for a new release every eight hours"
+        value={v.shell.updateChecks} onChange={option('updateChecks')} />
     </>;
     case 'favorites': return <TileGrid>
       {favorites.map(site => <CatalogTile key={site.id} id={site.id} label={site.label} multiple

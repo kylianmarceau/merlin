@@ -106,6 +106,19 @@ class WelcomeTests(unittest.TestCase):
             command("press Skip")
             landed("color", 12)
 
+    def test_start_browsing_with_defaults_at_first_question(self):
+        with tempfile.TemporaryDirectory() as folder:
+            control = Path(folder) / "journey"
+            browser = self.launch(extra_env={"MERLIN_E2E_SETUP_SCROLL": str(control)})
+            self.stage(browser, "setup", timeout=23)
+            control.write_text("escape")
+            wait_until(lambda: not control.exists(), message="enter the first question")
+            control.write_text("press Start browsing with defaults")
+            wait_until(lambda: not control.exists(), message="leave setup with defaults")
+            self.stage(browser, "")
+            browser.restart()
+            self.stage(browser, "")
+
     def test_keyboard_path_finishes_explicitly_and_keeps_choices(self):
         browser = self.launch()
         # Finishing the film also makes setup the restart point.
