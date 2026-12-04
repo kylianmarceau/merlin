@@ -74,10 +74,15 @@ class RoutingTest(WebKitCase):
                   "Chromium's tab to leave the site")
 
     def test_explicit_download_retry_fetches_in_chromium(self) -> None:
+        self.browser.browserctl("open", url=self.webkit_url("/set-cookie?download_session=webkit"), where="tab")
+        self.webkit_load("/set-cookie?download_session=webkit")
         page = self.webkit_url("/page?download-retry")
-        self.browser.browserctl("open", url=page, where="tab")
-        self.webkit_load("/page?download-retry")
+        self.browser.browserctl("open", url=page, where="current")
+        self.assertIn("download_session=webkit", self.webkit_load("/page?download-retry").cookie)
         self.wait(lambda: self.browser.active_tab()["url"] == page, "WebKit to own the tab")
+        # The same fixture site has a different login in the Chromium store.
+        self.browser.cdp.call("Storage.setCookies", {"cookies": [
+            {"name": "download_session", "value": "chromium", "url": page}]})
         tab_id = self.browser.snapshot()["activeTabId"]
         download, _ = self.server.paced_download("webkit-retry.bin")
         self.addCleanup(download.drop)
@@ -88,7 +93,11 @@ class RoutingTest(WebKitCase):
         output = self.browser.downloads / "webkit-retry.bin"
         self.wait(lambda: output.exists() and output.stat().st_size == len(download.body), "Chromium to save the retry")
         self.assertEqual(output.read_bytes(), download.body)
-        self.assertTrue(self.server.chromium_requests(path))
+        requests = self.server.chromium_requests(path)
+        self.assertTrue(requests)
+        for request in requests:
+            self.assertIn("download_session=chromium", request.cookie)
+            self.assertNotIn("download_session=webkit", request.cookie)
         self.assertFalse(self.server.webkit_requests(path))
         self.assertEqual(self.browser.active_tab()["url"], page)
 
