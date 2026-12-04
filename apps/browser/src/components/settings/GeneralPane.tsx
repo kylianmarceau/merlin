@@ -7,7 +7,8 @@ import { exportStatus } from '../../state/bookmarkExport';
 import { exportBookmarks, useDefaultBrowser, useLoginItem, type ExportOutcome } from '../../state/system';
 import type { Preferences, PreferenceKey } from '../../state/types';
 import { checkForUpdates, installAvailableUpdate, useUpdates } from '../../state/updates';
-import { useAction, useActions, useSnapshot } from '../../state/window';
+import { privateSession } from '../../state/privateSitePrefs';
+import { useAction, useActions, useSnapshot, useSitePrefs } from '../../state/window';
 import { Button, FormGroup, FormRow, Icon, ListRow, Notice, PopUp, Segmented, Spinner, Text, Toggle, geometry, space } from '../ui';
 
 type Set = (key: PreferenceKey, value: unknown) => void;
@@ -196,13 +197,14 @@ function ImportExport({ openPage }: { openPage(key: string): void }) {
 /** Sites Chromium can't play open in WebKit (state/webkit.ts). */
 function ProtectedVideo() {
   const on = useShellPrefs(s => s.protectedVideoInWebKit);
-  const moved = useShellPrefs(s => Object.keys(s.siteEngines).length);
+  const session = privateSession(useSnapshot());
+  const moved = useSitePrefs(s => Object.keys(s.siteEngines).length);
   return <FormGroup title="Protected video"
     detail="Netflix, Disney+, Prime Video, Spotify and similar services need DRM that Merlin’s Chromium doesn’t have. WebKit, Safari’s engine, plays them. WebKit keeps its own sign-ins.">
     <FormRow title="Open protected video sites in WebKit">
       <Toggle capsule label="Open protected video sites in WebKit" value={on} onChange={v => void setProtectedVideoInWebKit(v)} /></FormRow>
     <FormRow title="Sites you moved" detail={moved ? `${moved} site${moved === 1 ? '' : 's'} open in the engine you chose from the tab menu.` : 'Right-click a tab to open its site in the other engine.'}>
-      <Button label="Forget" disabled={!moved} onPress={() => void forgetSiteEngines()} /></FormRow>
+      <Button label="Forget" disabled={!moved} onPress={() => void forgetSiteEngines(session)} /></FormRow>
   </FormGroup>;
 }
 

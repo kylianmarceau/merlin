@@ -4,7 +4,7 @@ import { favouriteFolderKey, gridItems, type GridItem } from '../../state/favour
 import { columnsFor, gridHeight, placeAt, slotAt, slotOrigin, tileWidth } from '../../state/favouriteGrid';
 import { useShellPrefs } from '../../state/shellPrefs';
 import type { Tab } from '../../state/types';
-import { useActions, useBrowser } from '../../state/window';
+import { useSitePrefs, useActions, useBrowser } from '../../state/window';
 import { Panel, duration, geometry, radius, space, tick, useArrival, useSpringRect, useTheme, useTimeout } from '../ui';
 import { Favicon } from '../favicon/Favicon';
 import { FavouriteTile, FolderTile } from './TabRow';
@@ -43,7 +43,7 @@ export function FavouriteGrid({ pinned, tabs, activeId, width, list }: {
   const [held, setHeld] = useState<{ id: string; index: number } | null>(null);
   // The slots: pinned tabs, some gathered into folders.
   const adaptive = useShellPrefs(p => p.adaptiveFavorites);
-  const folders = useShellPrefs(p => p.favouriteFolders);
+  const folders = useSitePrefs(p => p.favouriteFolders);
   const homes = useBrowser(s => s.pinnedHomes);
   const data = useBrowser(s => s.engineSnapshot?.data);
   const items = useMemo(() => gridItems(pinned, t => favouriteFolderKey(homes[t.id]?.url ?? t.url, data), folders), [pinned, homes, folders, data]);

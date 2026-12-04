@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { folderTitle } from '../../state/favouriteFolders';
 import { useShellPrefs } from '../../state/shellPrefs';
-import { useActions, useBrowser, useSnapshot } from '../../state/window';
+import { useSitePrefs, useActions, useBrowser, useSnapshot } from '../../state/window';
 import { nextName } from '../../state/spaces';
 import { CenteredPopup, PopupField, PopupFooter, Pressable, Text, Toggle, space, useRefusal } from '../ui';
 import { tabTitle } from './TabRow';
@@ -19,7 +19,7 @@ export function GroupNameDialog() {
   const dialog = useBrowser(s => s.groupDialog);
   const current = dialog?.kind === 'rename' ? snapshot.groups?.find(g => g.id === dialog.groupId) : undefined;
   const tab = dialog?.kind === 'renameTab' ? snapshot.tabs.find(t => t.id === dialog.tabId) : undefined;
-  const folders = useShellPrefs(p => p.favouriteFolders);
+  const folders = useSitePrefs(p => p.favouriteFolders);
   const folder = dialog?.kind === 'renameFolder' ? folders.find(f => f.id === dialog.folderId) : undefined;
   const spaces = useShellPrefs(p => p.spaces);
   const renamed = dialog?.kind === 'renameSpace' ? spaces.find(s => s.id === dialog.spaceId) : undefined;

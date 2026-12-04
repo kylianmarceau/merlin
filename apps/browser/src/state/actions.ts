@@ -3,6 +3,7 @@
 import { copyText, haptic, imageTone, showMenu, type MenuItem, type SymbolName, type WindowStateEvent } from '../platform/shell';
 import { shellPrefs } from './shellPrefs';
 import { setFavouriteFolders } from './shellPrefsStorage';
+import { privateSession, sitePrefs } from './privateSitePrefs';
 import { favouriteFolderKey, foldInto, leaveFolder, renameFolder, ungroupFolder } from './favouriteFolders';
 import { canUseWebKit } from '../lib/engines';
 import { pageLabel } from '../lib/format';
@@ -63,6 +64,8 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
     const s = store.getState().snapshot;
     return s?.tabs.find(t => t.id === s.activeTabId);
   };
+  const session = () => privateSession(store.getState().engineSnapshot);
+  const folders = () => sitePrefs(shellPrefs.getState(), session()).favouriteFolders;
   const isPrivate = () => store.getState().snapshot?.private ?? false;
   /**
    * Where typed text or a suggestion goes in the active tab when it shows
@@ -71,7 +74,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
    */
   const webKitTakes = (url: string | null, newTab: boolean) => {
     const t = active();
-    return !newTab && t?.engine === 'webkit' && navigateWebKitTab(t.id, url, isPrivate());
+    return !newTab && t?.engine === 'webkit' && navigateWebKitTab(store, t.id, url, isPrivate());
   };
   const faviconLoads = new Set<string>();
   /** Notes whether an icon is one dark or light colour (GitHub's black mark), so it can be drawn light on the dark shell. */
@@ -251,7 +254,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       const home = store.getState().pinnedHomes[tabId];
       if (!home) return Promise.resolve(false);
       const tab = store.getState().snapshot?.tabs.find(t => t.id === tabId);
-      if (tab?.engine === 'webkit' && navigateWebKitTab(tabId, home.url, isPrivate())) return Promise.resolve(true);
+      if (tab?.engine === 'webkit' && navigateWebKitTab(store, tabId, home.url, isPrivate())) return Promise.resolve(true);
       return run('navigation.open', { tabId, text: home.url });
     },
     copyTabLink(tabId: string) {
@@ -335,11 +338,11 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       const key = actions.favouriteKey(tabId), target = actions.favouriteKey(targetId);
       if (!key || !target || key === target) return;
       haptic('alignment');
-      void setFavouriteFolders(foldInto(shellPrefs.getState().favouriteFolders, key, target, `f${Date.now().toString(36)}`));
+      void setFavouriteFolders(foldInto(folders(), key, target, `f${Date.now().toString(36)}`), session());
     },
     leaveFavouriteFolder(tabId: string) {
       const key = actions.favouriteKey(tabId);
-      if (key) void setFavouriteFolders(leaveFolder(shellPrefs.getState().favouriteFolders, key));
+      if (key) void setFavouriteFolders(leaveFolder(folders(), key), session());
     },
     openFavouriteFolder: (folderId: string, anchor: Rect) => {
       actions.closeHoverCard();
@@ -358,7 +361,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       if (choice === 'rename') actions.nameGroup({ kind: 'renameFolder', folderId });
       if (choice === 'ungroup') {
         store.setState({ openFolder: null });
-        void setFavouriteFolders(ungroupFolder(shellPrefs.getState().favouriteFolders, folderId));
+        void setFavouriteFolders(ungroupFolder(folders(), folderId), session());
       }
     },
     /**
@@ -390,7 +393,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       const name = title.trim();
       if (dialog.kind === 'renameTab') { actions.setTabLook(dialog.tabId, { name }); store.setState({ groupDialog: null }); return; }
       if (dialog.kind === 'renameFolder') {
-        void setFavouriteFolders(renameFolder(shellPrefs.getState().favouriteFolders, dialog.folderId, name));
+        void setFavouriteFolders(renameFolder(folders(), dialog.folderId, name), session());
         store.setState({ groupDialog: null });
         return;
       }
@@ -620,7 +623,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       const below = tabs.slice(tabs.findIndex(t => t.id === tabId) + 1).filter(t => !t.pinned);
       const home = tab.pinned ? store.getState().pinnedHomes[tabId] : undefined;
       const folderKey = tab.pinned ? actions.favouriteKey(tabId) : null;
-      const inFolder = !!folderKey && shellPrefs.getState().favouriteFolders.some(f => f.members.includes(folderKey));
+      const inFolder = !!folderKey && folders().some(f => f.members.includes(folderKey));
       const page = !!tab.url && !/^(about|chrome|merlin):/.test(tab.url);
       const groups = (store.getState().snapshot?.groups ?? []).filter(g => g.id !== tab.group);
       const activeSpace = store.getState().activeSpace;
@@ -688,7 +691,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
         case 'copy': await actions.copyTabLink(tabId); break;
         case 'below': await actions.closeTabsBelow(tabId); break;
         case 'webkit': case 'chromium':
-          try { await moveSite(tab.url, choice); } catch (e) { fail(e); }
+          try { await moveSite(store, tab.url, choice); } catch (e) { fail(e); }
           break;
         case 'split': await actions.splitTab(tabId); break;
         case 'unsplit': await actions.unsplitTab(tabId); break;
@@ -720,7 +723,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       let choice: string | null;
       try { choice = await menu(items); } catch (e) { fail(e); return; }
       if (choice === 'chromium') {
-        try { await moveSite(tab.url, 'chromium'); } catch (e) { fail(e); }
+        try { await moveSite(store, tab.url, 'chromium'); } catch (e) { fail(e); }
       }
     },
 
@@ -764,7 +767,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
     },
     openInTab: (tabId: string, text: string) => {
       const t = store.getState().snapshot?.tabs.find(x => x.id === tabId);
-      if (t?.engine === 'webkit' && navigateWebKitTab(tabId, addressUrl(text), isPrivate())) return Promise.resolve(true);
+      if (t?.engine === 'webkit' && navigateWebKitTab(store, tabId, addressUrl(text), isPrivate())) return Promise.resolve(true);
       return run('navigation.open', { tabId, text });
     },
     siteInfo: () => run('site.info', {}),

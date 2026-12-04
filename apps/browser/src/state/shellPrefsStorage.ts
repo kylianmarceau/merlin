@@ -4,6 +4,7 @@
 // MerlinShell.warnBeforeClosingWindow itself.
 import { parseSiteEngines, type PageEngine } from '../lib/engines';
 import { parseWorkspaceTheme } from './workspaceTheme';
+import { changePrivateSitePrefs, sitePrefs } from './privateSitePrefs';
 import { parseFolders, type FavouriteFolder } from './favouriteFolders';
 import { parseSpaces, type Space } from './spaces';
 import {
@@ -32,7 +33,7 @@ const amount = (fallback: number, min = 0, max = 1): Codec<number> => ({
 
 const d = defaultShellPrefs;
 /** Every simple preference, how it is saved, and its default. */
-const codecs: { [K in Exclude<keyof ShellPrefs, 'siteEngines' | 'protectedVideoInWebKit' | 'favouriteFolders' | 'spaces' | 'spacesLoaded'>]: Codec<ShellPrefs[K]> } = {
+const codecs: { [K in Exclude<keyof ShellPrefs, 'siteEngines' | 'protectedVideoInWebKit' | 'favouriteFolders' | 'privateSessions' | 'spaces' | 'spacesLoaded'>]: Codec<ShellPrefs[K]> } = {
   newTabPopup: flag(d.newTabPopup),
   quietNewTab: flag(d.quietNewTab),
   // Unset is the default, Match. Soft was the default before it and saved
@@ -155,21 +156,33 @@ export function setProtectedVideoInWebKit(on: boolean) {
 }
 
 /** Remembers which engine shows a site (an origin), or forgets the choice with null. */
-export function setSiteEngine(site: string, engine: PageEngine | null) {
-  const siteEngines = { ...shellPrefs.getState().siteEngines };
+export function setSiteEngine(site: string, engine: PageEngine | null, session: string | null) {
+  const siteEngines = { ...sitePrefs(shellPrefs.getState(), session).siteEngines };
   if (engine) siteEngines[site] = engine;
   else delete siteEngines[site];
+  if (session) {
+    shellPrefs.setState(s => ({ privateSessions: changePrivateSitePrefs(s.privateSessions, session, { siteEngines }) }));
+    return Promise.resolve();
+  }
   shellPrefs.setState({ siteEngines });
   return setPreference('siteEngines', Object.keys(siteEngines).length ? JSON.stringify(siteEngines) : null);
 }
 
-export function forgetSiteEngines() {
+export function forgetSiteEngines(session: string | null) {
+  if (session) {
+    shellPrefs.setState(s => ({ privateSessions: changePrivateSitePrefs(s.privateSessions, session, { siteEngines: {} }) }));
+    return Promise.resolve();
+  }
   shellPrefs.setState({ siteEngines: {} });
   return setPreference('siteEngines', null);
 }
 
 /** Saves the favourite folders for every window; none saves nothing. */
-export function setFavouriteFolders(folders: FavouriteFolder[]) {
+export function setFavouriteFolders(folders: FavouriteFolder[], session: string | null) {
+  if (session) {
+    shellPrefs.setState(s => ({ privateSessions: changePrivateSitePrefs(s.privateSessions, session, { favouriteFolders: folders }) }));
+    return Promise.resolve();
+  }
   shellPrefs.setState({ favouriteFolders: folders });
   return setPreference('favouriteFolders', folders.length ? JSON.stringify(folders) : null);
 }

@@ -9,6 +9,7 @@ import {
   closeWebKitPage, focusWebKitPage, loadWebKitPage, setPrivateWindow, setWebKitAutoPip, subscribeWebKit, webKitCommand, type WebKitCommand,
   type WebKitEvent,
 } from '../platform/webkit';
+import { privateSession, sitePrefs } from './privateSitePrefs';
 import { shellPrefs } from './shellPrefs';
 import { loadEnginePrefs, setSiteEngine } from './shellPrefsStorage';
 import { acceptSnapshot, refreshOverlay, rememberFavicon, showStatusMessage, type BrowserStore } from './store';
@@ -32,7 +33,11 @@ const recheckSlackMs = 100;
 /** The Automatic Picture in Picture setting has been read for WebKit (followAutoPip). */
 let autoPipRead = false;
 
-const engineOf = (url: string): PageEngine => engineFor(url, shellPrefs.getState());
+function engineOf(store: BrowserStore, url: string): PageEngine {
+  const prefs = shellPrefs.getState();
+  const scoped = sitePrefs(prefs, privateSession(store.getState().engineSnapshot));
+  return engineFor(url, { protectedVideoInWebKit: prefs.protectedVideoInWebKit, siteEngines: scoped.siteEngines });
+}
 const pages = () => webkitTabs.getState();
 
 function patch(tabId: string, change: Partial<WebKitTab>) {
@@ -68,7 +73,8 @@ export function attachWebKit(store: BrowserStore, engine: EngineClient, openTab:
   const offStore = store.subscribe((s, previous) => { if (s.engineSnapshot !== previous.engineSnapshot) run(); });
   const offPages = webkitTabs.subscribe(() => { refreshOverlay(store); showIcons(store); });
   const offPrefs = shellPrefs.subscribe((s, previous) => {
-    if (s.siteEngines !== previous.siteEngines || s.protectedVideoInWebKit !== previous.protectedVideoInWebKit) run();
+    const session = privateSession(store.getState().engineSnapshot);
+    if (sitePrefs(s, session).siteEngines !== sitePrefs(previous, session).siteEngines || s.protectedVideoInWebKit !== previous.protectedVideoInWebKit) run();
   });
   void loadEnginePrefs().then(() => { prefsReady = true; run(); });
   refreshOverlay(store);
@@ -137,7 +143,7 @@ function reconcile(store: BrowserStore, engine: EngineClient) {
     const visible = tab.id === snapshot.activeTabId || (!!activeSplit && activeSplit === tab.split);
     if (wk?.asleep || (wk?.deferred && tab.url === wk.base)) {
       if (visible) {
-        if (engineOf(wk.url) === 'webkit') {
+        if (engineOf(store, wk.url) === 'webkit') {
           patch(tab.id, { asleep: false, deferred: false, loading: true });
           void loadWebKitPage(tab.id, wk.url, snapshot.private, snapshot.data ?? '').catch(() => {});
         } else {
@@ -155,7 +161,7 @@ function reconcile(store: BrowserStore, engine: EngineClient) {
       }
       continue;
     }
-    const step = decide(tab, wk, engineOf, now);
+    const step = decide(tab, wk, url => engineOf(store, url), now);
     switch (step.kind) {
       case 'open': open(store, engine, tab.id, step.url, snapshot.private); break;
       case 'settle': patch(tab.id, { base: step.base }); break;
@@ -364,10 +370,10 @@ export function runPageCommand(tabId: string, command: WebKitCommand): boolean {
  * page; anything else leaves WebKit, and the caller asks Chromium. True when
  * WebKit took it.
  */
-export function navigateWebKitTab(tabId: string, url: string | null, ephemeral: boolean): boolean {
+export function navigateWebKitTab(store: BrowserStore, tabId: string, url: string | null, ephemeral: boolean): boolean {
   const wk = pages()[tabId];
   if (!wk) return false;
-  if (url && engineOf(url) === 'webkit') {
+  if (url && engineOf(store, url) === 'webkit') {
     void loadWebKitPage(tabId, url, ephemeral).then(() => focusWebKitPage(tabId)).catch(() => {});
     patch(tabId, { url });
     return true;
@@ -380,10 +386,10 @@ export function navigateWebKitTab(tabId: string, url: string | null, ephemeral: 
  * The tab menu's "Open in WebKit" or "Open in Chromium": the tab's site
  * moves, and stays moved. Returns whether anything changed.
  */
-export async function moveSite(url: string, to: PageEngine) {
+export async function moveSite(store: BrowserStore, url: string, to: PageEngine) {
   const site = siteOf(url);
   if (!site) return false;
   // The new choice reaches every tab on the site in every window (attachWebKit's preference watch).
-  await setSiteEngine(site, to);
+  await setSiteEngine(site, to, privateSession(store.getState().engineSnapshot));
   return true;
 }

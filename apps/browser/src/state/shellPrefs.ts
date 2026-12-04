@@ -5,6 +5,7 @@ import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import type { SiteEngines } from '../lib/engines';
 import type { FavouriteFolder } from './favouriteFolders';
+import type { PrivateSitePrefs } from './privateSitePrefs';
 import type { Space } from './spaces';
 import type { WorkspaceTheme } from './workspaceTheme';
 
@@ -37,6 +38,8 @@ export type ShellPrefs = {
   siteEngines: SiteEngines;
   /** Favourites gathered into folders, by their pinned home pages. */
   favouriteFolders: FavouriteFolder[];
+  /** In-memory site choices for currently open private sessions. */
+  privateSessions: PrivateSitePrefs;
   /** The spaces, in the switcher's order, the same in every window (state/spaces.ts). */
   spaces: Space[];
   /** The spaces have been read; until then no window makes its first one. Not saved. */
@@ -100,7 +103,7 @@ export const SIDEBAR_WIDTH = { min: 180, max: 400, default: 190 } as const;
 export const GLASS_DEFAULTS = { tintAmount: 0.8, transparency: 0.5 } as const;
 
 export const defaultShellPrefs: ShellPrefs = {
-  newTabPopup: false, quietNewTab: false, toolbarColor: 'match', shellFollowsSite: false, protectedVideoInWebKit: true, siteEngines: {}, favouriteFolders: [], spaces: [], spacesLoaded: false,
+  newTabPopup: false, quietNewTab: false, toolbarColor: 'match', shellFollowsSite: false, protectedVideoInWebKit: true, siteEngines: {}, favouriteFolders: [], privateSessions: {}, spaces: [], spacesLoaded: false,
   workspaceTheme: null, interfaceStyle: 'glass', glassTintWithTheme: false, glassTintAmount: GLASS_DEFAULTS.tintAmount,
   glassTransparency: GLASS_DEFAULTS.transparency,
   addressBar: 'sidebar', commandBarPlacement: 'field', compactToolbar: false,

@@ -2,8 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { View } from 'react-native';
 import { favouriteFolderKey, folderTitle, gridItems } from '../../state/favouriteFolders';
 import { columnsFor, tileWidth } from '../../state/favouriteGrid';
-import { useShellPrefs } from '../../state/shellPrefs';
-import { useActions, useBrowser, useSnapshot } from '../../state/window';
+import { useActions, useBrowser, useSnapshot, useSitePrefs } from '../../state/window';
 import { Popover, Text, geometry, space } from '../ui';
 import { tileGap } from './FavouriteGrid';
 import { FavouriteTile } from './TabRow';
@@ -23,7 +22,7 @@ export function FolderPopover() {
   const bounds = useBrowser(s => s.windowSize);
   const homes = useBrowser(s => s.pinnedHomes);
   const data = useBrowser(s => s.engineSnapshot?.data);
-  const folders = useShellPrefs(p => p.favouriteFolders);
+  const folders = useSitePrefs(p => p.favouriteFolders);
   const item = useMemo(() => {
     if (!open) return null;
     const pinned = snapshot.tabs.filter(t => t.pinned);

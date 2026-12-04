@@ -14,6 +14,7 @@ import { traceNow, traceTiming, tracing } from './trace';
 import { followUpdateSetting } from './updates';
 import { overlays } from './surfaces';
 import { attachWebKit } from './webkit';
+import { privateSession, PrivateSessionWindows, sitePrefs, type SitePrefs } from './privateSitePrefs';
 import { attachSpaces } from './spaceManager';
 import type { Space } from './spaces';
 import type { WorkspaceTheme } from './workspaceTheme';
@@ -23,6 +24,7 @@ timeSnapshots(tracing);
 type Window = { store: BrowserStore; actions: Actions };
 const WindowContext = createContext<Window | null>(null);
 
+const privateWindows = new PrivateSessionWindows();
 const open = new Set<BrowserStore>();
 let updatesFollowed = false;
 function followUpdates() {
@@ -75,11 +77,27 @@ export function useWindowConnection(windowId: string) {
     if (!engine || !actions) return undefined;
     // WebKit first: Chromium's first snapshot already shows its WebKit tabs.
     const detachWebKit = attachWebKit(store, engine, url => void actions.newTab(url));
+    const trackPrivate = () => {
+      const session = privateSession(store.getState().engineSnapshot);
+      if (session) privateWindows.open(windowId, session);
+    };
+    const offPrivate = store.subscribe((s, previous) => {
+      if (s.engineSnapshot?.private !== previous.engineSnapshot?.private) trackPrivate();
+    });
+    trackPrivate();
     const detachEngine = attachEngine(store, engine);
     const detachSpaces = attachSpaces(store, actions.spaces);
     open.add(store);
     followUpdates();
-    return () => { detachSpaces(); detachEngine(); detachWebKit(); open.delete(store); };
+    return () => {
+      detachSpaces(); detachEngine(); detachWebKit(); open.delete(store);
+      offPrivate();
+      const session = privateWindows.close(windowId);
+      if (session && shellPrefs.getState().privateSessions[session]) {
+        const { [session]: _closed, ...remaining } = shellPrefs.getState().privateSessions;
+        shellPrefs.setState({ privateSessions: remaining });
+      }
+    };
   }, [connection]);
   return connection;
 }
@@ -113,6 +131,10 @@ export function useCommitTrace() {
 
 export function useBrowser<T>(select: (state: BrowserState) => T): T {
   return useStore(useWindow().store, select);
+}
+export function useSitePrefs<T>(select: (prefs: SitePrefs) => T): T {
+  const session = useBrowser(s => privateSession(s.engineSnapshot));
+  return useShellPrefs(prefs => select(sitePrefs(prefs, session)));
 }
 export function useActions(): Actions {
   return useWindow().actions;
