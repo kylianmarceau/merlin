@@ -939,6 +939,7 @@ Dict WindowState::Snapshot() {
     // Which space data the window holds: its spaces with that data show here
     // (merlin_space_windows.h).
     .Set("data", browser_->GetProfile()->IsOffTheRecord() ? std::string() : modal_browser::SpaceDataId(browser_->GetProfile()))
+    .Set("privateData", browser_->GetProfile()->IsOffTheRecord() ? modal_browser::SpaceDataId(browser_->GetProfile()) : std::string())
     .Set("kind", browser_->GetType() == BrowserWindowInterface::TYPE_POPUP ? "popup" : "normal")
     .Set("welcome", welcome).Set("welcomeTabId", lesson_tab)
     .Set("toolbarHidden", toolbar_hidden)

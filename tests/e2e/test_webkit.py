@@ -94,6 +94,31 @@ class PrivateSessionTest(WebKitCase):
         self.browser.open_private_window(self.webkit_url("/check-shared"))
         self.assertIn("shared=1", self.webkit_load("/check-shared").cookie)
 
+    def test_private_sessions_follow_the_originating_space_data(self) -> None:
+        self.browser.open_private_window(self.webkit_url("/set-cookie?homeprivate=1"))
+        self.webkit_load("/set-cookie?homeprivate=1")
+        made = self.browser.shell_call("spaces.newData", {"name": "Private isolation"})
+        self.assertTrue(made.get("ok"), made)
+        data = made["result"]
+        try:
+            shown = self.browser.shell_call("spaces.showData", {"spaceId": "sprivatework", "data": data})
+            self.assertTrue(shown.get("ok"), shown)
+            self.wait(lambda: self.browser.shell_call("window.snapshot")["result"].get("data") == data,
+                      "the Work window")
+            before = {p["targetId"] for p in self.browser.cdp.pages()}
+            self.browser.command("private")
+            target = self.wait(lambda: next((p for p in self.browser.cdp.pages()
+                                             if p["targetId"] not in before), None), "Work's private tab")
+            session = self.browser.cdp.session_for(target["targetId"])
+            self.browser.cdp.call("Page.navigate", {"url": self.webkit_url("/work-private-check")}, session)
+            self.assertNotIn("homeprivate=1", self.webkit_load("/work-private-check").cookie)
+            self.browser.cdp.call("Target.closeTarget", {"targetId": target["targetId"]})
+        finally:
+            reply = self.browser.shell_call("spaces.deleteData", {"data": data})
+            self.assertTrue(reply.get("ok"), reply)
+        self.browser.open_private_window(self.webkit_url("/home-private-again"))
+        self.assertIn("homeprivate=1", self.webkit_load("/home-private-again").cookie)
+
     def test_last_private_window_ends_the_session(self) -> None:
         self.browser.open_private_window(self.webkit_url("/set-cookie?gone=1"))
         self.webkit_load("/set-cookie?gone=1")

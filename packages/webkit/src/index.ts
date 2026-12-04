@@ -27,7 +27,7 @@ type NativeWebKit = {
   command(tabId: string, command: WebKitCommand): Promise<void>;
   focus(tabId: string): Promise<void>;
   close(tabId: string): Promise<void>;
-  privateWindow(windowId: string, open: boolean): Promise<void>;
+  privateWindow(windowId: string, open: boolean, data: string): Promise<void>;
   autoPip(on: boolean): Promise<void>;
   addListener(name: string, listener: (body: Record<string, unknown>) => void): Subscription;
 };
@@ -43,7 +43,7 @@ export const webKitCommand = (tabId: string, command: WebKitCommand) => module()
 export const focusWebKitPage = (tabId: string) => module().focus(tabId);
 export const closeWebKitPage = (tabId: string) => module().close(tabId);
 /** A private window opened or closed: WebKit's private session ends with the last one. */
-export const setPrivateWindow = (windowId: string, open: boolean) => module().privateWindow(windowId, open);
+export const setPrivateWindow = (windowId: string, open: boolean, data: string) => module().privateWindow(windowId, open, data);
 /** Settings › General › Float videos when you switch tabs, for WebKit's pages as for Chromium's. */
 export const setWebKitAutoPip = (on: boolean) => module().autoPip(on);
 

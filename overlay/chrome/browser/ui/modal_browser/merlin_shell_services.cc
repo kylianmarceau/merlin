@@ -851,9 +851,7 @@ void ClearBothEngines(Profile* profile,
   }
   request.Set("private", profile->IsOffTheRecord());
   // The space data's own WebKit store (merlin_space_data.h).
-  if (!profile->IsOffTheRecord()) {
-    request.Set("data", SpaceDataId(profile));
-  }
+  request.Set("data", SpaceDataId(profile));
   ClearWebKitData(
       base::WriteJson(request).value_or("{}"),
       base::BindOnce(

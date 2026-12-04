@@ -12,11 +12,8 @@ final class WebKitPages {
   /// asks for a page and lays out its view in the same update.
   let hosts = NSHashTable<MerlinWebKitPageView>.weakObjects()
   private var pages: [String: WebKitPage] = [:]
-  /// Private windows share one session, like Chromium's off-the-record
-  /// profile: a store never written to disk, which ends with the last
-  /// private window (and its last page). The next private page starts a new
-  /// one.
-  private var privateSession: PrivateSession?
+  /// Private windows share an in-memory session only within their originating profile.
+  private var privateSessions: [String: PrivateSession] = [:]
 
   /// One parking view per window for WebKit pages outside the tab layout.
   private let parking = NSMapTable<NSWindow, NSView>.weakToStrongObjects()
@@ -82,7 +79,7 @@ final class WebKitPages {
       .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.kylianmarceau.merlin")
       .appendingPathComponent("WebKitIcons"))
 
-  func icons(ephemeral: Bool) -> IconFetcher { ephemeral ? openPrivateSession().icons : normalIcons }
+  func icons(ephemeral: Bool, data: String) -> IconFetcher { ephemeral ? openPrivateSession(data).icons : normalIcons }
 
   /// WebKit's part of Clear Browsing Data: "cookies" (cookies and site
   /// data) and "cache" since `since` (seconds since the epoch), or all of a
@@ -94,7 +91,7 @@ final class WebKitPages {
     if types.contains("cookies") { kinds.formUnion(WKWebsiteDataStore.allWebsiteDataTypes().subtracting(Self.cacheTypes)) }
     if types.contains("cache") { kinds.formUnion(Self.cacheTypes) }
     // History: WebKit pages keep none of their own, beyond their tabs' Back lists.
-    let session = isPrivate ? privateSession : nil
+    let session = isPrivate ? privateSessions[data.isEmpty ? Self.homeData : data] : nil
     guard !kinds.isEmpty, !isPrivate || session != nil else { return completion() }
     let store = session?.store ?? self.store(for: data)
     (session?.icons ?? normalIcons).clearCache(since: site == nil ? since : 0)
@@ -341,7 +338,7 @@ final class WebKitPages {
     let page = WebKitPage(tabId: tabId, ephemeral: ephemeral, data: pageData,
                           configuration: configuration(ephemeral: ephemeral, data: pageData))
     pages[tabId] = page
-    if ephemeral { openPrivateSession().pages.insert(tabId) }
+    if ephemeral { openPrivateSession(pageData).pages.insert(tabId) }
     page.load(target)
     for host in hosts.allObjects where host.tabID == tabId { host.bind() }
   }
@@ -354,41 +351,35 @@ final class WebKitPages {
     if pendingPiP === page { pendingPiP = nil }
     if settlingPiP === page { settlingPiP = nil }
     page.close()
-    if page.ephemeral, let session = privateSession {
+    if page.ephemeral, let session = privateSessions[page.data] {
       session.pages.remove(tabId)
-      endPrivateSessionIfUnused()
+      endPrivateSessionIfUnused(page.data)
     }
   }
 
   /// A private window opened or closed. The shell says so, since the window
   /// and not only its pages keeps the session: a private window showing only
   /// Chromium pages still shares WebKit's sign-ins with the next page.
-  func privateWindow(_ windowId: String, open: Bool) {
+  func privateWindow(_ windowId: String, open: Bool, data: String) {
+    let key = data.isEmpty ? Self.homeData : data
     if open {
-      openPrivateSession().windows.insert(windowId)
-    } else if let session = privateSession {
-      session.windows.remove(windowId)
-      guard session.windows.isEmpty else { return }
-      // The last private window: its pages go with it, as Chromium's do.
-      for tabId in session.pages { pages.removeValue(forKey: tabId)?.close() }
-      session.pages.removeAll()
-      endPrivateSessionIfUnused()
+      openPrivateSession(key).windows.insert(windowId)
+    } else if let session = privateSessions[key], session.windows.remove(windowId) != nil, session.windows.isEmpty {
+      for tabId in session.pages { close(tabId: tabId) }
+      endPrivateSessionIfUnused(key)
     }
   }
 
-  private func openPrivateSession() -> PrivateSession {
-    if let session = privateSession { return session }
+  private func openPrivateSession(_ data: String) -> PrivateSession {
+    if let session = privateSessions[data] { return session }
     let session = PrivateSession()
-    privateSession = session
+    privateSessions[data] = session
     return session
   }
 
-  /// No private window and no private page: the session ends. Its data is
-  /// removed now rather than whenever WebKit lets the store go, and the
-  /// store is dropped, so nothing from it reaches a later private page.
-  private func endPrivateSessionIfUnused() {
-    guard let session = privateSession, session.windows.isEmpty, session.pages.isEmpty else { return }
-    privateSession = nil
+  private func endPrivateSessionIfUnused(_ data: String) {
+    guard let session = privateSessions[data], session.windows.isEmpty, session.pages.isEmpty else { return }
+    privateSessions[data] = nil
     session.icons.invalidate()
     let store = session.store
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
@@ -412,7 +403,7 @@ final class WebKitPages {
     let configuration = WKWebViewConfiguration()
     // WebKit keeps its own cookies and sign-ins, apart from Chromium's, and
     // each space's data its own.
-    configuration.websiteDataStore = ephemeral ? openPrivateSession().store : store(for: data)
+    configuration.websiteDataStore = ephemeral ? openPrivateSession(data).store : store(for: data)
     configuration.applicationNameForUserAgent = "Version/\(Self.safariVersion) Safari/605.1.15"
     configuration.mediaTypesRequiringUserActionForPlayback = []
     configuration.allowsAirPlayForMediaPlayback = true
@@ -663,7 +654,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     webView.evaluateJavaScript(Self.iconScript) { [weak self] value, _ in
       guard let self, !self.closed, self.faviconPage == host, let href = value as? String, let url = URL(string: href),
         url.scheme == "https" || url.scheme == "http" else { return }
-      self.iconTask = WebKitPages.shared.icons(ephemeral: self.ephemeral).fetch(url) { [weak self] dataURL in
+      self.iconTask = WebKitPages.shared.icons(ephemeral: self.ephemeral, data: self.data).fetch(url) { [weak self] dataURL in
         guard let self, !self.closed, self.faviconPage == host else { return }
         self.iconTask = nil
         guard let dataURL else { return }

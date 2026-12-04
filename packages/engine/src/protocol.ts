@@ -149,6 +149,8 @@ export type Snapshot = {
    * data, and another window of the same Merlin window shows the others.
    */
   data?: string;
+  /** Originating profile for an in-memory private session. */
+  privateData?: string;
   /** A pop-up a page opened shows only its page and address. */
   kind?: 'normal' | 'popup';
   welcome?: '' | 'intro' | 'setup' | 'appearance' | 'workspace' | 'practice' | 'ready';
@@ -543,6 +545,7 @@ export function validateSnapshot(value: unknown, windowId: string): Snapshot {
     throw new Error('Invalid browser snapshot');
   }
   if (s.data !== undefined && (typeof s.data !== 'string' || (s.data !== '' && !isSpaceData(s.data)))) throw new Error('Invalid space data');
+  if (s.privateData !== undefined && (typeof s.privateData !== 'string' || (s.privateData !== '' && (!s.private || !isSpaceData(s.privateData))))) throw new Error('Invalid private profile');
   if (s.welcome !== undefined && !['', 'intro', 'setup', 'appearance', 'workspace', 'practice', 'ready'].includes(s.welcome)) throw new Error('Invalid welcome stage');
   if (s.welcomeProgress !== undefined && (!s.welcomeProgress || typeof s.welcomeProgress !== 'object' ||
       (s.welcomeProgress.favorites !== undefined && (!Array.isArray(s.welcomeProgress.favorites) ||

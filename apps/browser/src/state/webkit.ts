@@ -4,7 +4,7 @@
 // snapshot (store.overlay).
 import { createStore } from 'zustand/vanilla';
 import { engineFor, siteOf, type PageEngine } from '../lib/engines';
-import type { EngineClient } from '../platform/protocol';
+import type { EngineClient, Snapshot } from '../platform/protocol';
 import {
   closeWebKitPage, focusWebKitPage, loadWebKitPage, setPrivateWindow, setWebKitAutoPip, subscribeWebKit, webKitCommand, type WebKitCommand,
   type WebKitEvent,
@@ -102,18 +102,18 @@ export function followAutoPip(on: boolean | undefined) {
   }
 }
 
-/**
- * Tells WebKit while this window is a private one. WebKit's private session
- * (its sign-ins and site data) lasts while any private window is open, as
- * Chromium's does, and ends with the last. Returns the window's closing.
- */
+function webKitData(snapshot: Snapshot | null) {
+  return (snapshot?.private ? snapshot.privateData : snapshot?.data) || 'Default';
+}
+
+/** Keep this profile's private session alive while any of its private windows is open. */
 function followPrivateWindow(store: BrowserStore): () => void {
-  let registered = false;
+  let registered: string | null = null;
   const check = () => {
     if (registered || unavailable || store.getState().engineSnapshot?.private !== true) return;
-    registered = true;
+    registered = webKitData(store.getState().engineSnapshot);
     try {
-      void setPrivateWindow(store.windowId, true).catch(() => {});
+      void setPrivateWindow(store.windowId, true, registered).catch(() => {});
     } catch {
       unavailable = true;
     }
@@ -124,7 +124,7 @@ function followPrivateWindow(store: BrowserStore): () => void {
     off();
     if (!registered) return;
     try {
-      void setPrivateWindow(store.windowId, false).catch(() => {});
+      void setPrivateWindow(store.windowId, false, registered).catch(() => {});
     } catch { /* Without the module there are no private WebKit pages. */ }
   };
 }
@@ -145,7 +145,7 @@ function reconcile(store: BrowserStore, engine: EngineClient) {
       if (visible) {
         if (engineOf(store, wk.url) === 'webkit') {
           patch(tab.id, { asleep: false, deferred: false, loading: true });
-          void loadWebKitPage(tab.id, wk.url, snapshot.private, snapshot.data ?? '').catch(() => {});
+          void loadWebKitPage(tab.id, wk.url, snapshot.private, webKitData(snapshot)).catch(() => {});
         } else {
           remove(tab.id);
           void engine.call('navigation.open', { tabId: tab.id, text: wk.url }).catch(() => {});
@@ -173,7 +173,7 @@ function reconcile(store: BrowserStore, engine: EngineClient) {
         recheckLater(store, engine);
         break;
       case 'follow':
-        void loadWebKitPage(tab.id, step.url, snapshot.private, snapshot.data ?? '').catch(() => {});
+        void loadWebKitPage(tab.id, step.url, snapshot.private, webKitData(snapshot)).catch(() => {});
         patch(tab.id, { url: step.url, deferred: false, base: null, leavingSince: now, leaveTries: 0 });
         void leave(store, engine, tab.id);
         break;
@@ -209,7 +209,7 @@ function restore(store: BrowserStore, tabId: string, base: string, url: string, 
     windowId: store.windowId, base, leavingSince: Date.now(), leaveTries: 0,
   } });
   if (!visible) return;
-  loadWebKitPage(tabId, url, ephemeral, store.getState().engineSnapshot?.data ?? '').catch(() => {
+  loadWebKitPage(tabId, url, ephemeral, webKitData(store.getState().engineSnapshot)).catch(() => {
     unavailable = true;
     remove(tabId);
   });
@@ -249,7 +249,7 @@ function open(store: BrowserStore, engine: EngineClient, tabId: string, url: str
     windowId: store.windowId, base: null, leavingSince: Date.now(), leaveTries: 0,
   } });
   // The space data's own WebKit store: its sign-ins are its own here too.
-  loadWebKitPage(tabId, url, ephemeral, store.getState().engineSnapshot?.data ?? '').catch(() => {
+  loadWebKitPage(tabId, url, ephemeral, webKitData(store.getState().engineSnapshot)).catch(() => {
     // An older shell without the module: say so once and leave pages in Chromium.
     unavailable = true;
     remove(tabId);
@@ -374,7 +374,7 @@ export function navigateWebKitTab(store: BrowserStore, tabId: string, url: strin
   const wk = pages()[tabId];
   if (!wk) return false;
   if (url && engineOf(store, url) === 'webkit') {
-    void loadWebKitPage(tabId, url, ephemeral).then(() => focusWebKitPage(tabId)).catch(() => {});
+    void loadWebKitPage(tabId, url, ephemeral, webKitData(store.getState().engineSnapshot)).then(() => focusWebKitPage(tabId)).catch(() => {});
     patch(tabId, { url });
     return true;
   }

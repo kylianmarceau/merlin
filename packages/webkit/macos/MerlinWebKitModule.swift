@@ -48,8 +48,8 @@ public final class MerlinWebKitModule: Module {
 
     // A private window opened or closed; the last to close ends WebKit's
     // private session.
-    AsyncFunction("privateWindow") { (windowId: String, open: Bool) in
-      WebKitPages.shared.privateWindow(windowId, open: open)
+    AsyncFunction("privateWindow") { (windowId: String, open: Bool, data: String) in
+      WebKitPages.shared.privateWindow(windowId, open: open, data: data)
     }.runOnQueue(.main)
 
     // Settings › General › Automatic Picture in Picture.
