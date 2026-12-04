@@ -822,6 +822,7 @@ class Merlin:
                  extra_env: Optional[dict] = None, preferences: Optional[dict] = None,
                  first_run: bool = False, existing_profile: bool = False) -> None:
         self.server = server
+        self.shell_api = shell_api
         self.app = app_path()
         self.dir = Path(tempfile.mkdtemp(prefix="merlin-e2e-"))
         self.profile = self.dir / "profile"
@@ -1194,10 +1195,13 @@ class Merlin:
             if target["type"] == "other" and target["url"].startswith(self.server.url("/")):
                 with contextlib.suppress(CdpError):
                     self.cdp.call("Target.closeTarget", {"targetId": target["targetId"]})
-        # Leave Insert, Passthrough or a pending sequence before loading the
-        # page: a bare Esc in Normal mode reaches the page.
-        with contextlib.suppress(AssertionError, CdpError):
-            self.press("<Esc>")
+        # Escape in Normal mode goes to the page. After closing extra tabs the
+        # old renderer may still be transferring focus; sending an unnecessary
+        # key there can leave DevTools waiting for its acknowledgement.
+        modal = self.snapshot()["modal"] if self.shell_api else None
+        if not modal or modal["mode"] != "Normal" or modal.get("pending") or (modal.get("palette") or {}).get("visible"):
+            with contextlib.suppress(AssertionError, CdpError):
+                self.press("<Esc>")
         self.open("/page")
         # Loading the same address again is a reload, which restores the
         # last test's scroll position.
