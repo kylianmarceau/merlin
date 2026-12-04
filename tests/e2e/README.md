@@ -121,6 +121,19 @@ Use separate E2E domain suffixes for concurrent runs. For a timing comparison,
 repeat on the same machine and append `--allow-other-build` when measuring
 a known earlier build. The runner records each build's commit and binary UUIDs.
 
+## Blocker memory
+
+```bash
+MERLIN_E2E_DOMAIN_SUFFIX=blocker scripts/run_e2e_tests.sh probe_blocker_residency
+```
+
+The probe compares the same local page with default filter lists active, global
+blocking off with those lists selected, and blocking on with no lists selected.
+Each configuration runs twice in reverse order on the same warmed disposable
+profile. It checks the effective blocker settings and reports the browser
+process and total physical footprint across all identified app processes.
+The measurements use three samples per launch with automatic list updates off.
+
 ## Limits
 
 - **The A key can't be sent.** Its macOS key code is 0, which DevTools reads
