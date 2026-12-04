@@ -158,8 +158,39 @@ class SpaceDataTest(SpaceCase):
 
 
 class SpaceReopenTest(SpaceCase):
+    manager_url = "chrome://password-manager/passwords"
+
+    def saved_users(self, session: str) -> list[str]:
+        return self.browser.eval(
+            "(async () => (await chrome.passwordsPrivate.getSavedPasswordList()).map(item => item.username))()",
+            session)
+
+    def save_credential(self, session: str, username: str) -> None:
+        """Use the built-in Password Manager's Add dialog in this profile."""
+        self.load(session, self.manager_url)
+        section = ("document.querySelector('password-manager-app')?.shadowRoot"
+                   "?.querySelector('passwords-section')?.shadowRoot")
+        add = f"{section}?.querySelector('#addPasswordButton')"
+        self.wait(lambda: self.browser.eval(f"Boolean({add})", session), "Password Manager's Add button")
+        self.browser.eval(f"{add}.click()", session)
+        dialog = f"{section}?.querySelector('add-password-dialog')?.shadowRoot"
+        self.wait(lambda: self.browser.eval(f"Boolean({dialog}?.querySelector('#websiteInput'))", session),
+                  "the password dialog")
+        for field, value in (("websiteInput", "https://space-login.test"), ("usernameInput", username),
+                             ("passwordInput", f"{username}-fixture-password")):
+            self.browser.eval(f"{dialog}.querySelector('#{field}').focus()", session)
+            self.browser.cdp.call("Input.insertText", {"text": value}, session)
+        save = f"{dialog}.querySelector('#addButton')"
+        self.wait(lambda: self.browser.eval(f"!{save}.disabled", session), "the completed password form")
+        self.browser.eval(f"{save}.click()", session)
+        self.wait(lambda: self.saved_users(session) == [username], "only this profile's saved login")
+
     def test_command_close_reopens_the_same_data_after_quit(self) -> None:
-        data, _, home_url = self.show_work()
+        self.save_credential(self.browser.active_session(), "home-fixture")
+        data, work, home_url = self.show_work()
+        self.save_credential(work, "work-fixture")
+        self.load(work, self.browser.server.url("/page?work"))
+        self.assertTrue((self.browser.profile / data / "Login Data").is_file())
 
         def catalog():
             read = subprocess.run(["defaults", "read", E2E_BUNDLE_ID, "MerlinShell.spaces"],
@@ -191,6 +222,19 @@ class SpaceReopenTest(SpaceCase):
         self.assertEqual(self.cookie_in(work), "who=work")
         folder = self.browser.shell_call("bookmarks.folder", {"folderId": parent})["result"]
         self.assertTrue(any(b["title"] == "Kept from Work" for b in folder["items"]))
+        self.load(work, self.manager_url)
+        self.assertEqual(self.saved_users(work), ["work-fixture"])
+
+        # This is the same profile deletion operation the confirmed Delete Space action uses.
+        reply = self.browser.shell_call("spaces.deleteData", {"data": data})
+        self.assertTrue(reply.get("ok"), reply)
+        self.wait(lambda: not self.pages_with_other_data(), "the deleted Space to close")
+        self.browser.restart()
+        self.wait(lambda: not (self.browser.profile / data / "Login Data").exists(), "Work's password store to go")
+        home = self.wait(lambda: next((p for p in self.pages() if p["url"] == home_url), None), "the surviving Home tab")
+        session = self.browser.cdp.session_for(home["targetId"])
+        self.load(session, self.manager_url)
+        self.assertEqual(self.saved_users(session), ["home-fixture"])
 
 
 class SpaceWindowCloseTest(SpaceCase):
