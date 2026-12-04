@@ -406,13 +406,19 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   // Bookmarks added, removed or moved anywhere (the Library, another window, sync).
   void BookmarkModelChanged() override { Changed(); }
   void BookmarkModelBeingDeleted() override { bookmarks_.Reset(); }
-  void OnDownloadCreated(content::DownloadManager*, download::DownloadItem*) override { Changed(); }
-  void OnDownloadUpdated(content::DownloadManager*, download::DownloadItem*) override { Changed(); }
-  void OnDownloadRemoved(content::DownloadManager*, download::DownloadItem*) override { Changed(); }
-  void OnDownloadDestroyed(content::DownloadManager*, download::DownloadItem*) override { Changed(); }
+  void DownloadsChanged() {
+    recent_downloads_.reset();
+    ScheduleSnapshot();
+  }
+  void OnManagerInitialized(content::DownloadManager*) override { DownloadsChanged(); }
+  void OnManagerGoingDown(content::DownloadManager*) override { recent_downloads_.emplace(); }
+  void OnDownloadCreated(content::DownloadManager*, download::DownloadItem*) override { DownloadsChanged(); }
+  void OnDownloadUpdated(content::DownloadManager*, download::DownloadItem*) override { DownloadsChanged(); }
+  void OnDownloadRemoved(content::DownloadManager*, download::DownloadItem*) override { DownloadsChanged(); }
+  void OnDownloadDestroyed(content::DownloadManager*, download::DownloadItem*) override { DownloadsChanged(); }
   void WatchDownloads() {
     downloads_ = std::make_unique<download::AllDownloadItemNotifier>(browser_->GetProfile()->GetDownloadManager(), this);
-    Changed();
+    DownloadsChanged();
   }
   void Changed();
   void ScheduleSnapshot();
@@ -504,6 +510,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   // Keyed by the tab's contents only to find a watch again; never followed.
   std::map<const content::WebContents*, std::unique_ptr<MediaWatch>> media_;
   PrefChangeRegistrar prefs_;
+  std::optional<List> recent_downloads_;
   std::unique_ptr<download::AllDownloadItemNotifier> downloads_;
   base::WeakPtrFactory<WindowState> weak_factory_{this};
 };
@@ -909,7 +916,8 @@ Dict WindowState::Snapshot() {
   });
   // Running downloads and the most recent others; the Library asks for all
   // of them with downloads.list. The history can hold thousands.
-  List downloads = modal_browser::MerlinDownloadsList(browser_->GetProfile(), 10);
+  if (!recent_downloads_)
+    recent_downloads_ = modal_browser::MerlinDownloadsList(browser_->GetProfile(), 10);
   Dict appearance = browser_->GetProfile()->GetPrefs()->GetDict("merlin.shell.appearance").Clone();
   if (!appearance.FindString("mode")) appearance.Set("mode", "system");
   if (!appearance.FindString("accent")) appearance.Set("accent", "fern");  // Sage, the default workspace colour.
@@ -940,7 +948,7 @@ Dict WindowState::Snapshot() {
     .Set("tabs", std::move(tabs)).Set("groups", std::move(groups))
     .Set("peek", modal_browser::MerlinPeekState(browser_))
     .Set("activeTabId", strip->active_index() >= 0 ? base::Value(TabId(strip->GetTabAtIndex(strip->active_index()))) : base::Value())
-    .Set("downloads", std::move(downloads)).Set("prompt", prompts.empty() ? base::Value() : base::Value(prompts.front().description.Clone()))
+    .Set("downloads", recent_downloads_->Clone()).Set("prompt", prompts.empty() ? base::Value() : base::Value(prompts.front().description.Clone()))
     .Set("appearance", std::move(appearance)).Set("find", find.Clone()).Set("split", std::move(split))
     .Set("switcher", switcher ? switcher->State() : base::Value())
     // A page in fullscreen (HTML video, a PDF, a game) fills the window
