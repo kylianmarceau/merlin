@@ -36,10 +36,10 @@ void LoadSpaceData(std::string_view id, base::OnceCallback<void(Profile*)> done)
 void CreateSpaceData(std::string_view name,
                      base::OnceCallback<void(Profile*)> done);
 
-// Deletes the data `id` names, closing its windows first, without asking.
-// Home's data ("Default") is never deleted. Returns an error to show, or
-// empty once the deletion is under way.
-std::string DeleteSpaceData(std::string_view id);
+// Reports success once Chromium has committed deletion (including an already
+// removed profile on retry), or an error if window closure was cancelled.
+void DeleteSpaceData(std::string_view id,
+                     base::OnceCallback<void(std::string)> done);
 
 // Merlin's settings are the same in every space's data: these keep them so.
 // Starts keeping `profile`'s settings the same as the others', taking Home's

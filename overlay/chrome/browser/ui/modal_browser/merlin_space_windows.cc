@@ -73,12 +73,22 @@ struct Member {
 struct Registry {
   std::map<const BrowserWindowInterface*, Member> members;
   std::set<std::string> closing;
+  std::set<std::string> deleting_data;
   uint64_t order = 0;
 };
 
 Registry& GetRegistry() {
   static base::NoDestructor<Registry> registry;
   return *registry;
+}
+
+void SetClosingAlone(const std::string& data, bool closing) {
+  for (auto& [browser, member] : GetRegistry().members) {
+    auto* window = const_cast<BrowserWindowInterface*>(browser);
+    if (SpaceDataId(window->GetProfile()) == data) {
+      member.closing_alone = closing;
+    }
+  }
 }
 
 bool InGroups(const BrowserWindowInterface* browser) {
@@ -368,13 +378,22 @@ bool SpaceWindowClosesQuietly(const BrowserWindowInterface* browser) {
                     !member->shown || member->closing_alone);
 }
 
-std::string DeleteSpaceDataAndWindows(const std::string& data) {
-  for (auto& [browser, member] : GetRegistry().members) {
-    if (SpaceDataId(const_cast<BrowserWindowInterface*>(browser)->GetProfile()) == data) {
-      member.closing_alone = true;
-    }
+void DeleteSpaceDataAndWindows(const std::string& data,
+                               base::OnceCallback<void(std::string)> done) {
+  if (!GetRegistry().deleting_data.insert(data).second) {
+    std::move(done).Run("Space deletion is already in progress");
+    return;
   }
-  return DeleteSpaceData(data);
+  SetClosingAlone(data, true);
+  DeleteSpaceData(data, base::BindOnce(
+      [](std::string data, base::OnceCallback<void(std::string)> done,
+         std::string error) {
+        GetRegistry().deleting_data.erase(data);
+        if (!error.empty()) {
+          SetClosingAlone(data, false);
+        }
+        std::move(done).Run(std::move(error));
+      }, data, std::move(done)));
 }
 
 int SpaceWindowTabCount(BrowserWindowInterface* browser) {

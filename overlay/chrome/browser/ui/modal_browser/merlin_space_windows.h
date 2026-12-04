@@ -58,8 +58,8 @@ int SpaceWindowTabCount(BrowserWindowInterface* browser);
 
 // Deletes the space data `data` (merlin_space_data.h DeleteSpaceData). Its
 // windows close on their own, without taking their groups' other windows.
-// Returns an error to show, or empty.
-std::string DeleteSpaceDataAndWindows(const std::string& data);
+void DeleteSpaceDataAndWindows(
+    const std::string& data, base::OnceCallback<void(std::string)> done);
 
 // The shell's requests (merlin_shell_services.cc).
 //

@@ -994,7 +994,7 @@ bool RunSpaces(BrowserWindowInterface* browser,
       Fail(std::move(reply), "Invalid space");
       return true;
     }
-    answer(std::move(reply), DeleteSpaceDataAndWindows(*data));
+    DeleteSpaceDataAndWindows(*data, base::BindOnce(answer, std::move(reply)));
   } else {
     return false;
   }

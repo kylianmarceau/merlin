@@ -20,6 +20,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/merlin_adblock/service.h"
 #include "chrome/browser/profiles/delete_profile_helper.h"
+#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
@@ -334,18 +335,33 @@ void CreateSpaceData(std::string_view name,
           std::move(done)));
 }
 
-std::string DeleteSpaceData(std::string_view id) {
-  if (id == kFirstSpaceData) {
-    return "Home’s data can’t be deleted";
+void DeleteSpaceData(std::string_view id,
+                     base::OnceCallback<void(std::string)> done) {
+  if (id == kFirstSpaceData || !IsSpaceDataId(id) || !Manager()) {
+    std::move(done).Run(id == kFirstSpaceData ? "Home’s data can’t be deleted"
+                                             : "Invalid space data");
+    return;
   }
   const base::FilePath path = KnownPath(id);
-  ProfileManager* manager = Manager();
-  if (path.empty() || !manager) {
-    return "That space’s data is already gone";
+  if (path.empty() || IsProfileDirectoryMarkedForDeletion(path)) {
+    // A retry after a restart may find Chromium has already removed it.
+    std::move(done).Run({});
+    return;
   }
-  manager->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(
-      path, base::DoNothing(), ProfileMetrics::DELETE_PROFILE_SETTINGS);
-  return std::string();
+  // Chromium can discard its profile-loaded callback both on cancellation
+  // and when another loaded profile is already active. By then a successful
+  // deletion has been committed to Local State, including crash recovery.
+  base::ScopedClosureRunner finished(base::BindOnce(
+      [](base::FilePath path, base::OnceCallback<void(std::string)> done) {
+        std::move(done).Run(IsProfileDirectoryMarkedForDeletion(path)
+                                ? std::string()
+                                : "Space deletion was cancelled");
+      },
+      path, std::move(done)));
+  Manager()->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(
+      path, base::BindOnce([](base::ScopedClosureRunner, Profile*) {},
+                           std::move(finished)),
+      ProfileMetrics::DELETE_PROFILE_SETTINGS);
 }
 
 void ShareSpaceSettings(Profile* profile) {
