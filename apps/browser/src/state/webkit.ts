@@ -323,6 +323,7 @@ function onPageEvent(event: WebKitEvent) {
       const s = event.state;
       patch(tabId, {
         url: s.url || wk.url, title: s.title, loading: s.loading, canGoBack: s.canGoBack, canGoForward: s.canGoForward,
+        downloadURL: s.url && s.url !== wk.url ? undefined : wk.downloadURL,
         crashed: s.crashed, color: s.color, surface: s.surface, favicon: s.favicon,
         faviconKey: s.favicon ? (s.favicon === wk.favicon && wk.faviconKey ? wk.faviconKey : iconKey(s.favicon)) : undefined,
       });
@@ -330,7 +331,13 @@ function onPageEvent(event: WebKitEvent) {
     }
     case 'openTab':
       if (!window) break;
-      if (event.download) showStatusMessage(window.store, 'Pages in WebKit can’t download files. Open the site in Chromium to download it.', false);
+      if (event.download) {
+        const url = event.retry && siteOf(event.url) ? event.url : undefined;
+        patch(tabId, { downloadURL: url });
+        showStatusMessage(window.store, url
+          ? 'Choose Retry Download in Chromium from the site menu. Chromium uses its own sign-in.'
+          : 'Open the site in Chromium from the site menu, then start the download there.', false);
+      }
       else if (event.peek || event.groupLink) {
         void window.engine.call('tabs.create', { url: event.url, ...(event.peek ? { peek: true } : { opener: tabId }) })
           .catch(error => showStatusMessage(window.store, String(error)));

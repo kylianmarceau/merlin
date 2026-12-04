@@ -508,6 +508,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   let webView: MerlinWKWebView
   private var observations: [NSKeyValueObservation] = []
   private var queued = false
+  private var lastMainMethod = "GET"
   private var crashed = false
   private var closed = false
   private var favicon: String?
@@ -712,6 +713,12 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
     guard let url = action.request.url else { return decisionHandler(.allow) }
     let scheme = url.scheme?.lowercased() ?? ""
+    if action.targetFrame?.isMainFrame == true { lastMainMethod = action.request.httpMethod ?? "GET" }
+    if action.shouldPerformDownload {
+      decisionHandler(.cancel)
+      emit("openTab", ["url": url.absoluteString, "download": true, "retry": action.request.httpMethod == "GET"])
+      return
+    }
     // Other apps' links (mailto:, itms-apps:) are not opened from here.
     guard ["http", "https", "about", "data", "blob"].contains(scheme) else { return decisionHandler(.cancel) }
     if action.navigationType == .linkActivated && (scheme == "http" || scheme == "https") {
@@ -732,9 +739,11 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
     // WebKit pages don't download; Chromium does.
-    if response.isForMainFrame && !response.canShowMIMEType {
+    let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?
+      .components(separatedBy: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
+    if response.isForMainFrame && (!response.canShowMIMEType || disposition == "attachment") {
       decisionHandler(.cancel)
-      if let url = response.response.url { emit("openTab", ["url": url.absoluteString, "download": true]) }
+      if let url = response.response.url { emit("openTab", ["url": url.absoluteString, "download": true, "retry": lastMainMethod == "GET"]) }
       return
     }
     decisionHandler(.allow)

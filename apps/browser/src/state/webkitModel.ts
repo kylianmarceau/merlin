@@ -9,6 +9,8 @@ import type { Snapshot, Tab } from '../platform/protocol';
 
 export type WebKitTab = {
   toolbarHidden?: boolean;
+  /** A GET the person can explicitly retry in Chromium, while still on the page that requested it. */
+  downloadURL?: string;
   url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; crashed: boolean;
   color?: string; surface?: string;
   /** The page's icon as a data URL, and the favicon key it is shown under. */

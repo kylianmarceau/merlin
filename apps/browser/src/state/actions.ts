@@ -11,7 +11,7 @@ import { dropOutcome, type DropTarget, type SplitSide } from './tabDrag';
 import { beforeIdFor, overZone, placeAt, slotAt, type GridZone } from './favouriteGrid';
 import { withLook, type TabLook } from './tabLooks';
 import { tabUnits } from './splits';
-import { moveSite, navigateWebKitTab, runPageCommand } from './webkit';
+import { moveSite, navigateWebKitTab, runPageCommand, webKitTab } from './webkit';
 import { groupColors, type Appearance, type Calls, type DownloadAction, type EngineClient, type GroupColor, type Method, type Request,
   type Requests } from '../platform/protocol';
 import { currentSuggestions, moveSelection, startQuery, suggestionChoice } from './omnibox';
@@ -727,15 +727,22 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
     async engineMenu() {
       const tab = active();
       if (!tab || tab.engine !== 'webkit') return;
+      const download = webKitTab(tab.id)?.downloadURL;
       const items: MenuItem[] = [
         { id: 'about', title: 'Shown in WebKit, which plays protected video', enabled: false, symbol: 'safari' },
         { id: 'signins', title: 'WebKit keeps its own sign-ins', enabled: false },
         { separator: true },
+        { id: 'site', title: 'Site Controls…' },
+        ...(download ? [{ id: 'retry', title: 'Retry Download in Chromium' }] : []),
         { id: 'chromium', title: 'Open Site in Chromium' },
       ];
       let choice: string | null;
       try { choice = await menu(items); } catch (e) { fail(e); return; }
-      if (choice === 'chromium') {
+      if (active()?.id !== tab.id || webKitTab(tab.id)?.url !== tab.url) return;
+      if (choice === 'site') await actions.siteInfo();
+      else if (choice === 'retry' && download && webKitTab(tab.id)?.downloadURL === download) {
+        await run('downloads.retryWebKit', { tabId: tab.id, url: download });
+      } else if (choice === 'chromium') {
         try { await moveSite(store, tab.url, 'chromium'); } catch (e) { fail(e); }
       }
     },

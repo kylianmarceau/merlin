@@ -13,7 +13,7 @@ export type WebKitCommand = 'back' | 'forward' | 'reload' | 'reloadFromOrigin' |
 export type WebKitEvent =
   | { type: 'pageState'; state: WebKitPageState }
   /** A link or script on the page opened a window, or a file to download. */
-  | { type: 'openTab'; tabId: string; url: string; download: boolean; peek: boolean; groupLink: boolean }
+  | { type: 'openTab'; tabId: string; url: string; download: boolean; retry: boolean; peek: boolean; groupLink: boolean }
   | { type: 'toolbarDirection'; tabId: string; down: boolean }
   /** A page shortcut (Command-R, Command-[ …) pressed while the page had the keys. */
   | { type: 'pageKey'; tabId: string; command: WebKitCommand }
@@ -61,7 +61,7 @@ export function parseWebKitEvent(name: string, body: Record<string, unknown>): W
       canGoForward: body.canGoForward === true, crashed: body.crashed === true,
       color: optional(body.color), surface: optional(body.surface), favicon: optional(body.favicon),
     } };
-    case 'openTab': return body.url && typeof body.url === 'string' ? { type: 'openTab', tabId, url: body.url, download: body.download === true, peek: body.peek === true, groupLink: body.groupLink === true } : null;
+    case 'openTab': return body.url && typeof body.url === 'string' ? { type: 'openTab', tabId, url: body.url, download: body.download === true, retry: body.retry === true, peek: body.peek === true, groupLink: body.groupLink === true } : null;
     case 'toolbarDirection': return { type: 'toolbarDirection', tabId, down: body.down === true };
     case 'pageKey': return commands.includes(str(body.command)) ? { type: 'pageKey', tabId, command: str(body.command) as WebKitCommand } : null;
     case 'reopenTab': return { type: 'reopenTab', tabId };

@@ -108,6 +108,9 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/download/public/common/download_item.h"
+#include "components/download/public/common/download_url_parameters.h"
+#include "content/public/browser/download_manager.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/url_formatter/url_fixer.h"
 #include "content/public/browser/browser_thread.h"
@@ -1478,6 +1481,33 @@ char* Call(const char* window, const char* method, const char* json) {
       else if (*key == shell::palette_key::kPrevious) controller->OnPaletteKey(Key::Previous);
       else return Error("Invalid command menu key");
     } else return Error("Unknown command menu action");
+    return Ok();
+  }
+  if (name == shell::method::kDownloadsRetryWebKit) {
+    const int at = FindTab(strip, args->FindString("tabId"));
+    const auto* raw_url = args->FindString("url");
+    const GURL url(raw_url ? *raw_url : std::string());
+    if (at < 0 || !modal_browser::ShowsWebKit(strip->GetWebContentsAt(at)) ||
+        !url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() || url.has_password())
+      return Error("This download cannot be retried");
+    constexpr auto annotation = net::DefineNetworkTrafficAnnotation("merlin_webkit_download_retry", R"(
+      semantics {
+        sender: "Merlin WebKit download retry"
+        description: "Fetches a file that a WebKit tab offered for download."
+        trigger: "The user chooses Retry Download in Chromium from the site menu."
+        data: "The file URL and any applicable credentials in Chromium's profile."
+        destination: WEBSITE
+      }
+      policy {
+        cookies_allowed: YES
+        cookies_store: "user"
+        setting: "This download only runs on explicit user request."
+        policy_exception_justification: "Not implemented."
+      })");
+    auto* frame = strip->GetWebContentsAt(at)->GetPrimaryMainFrame();
+    auto params = frame->CreateDownloadUrlParameters(url, annotation);
+    params->set_has_user_gesture(true);
+    browser->GetProfile()->GetDownloadManager()->DownloadUrl(std::move(params));
     return Ok();
   }
   if (name == shell::method::kDownloadsOpenFolder) {

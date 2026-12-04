@@ -35,6 +35,7 @@ export const callMethods = [
   'downloads.cancel',
   'downloads.act',
   'downloads.openFolder',
+  'downloads.retryWebKit',
   'permissions.answer',
   'prompts.update',
   'appearance.set',

@@ -235,6 +235,7 @@ export type Calls = {
   'downloads.open': { args: { downloadId: string }; result: null };
   'downloads.cancel': { args: { downloadId: string }; result: null };
   'downloads.act': { args: { downloadId: string; action: DownloadAction }; result: null };
+  'downloads.retryWebKit': { args: { tabId: string; url: string }; result: null };
   'downloads.openFolder': { args: {}; result: null };
   'permissions.answer': { args: { promptId: string; actionId: string; text?: string; secret?: string; suppress?: boolean }; result: null };
   'prompts.update': { args: { promptId: string; text: string }; result: null };

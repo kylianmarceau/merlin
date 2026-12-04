@@ -26,7 +26,7 @@ Chromium.
 | Sign-in pop-ups that keep `window.opener` | Supported for the same site; another site's opens a tab | e2e `test_webkit` |
 | Modal keys (Normal mode, counts, sequences) | Unavailable: browser shortcuts still reach the shell | By hand |
 | Hints, find in page, `:edit` and the outline | Unavailable: they refuse rather than act on the hidden Chromium page | e2e `test_webkit` |
-| Downloads | WebKit stops the download. Reopen the site in Chromium to retry. Chromium has its own cookies and the site may ask you to sign in again | By hand |
+| Downloads | WebKit stops the download. For an HTTP GET, choose Retry Download in Chromium in the address field’s site menu. For a form submission, a page-generated file, or a site requiring sign-in, choose Open Site in Chromium and start the download there. Chromium uses its own cookies | By hand |
 | Ad blocking | Unavailable: Merlin's blocker is built into Chromium | Not tested (nothing to test) |
 | Extensions | Unavailable: extensions run only in Chromium tabs | Not tested (nothing to test) |
 | Chromium's settings: site permissions, cookies, saved passwords, autofill, Safe Browsing, HTTPS-First | Unavailable: they apply to Chromium tabs only. WebKit keeps its own cookies and site data | By hand |

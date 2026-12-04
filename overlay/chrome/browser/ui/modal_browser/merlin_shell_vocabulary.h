@@ -48,6 +48,7 @@ inline constexpr char kDownloadsOpen[] = "downloads.open";
 inline constexpr char kDownloadsCancel[] = "downloads.cancel";
 inline constexpr char kDownloadsAct[] = "downloads.act";
 inline constexpr char kDownloadsOpenFolder[] = "downloads.openFolder";
+inline constexpr char kDownloadsRetryWebKit[] = "downloads.retryWebKit";
 inline constexpr char kPermissionsAnswer[] = "permissions.answer";
 inline constexpr char kPromptsUpdate[] = "prompts.update";
 inline constexpr char kAppearanceSet[] = "appearance.set";
@@ -104,7 +105,7 @@ inline constexpr char kSpacesDeleteData[] = "spaces.deleteData";
 // nativeOnly
 inline constexpr char kApplicationWindows[] = "application.windows";
 inline constexpr char kTestShell[] = "test.shell";
-inline constexpr std::array<std::string_view, 57> kCalls = {
+inline constexpr std::array<std::string_view, 58> kCalls = {
     kWindowSnapshot,
     kFindQuery,
     kFindClose,
@@ -139,6 +140,7 @@ inline constexpr std::array<std::string_view, 57> kCalls = {
     kDownloadsCancel,
     kDownloadsAct,
     kDownloadsOpenFolder,
+    kDownloadsRetryWebKit,
     kPermissionsAnswer,
     kPromptsUpdate,
     kAppearanceSet,

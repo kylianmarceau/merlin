@@ -190,7 +190,7 @@ export function AddressField({ variant = 'toolbar', compact = false, listens = t
       tone={tab?.bookmarked ? 'textAccent' : undefined} size="small" onPress={() => { if (tab) void actions.bookmarkTab(tab.id); }} /></Animated.View>}
     {!editing && page && hovered && <IconButton label="Copy link" keys={['⇧', '⌘', 'C']} icon="link" size="small"
       onPress={() => { if (tab) void actions.copyAddress(tab.url); }} />}
-    {!editing && !start && tab?.engine === 'webkit' && <IconButton label="Shown in WebKit. Show engine options" icon="safari"
+    {!editing && !start && tab?.engine === 'webkit' && <IconButton label="Shown in WebKit. Show site controls and engine options" icon="safari"
       tone="siteSecure" size="small" onFrame={f => actions.setAnchor('site', f)} onPress={() => void actions.engineMenu()} />}
     {!editing && !start && tab?.engine !== 'webkit' && <IconButton label={`${badge.label}. Show site controls`} tip={`${badge.label} · Site settings`}
       icon={badge.icon} tone={badge.tone} size="small"
