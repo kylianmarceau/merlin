@@ -6,7 +6,13 @@ import simd
 final class FlightCanvas: MTKView, MTKViewDelegate {
   var onHold: ((Bool) -> Void)?
   weak var journey: MerlinSnowJourney?
-  let renderer: FlightRenderer
+  var onRendererNeeded: (() -> Void)?
+  private var renderer: FlightRenderer?
+  private var idleRelease: DispatchWorkItem?
+  private var renderUntil = 0.0
+  private(set) var sceneVisible = false
+  private var finished = false
+  private var presented = false
   private let origin = CACurrentMediaTime()
   var particleTime: CFTimeInterval { CACurrentMediaTime() - origin }
   private var previousFrame = CACurrentMediaTime()
@@ -28,11 +34,62 @@ final class FlightCanvas: MTKView, MTKViewDelegate {
     depthStencilPixelFormat = .depth32Float
     framebufferOnly = false
     colorPixelFormat = .bgra8Unorm
+    isPaused = true
     preferredFramesPerSecond = 60
     delegate = self
   }
   required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   override var mouseDownCanMoveWindow: Bool { false }
+
+  func install(_ renderer: FlightRenderer) {
+    self.renderer = renderer
+    if sceneVisible { isPaused = false }
+    else if finished { retireRendererWhenIdle() }
+  }
+
+  func setVisible(_ visible: Bool) {
+    guard visible != sceneVisible else { return }
+    sceneVisible = visible
+    if visible {
+      if !finished || !presented { requestFrame() }
+    } else {
+      isPaused = true
+      if finished { retireRendererWhenIdle() }
+    }
+  }
+
+  func finish() {
+    finished = true
+    presented = false
+    if sceneVisible { requestFrame() }
+    else { retireRendererWhenIdle() }
+  }
+
+  // The paused Metal layer keeps its last drawable on screen. Let go of the
+  // terrain and simulation buffers after the grains have come to rest.
+  private func retireRendererWhenIdle() {
+    guard renderer != nil, idleRelease == nil else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.idleRelease = nil
+      if self.isPaused && self.finished { self.renderer = nil }
+    }
+    idleRelease = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: work)
+  }
+
+  func requestFrame() {
+    guard sceneVisible else { return }
+    idleRelease?.cancel()
+    idleRelease = nil
+    if renderer == nil { onRendererNeeded?() }
+    else { isPaused = false }
+  }
+
+  private func stir() {
+    renderUntil = CACurrentMediaTime() + 1.8
+    requestFrame()
+  }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -53,6 +110,7 @@ final class FlightCanvas: MTKView, MTKViewDelegate {
     let location = convert(event.locationInWindow, from: nil)
     let pos = SIMD2(Float((2*location.x-bounds.width)/bounds.height),
                     Float((2*location.y/bounds.height-1)*(isFlipped ? -1 : 1)))
+    stir()
     hover = simd_clamp(pos, SIMD2(repeating: -1), SIMD2(repeating: 1))
     defer { pointer = pos }
     guard let last = pointer else { return }
@@ -85,7 +143,7 @@ final class FlightCanvas: MTKView, MTKViewDelegate {
   override func mouseEntered(with event: NSEvent) { pointer = nil; sample(event) }
   override func mouseMoved(with event: NSEvent) { sample(event) }
   override func mouseExited(with event: NSEvent) {
-    if holdStart == nil { pointer = nil; hover = .zero }
+    if holdStart == nil { pointer = nil; hover = .zero; stir() }
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -109,25 +167,35 @@ final class FlightCanvas: MTKView, MTKViewDelegate {
     hover = .zero
     window?.invalidateCursorRects(for: self)
     onHold?(false)
+    stir()
   }
 
-  func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+  func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+    presented = false
+    requestFrame()
+  }
   func draw(in view: MTKView) {
+    guard sceneVisible, let renderer else { isPaused = true; return }
+    let now = CACurrentMediaTime()
+    if finished && holdStart == nil && now >= renderUntil {
+      isPaused = true
+      retireRendererWhenIdle()
+    }
     guard let pass = currentRenderPassDescriptor, let surface = currentDrawable,
           let command = renderer.queue.makeCommandBuffer() else { return }
-    let now = CACurrentMediaTime()
     let dt = Float(min(0.1,now-previousFrame))
     previousFrame = now
     if holdStart == nil { orbit *= exp(-dt*1.35) }
     let target = SIMD4(orbit.x,orbit.y,hover.x,hover.y)
     pose += (target-pose)*(1-exp(-dt*11))
-    let elapsed = min(FlightRenderer.duration, (holdStart ?? now)-origin-heldDuration)
+    let elapsed = finished ? FlightRenderer.duration : min(FlightRenderer.duration, (holdStart ?? now)-origin-heldDuration)
     let frame = FlightFrame(viewport: SIMD4(Float(drawableSize.width), Float(drawableSize.height),
                                              Float(elapsed), Float(now-origin)), pose: pose, form: form)
     renderer.encode(command, pass: pass, frame: frame, strokes: strokes)
     strokes.removeAll(keepingCapacity: true)
-    journey?.captureOpening(surface.texture, in: command)
+    journey?.captureOpening(surface.texture, in: command, resting: isPaused)
     command.present(surface)
     command.commit()
+    presented = true
   }
 }

@@ -56,6 +56,8 @@ final class MerlinSnowJourney: ExpoView {
   }()
   private let glass = CAMetalLayer()
   private var captures = [Int: MTLTexture]()
+  weak var openingCanvas: FlightCanvas? { didSet { restingOpening = nil } }
+  private var restingOpening: MTLTexture?
   private var opening: MTLTexture?
   private var openingPending = false
   private var segment: (from: Int, to: Int, progress: Double)?
@@ -86,6 +88,7 @@ final class MerlinSnowJourney: ExpoView {
       glass.frame = bounds
       captures.removeAll()
       opening = nil
+      restingOpening = nil
     }
     bindScroll()
     update()
@@ -137,6 +140,7 @@ final class MerlinSnowJourney: ExpoView {
           if from != 0 { opening = nil }
         }
         segment = (from, to, progress)
+        if from == 0 && opening == nil && restingOpening == nil && !openingPending { openingCanvas?.requestFrame() }
         scheduleDraw()
         return
       }
@@ -147,8 +151,9 @@ final class MerlinSnowJourney: ExpoView {
 
   /// Read the actual falcon frame on the film's queue before it is presented.
   /// Ignore a completed capture if the user has already scrolled back to rest.
-  func captureOpening(_ source: MTLTexture, in command: MTLCommandBuffer) {
-    guard segment?.from == 0, opening == nil, !openingPending else { return }
+  func captureOpening(_ source: MTLTexture, in command: MTLCommandBuffer, resting: Bool) {
+    if !resting { restingOpening = nil }
+    guard !openingPending, resting || (segment?.from == 0 && opening == nil) else { return }
     let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: source.pixelFormat,
       width: source.width, height: source.height, mipmapped: false)
     desc.storageMode = .private
@@ -161,7 +166,9 @@ final class MerlinSnowJourney: ExpoView {
       DispatchQueue.main.async {
         guard let self else { return }
         self.openingPending = false
-        if result.status == .completed && self.segment?.from == 0 {
+        guard result.status == .completed else { return }
+        if resting { self.restingOpening = copy }
+        if self.segment?.from == 0 {
           self.opening = copy
           self.scheduleDraw()
         }
@@ -183,7 +190,7 @@ final class MerlinSnowJourney: ExpoView {
     guard let segment, let window, window.occlusionState.contains(.visible),
           !isHiddenOrHasHiddenAncestor, bounds.width > 1, bounds.height > 1, let renderer else { return }
     func texture(_ station: Int, trailing: Bool) -> MTLTexture? {
-      if station == 0 { return opening }
+      if station == 0 { return opening ?? restingOpening }
       if let saved = captures[station] { return saved }
       let page = pages.allObjects.first { $0.station == station }
       let image = page?.image(height: bounds.height, trailing: trailing, device: renderer.device)

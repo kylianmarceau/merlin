@@ -161,7 +161,8 @@ final class FlightRenderer {
     if previous == nil { clear.fill(buffer: baseDensity, range: 0..<baseDensity.length, value: 0) }
     clear.endEncoding()
     guard let compute = command.makeComputeCommandEncoder() else { return }
-    formBlend += (frame.form - formBlend) * (1 - exp(-dt * 4))
+    if previous == nil { formBlend = frame.form }
+    else { formBlend += (frame.form - formBlend) * (1 - exp(-dt * 4)) }
     f.form = formBlend
     compute.setBuffer(grains, offset: 0, index: 0)
     compute.setBuffer(motion, offset: 0, index: 1)
