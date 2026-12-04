@@ -38,6 +38,9 @@ export type Space = {
   saved?: string;
   /** Its data (Snapshot.data); absent for Home's ("Default"). */
   data?: string;
+  /** A confirmed deletion awaiting completion or an explicit retry. */
+  deleting?: true;
+  closed?: true;
 };
 
 /** The data Merlin started with: Home's, and every space's that doesn't keep its own. */
@@ -121,7 +124,7 @@ export function savedNameFor(name: string) {
 }
 
 /** Spaces read back from the preference, keeping only well-formed ones (and no two with one ID). */
-export function parseSpaces(raw: string | null): Space[] {
+export function parseSpaces(raw: string | null, limit = maxSpaces): Space[] {
   if (!raw) return [];
   let value: unknown;
   try { value = JSON.parse(raw); } catch { return []; }
@@ -139,10 +142,23 @@ export function parseSpaces(raw: string | null): Space[] {
     const space: Space = { id: s.id, name, icon: s.icon, theme: parseWorkspaceTheme(s.theme) };
     if (typeof s.saved === 'string' && savedPattern.test(s.saved)) space.saved = s.saved;
     if (typeof s.data === 'string' && s.data !== homeData && isSpaceData(s.data)) space.data = s.data;
+    if (space.data && s.deleting === true) space.deleting = true;
+    if (item.closed === true) space.closed = true;
     out.push(space);
-    if (out.length >= maxSpaces) break;
+    if (out.length >= limit) break;
   }
   return out;
+}
+
+/** Reads the original list as well as lists with reversible closed spaces. */
+export function readSpaceCatalog(raw: string | null): { spaces: Space[]; closedSpaces: Space[] } {
+  const records = parseSpaces(raw, Infinity);
+  return { spaces: records.filter(s => !s.closed).slice(0, maxSpaces),
+    closedSpaces: records.filter(s => s.closed).map(({ closed, ...s }) => s) };
+}
+
+export function writeSpaceCatalog(spaces: Space[], closed: Space[]) {
+  return JSON.stringify([...spaces, ...closed.map(s => ({ ...s, closed: true }))]);
 }
 
 /**

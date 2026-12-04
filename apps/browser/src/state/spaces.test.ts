@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Tab } from './types';
 import {
-  arrivalTab, cleanName, dataLeftUnused, dataOf, findSpace, listNames, maxSpaces, neighbour, nextName, ownSpaces, parseSpaces, savedNameFor,
+  arrivalTab, cleanName, dataLeftUnused, dataOf, findSpace, listNames, maxSpaces, neighbour, nextName, ownSpaces, parseSpaces, readSpaceCatalog, writeSpaceCatalog, savedNameFor,
   savedSpaces, sharingWith, spaceView, startingSpace, strays, swipeOffset, swipeOutcome, tabsOf, type Space,
 } from './spaces';
 
@@ -151,4 +151,15 @@ test('a space keeps its data across a restart, and only well-formed data', () =>
     { id: 'd', name: 'D', icon: 'house', theme: null, data: 'Profile 01' },
   ]);
   assert.deepEqual(parseSpaces(raw).map(s => s.data), ['Profile 3', undefined, undefined, undefined]);
+});
+
+test('closed spaces retain ownership across restarts and pending deletions remain retryable', () => {
+  const shared = sp('work', { data: 'Profile 1' });
+  const closed = sp('side', { data: 'Profile 1' });
+  const deleting = sp('gone', { data: 'Profile 2', deleting: true });
+  const old = readSpaceCatalog(JSON.stringify([shared]));
+  assert.deepEqual(old, { spaces: [shared], closedSpaces: [] });
+  const next = readSpaceCatalog(writeSpaceCatalog([shared, deleting], [closed]));
+  assert.deepEqual(next, { spaces: [shared, deleting], closedSpaces: [closed] });
+  assert.equal(dataLeftUnused([...next.spaces, ...next.closedSpaces], shared.id), false);
 });

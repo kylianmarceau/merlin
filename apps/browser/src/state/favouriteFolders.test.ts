@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Tab } from './types';
-import { foldInto, gridItems, homeKey, leaveFolder, parseFolders, renameFolder, ungroupFolder, type FavouriteFolder } from './favouriteFolders';
+import { forgetDataFolders, foldInto, gridItems, homeKey, leaveFolder, parseFolders, renameFolder, ungroupFolder, type FavouriteFolder } from './favouriteFolders';
 
 const tab = (id: string, url: string): Tab => ({ id, title: id, url, loading: false, pinned: true, audible: false,
   canGoBack: false, canGoForward: false });
@@ -51,4 +51,14 @@ test('saved folders are read back, and anything malformed is dropped', () => {
   assert.deepEqual(parseFolders('[{"id":"f","members":["a","b"]}, 3, null]'), []);
   assert.deepEqual(parseFolders('not json'), []);
   assert.deepEqual(parseFolders(null), []);
+});
+
+test('deleting dedicated data removes only its keys and prunes single-member folders', () => {
+  const folders = [
+    { id: 'a', name: '', members: ['https://home.test', 'Profile 1|https://private.test'] },
+    { id: 'b', name: 'Keep', members: ['Profile 10|https://work.test', 'https://home2.test', 'Profile 1|https://more.test'] },
+  ];
+  assert.deepEqual(forgetDataFolders(folders, 'Profile 1'), [
+    { id: 'b', name: 'Keep', members: ['Profile 10|https://work.test', 'https://home2.test'] },
+  ]);
 });

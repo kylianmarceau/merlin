@@ -187,9 +187,12 @@ same in every space. Going to a space with other data shows that space's
 own window in the same place, so its pages don't slide in with a swipe, and
 in full screen the window enters full screen again. Moving a tab to a space
 with other data opens its page again there, signed in as that space is.
-Deleting the last space that uses some data deletes that data too; Home's
-data is never deleted. Saved spaces open with the data of the window you
-open them in.
+**Close Space** or `:space close` closes its tabs and keeps its data. Choose
+**Reopen Closed Space** from a space’s menu, or use `:space go` with its
+name. **Delete Space…** asks for confirmation before removing the last
+space using dedicated data. Closed spaces still count as owners. If cleanup
+is interrupted, use **Finish Deleting Space…** from its menu. Home keeps
+its data. Saved spaces open with the data of the window you open them in.
 
 **Edit in your editor.** Press `ge` to pick a field, or `Ctrl+Shift+E` while
 typing, and the text opens in Neovim or any editor you configure. Saving

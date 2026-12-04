@@ -108,6 +108,12 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
     }
   };
   let lastClosed: { name: PopoverName | null; at: number } = { name: null, at: 0 };
+  const reopenSpacesMenu = (): MenuItem[] => {
+    const closed = shellPrefs.getState().closedSpaces;
+    if (!closed.length) return [];
+    return [{ title: 'Reopen Closed Space', symbol: 'arrow.uturn.backward',
+      children: closed.map(s => ({ id: `reopen:${s.id}`, title: s.name })) }];
+  };
   const spaces = createSpaces(store, engine, fail);
 
   const actions = {
@@ -125,10 +131,12 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
           { separator: true },
           { id: 'new', title: 'New Space…', symbol: 'plus', enabled: all.length < maxSpaces },
           { id: 'new-own', title: 'New Space with Its Own Data…', symbol: 'person.crop.rectangle.stack', enabled: all.length < maxSpaces },
+          ...reopenSpacesMenu(),
           ...(activeSpace ? [{ id: 'edit', title: 'This Space', symbol: 'ellipsis' as const }] : []),
         ]);
       } catch (e) { fail(e); return; }
-      if (choice?.startsWith('go:')) void spaces.switchSpace(choice.slice('go:'.length));
+      if (choice?.startsWith('reopen:')) void spaces.reopenSpace(choice.slice('reopen:'.length));
+      else if (choice?.startsWith('go:')) void spaces.switchSpace(choice.slice('go:'.length));
       else if (choice === 'new' || choice === 'new-own') actions.nameGroup({ kind: 'newSpace',
         theme: swatches[all.length % Math.max(1, swatches.length)]?.theme ?? null, ownData: choice === 'new-own' });
       else if (choice === 'edit' && activeSpace) void actions.spaceMenu(activeSpace, swatches);
@@ -162,7 +170,8 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       if (!space) return;
       const at = all.indexOf(space);
       const saveAs = space.saved ?? savedNameFor(space.name);
-      const sharers = sharingWith(all, spaceId);
+      const catalog = [...all, ...shellPrefs.getState().closedSpaces];
+      const sharers = sharingWith(catalog, spaceId);
       // Which data it uses, as Arc names a space's profile; Home's data alone needs no word.
       const dataNote = sharers.length ? `Shares data with ${listNames(sharers)}`
         : dataOf(space) !== homeData ? 'Keeps its own data' : null;
@@ -186,12 +195,16 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
         { separator: true },
         { id: 'new', title: 'New Space', symbol: 'plus', enabled: all.length < maxSpaces },
         { id: 'new-own', title: 'New Space with Its Own Data', symbol: 'person.crop.rectangle.stack', enabled: all.length < maxSpaces },
-        { id: 'delete', title: 'Delete Space…', enabled: all.length > 1, destructive: true, symbol: 'trash' },
+        ...reopenSpacesMenu(),
+        { id: 'close', title: 'Close Space', enabled: all.length > 1 && !space.deleting },
+        { id: 'delete', title: space.deleting ? 'Finish Deleting Space…' : 'Delete Space…', enabled: all.length > 1, destructive: true, symbol: 'trash' },
       ];
       let choice: string | null;
       try { choice = await menu(items); } catch (e) { fail(e); return; }
       if (!choice) return;
-      if (choice === 'rename') actions.nameGroup({ kind: 'renameSpace', spaceId });
+      if (choice.startsWith('reopen:')) void spaces.reopenSpace(choice.slice('reopen:'.length));
+      else if (choice === 'close') await spaces.closeSpace(spaceId);
+      else if (choice === 'rename') actions.nameGroup({ kind: 'renameSpace', spaceId });
       else if (choice === 'new' || choice === 'new-own') actions.nameGroup({ kind: 'newSpace',
         theme: swatches[all.length % Math.max(1, swatches.length)]?.theme ?? null, ownData: choice === 'new-own' });
       else if (choice === 'save') void actions.command(`space save ${saveAs}`);
@@ -205,13 +218,13 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
             { id: 'info', title: tabs ? `Delete ${space.name} and close its ${tabs} tab${tabs === 1 ? '' : 's'}?` : `Delete ${space.name}?`,
               enabled: false },
             // Its data goes too when no other space uses it.
-            ...(dataLeftUnused(all, spaceId) ? [{ id: 'data', title: 'Its logins, history, passwords, bookmarks and extensions are deleted too.',
+            ...(dataLeftUnused(catalog, spaceId) ? [{ id: 'data', title: 'Its logins, history, passwords, bookmarks and extensions are deleted too.',
               enabled: false }] : []),
             { id: 'yes', title: 'Delete Space', destructive: true, symbol: 'trash' },
             { id: 'no', title: 'Cancel' },
           ]);
         } catch (e) { fail(e); }
-        if (sure === 'yes') await spaces.closeSpace(spaceId);
+        if (sure === 'yes') await spaces.deleteSpace(spaceId, dataLeftUnused(catalog, spaceId) ? dataOf(space) : null);
       } else if (choice === 'theme:none') spaces.setSpaceTheme(spaceId, null);
       else if (choice === 'theme:edit') { void spaces.switchSpace(spaceId); actions.openPanel('settings'); }
       else if (choice.startsWith('theme:')) {

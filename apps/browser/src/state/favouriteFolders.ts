@@ -82,6 +82,13 @@ export function ungroupFolder(folders: FavouriteFolder[], id: string): Favourite
   return folders.filter(f => f.id !== id);
 }
 
+/** Removes only members belonging to dedicated data that has been deleted. */
+export function forgetDataFolders(folders: FavouriteFolder[], data: string) {
+  if (!data || data === 'Default') return folders;
+  const prefix = `${data}|`;
+  return pruned(folders.map(f => ({ ...f, members: f.members.filter(key => !key.startsWith(prefix)) })));
+}
+
 /** The folders as saved; anything malformed is dropped rather than trusted. */
 export function parseFolders(raw: string | null): FavouriteFolder[] {
   if (!raw) return [];

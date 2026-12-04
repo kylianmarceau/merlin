@@ -9,7 +9,8 @@
 import type { EngineClient, SpaceCommand } from '../platform/protocol';
 import { removeWebKitData } from '../platform/webkit';
 import { shellPrefs } from './shellPrefs';
-import { setSpaces } from './shellPrefsStorage';
+import { forgetDataFolders } from './favouriteFolders';
+import { setFavouriteFolders, setSpaces } from './shellPrefsStorage';
 import {
   arrivalTab, cleanName, dataLeftUnused, dataOf, findSpace, firstSpace, homeData, maxSpaces, neighbour, newSpaceId, nextName,
   ownSpaces, savedSpaces, spaceIcons, startingSpace, strays, tabsOf, type Space,
@@ -28,6 +29,8 @@ const deletingData = new Set<string>();
 
 export function createSpaces(store: BrowserStore, engine: EngineClient, fail: (e: unknown) => void) {
   const spaces = () => shellPrefs.getState().spaces;
+  const closed = () => shellPrefs.getState().closedSpaces;
+  const catalog = () => [...spaces(), ...closed()];
   /** The data this window holds; undefined from an engine that doesn't say. */
   const windowData = () => store.getState().engineSnapshot?.data || undefined;
   /** The spaces this window has tabs in: those with its data. */
@@ -99,9 +102,11 @@ export function createSpaces(store: BrowserStore, engine: EngineClient, fail: (e
     }
     // Tabs are placed only in the spaces with this window's data.
     const all = ownSpaces(every, snapshot.data || undefined);
+    if (all.some(s => s.deleting)) return;
     if (!all.length) {
       // Data no space has any more (its spaces deleted while it was closed):
       // a space of its own takes its tabs.
+      if (closed().some(s => dataOf(s) === snapshot.data)) return;
       if (!makingOwn && every.length < maxSpaces && !deletingData.has(snapshot.data ?? '')) {
         makingOwn = true;
         const data = snapshot.data && snapshot.data !== homeData ? snapshot.data : undefined;
@@ -144,7 +149,7 @@ export function createSpaces(store: BrowserStore, engine: EngineClient, fail: (e
     // Tabs with no space yet, or whose space is gone, join the one showing;
     // not those of a saved space being opened, whose space is on its way.
     for (const tab of strays(snapshot.tabs, all)) {
-      if (placing.has(tab.id) || (tab.space && incoming.has(tab.space))) continue;
+      if (placing.has(tab.id) || (tab.space && (incoming.has(tab.space) || closed().some(s => s.id === tab.space)))) continue;
       place(tab.id, active);
     }
   }
@@ -160,29 +165,83 @@ export function createSpaces(store: BrowserStore, engine: EngineClient, fail: (e
     const state = store.getState();
     const snapshot = state.engineSnapshot;
     const every = spaces();
-    if (!snapshot || !state.activeSpace || id === state.activeSpace || !every.some(s => s.id === id)) return;
+    const space = every.find(s => s.id === id);
+    if (!snapshot || !space || space.deleting) return false;
+    if (id === state.activeSpace) return true;
     if (!isOwn(id)) {
       // Another data's space: the window holding that data takes this one's
       // place and shows it. This window keeps showing its own space, hidden.
-      const target = every.find(s => s.id === id)!;
-      try { await engine.request('spaces.showData', { spaceId: id, data: dataOf(target) }); } catch (e) { fail(e); }
-      return;
+      try { await engine.request('spaces.showData', { spaceId: id, data: dataOf(space) }); return true; }
+      catch (e) { fail(e); return false; }
     }
     const all = mine();
     const activeTab = snapshot.tabs.find(t => t.id === snapshot.activeTabId);
-    const target = arrivalTab(snapshot.tabs, id, all, state.activeSpace, state.lastSelected[id]);
+    const target = arrivalTab(snapshot.tabs, id, all, state.activeSpace ?? id, state.lastSelected[id]);
     arriving = { space: id, until: Date.now() + arrivalMs };
     show(id, direction);
     try {
       if (target) { if (target.id !== snapshot.activeTabId) await engine.call('tabs.activate', { tabId: target.id }); }
       else if (!activeTab?.pinned) await engine.call('tabs.create', {});
-    } catch (e) { fail(e); }
+      return true;
+    } catch (e) { fail(e); return false; }
   }
 
   const save = (next: Space[]) => setSpaces(next).catch(fail);
   /** An icon no other space uses yet, so new spaces are told apart. */
   const freshIcon = (all: Space[]) => spaceIcons.find(icon => !all.some(s => s.icon === icon)) ?? 'circle.fill';
   const update = (id: string, change: Partial<Space>) => save(spaces().map(s => (s.id === id ? { ...s, ...change } : s)));
+  async function removeSpace(id: string, permanent: boolean, confirmedData: string | null) {
+    const all = spaces();
+    const gone = all.find(s => s.id === id);
+    if (!enabled() || !gone || (gone.deleting && !permanent)) return;
+    if (!all.some(s => !s.deleting && s.id !== id)) {
+      fail(new Error('Merlin keeps at least one space'));
+      return;
+    }
+    const data = dataOf(gone);
+    if (deletingData.has(data)) return;
+    const wipe = permanent && dataLeftUnused(catalog(), id);
+    if (wipe && confirmedData !== data) { fail(new Error('The space’s data changed. Choose Delete Space again.')); return; }
+    const snapshot = store.getState().engineSnapshot;
+    const doomed = snapshot && isOwn(id) ? snapshot.tabs.filter(t => !t.pinned && t.space === id) : [];
+    if (store.getState().activeSpace === id) {
+      const selectable = all.filter(s => !s.deleting || s.id === id);
+      const to = neighbour(selectable, id, -1, false) ?? neighbour(selectable, id, 1, false);
+      if (!to || !await switchTo(to.id)) return;
+    }
+    if (!spaces().some(s => !s.deleting && s.id !== id)) return;
+    try {
+      if (wipe) {
+        // A menu in another window can be open while this one finishes switching.
+        if (!dataLeftUnused(catalog(), id) || !spaces().some(s => s.id === id) || deletingData.has(data)) return;
+        deletingData.add(data);
+        try {
+          // Persist the identity before either store is touched. Retry uses the
+          // same idempotent operations even if the process stopped between them.
+          await setSpaces(spaces().map(s => s.id === id ? { ...s, deleting: true } : s));
+          try {
+            await engine.request('spaces.deleteData', { data }, 600_000);
+          } catch (error) {
+            if (error instanceof Error && error.message === 'Space deletion was cancelled') {
+              await setSpaces(spaces().map(s => s.id === id ? { ...s, deleting: undefined } : s));
+            }
+            throw error;
+          }
+          await removeWebKitData(data);
+          await setFavouriteFolders(forgetDataFolders(shellPrefs.getState().favouriteFolders, data), null);
+          await setSpaces(spaces().filter(s => s.id !== id));
+        } finally { deletingData.delete(data); }
+        return;
+      }
+      const remaining = spaces().filter(s => s.id !== id);
+      if (remaining.length === spaces().length) return;
+      await setSpaces(remaining, permanent ? closed() : [...closed(), gone]);
+      for (const tab of doomed) {
+        await engine.call('tabs.close', { tabId: tab.id }).catch(() => {});
+      }
+    } catch (e) { fail(e); }
+  }
+
   const api = {
     sync,
     /** Shows space `id`. */
@@ -201,7 +260,7 @@ export function createSpaces(store: BrowserStore, engine: EngineClient, fail: (e
      */
     async createSpace(name?: string, theme?: WorkspaceTheme | null, ownData = false) {
       const all = spaces();
-      if (!enabled()) return;
+      if (!enabled() || all.some(s => s.deleting && dataOf(s) === windowData())) return;
       if (all.length >= maxSpaces) { fail(new Error(`Merlin keeps at most ${maxSpaces} spaces`)); return; }
       const named = cleanName(name ?? '') || nextName(all);
       let data = windowData();
@@ -228,41 +287,17 @@ export function createSpaces(store: BrowserStore, engine: EngineClient, fail: (e
       rest.splice(Math.max(0, Math.min(rest.length, index)), 0, space);
       void save(rest);
     },
-    /**
-     * Deletes a space everywhere and closes its tabs in this window; its saved
-     * file, if any, stays. Data no other space uses goes with it.
-     */
-    async closeSpace(id: string) {
-      const all = spaces();
-      if (all.length < 2) { fail(new Error('Merlin keeps at least one space')); return; }
-      const gone = all.find(s => s.id === id);
-      if (!gone) return;
-      const unused = dataLeftUnused(all, id);
-      const state = store.getState();
-      if (state.activeSpace === id) {
-        const to = neighbour(all, id, -1, false) ?? neighbour(all, id, 1, false);
-        if (to) await switchTo(to.id, to === neighbour(all, id, 1, false) ? 1 : -1);
-      }
-      const snapshot = store.getState().engineSnapshot;
-      const doomed = snapshot && isOwn(id)
-        ? tabsOf(snapshot.tabs, id, mine(), store.getState().activeSpace ?? id).filter(t => t.space === id) : [];
-      // Its data, when no space has it now: its windows close with it. That
-      // comes first, so its windows never see their data without a space
-      // (they would make one for it).
-      if (unused) {
-        deletingData.add(dataOf(gone));
-        try {
-          await engine.request('spaces.deleteData', { data: dataOf(gone) });
-          // Its WebKit pages' sign-ins and site data go too.
-          await removeWebKitData(dataOf(gone)).catch(() => {});
-        } catch (e) { deletingData.delete(dataOf(gone)); fail(e); return; }
-        await save(spaces().filter(s => s.id !== id));
-        return;
-      }
-      await save(spaces().filter(s => s.id !== id));
-      for (const tab of doomed) {
-        try { await engine.call('tabs.close', { tabId: tab.id }); } catch { /* Already closed. */ }
-      }
+    /** Close puts the space aside with its identity intact. Delete is confirmed by the menu. */
+    closeSpace: (id: string) => removeSpace(id, false, null),
+    deleteSpace: (id: string, confirmedData: string | null) => removeSpace(id, true, confirmedData),
+    async reopenSpace(id: string) {
+      const space = closed().find(s => s.id === id);
+      if (!space || !enabled()) return;
+      if (spaces().length >= maxSpaces) { fail(new Error(`Merlin keeps at most ${maxSpaces} open spaces`)); return; }
+      try {
+        await setSpaces([...spaces(), space], closed().filter(s => s.id !== id));
+        await switchTo(id);
+      } catch (e) { fail(e); }
     },
     /**
      * Puts a tab in another space; the window goes with it when it is the tab
@@ -287,6 +322,8 @@ export function createSpaces(store: BrowserStore, engine: EngineClient, fail: (e
         case 'prev': api.stepSpace(-1); break;
         case 'go': {
           const to = findSpace(all, event.arg);
+          const archived = !to && closed().find(s => s.name.toLowerCase() === event.arg.toLowerCase());
+          if (archived) { void api.reopenSpace(archived.id); break; }
           if (to) void switchTo(to.id);
           else fail(new Error(`No space ${event.arg}`));
           break;
