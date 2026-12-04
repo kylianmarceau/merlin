@@ -14,7 +14,7 @@ whole series applied. [TESTING.md](TESTING.md) lists the test suites.
 
 ## Patch inventory
 
-`patches/` holds **84 patches**, the only edits to upstream files. Merlin's own
+`patches/` holds **86 patches**, the only edits to upstream files. Merlin's own
 code lives in `overlay/` and is symlinked into the checkout. Numbers are never
 reused: gaps are patches that were removed (0002, 0003, 0005, 0006, 0010,
 0011, 0013, 0047 and 0057 with the Views interface on 2026-11-11; 0064 with
@@ -43,6 +43,8 @@ checkout changes; it fails on conflicts rather than resetting files.
 | 0076 `merlin-spare-page-compositor` | Keeps one page compositor ready, so a tab switch doesn't create one |
 | 0077 `merlin-auto-pip-pref` | Registers the "float videos when you switch tabs" pref (`merlin_auto_pip.h`) |
 | 0078 `merlin-rounded-pip-window` | Rounds the frameless picture-in-picture window and its shadow |
+| 0093 `merlin-auto-pip-page-visibility` | Automatic picture in picture follows the shell's page visibility (`merlin_auto_pip.cc`) instead of Chromium's tab and occlusion signals, and reports whether a page was asked to float |
+| 0097 `merlin-instant-pip-window` | The floating video window appears at once on macOS, without Chromium's half-second fade-in |
 | 0094 `merlin-no-reading-mode-voices` | The React shell doesn't register the component with reading mode's voices (`WasmTtsEngine`, about 23 MB): it has no reading mode (0072) |
 
 ### Name, icons and visible strings
