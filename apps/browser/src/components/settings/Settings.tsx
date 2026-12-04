@@ -25,10 +25,13 @@ const filterLists = [
 
 type Set = (key: PreferenceKey, value: unknown) => void;
 
-export function Settings({ open, windowHeight }: { open: boolean; windowHeight: number }) {
+export function Settings({ open, showUpdates, windowHeight }: { open: boolean; showUpdates?: boolean; windowHeight: number }) {
   const actions = useActions();
   const { dark } = useTheme();
   const [history, dispatch] = useReducer(navigate, initialHistory);
+  useEffect(() => {
+    if (showUpdates) dispatch({ type: 'open', section: 'general' });
+  }, [showUpdates]);
   const { section, query, highlight } = history.pages[history.index];
   const hits = searchSettings(query);
   const go = (hit: SettingsHit) => dispatch({ type: 'open', section: hit.section, highlight: hit.title });
@@ -65,8 +68,11 @@ export function Settings({ open, windowHeight }: { open: boolean; windowHeight: 
                 <FormRow title="Offer to save passwords"><Toggle capsule label="Offer to save passwords" value={p.savePasswords} onChange={v => set('savePasswords', v)} /></FormRow>
               </FormGroup>
               <PageLinks openPage={openPage} links={[['passwords', 'Saved passwords'], ['password-checkup', 'Password checkup'],
-                ['site-permissions', 'Site permissions'], ['cookies', 'Cookies and site data'], ['security', 'Safe browsing and security'],
+                ['site-permissions', 'Site permissions'], ['cookies', 'Cookies and site data'], ['security', 'Connection security'],
                 ['addresses', 'Addresses'], ['payments', 'Payment methods'], ['certificates', 'Certificates']]} />
+              <FormGroup title="Site protection">
+                <FormRow title="Phishing and malware warnings" detail="Merlin does not check site or download addresses against a reputation service. Its Chromium ad blocker uses filter lists for ads and trackers." />
+              </FormGroup>
               <ClearData openPage={openPage} />
             </>}
             {p && section === 'blocking' && <Blocking p={p} set={set} />}
@@ -74,6 +80,7 @@ export function Settings({ open, windowHeight }: { open: boolean; windowHeight: 
               <FormGroup title="Resource usage">
                 <FormRow title="Memory Saver" detail="Frees memory from tabs you have not used in a while.">
                   <Toggle capsule label="Memory Saver" value={p.memorySaver} onChange={v => set('memorySaver', v)} /></FormRow>
+                <SleepingTabs />
                 <FormRow title="Energy Saver" detail="Limits background activity when the battery is low.">
                   <Toggle capsule label="Energy Saver" value={p.energySaver} onChange={v => set('energySaver', v)} /></FormRow>
               </FormGroup>
@@ -116,6 +123,14 @@ export function Settings({ open, windowHeight }: { open: boolean; windowHeight: 
       </SettingsLayout>
     </SheetFrame>
   </PaletteScope>;
+}
+
+function SleepingTabs() {
+  const actions = useActions();
+  const [sample, setSample] = useState(actions.sampleVisibleTabs);
+  return <FormRow title="Sleeping tabs" detail={`${sample.sleeping} of ${sample.total} tabs in this view. Checked ${sample.time.toLocaleTimeString()}.`}>
+    <Button label="Refresh" onPress={() => setSample(actions.sampleVisibleTabs())} />
+  </FormRow>;
 }
 
 /** Settings that match what was typed, each with its section; choosing one shows it in place. */

@@ -11,7 +11,7 @@ import { settle, type ActionResult } from '../lib/result';
 import { createActions, type Actions } from './actions';
 import { attachEngine, createBrowserStore, snapshotAccepted, timeSnapshots, type BrowserState, type BrowserStore } from './store';
 import { traceNow, traceTiming, tracing } from './trace';
-import { followUpdateSetting } from './updates';
+import { followUpdateSetting, useUpdates } from './updates';
 import { overlays } from './surfaces';
 import { attachWebKit } from './webkit';
 import { privateSession, PrivateSessionWindows, sitePrefs, type SitePrefs } from './privateSitePrefs';
@@ -235,10 +235,11 @@ export function useViewMenu() {
   const split = useStore(store, s => !!s.snapshot?.tabs.find(t => t.id === s.snapshot?.activeTabId)?.split);
   const partner = useStore(store, s => s.recentTabs.find(id => id !== s.snapshot?.activeTabId && s.snapshot?.tabs.some(t => t.id === id)) ?? null);
   const addressInToolbar = useShellPrefs(p => p.addressBar === 'toolbar');
+  const updateAvailable = useUpdates(s => s.status === 'available');
   const front = () => store.getState().windowKey || open.size === 1;
   useEffect(() => {
-    if (key || open.size === 1) setMenuState({ window: true, top, hidden, split, canSplit: !!partner, addressInToolbar });
-  }, [key, top, hidden, split, partner, addressInToolbar]);
+    if (key || open.size === 1) setMenuState({ window: true, top, hidden, split, canSplit: !!partner, addressInToolbar, updateAvailable });
+  }, [key, top, hidden, split, partner, addressInToolbar, updateAvailable]);
   useEffect(() => {
     const listener = onMenuCommand(id => {
       if (!front()) return;
@@ -248,6 +249,7 @@ export function useViewMenu() {
         case 'tabs.side': case 'tabs.top':
           void actions.request('settings.set', { key: 'tabs', value: id === 'tabs.top' ? 'top' : 'side' }).catch(() => undefined);
           break;
+        case 'updates': actions.openPanel('updates'); break;
         case 'tutorial': void actions.advanceWelcome('tutorial'); break;
         case 'tabs.hide': void actions.command('sidebar'); break;
         case 'split': {

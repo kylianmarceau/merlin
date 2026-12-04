@@ -35,6 +35,17 @@ final class MerlinMenus: NSObject, NSMenuItemValidation {
       item.representedObject = "\(Self.marker).tutorial"
       help.addItem(item)
     }
+    if let menu = NSApp.mainMenu?.items.first?.submenu {
+      let id = "\(Self.marker).updates"
+      if let item = menu.items.first(where: { ($0.representedObject as? String) == id }) {
+        item.isHidden = state["updateAvailable"] != true
+      } else if state["updateAvailable"] == true {
+        let item = NSMenuItem(title: "Update Available…", action: #selector(choose(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = id
+        menu.insertItem(item, at: min(1, menu.numberOfItems))
+      }
+    }
     guard let view = Self.viewMenu() else { return }
     if view.items.contains(where: { ($0.representedObject as? String)?.hasPrefix(Self.marker) == true }) { refresh(view); return }
     var index = 0

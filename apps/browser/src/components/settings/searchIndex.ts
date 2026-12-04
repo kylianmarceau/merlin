@@ -64,6 +64,8 @@ export const settingsIndex: readonly SettingsHit[] = [
   { section: 'blocking', title: 'Block ads and trackers', words: 'ad blocker adblock' },
   { section: 'blocking', title: 'Update filter lists automatically', words: 'easylist' },
   { section: 'performance', title: 'Memory Saver', words: 'sleep tabs discard' },
+  { section: 'privacy', title: 'Phishing and malware warnings', words: 'safe browsing security reputation' },
+  { section: 'performance', title: 'Sleeping tabs', words: 'count refresh memory' },
   { section: 'performance', title: 'Energy Saver', words: 'battery' },
   { section: 'keys', title: 'Modal browsing', words: 'vim keyboard keys bindings' },
 ];

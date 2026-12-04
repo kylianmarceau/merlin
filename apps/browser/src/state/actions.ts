@@ -2,6 +2,7 @@
 // engine or call getState(); they call these, and failures become notices.
 import { copyText, haptic, imageTone, showMenu, type MenuItem, type SymbolName, type WindowStateEvent } from '../platform/shell';
 import { shellPrefs } from './shellPrefs';
+import { updates } from './updates';
 import { setFavouriteFolders } from './shellPrefsStorage';
 import { privateSession, sitePrefs } from './privateSitePrefs';
 import { favouriteFolderKey, foldInto, leaveFolder, renameFolder, ungroupFolder } from './favouriteFolders';
@@ -143,12 +144,14 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
     },
     /** The sidebar's ⋯ beside the spaces, as Arc keeps its bottom row to them: the command menu, the Library and Settings. */
     async moreMenu() {
+      const release = updates.getState().update;
       let choice: string | null;
       try {
         choice = await menu([
           { id: 'command', title: 'Command Menu', symbol: 'command' },
           { id: 'library', title: 'Library', symbol: 'books.vertical' },
           { id: 'settings', title: 'Settings…', symbol: 'gearshape' },
+          ...(release ? [{ id: 'updates', title: `${release.name} Available…` }] : []),
           { separator: true },
           { id: 'saved', title: 'Saved Spaces…', symbol: 'square.stack' },
         ]);
@@ -156,6 +159,7 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       if (choice === 'command') void actions.command('palette menu');
       else if (choice === 'library') actions.openPanel('history');
       else if (choice === 'settings') actions.openPanel('settings');
+      else if (choice === 'updates') actions.openPanel('updates');
       else if (choice === 'saved') void actions.command('space');
     },
     /**
@@ -851,6 +855,10 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
     },
 
     // Panels and popovers.
+    sampleVisibleTabs() {
+      const tabs = store.getState().snapshot?.tabs ?? [];
+      return { sleeping: tabs.filter(tab => tab.discarded).length, total: tabs.length, time: new Date() };
+    },
     openPanel: (panel: Panel) => store.setState({ panel, popover: null }),
     closePanel: () => store.setState({ panel: null }),
     togglePopover(popover: PopoverName) {

@@ -57,7 +57,7 @@ export function BrowserWindow() {
   const zeroInFullScreen = useShellPrefs(p => p.pageFrameZeroInFullScreen);
   const zeroWhenHidden = useShellPrefs(p => p.pageFrameZeroWhenTabsHidden);
   const hideToolbarOnScroll = useShellPrefs(p => p.hideToolbarOnScroll);
-  const sheetOpen = useBrowser(s => s.panel === 'settings' || s.panel === 'history' || s.panel === 'bookmarks' || s.panel === 'downloads');
+  const sheetOpen = useBrowser(s => s.panel === 'updates' || s.panel === 'settings' || s.panel === 'history' || s.panel === 'bookmarks' || s.panel === 'downloads');
   const toolbarFocused = useBrowser(s => !!s.omnibox || !!s.panel);
   const addressInToolbar = useShellPrefs(p => p.addressBar === 'toolbar');
   const compactToolbar = useShellPrefs(p => p.compactToolbar);

@@ -31,7 +31,8 @@ export function Overlays() {
   const anchors = useBrowser(s => s.anchors);
   const bounds = useBrowser(s => s.windowSize);
   const { reduceMotion } = useTheme();
-  const settings = usePresence(shown.panel === 'settings', 'sheet', reduceMotion);
+  const settingsOpen = shown.panel === 'settings' || shown.panel === 'updates';
+  const settings = usePresence(settingsOpen, 'sheet', reduceMotion);
   const libraryOpen = shown.panel === 'history' || shown.panel === 'bookmarks' || shown.panel === 'downloads';
   const library = usePresence(libraryOpen, 'sheet', reduceMotion);
   const popup = snapshot.extensionPopup;
@@ -39,7 +40,7 @@ export function Overlays() {
   const place = (anchor: Frame | undefined) => autoPlacement(anchor, bounds, anchor && anchor.x < bounds.width / 2 ? 'start' : 'end');
   return <>
     <Layer level="sheet">
-      {settings.mounted && <Settings windowHeight={bounds.height} open={shown.panel === 'settings'} />}
+      {settings.mounted && <Settings windowHeight={bounds.height} open={settingsOpen} showUpdates={shown.panel === 'updates'} />}
       {library.mounted && <Library windowHeight={bounds.height} open={libraryOpen} />}
     </Layer>
     <Layer level="dialog">

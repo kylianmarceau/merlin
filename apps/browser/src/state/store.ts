@@ -16,7 +16,7 @@ import type { WorkspaceTheme } from './workspaceTheme';
 import type { Tab } from '../platform/protocol';
 
 /** `location` is ⌘L's centred field for the current tab (Settings › Appearance › ⌘L opens the command bar: In the centre). */
-export type Panel = 'settings' | 'history' | 'bookmarks' | 'downloads' | 'command' | 'newTab' | 'location' | null;
+export type Panel = 'updates' | 'settings' | 'history' | 'bookmarks' | 'downloads' | 'command' | 'newTab' | 'location' | null;
 export type PopoverName = 'extensions' | 'downloads';
 /** Places popovers attach to. Toolbar and sidebar controls report their frames; `page` is where pages show, for dropping tabs. */
 export type AnchorName = 'site' | 'requests' | 'extensions' | 'downloads' | 'address' | 'page';
