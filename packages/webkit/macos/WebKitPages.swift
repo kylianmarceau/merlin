@@ -54,8 +54,15 @@ final class WebKitPages {
     guard !data.isEmpty, data != Self.homeData else { return completion("Home's data can't be removed") }
     for (tabId, page) in pages where page.data == data { close(tabId: tabId) }
     dataStores[data] = nil
-    WKWebsiteDataStore.remove(forIdentifier: Self.storeIdentifier(forData: data)) { error in
-      completion(error.map { $0.localizedDescription })
+    iconCaches.removeValue(forKey: data)?.invalidate()
+    let directory = iconDirectory(data)
+    do {
+      if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+    } catch { return completion(error.localizedDescription) }
+    let id = Self.storeIdentifier(forData: data)
+    WKWebsiteDataStore.fetchAllDataStoreIdentifiers { ids in
+      guard ids.contains(id) else { return completion(nil) }
+      WKWebsiteDataStore.remove(forIdentifier: id) { error in completion(error?.localizedDescription) }
     }
   }
 
@@ -74,13 +81,29 @@ final class WebKitPages {
                        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
   }
 
-  /// Normal pages' icons, cached in a folder of their own.
-  lazy var normalIcons = IconFetcher(cache: Self.testFolder?.appendingPathComponent("icons") ??
-    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.kylianmarceau.merlin")
-      .appendingPathComponent("WebKitIcons"))
+  private lazy var iconRoot: URL = {
+    let previous = Self.testFolder?.appendingPathComponent("icons") ??
+      FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.kylianmarceau.merlin")
+        .appendingPathComponent("WebKitIcons")
+    // The previous cache mixed every profile and has no owner information.
+    if FileManager.default.fileExists(atPath: previous.path) { try? FileManager.default.removeItem(at: previous) }
+    return previous.deletingLastPathComponent().appendingPathComponent("WebKitIconsByProfile")
+  }()
+  private var iconCaches: [String: WebKitIconCache] = [:]
 
-  func icons(ephemeral: Bool, data: String) -> IconFetcher { ephemeral ? openPrivateSession(data).icons : normalIcons }
+  private func iconDirectory(_ data: String) -> URL {
+    iconRoot.appendingPathComponent(Self.storeIdentifier(forData: data).uuidString, isDirectory: true)
+  }
+
+  func icons(ephemeral: Bool, data: String) -> WebKitIconCache {
+    if ephemeral { return openPrivateSession(data).icons }
+    let key = data.isEmpty ? Self.homeData : data
+    if let cache = iconCaches[key] { return cache }
+    let cache = WebKitIconCache(root: iconDirectory(key))
+    iconCaches[key] = cache
+    return cache
+  }
 
   /// WebKit's part of Clear Browsing Data: "cookies" (cookies and site
   /// data) and "cache" since `since` (seconds since the epoch), or all of a
@@ -95,7 +118,11 @@ final class WebKitPages {
     let session = isPrivate ? privateSessions[data.isEmpty ? Self.homeData : data] : nil
     guard !kinds.isEmpty, !isPrivate || session != nil else { return completion() }
     let store = session?.store ?? self.store(for: data)
-    (session?.icons ?? normalIcons).clearCache(since: site == nil ? since : 0)
+    let key = data.isEmpty ? Self.homeData : data
+    for page in pages.values where page.ephemeral == isPrivate && page.data == key {
+      page.forgetIcon(since: since, site: site)
+    }
+    (session?.icons ?? icons(ephemeral: false, data: data)).clear(since: since, site: site)
     if let site {
       // Cookies by their own domain, exactly; other data by WebKit's records,
       // which name the registrable domain (and may group hosts it doesn't
@@ -447,7 +474,7 @@ final class WebKitPages {
 final class PrivateSession {
   let store = WKWebsiteDataStore.nonPersistent()
   /// Its icons: fetched with no disk cache, cookies or credentials.
-  let icons = IconFetcher(cache: nil)
+  let icons = WebKitIconCache(root: nil)
   var windows = Set<String>()
   var pages = Set<String>()
 }
@@ -485,6 +512,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   private var closed = false
   private var favicon: String?
   private var faviconPage: String?
+  private var iconReadAt: TimeInterval = 0
   private var iconTask: URLSessionTask?
   /// Same-site windows the page opened (sign-in pop-ups), which keep `window.opener`.
   private var popups: [WebKitPopup] = []
@@ -644,18 +672,31 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       return links.length ? links[0].href : new URL('/favicon.ico', location.href).href;
     })()
     """
+  func forgetIcon(since: Double, site: String?) {
+    guard let host = faviconPage?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) else { return }
+    if let site {
+      guard host == site || host.hasSuffix("." + site) else { return }
+    } else if iconReadAt < since { return }
+    faviconPage = nil
+    favicon = nil
+    iconTask?.cancel()
+    iconTask = nil
+    changed()
+  }
+
   /// The page's icon as a data URL, fetched once per site, apart from the
   /// page's own networking (IconFetcher).
   private func loadIcon() {
     guard let host = webView.url?.host, faviconPage != host else { return }
     faviconPage = host
+    iconReadAt = Date().timeIntervalSince1970
     favicon = nil
     iconTask?.cancel()
     iconTask = nil
     webView.evaluateJavaScript(Self.iconScript) { [weak self] value, _ in
       guard let self, !self.closed, self.faviconPage == host, let href = value as? String, let url = URL(string: href),
         url.scheme == "https" || url.scheme == "http" else { return }
-      self.iconTask = WebKitPages.shared.icons(ephemeral: self.ephemeral, data: self.data).fetch(url) { [weak self] dataURL in
+      self.iconTask = WebKitPages.shared.icons(ephemeral: self.ephemeral, data: self.data).fetch(url, owner: host) { [weak self] dataURL in
         guard let self, !self.closed, self.faviconPage == host else { return }
         self.iconTask = nil
         guard let dataURL else { return }
@@ -971,12 +1012,18 @@ final class IconFetcher: NSObject, URLSessionDataDelegate {
   private var bodies: [Int: Data] = [:]
   private var done: [Int: (String?) -> Void] = [:]
 
+  static func httpCache(_ directory: URL) -> URLCache {
+    URLCache(memoryCapacity: 32 * 1024, diskCapacity: 1024 * 1024, directory: directory)
+  }
+
   /// `cache` is the folder for a disk cache; nil keeps nothing on disk.
   init(cache: URL?) {
     super.init()
     let configuration: URLSessionConfiguration = cache == nil ? .ephemeral : .default
     if let cache {
-      configuration.urlCache = URLCache(memoryCapacity: 512 * 1024, diskCapacity: 16 * 1024 * 1024, directory: cache)
+      configuration.urlCache = Self.httpCache(cache)
+    } else {
+      configuration.urlCache = URLCache(memoryCapacity: 32 * 1024, diskCapacity: 0, directory: nil)
     }
     configuration.httpCookieStorage = nil
     configuration.httpShouldSetCookies = false

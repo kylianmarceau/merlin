@@ -143,7 +143,7 @@ class IconTest(WebKitCase):
 
     @property
     def icon_cache(self) -> Path:
-        return self.browser.webkit_folder / "icons"
+        return self.browser.webkit_folder / "WebKitIconsByProfile"
 
     def icon_fetch(self, name: str, host: str = "wk.localhost"):
         """WebKit's fetch of the icon (IconFetcher's URLSession; Chromium fetches its own page's icon too)."""
@@ -161,6 +161,17 @@ class IconTest(WebKitCase):
         self.load_normal_icon(name)
         self.wait(lambda: files_mentioning(self.icon_cache, name), "the icon in WebKit's icon cache")
         self.assertEqual(files_mentioning(SHARED_CACHE, name), [], "an icon reached the app's shared URL cache")
+
+    def test_forgetting_a_site_removes_only_its_icons(self) -> None:
+        first, second = (f"forget-{n}-{uuid.uuid4().hex[:8]}" for n in (1, 2))
+        self.load_normal_icon(first)
+        self.load_normal_icon(second, "wk2.localhost")
+        self.wait(lambda: files_mentioning(self.icon_cache, first) and files_mentioning(self.icon_cache, second),
+                  "both icons cached")
+        reply = self.browser.shell_call("privacy.clearData", {"site": "wk.localhost", "types": ["cache"], "since": 0})
+        self.assertTrue(reply.get("ok"), reply)
+        self.assertEqual(files_mentioning(self.icon_cache, first), [])
+        self.assertTrue(files_mentioning(self.icon_cache, second))
 
     def test_private_icons_leave_nothing_on_disk(self) -> None:
         name = f"private-{uuid.uuid4().hex[:8]}"
