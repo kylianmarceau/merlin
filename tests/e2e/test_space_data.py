@@ -16,13 +16,13 @@ import unittest
 from merlin_e2e import E2E_BUNDLE_ID, MerlinTestCase
 
 
-class SpaceDataTest(MerlinTestCase):
+class SpaceCase(MerlinTestCase):
     # DevTools names the data last used its default, which changes as the
     # windows swap, so the data is told apart by the Home page's own.
     home_context = ""
     # Closing a window would ask first: it has more than one tab, counting
     # those of its spaces with other data.
-    extra_args = ["-MerlinShell.warnBeforeClosingWindow", "off"]
+    shell_preferences = {"warnBeforeClosingWindow": "off"}
 
     def pages(self) -> list[dict]:
         return [p for p in self.browser.cdp.pages() if p.get("type") == "page"]
@@ -48,6 +48,21 @@ class SpaceDataTest(MerlinTestCase):
         self.wait(lambda: self.browser.eval("location.href + ' ' + document.readyState", session) == f"{url} complete",
                   f"{url} to load")
 
+
+    def show_work(self) -> tuple[str, str, str]:
+        home_url = self.browser.open("/page?home")
+        self.home_context = next(p["browserContextId"] for p in self.pages() if p["url"] == home_url)
+        data = self.browser.shell_call("spaces.newData", {"name": "Work"})["result"]
+        self.assertTrue(self.browser.shell_call("spaces.showData", {"spaceId": "sworke2e", "data": data}).get("ok"))
+        self.wait(lambda: self.on_screen() == [data], "Work on screen")
+        target = self.wait(lambda: next(iter(self.pages_with_other_data()), None), "a Work page")
+        session = self.browser.cdp.session_for(target["targetId"])
+        self.load(session, self.browser.server.url("/page?work"))
+        self.browser.eval("document.cookie = 'who=work; max-age=3600'", session)
+        return data, session, home_url
+
+
+class SpaceDataTest(SpaceCase):
     def test_a_space_with_its_own_data_keeps_its_own_cookies(self) -> None:
         snapshot = self.browser.shell_call("window.snapshot")
         self.assertTrue(snapshot.get("ok"), snapshot)
@@ -114,49 +129,6 @@ class SpaceDataTest(MerlinTestCase):
         self.wait(lambda: not self.pages_with_other_data(), "the Work window to close", timeout=20)
         self.assertTrue(any(p["url"] == page for p in self.pages()), "Home's window stays")
 
-    def show_work(self) -> tuple[str, str, str]:
-        home_url = self.browser.open("/page?home")
-        self.home_context = next(p["browserContextId"] for p in self.pages() if p["url"] == home_url)
-        data = self.browser.shell_call("spaces.newData", {"name": "Work"})["result"]
-        self.assertTrue(self.browser.shell_call("spaces.showData", {"spaceId": "sworke2e", "data": data}).get("ok"))
-        self.wait(lambda: self.on_screen() == [data], "Work on screen")
-        target = self.wait(lambda: next(iter(self.pages_with_other_data()), None), "a Work page")
-        session = self.browser.cdp.session_for(target["targetId"])
-        self.load(session, self.browser.server.url("/page?work"))
-        self.browser.eval("document.cookie = 'who=work; max-age=3600'", session)
-        return data, session, home_url
-
-    def test_command_close_reopens_the_same_data_after_quit(self) -> None:
-        data, _, home_url = self.show_work()
-
-        def catalog():
-            read = subprocess.run(["defaults", "read", E2E_BUNDLE_ID, "MerlinShell.spaces"],
-                                  capture_output=True, text=True)
-            return json.loads(read.stdout) if read.returncode == 0 else []
-
-        self.wait(lambda: any(s.get("data") == data for s in catalog()), "Work's Space record")
-        self.browser.command("space rename DurableWork")
-        self.wait(lambda: any(s["name"] == "DurableWork" for s in catalog()), "Work to be renamed")
-        parent = self.browser.shell_call("bookmarks.folder")["result"]["folderId"]
-        made = self.browser.shell_call("bookmarks.createFolder", {"parentId": parent, "title": "Kept from Work"})
-        self.assertTrue(made.get("ok"), made)
-        self.browser.command("space close")
-        self.wait(lambda: any(s["name"] == "DurableWork" and s.get("closed") for s in catalog()), "the closed Space")
-        self.wait(lambda: self.on_screen() == ["Default"], "Home after closing Work")
-        self.browser.restart()
-        # DevTools context IDs may change every time the browser launches.
-        home = self.wait(lambda: next((p for p in self.pages() if p["url"] == home_url), None), "Home's restored tab")
-        self.home_context = home["browserContextId"]
-        self.browser.command("space go DurableWork")
-        self.wait(lambda: self.on_screen() == [data], "Work reopened with the original data")
-        self.wait(lambda: any(s["name"] == "DurableWork" and not s.get("closed") for s in catalog()), "the reopened Space")
-        target = self.wait(lambda: next(iter(self.pages_with_other_data()), None), "Work's reopened page")
-        work = self.browser.cdp.session_for(target["targetId"])
-        self.load(work, self.browser.server.url("/page?work"))
-        self.assertEqual(self.cookie_in(work), "who=work")
-        folder = self.browser.shell_call("bookmarks.folder")["result"]
-        self.assertTrue(any(b["title"] == "Kept from Work" for b in folder["items"]))
-
     def test_a_page_can_cancel_profile_deletion_and_allow_retry(self) -> None:
         data, work, _ = self.show_work()
         cdp = self.browser.cdp
@@ -184,6 +156,45 @@ class SpaceDataTest(MerlinTestCase):
         self.assertTrue(retry.get("ok"), retry)
         self.wait(lambda: not self.pages_with_other_data(), "the Work window to close", timeout=20)
 
+
+class SpaceReopenTest(SpaceCase):
+    def test_command_close_reopens_the_same_data_after_quit(self) -> None:
+        data, _, home_url = self.show_work()
+
+        def catalog():
+            read = subprocess.run(["defaults", "read", E2E_BUNDLE_ID, "MerlinShell.spaces"],
+                                  capture_output=True, text=True)
+            return json.loads(read.stdout) if read.returncode == 0 else []
+
+        self.wait(lambda: any(s.get("data") == data for s in catalog()), "Work's Space record")
+        self.browser.command("space rename DurableWork")
+        self.wait(lambda: any(s["name"] == "DurableWork" for s in catalog()), "Work to be renamed")
+        parent = self.browser.shell_call("bookmarks.folder")["result"]["folderId"]
+        made = self.browser.shell_call("bookmarks.createFolder", {"parentId": parent, "title": "Kept from Work"})
+        self.assertTrue(made.get("ok"), made)
+        self.assertTrue(any(b["title"] == "Kept from Work" for b in
+                            self.browser.shell_call("bookmarks.folder", {"folderId": parent})["result"]["items"]))
+        self.browser.command("space close")
+        self.wait(lambda: any(s["name"] == "DurableWork" and s.get("closed") for s in catalog()), "the closed Space")
+        self.wait(lambda: self.on_screen() == ["Default"], "Home after closing Work")
+        self.assertFalse(self.browser.shell_call("bookmarks.search", {"text": "Kept from Work"})["result"]["items"])
+        self.browser.restart()
+        # DevTools context IDs may change every time the browser launches.
+        home = self.wait(lambda: next((p for p in self.pages() if p["url"] == home_url), None), "Home's restored tab")
+        self.home_context = home["browserContextId"]
+        self.browser.command("space go DurableWork")
+        self.wait(lambda: self.on_screen() == [data], "Work reopened with the original data")
+        self.wait(lambda: any(s["name"] == "DurableWork" and not s.get("closed") for s in catalog()), "the reopened Space")
+        target = self.wait(lambda: next(iter(self.pages_with_other_data()), None), "Work's reopened page")
+        work = self.browser.cdp.session_for(target["targetId"])
+        self.load(work, self.browser.server.url("/page?work"))
+        self.assertEqual(self.cookie_in(work), "who=work")
+        folder = self.browser.shell_call("bookmarks.folder", {"folderId": parent})["result"]
+        self.assertTrue(any(b["title"] == "Kept from Work" for b in folder["items"]))
+
+
+class SpaceWindowCloseTest(SpaceCase):
+    # Closing the last pair of windows ends this browser instance.
     def test_a_window_carries_on_when_its_data_has_no_tabs_and_closes_whole(self) -> None:
         page = self.browser.open("/page")
         data = self.browser.shell_call("spaces.newData", {"name": "Work"})["result"]
