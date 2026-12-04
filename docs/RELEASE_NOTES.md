@@ -42,6 +42,8 @@ or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux a
 
 This candidate uses Chromium 159.0.8154.34. The package’s Build info
 records the engine freshness check and the source and binary identities.
+All 47 native content-blocking browser tests and all 23 native modal
+browser unit tests passed on Apple Silicon.
 
 ## What's new in 0.5.35
 
