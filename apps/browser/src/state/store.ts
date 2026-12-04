@@ -41,6 +41,7 @@ export type BrowserState = {
   engineSnapshot: Snapshot | null;
   connectionError: string | null;
   panel: Panel;
+  returnToPage: boolean;
   popover: PopoverName | null;
   /** A quiet request the person chose to see. */
   revealedPromptId: string | null;
@@ -101,7 +102,7 @@ export type BrowserState = {
 
 export function initialState(): BrowserState {
   return {
-    snapshot: null, engineSnapshot: null, connectionError: null, panel: null, popover: null, revealedPromptId: null, statusMessage: null,
+    snapshot: null, engineSnapshot: null, connectionError: null, panel: null, returnToPage: false, popover: null, revealedPromptId: null, statusMessage: null,
     addressFocus: 0, addressRevert: 0, omnibox: null, favicons: {}, iconTones: {}, anchors: {}, windowSize: { width: 0, height: 0 },
     downloadLandings: 0, tabDrag: null, panes: {}, favouriteZone: null, pinDrop: null, recentTabs: [], groupDialog: null, openFolder: null, hoverCard: null, peeking: false, windowKey: true, ambientMotion: true, screenEdges: { left: true, top: true }, historySwipe: null, tabLooks: {}, pinnedHomes: {},
     windowButtonsMaxCenter: 0, activeSpace: null, lastSelected: {}, allTabs: [], spaceMove: null,
@@ -247,7 +248,7 @@ export function openNativePanel(store: BrowserStore, panel: PanelName) {
   if (panel === 'extensions') store.setState({ popover: panel, panel: null });
   // Command-T again while the pop-up is open asks its field for the focus.
   else if (panel === 'newTab') store.setState(s => ({ panel, popover: null, addressFocus: s.panel === 'newTab' ? s.addressFocus + 1 : s.addressFocus }));
-  else store.setState({ panel, popover: null });
+  else store.setState({ panel, popover: null, returnToPage: ['settings', 'history', 'bookmarks', 'downloads'].includes(panel) });
 }
 
 const faviconLimit = 300;

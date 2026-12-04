@@ -3,6 +3,7 @@
 import { copyText, haptic, imageTone, showMenu, type MenuItem, type SymbolName, type WindowStateEvent } from '../platform/shell';
 import { shellPrefs } from './shellPrefs';
 import { updates } from './updates';
+import { focusWebKitPage } from '../platform/webkit';
 import { setFavouriteFolders } from './shellPrefsStorage';
 import { privateSession, sitePrefs } from './privateSitePrefs';
 import { favouriteFolderKey, foldInto, leaveFolder, renameFolder, ungroupFolder } from './favouriteFolders';
@@ -872,8 +873,15 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
       const tabs = store.getState().snapshot?.tabs ?? [];
       return { sleeping: tabs.filter(tab => tab.discarded).length, total: tabs.length, time: new Date() };
     },
-    openPanel: (panel: Panel) => store.setState({ panel, popover: null }),
-    closePanel: () => store.setState({ panel: null }),
+    openPanel: (panel: Panel) => store.setState({ panel, popover: null, returnToPage: false }),
+    closePanel() {
+      const { returnToPage } = store.getState();
+      store.setState({ panel: null, returnToPage: false });
+      // A menu-bar shortcut has no in-window control to refocus.
+      if (returnToPage) requestAnimationFrame(() => {
+        if (!store.getState().panel) actions.focusPage();
+      });
+    },
     togglePopover(popover: PopoverName) {
       const s = store.getState();
       const showing = s.popover ?? (s.snapshot?.extensionPopup ? 'extensions' : null);
@@ -993,7 +1001,11 @@ export function createActions(store: BrowserStore, engine: EngineClient) {
     findQuery: (tabId: string, text: string, forward: boolean) => run('find.query', { tabId, text, forward }),
     findClose: () => run('find.close', {}),
     /** Gives the keyboard back to the active page; quiet, as nothing asked for it. */
-    focusPage() { void engine.call('page.focus', {}).catch(() => {}); },
+    focusPage() {
+      const tab = active();
+      const focus = tab?.engine === 'webkit' ? focusWebKitPage(tab.id) : engine.call('page.focus', {});
+      void focus.catch(() => {});
+    },
     findFocus: (tabId: string, focused: boolean) => run('find.focus', { tabId, focused }),
 
     // Extensions: the popup appears in the snapshot once the extension opens one.
