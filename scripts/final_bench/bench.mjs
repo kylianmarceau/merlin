@@ -186,8 +186,10 @@ async function activity(B, pid, seconds, during) {
   const dt = (b.t - a.t) / 1000;
   const prev = new Map(a.processes.map((x) => [x.pid, x]));
   let cpu = 0, idlew = 0, intw = 0, nj = 0, written = 0;
+  let started = 0;
   const byKind = {};
   for (const x of b.processes) {
+    if (!prev.has(x.pid)) started++;
     const p = prev.get(x.pid) || { cpu_ns: 0, idle_wakeups: 0, int_wakeups: 0, energy_nj: 0, disk_written: 0 };
     const d = { cpu: (x.cpu_ns - p.cpu_ns) / 1e9 / dt * 100, w: (x.idle_wakeups - p.idle_wakeups) / dt, e: (x.energy_nj - p.energy_nj) / dt / 1e6 };
     cpu += d.cpu; idlew += d.w; intw += (x.int_wakeups - p.int_wakeups) / dt; nj += d.e; written += x.disk_written - p.disk_written;
@@ -196,7 +198,10 @@ async function activity(B, pid, seconds, during) {
     s.cpu += d.cpu; s.wakeups += d.w; s.mw += d.e;
   }
   const r = (v, n = 2) => +v.toFixed(n);
+  // Processes which exited between snapshots have no final ledger to read.
+  const exited = a.processes.length - (b.processes.length - started);
   return { seconds: r(dt, 1), cpu_percent: r(cpu), idle_wakeups_per_s: r(idlew, 1), interrupt_wakeups_per_s: r(intw, 1), cpu_energy_mw: r(nj, 1),
+    processes_started: started, processes_exited: exited,
     disk_written_kb_per_min: r(written / 1024 / dt * 60, 1),
     by_kind: Object.fromEntries(Object.entries(byKind).map(([k, v]) => [k, { cpu: r(v.cpu), wakeups: r(v.wakeups, 1), mw: r(v.mw, 1) }])) };
 }
@@ -885,8 +890,14 @@ async function suiteRelease(B) {
       } while (!appeared && Date.now() < traceEnd);
       if (!appeared) missingShell.push(pass);
       const sample = { windowMs: windowAt - t0, fcpMs: fcp - t0, shellFromProcessStartMs: appeared ? Number(appeared[1]) : null };
-      await write("launch", { pass, warm: pass > 0, ...sample });
+      const tabs = await d.tabs();
+      const target = tabs.find(tab => tab.url === cards(id));
+      if (!target) throw Error("Launch fixture tab disappeared after painting");
+      await write("launch", { pass, warm: pass > 0, pageCount: tabs.length, ...sample });
       if (pass) launches.push(sample);
+      // Leave one saved tab on every pass. Restoring all prior samples would
+      // otherwise increase the workload each time a URL is passed at launch.
+      await only(target.id);
       await sleep(pass ? 800 : 6500);
       await d.quit();
     }
@@ -897,7 +908,7 @@ async function suiteRelease(B) {
     // Timing instrumentation writes React events to disk. Start the idle and
     // tab-scaling passes without it, with the same warmed profile.
     const warmId = newId("warm");
-    await d.launch({ url: cards(warmId), profile: runProfile });
+    const idleLaunchAt = await d.launch({ url: cards(warmId), profile: runProfile });
     await paint(warmId);
     const blank = await d.newTab("about:blank");
     await only(blank);
@@ -916,6 +927,10 @@ async function suiteRelease(B) {
     await sleep(5500);
     await footprint("static", { tabs: 1 });
     await idle("static-visible", 20);
+    // A new process can still be updating components around its first minute.
+    // Sample the same tab again after two minutes, without navigating or typing.
+    await sleep(Math.max(0, idleLaunchAt + 120000 - Date.now()));
+    await idle("static-settled-visible", 20);
     for (let cycle = 1; cycle <= cycles; cycle++) {
       const opens = [];
       const switchTabs = [{ tab: blank, id }];
