@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merlin — Home Row</title>
+<meta name="description" content="Merlin is a Chromium browser for macOS you drive entirely from the keyboard. This page runs on its keys.">
+<link rel="icon" href="../assets/icons/citron.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,300..900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE  loud, funny, hands-on: the page dares you to put the mouse down.
+   IDEA   the site is a Merlin tab: j/k scroll it, f labels its links, J/K drive the demo window.
+   PICTURE the home row as giant keycaps that press when you type, under a headline that stretches toward your cursor.
+   COLOUR Merlin's hint yellow as the whole ground, near-black ink, ultramarine for the falcon only.
+   TYPE   Anybody (variable width 50 to 150) for kinetic display, JetBrains Mono for every key. */
+:root{--y:#f6d44a;--ink:#14130f;--ink2:#2a2822;--ultra:#1b2fcc;--paper:#fffbea;
+  --disp:"Anybody",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;--pad:clamp(16px,3vw,44px)}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--y)}
+body{margin:0;background:var(--y);color:var(--ink);font:500 16px/1.5 var(--mono);overflow-x:clip;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+::selection{background:var(--ink);color:var(--y)}
+.disp{font-family:var(--disp);font-variation-settings:"wdth" 80,"wght" 860;text-transform:uppercase;line-height:.82;letter-spacing:-.01em}
+kbd{font:800 .85em var(--mono);display:inline-grid;place-items:center;min-width:1.8em;height:1.8em;padding:0 .4em;border-radius:.35em;background:var(--ink);color:var(--y);box-shadow:0 .14em 0 #000;vertical-align:.1em}
+
+/* nav */
+.nav{position:fixed;inset:0 0 auto;z-index:30;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:14px var(--pad);background:var(--y);border-bottom:2px solid var(--ink)}
+.brand{display:flex;align-items:center;gap:10px;font:900 26px var(--disp);font-variation-settings:"wdth" 110;text-decoration:none;text-transform:lowercase}
+.brand svg{width:38px;fill:var(--ultra)}
+.mode{display:flex;align-items:center;gap:12px;background:var(--ink);color:var(--y);padding:8px 14px;border-radius:8px;font:700 13px var(--mono);min-width:240px;justify-content:space-between}
+.mode b{font-weight:800}
+.mode .typed{color:#fff;min-width:3ch;text-align:right}
+.mode.hint{background:var(--ultra);color:#fff}
+.navr{justify-self:end;display:flex;gap:10px;align-items:center}
+.navr button,.navr a{font:700 13px var(--mono);border:2px solid var(--ink);background:transparent;border-radius:999px;padding:9px 14px;cursor:pointer;text-decoration:none;color:var(--ink);min-height:40px;display:inline-flex;align-items:center;gap:8px}
+.navr a.dl{background:var(--ink);color:var(--y)}
+.navr :focus-visible{outline:3px solid var(--ultra);outline-offset:2px}
+
+/* hero */
+.hero{padding:110px var(--pad) 40px;min-height:100svh;display:flex;flex-direction:column;justify-content:space-between;gap:28px;position:relative;overflow:hidden}
+.head{position:relative}
+.head h1{margin:0;font-size:120px;white-space:nowrap}
+.head .line{display:block;width:max-content}
+.head .ch{display:inline-block;transition:color .2s}
+.head .ch.flash{color:var(--ultra)}
+.bird{position:absolute;right:5%;top:40%;width:clamp(80px,12vw,180px);fill:var(--ultra);transition:transform .55s cubic-bezier(.3,1.4,.5,1);filter:drop-shadow(0 18px 24px rgba(27,47,204,.25))}
+.bird svg{width:100%;display:block;animation:bob 3s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-10px) rotate(-3deg)}}
+.dare{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap}
+.dare p{margin:0;max-width:520px;font-size:16px}
+.dare p b{background:var(--ink);color:var(--y);padding:0 .3em}
+.row{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:clamp(6px,1vw,14px)}
+.cap{position:relative;aspect-ratio:1;border-radius:clamp(10px,1.4vw,20px);border:2px solid var(--ink);display:grid;place-items:center;font:800 clamp(20px,3.4vw,52px) var(--mono);color:var(--ink);background:transparent;box-shadow:0 8px 0 var(--ink);transform:translateY(0);transition:transform .07s,box-shadow .07s;cursor:pointer;user-select:none;padding:0}
+.cap.live{background:linear-gradient(180deg,#2c2a24,#14130f 70%);color:var(--y);border-color:#000;box-shadow:0 9px 0 #000,0 22px 30px -8px rgba(0,0,0,.35)}
+.cap.live::before{content:"";position:absolute;inset:9%;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.08),transparent 60%);pointer-events:none}
+.cap.blue{color:#9fb0ff}
+.cap .bump{position:absolute;bottom:20%;left:38%;right:38%;height:3px;border-radius:2px;background:currentColor;opacity:.7}
+.cap .tip{position:absolute;top:calc(100% + 16px);left:50%;transform:translateX(-50%);font:700 12px var(--mono);white-space:nowrap;color:var(--ink)}
+.cap.down{transform:translateY(7px);box-shadow:0 1px 0 var(--ink)}
+.cap.live.down{box-shadow:0 2px 0 #000,0 6px 10px -4px rgba(0,0,0,.35)}
+.cap:focus-visible{outline:3px solid var(--ultra);outline-offset:4px}
+.rowwrap{padding-bottom:34px}
+
+/* marquee */
+.marq{background:var(--ink);color:var(--y);overflow:hidden;padding:18px 0;border-block:2px solid var(--ink)}
+.marq .tr{display:flex;gap:42px;white-space:nowrap;font:800 clamp(28px,4vw,56px) var(--mono);will-change:transform}
+.marq .tr span{opacity:.95;flex:none}.marq .tr span:nth-child(3n){color:#fff}
+.marq .tr.b{margin-top:10px;font-size:clamp(16px,2vw,24px);color:#b9ad7c}
+
+/* modes */
+.modes{padding:clamp(70px,12vh,140px) var(--pad)}
+.sh{display:flex;justify-content:space-between;align-items:end;gap:20px;flex-wrap:wrap;margin-bottom:28px}
+.sh h2{margin:0;font-size:clamp(54px,9vw,150px)}
+.sh p{margin:0;max-width:380px}
+.mlist{list-style:none;margin:0;padding:0;border-top:2px solid var(--ink)}
+.mlist li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,420px);gap:20px;align-items:center;border-bottom:2px solid var(--ink);padding:10px 0;cursor:default}
+.mlist .disp{font-size:clamp(46px,8vw,128px);transition:font-variation-settings .5s cubic-bezier(.2,.8,.2,1),color .3s}
+.mlist li:hover .disp{font-variation-settings:"wdth" 150,"wght" 900;color:var(--ultra)}
+.mlist p{margin:0;font-size:15px}
+
+/* demo */
+.demo{background:var(--ink);color:var(--paper);padding:clamp(70px,12vh,130px) var(--pad)}
+.demo .sh h2{color:var(--y)}
+.demo .sh p{color:#d8d0b0}
+.win{border-radius:16px;background:#1d1c18;box-shadow:0 0 0 1px #3a382f,0 40px 80px rgba(0,0,0,.5);display:grid;grid-template-columns:240px minmax(0,1fr);height:min(560px,70vh);overflow:hidden;font-family:system-ui,-apple-system,sans-serif}
+.side{background:#171612;border-right:1px solid #2e2c26;padding:14px 10px;display:flex;flex-direction:column;gap:4px}
+.lights{display:flex;gap:7px;padding:2px 6px 14px}.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i+i{background:#febc2e}.lights i+i+i{background:#28c840}
+.space{font:600 12px var(--mono);color:#8d8775;padding:4px 8px 10px;display:flex;justify-content:space-between}
+.tab{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;font-size:13px;color:#cfc9b8;transition:background .2s}
+.tab i{width:14px;height:14px;border-radius:4px;flex:none}
+.tab.on{background:#2c2a24;color:#fff;box-shadow:inset 0 0 0 1px #3d3a31}
+.panes{display:grid;grid-template-columns:1fr;position:relative}
+.panes.split{grid-template-columns:1fr 1fr}
+.pane{padding:22px 26px;overflow:hidden;position:relative;border-left:1px solid #2e2c26}
+.pane:first-child{border-left:0}
+.pane .url{font:500 12px var(--mono);color:#8d8775;background:#24221d;border-radius:8px;padding:8px 12px;margin-bottom:22px}
+.pane h3{margin:0 0 12px;font-size:28px;color:#fff;letter-spacing:-.01em}
+.pane p{margin:0 0 12px;color:#b9b3a1;font-size:14px;line-height:1.6;max-width:520px}
+.pane a{color:#f6d44a;text-decoration:underline;text-underline-offset:3px}
+.pane .links{display:flex;flex-wrap:wrap;gap:14px;margin-top:16px;font-size:14px}
+.pane.flash{animation:flash .5s}
+@keyframes flash{0%{opacity:.2}100%{opacity:1}}
+.chips{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px;font-size:13px;color:#d8d0b0}
+.chips span{display:inline-flex;align-items:center;gap:8px;border:1px solid #3a382f;border-radius:999px;padding:6px 12px 6px 6px}
+.chips kbd{background:var(--y);color:var(--ink);box-shadow:none}
+
+/* key grid */
+.keys{padding:clamp(70px,12vh,140px) var(--pad)}
+.kg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:2px solid var(--ink);border-left:2px solid var(--ink)}
+.kc{border-right:2px solid var(--ink);border-bottom:2px solid var(--ink);padding:22px 18px;display:grid;gap:16px;align-content:space-between;min-height:150px;transition:background .2s,color .2s}
+.kc .ks{display:flex;gap:6px;flex-wrap:wrap;font-size:22px}
+.kc span{font-size:14px}
+.kc:hover{background:var(--ink);color:var(--y)}
+.kc:hover kbd{background:var(--y);color:var(--ink)}
+
+/* install */
+.install{background:var(--ink);color:var(--y);padding:clamp(80px,13vh,150px) var(--pad)}
+.install h2{margin:0 0 34px;font-size:clamp(60px,10vw,170px)}
+.term{border:2px solid #3a382f;border-radius:14px;padding:clamp(18px,3vw,34px);font:700 clamp(16px,2.6vw,40px)/1.3 var(--mono);color:#fff;overflow-x:auto;white-space:nowrap}
+.term .pr{color:var(--y)}
+.term .cur{display:inline-block;width:.6em;height:1.1em;background:var(--y);vertical-align:-.2em;margin-left:.1em;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.term.ok{border-color:var(--y)}
+.ins{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:22px;font-size:15px;color:#d8d0b0}
+.ins kbd{background:var(--y);color:var(--ink);box-shadow:0 .14em 0 #8b7a2a}
+.big{display:inline-flex;align-items:center;gap:12px;background:var(--y);color:var(--ink);font:800 18px var(--mono);padding:18px 26px;border-radius:12px;text-decoration:none;box-shadow:0 7px 0 #8b7a2a;transition:transform .08s,box-shadow .08s}
+.big:active{transform:translateY(6px);box-shadow:0 1px 0 #8b7a2a}
+.big:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.note{margin:26px 0 0;max-width:760px;color:#d8d0b0;font-size:14px}
+.note b{color:var(--y)}
+
+footer{padding:40px var(--pad) 26px;overflow:hidden}
+footer .mega{margin:0;font-size:24vw;white-space:nowrap;text-align:center;line-height:.8}
+footer .fl{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:20px;border-top:2px solid var(--ink);padding-top:16px}
+footer nav{display:flex;gap:16px;flex-wrap:wrap}
+
+/* hints + help */
+.hints{position:fixed;inset:0;z-index:60;pointer-events:none}
+.hl{position:fixed;transform:translate(-4px,-60%);background:var(--y);color:#1a1a1a;font:800 12px var(--mono);padding:2px 5px;border-radius:4px;box-shadow:0 0 0 1px rgba(0,0,0,.55),0 3px 8px rgba(0,0,0,.25);text-transform:lowercase}
+.hl em{font-style:normal;opacity:.35}
+.help{position:fixed;inset:0;z-index:70;background:rgba(20,19,15,.6);display:none;place-items:center;padding:20px}
+.help.on{display:grid}
+.help>div{background:var(--paper);border:2px solid var(--ink);border-radius:18px;padding:28px;max-width:560px;width:100%;box-shadow:0 12px 0 var(--ink)}
+.help h3{margin:0 0 16px;font:900 34px var(--disp);text-transform:uppercase;font-variation-settings:"wdth" 90}
+.help dl{display:grid;grid-template-columns:auto 1fr;gap:10px 18px;margin:0;font-size:14px}
+.help dt{white-space:nowrap}
+.help dd{margin:0}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,120%);background:var(--ink);color:var(--y);padding:12px 18px;border-radius:10px;font:700 14px var(--mono);z-index:80;transition:transform .35s cubic-bezier(.2,.9,.3,1.3)}
+.toast.on{transform:translate(-50%,0)}
+
+@media (max-width:860px){
+  .nav{grid-template-columns:1fr auto}
+  .mode{display:none}
+  .win{grid-template-columns:minmax(0,1fr)}.side{display:none}
+  .kg{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mlist li{grid-template-columns:minmax(0,1fr)}
+  .cap .tip{display:none}
+  .bird{top:calc(100% + 18px);right:4%;width:92px}
+  #helpBtn{display:none}
+}
+@media (prefers-reduced-motion:reduce){.bird svg,.term .cur{animation:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="falcon" viewBox="54 252 1060.22 881"><path id="falconPath"/></symbol>
+</svg>
+
+<header class="nav">
+  <a class="brand" href="#top" aria-label="Merlin home"><svg viewBox="54 252 1060.22 881"><use href="#falcon"/></svg>merlin</a>
+  <div class="mode" id="mode" aria-live="polite"><b id="modeName">-- NORMAL --</b><span class="typed" id="typed"></span></div>
+  <div class="navr"><button id="helpBtn" type="button"><kbd>?</kbd> keys</button><a class="dl" href="#install">Download</a></div>
+</header>
+
+<main id="top">
+  <section class="hero" aria-labelledby="h1">
+    <div class="head">
+      <h1 class="disp" id="h1"><span class="line">Fly the web</span><span class="line">from the</span><span class="line">home row.</span></h1>
+      <div class="bird" id="bird" aria-hidden="true"><svg viewBox="54 252 1060.22 881"><use href="#falcon"/></svg></div>
+    </div>
+    <div>
+      <div class="dare">
+        <p>Merlin is a Chromium browser for macOS you drive entirely from the keyboard. <b>This page runs on its keys.</b> Put the mouse down: press <kbd>j</kbd> <kbd>k</kbd> to scroll, <kbd>f</kbd> to follow a link, <kbd>h</kbd> <kbd>l</kbd> to steer the falcon.</p>
+        <p style="max-width:300px">Free and open source · Apple Silicon · macOS 14+ · Chromium 159</p>
+      </div>
+      <div class="rowwrap" style="margin-top:34px"><div class="row" id="homerow" aria-label="The home row"></div></div>
+    </div>
+  </section>
+
+  <div class="marq" aria-hidden="true"><div class="tr" id="m1"></div><div class="tr b" id="m2"></div></div>
+
+  <section class="modes" aria-labelledby="mh">
+    <div class="sh"><h2 class="disp" id="mh">Six modes</h2><p>Outside Normal mode, a slim line under the page shows the mode and the keys typed so far. In Normal mode nothing is shown. This page has one too, up top.</p></div>
+    <ul class="mlist">
+      <li><span class="disp">Normal</span><p>For moving around. Every key is a command: scroll, follow, switch, split.</p></li>
+      <li><span class="disp">Insert</span><p>Entered automatically when a text field is focused. Typing in a field always goes to the page.</p></li>
+      <li><span class="disp">Visual</span><p>Select text with the keyboard, then copy it or search for it.</p></li>
+      <li><span class="disp">Command</span><p>The <kbd>:</kbd> line, also on ⌘K. Commands, addresses and searches, fuzzy-matched.</p></li>
+      <li><span class="disp">Hint</span><p>Yellow labels on every link. Type one to follow it. Try <kbd>f</kbd> right now.</p></li>
+      <li><span class="disp">Passthrough</span><p>Every key goes to the site. Any site can have its own shortcuts back.</p></li>
+    </ul>
+  </section>
+
+  <section class="demo" id="demo" aria-labelledby="dh">
+    <div class="sh"><h2 class="disp" id="dh">Take the wheel</h2><p>A tiny Merlin window. <kbd style="background:var(--y);color:var(--ink)">J</kbd> and <kbd style="background:var(--y);color:var(--ink)">K</kbd> switch tabs, <kbd style="background:var(--y);color:var(--ink)">⌃w</kbd> <kbd style="background:var(--y);color:var(--ink)">v</kbd> splits it, <kbd style="background:var(--y);color:var(--ink)">⌃w</kbd> <kbd style="background:var(--y);color:var(--ink)">o</kbd> closes the split.</p></div>
+    <div class="win" id="win">
+      <aside class="side"><div class="lights"><i></i><i></i><i></i></div><div class="space"><span>Work</span><span>gw</span></div><div id="tabs"></div></aside>
+      <div class="panes" id="panes"><div class="pane" id="paneA"></div><div class="pane" id="paneB" hidden></div></div>
+    </div>
+    <div class="chips"><span><kbd>J</kbd>next tab</span><span><kbd>K</kbd>previous tab</span><span><kbd>⌃w</kbd><kbd>v</kbd>split</span><span><kbd>⌃w</kbd><kbd>o</kbd>close split</span><span><kbd>f</kbd>hints, here too</span></div>
+  </section>
+
+  <section class="keys" aria-labelledby="kh">
+    <div class="sh"><h2 class="disp" id="kh">The keys</h2><p>Press <kbd>?</kbd> in Merlin for the full, searchable list. <kbd>Esc</kbd> always brings you back to Normal mode.</p></div>
+    <div class="kg" id="kg"></div>
+  </section>
+
+  <section class="install" id="install" aria-labelledby="ih">
+    <h2 class="disp" id="ih">Install in one line</h2>
+    <div class="term" id="term"><span class="pr">$ </span><span id="brew">brew install --cask kylianmarceau/tap/merlin</span><span class="cur"></span></div>
+    <div class="ins"><span>Press <kbd>y</kbd> <kbd>y</kbd> to copy it, as you'd yank a URL in Merlin.</span><span>or</span><a class="big" href="https://github.com/kylianmarceau/merlin/releases/latest">↓ Download the .dmg (0.5.34)</a></div>
+    <p class="note">Apple Silicon (M1 or later) and macOS 14 Sonoma or later. Merlin is ad-hoc signed and not notarized by Apple, so on first launch open <b>System Settings › Privacy &amp; Security</b> and click <b>Open Anyway</b>. Once per download; Gatekeeper stays on.</p>
+  </section>
+</main>
+
+<footer>
+  <p class="mega disp" id="mega" aria-hidden="true">Merlin</p>
+  <div class="fl"><span>BSD-3-Clause · Built on Chromium · Not affiliated with Google · No telemetry</span><nav aria-label="Footer"><a href="https://github.com/kylianmarceau/merlin">GitHub</a><a href="https://github.com/kylianmarceau/merlin/releases">Releases</a><a href="https://github.com/kylianmarceau/merlin/blob/main/docs/PRIVACY.md">Privacy</a></nav></div>
+</footer>
+
+<div class="hints" id="hints" aria-hidden="true"></div>
+<div class="help" id="help" role="dialog" aria-modal="true" aria-labelledby="helpT"><div>
+  <h3 id="helpT">Keys on this page</h3>
+  <dl>
+    <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Scroll down, up</dd>
+    <dt><kbd>g</kbd><kbd>g</kbd> <kbd>G</kbd></dt><dd>Top, bottom</dd>
+    <dt><kbd>f</kbd> <kbd>F</kbd></dt><dd>Follow a link, or open it in a new tab</dd>
+    <dt><kbd>h</kbd> <kbd>l</kbd></dt><dd>Steer the falcon</dd>
+    <dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Next, previous tab in the demo</dd>
+    <dt><kbd>⌃w</kbd><kbd>v</kbd> <kbd>⌃w</kbd><kbd>o</kbd></dt><dd>Split the demo, close the split</dd>
+    <dt><kbd>y</kbd><kbd>y</kbd></dt><dd>Copy the install command</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Back to Normal mode</dd>
+  </dl>
+</div></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="../assets/falcon.js"></script>
+<script>
+{
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+$('#falconPath').setAttribute('d', window.FALCON.d);
+
+/* ---------- home row ---------- */
+const TIPS = { h: '←', j: '↓', k: '↑', l: '→', f: 'follow' };
+$('#homerow').innerHTML = [...'asdfghjkl;'].map(c => {
+  const live = 'hjkl'.includes(c), f = c === 'f';
+  return `<button class="cap${live || f ? ' live' : ''}${f ? ' blue' : ''}" data-key="${c}" type="button" aria-label="${c}">${c}${c === 'f' || c === 'j' ? '<span class="bump"></span>' : ''}${TIPS[c] ? `<span class="tip">${TIPS[c]}</span>` : ''}</button>`;
+}).join('');
+$$('#homerow .cap').forEach(b => b.addEventListener('click', () => run(b.dataset.key, true)));
+function press(k) {
+  const c = $(`#homerow .cap[data-key="${CSS.escape(k.toLowerCase())}"]`); if (!c) return;
+  c.classList.add('down'); clearTimeout(c._t); c._t = setTimeout(() => c.classList.remove('down'), 140);
+}
+
+/* ---------- kinetic headline ---------- */
+const h1 = $('#h1');
+$$('.line', h1).forEach(l => { l.innerHTML = [...l.textContent].map(c => c === ' ' ? ' ' : `<span class="ch" data-c="${c.toLowerCase()}">${c}</span>`).join(''); });
+const chars = $$('.ch', h1).map(el => ({ el, w: 80, g: 860 }));
+function fit() {
+  h1.style.fontSize = '100px';
+  const widest = Math.max(...$$('.line', h1).map(l => l.scrollWidth));
+  h1.style.fontSize = Math.min(100 * (h1.parentElement.clientWidth * .8) / widest, innerHeight * .235) + 'px';
+}
+let px = -1e4, py = -1e4;
+addEventListener('pointermove', e => { px = e.clientX; py = e.clientY; }, { passive: true });
+function flashLetters(k) {
+  chars.forEach(c => { if (c.el.dataset.c === k.toLowerCase()) { c.el.classList.add('flash'); c.w = 150; setTimeout(() => c.el.classList.remove('flash'), 260); } });
+}
+
+/* ---------- falcon steering ---------- */
+let birdX = 0, birdDir = 1;
+const bird = $('#bird');
+function steer(d) { birdX = Math.max(-70, Math.min(0, birdX + d * 14)); birdDir = d; bird.style.transform = `translateX(${birdX}vw) scaleX(${d > 0 ? 1 : -1})`; }
+
+/* ---------- marquee ---------- */
+const SEQ = ['gg', 'G', 'f', 'F', 'yf', 'gi', 'gf', 'gO', ']]', '[[', ']c', ']t', 'gl', 'yM', 'yc', 'b', 'J', 'K', 'd', 'u', '⌃w v', '⌃w s', 'gw', 'ge', 'ma', "'a", 'qa', '@a', ':', '⌘K', '?'];
+const WORDS = ['follow', 'split', 'yank', 'outline', 'peek', 'mark', 'macro', 'space', 'palette', 'hint', 'passthrough', 'neovim'];
+const m1 = $('#m1'), m2 = $('#m2');
+m1.innerHTML = [...SEQ, ...SEQ].map(s => `<span>${s}</span>`).join('');
+m2.innerHTML = [...WORDS, ...WORDS, ...WORDS].map(s => `<span>${s}</span>`).join('');
+let mOff = 0, lastY = scrollY, vel = 0;
+
+/* ---------- demo window ---------- */
+const TABS = [
+  ['#f6d44a', 'Merlin — GitHub', 'github.com/kylianmarceau/merlin', 'kylianmarceau/merlin', 'A Chromium browser for macOS that you can drive entirely from the keyboard, with Vim keys.', ['Releases', 'Issues', 'README', 'Security']],
+  ['#d85a3c', 'std::fs — Rust', 'doc.rust-lang.org/std/fs', 'Module std::fs', 'Filesystem manipulation operations. This module contains basic methods to manipulate the contents of the local filesystem.', ['read_to_string', 'File', 'OpenOptions', 'metadata']],
+  ['#5b8cff', 'Neovim docs', 'neovim.io/doc/user', 'Nvim documentation', 'Hyperextensible Vim-based text editor. Merlin can send any text field here with ge.', ['Quickstart', 'Lua guide', 'Options', 'API']],
+  ['#3fa66b', 'Hacker News', 'news.ycombinator.com', 'Hacker News', 'Show HN: a browser you can fly from the home row.', ['new', 'past', 'comments', 'ask', 'show']],
+  ['#c07cff', 'Figma', 'figma.com/files', 'Recent files', 'Sites like Figma can start in Passthrough, so their own shortcuts keep working.', ['Drafts', 'Team project', 'Community']],
+];
+let cur = 0, split = false;
+const tabsEl = $('#tabs'), paneA = $('#paneA'), paneB = $('#paneB'), panes = $('#panes');
+const page = i => { const [, , url, h, p, links] = TABS[i]; return `<div class="url">${url}</div><h3>${h}</h3><p>${p}</p><p>Every link on this page can be followed with a hint. Press <b style="color:#fff">f</b> and type its label.</p><div class="links">${links.map(l => `<a href="#demo" data-demo>${l}</a>`).join('')}</div>`; };
+function renderDemo() {
+  tabsEl.innerHTML = TABS.map(([c, t], i) => `<div class="tab${i === cur ? ' on' : ''}"><i style="background:${c}"></i>${t}</div>`).join('');
+  paneA.innerHTML = page(cur); paneA.classList.remove('flash'); void paneA.offsetWidth; paneA.classList.add('flash');
+  paneB.hidden = !split; panes.classList.toggle('split', split); if (split) paneB.innerHTML = page((cur + 1) % TABS.length);
+}
+renderDemo();
+$('#win').addEventListener('click', e => { if (e.target.closest('[data-demo]')) e.preventDefault(); });
+
+/* ---------- key grid ---------- */
+const KEYS = [[['j', 'k', 'h', 'l'], 'Scroll'], [['g', 'g'], 'Top of the page'], [['G'], 'Bottom'], [['⌃d', '⌃u'], 'Half a page down, up'],
+  [['H', 'L'], 'Back, forward'], [['f', 'F'], 'Follow a link, in a new tab'], [['g', 'i'], 'Focus a text field'], [['o', 'O'], 'Open a URL or search'],
+  [['t'], 'New tab'], [['J', 'K'], 'Next, previous tab'], [['b'], 'Switch tab'], [['d', 'u'], 'Close tab, reopen it'],
+  [['/'], 'Find in page, then n and N'], [['y', 'y'], 'Copy the URL'], [['g', 'O'], 'Outline of the page'], [['g', 'l'], 'Every link on the page'],
+  [['⌃w', 'v'], 'Split side by side'], [['⌃w', 's'], 'Split stacked'], [['g', 'w'], 'Spaces'], [['g', 'e'], 'Edit a field in your editor'],
+  [['m', 'a'], "Set a mark, return with 'a"], [['q', 'a'], 'Record a macro, play with @a'], [[':'], 'Command line, or ⌘K'], [['?'], 'Search every command and key']];
+$('#kg').innerHTML = KEYS.map(([ks, t]) => `<div class="kc"><div class="ks">${ks.map(k => `<kbd>${k}</kbd>`).join('')}</div><span>${t}</span></div>`).join('');
+
+/* ---------- toast, copy ---------- */
+const toast = $('#toast');
+function say(t) { toast.textContent = t; toast.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => toast.classList.remove('on'), 1800); }
+async function yank() {
+  const term = $('#term');
+  try { await navigator.clipboard.writeText($('#brew').textContent); say('Yanked: brew install --cask kylianmarceau/tap/merlin'); }
+  catch { say('Copy blocked here: select the line instead'); }
+  term.classList.add('ok'); setTimeout(() => term.classList.remove('ok'), 900);
+}
+
+/* ---------- mode line ---------- */
+const modeEl = $('#mode'), modeName = $('#modeName'), typedEl = $('#typed');
+function setMode(name, typed = '') { modeName.textContent = `-- ${name} --`; typedEl.textContent = typed; modeEl.classList.toggle('hint', name === 'HINT'); }
+
+/* ---------- hints ---------- */
+const HC = 'sadfjklewcmpgh';
+const hintsEl = $('#hints');
+let hinting = false, hintNew = false, hintTyped = '', hintMap = [];
+function labels(n) {
+  if (n <= HC.length) return [...HC].slice(0, n);
+  const out = []; for (const a of HC) for (const b of HC) { out.push(a + b); if (out.length === n) return out; } return out;
+}
+function startHints(newTab) {
+  const els = $$('a[href], button').filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (el.closest('.nav') || r.top > 58) && r.top < innerHeight && r.right > 0 && r.left < innerWidth && !el.closest('.help'); });
+  if (!els.length) { say('No links in view'); return; }
+  const ls = labels(els.length);
+  hintMap = els.map((el, i) => ({ el, l: ls[i] }));
+  hintsEl.innerHTML = hintMap.map(({ el, l }, i) => { const r = el.getBoundingClientRect(); return `<span class="hl" data-i="${i}" style="left:${Math.max(4, r.left)}px;top:${Math.max(14, r.top)}px">${l}</span>`; }).join('');
+  hinting = true; hintNew = newTab; hintTyped = ''; setMode('HINT', newTab ? 'F' : 'f');
+}
+function stopHints() { hinting = false; hintsEl.innerHTML = ''; setMode('NORMAL'); }
+function hintKey(k) {
+  if (k === 'Escape') return stopHints();
+  if (k === 'Backspace') hintTyped = hintTyped.slice(0, -1);
+  else if (k.length === 1 && HC.includes(k.toLowerCase())) hintTyped += k.toLowerCase();
+  else return;
+  setMode('HINT', hintTyped);
+  const live = hintMap.filter(h => h.l.startsWith(hintTyped));
+  $$('.hl', hintsEl).forEach(s => { const h = hintMap[+s.dataset.i]; const ok = h.l.startsWith(hintTyped); s.style.display = ok ? '' : 'none'; if (ok) s.innerHTML = `<em>${hintTyped}</em>${h.l.slice(hintTyped.length)}`; });
+  if (live.length === 1 && live[0].l === hintTyped) {
+    const el = live[0].el; stopHints();
+    if (hintNew && el.href && !el.hasAttribute('data-demo')) window.open(el.href, '_blank', 'noopener');
+    else { el.focus({ preventScroll: true }); el.click(); }
+    say(`Followed: ${(el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 40)}`);
+  } else if (!live.length) stopHints();
+}
+
+/* ---------- commands ---------- */
+const help = $('#help');
+const CMDS = {
+  j: () => scrollBy({ top: 160, behavior: 'smooth' }), k: () => scrollBy({ top: -160, behavior: 'smooth' }),
+  h: () => steer(-1), l: () => steer(1),
+  gg: () => scrollTo({ top: 0, behavior: 'smooth' }), G: () => scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }),
+  f: () => startHints(false), F: () => startHints(true),
+  J: () => { cur = (cur + 1) % TABS.length; renderDemo(); }, K: () => { cur = (cur + TABS.length - 1) % TABS.length; renderDemo(); },
+  '⌃wv': () => { split = true; renderDemo(); say('Split side by side'); }, '⌃wo': () => { split = false; renderDemo(); say('Closed the split'); },
+  yy: yank, '?': () => help.classList.add('on'),
+};
+let seq = '', seqT;
+function run(k, fromClick) {
+  press(k); flashLetters(k);
+  seq += k; clearTimeout(seqT);
+  if (CMDS[seq]) { const fn = CMDS[seq]; seq = ''; setMode('NORMAL'); fn(); return true; }
+  if (Object.keys(CMDS).some(c => c.startsWith(seq))) { setMode('NORMAL', seq); seqT = setTimeout(() => { seq = ''; setMode('NORMAL'); }, 1000); return true; }
+  seq = ''; setMode('NORMAL'); return false;
+}
+$('#helpBtn').addEventListener('click', () => help.classList.add('on'));
+help.addEventListener('click', e => { if (e.target === help) help.classList.remove('on'); });
+addEventListener('keydown', e => {
+  if (e.metaKey || e.altKey) return;
+  if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (help.classList.contains('on')) { if (e.key === 'Escape' || e.key === '?') { help.classList.remove('on'); e.preventDefault(); } return; }
+  let key = e.key; if (e.shiftKey && /^[a-z]$/.test(key)) key = key.toUpperCase();
+  if (hinting) { e.preventDefault(); hintKey(key); return; }
+  if (e.key === 'Escape') { seq = ''; setMode('NORMAL'); return; }
+  if (e.ctrlKey) { if (e.key === 'w') { e.preventDefault(); seq = ''; run('⌃w'); } return; }
+  if (key.length !== 1 || key === ' ') return;
+  if (e.repeat && !'jk'.includes(key)) return;
+  if (run(key)) e.preventDefault();
+});
+
+/* ---------- loop ---------- */
+const mega = $('#mega');
+function loop() {
+  // kinetic letters
+  for (const c of chars) {
+    const r = c.el.getBoundingClientRect(); const d = Math.hypot(r.left + r.width / 2 - px, r.top + r.height / 2 - py);
+    const near = Math.max(0, 1 - d / 320);
+    const tw = 80 + near * 70, tg = 860 + near * 40;
+    c.w += (tw - c.w) * .14; c.g += (tg - c.g) * .14;
+    c.el.style.fontVariationSettings = `"wdth" ${c.w.toFixed(1)},"wght" ${c.g.toFixed(0)}`;
+  }
+  // marquee with scroll velocity
+  const y = scrollY; vel += ((y - lastY) - vel) * .2; lastY = y;
+  mOff -= reduce ? 0 : (1.1 + Math.abs(vel) * .35);
+  const w1 = m1.scrollWidth / 2; if (-mOff > w1) mOff += w1;
+  m1.style.transform = `translateX(${mOff}px)`; const t3 = m2.scrollWidth / 3; m2.style.transform = `translateX(${((-mOff * .6) % t3) - t3}px)`;
+  // footer stretch
+  const fr = mega.getBoundingClientRect(); const p = Math.max(0, Math.min(1, 1 - (fr.top - innerHeight * .3) / (innerHeight * .7)));
+  mega.style.fontVariationSettings = `"wdth" ${50 + p * 100},"wght" ${600 + p * 300}`;
+  requestAnimationFrame(loop);
+}
+Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]).then(() => { fit(); loop(); });
+addEventListener('resize', fit);
+}
+</script>
+</body>
+</html>

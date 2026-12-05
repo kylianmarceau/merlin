@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merlin — Flock</title>
+<meta name="description" content="Merlin is a Chromium browser for macOS with Spaces, split view and a built-in ad blocker. No accounts, nothing sent home.">
+<link rel="icon" href="../assets/falcon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<script src="../assets/falcon.js"></script>
+<style>
+/* VOICE  light, quick, a little wry; never shouty.
+   IDEA   a starling murmuration on a pale evening sky. The merlin is a small falcon that hunts starlings:
+          in the hero your cursor flies one, and the flock bends around it. Scroll, and the same flock
+          settles into the browser itself: the window, Spaces, the blocker, and finally the mark.
+   PICTURE only particles and code-drawn shapes; no images.
+   COLOUR  pale sky to warm paper, ink specks, brand blue #1738AB for the parts that matter.
+   TYPE    Geist, Instrument Serif italic accents, Geist Mono labels; modest sizes. */
+:root{--paper:#F3F0E9;--surface:#FDFCF8;--header:#ECE7DD;--ink:#1C1B18;--subtle:#615C51;--line:#DDD6C8;--blue:#1738AB;--hint:#F6D44A;--coral:#D9543F;
+  --sans:"Geist",-apple-system,system-ui,sans-serif;--serif:"Instrument Serif",Georgia,serif;--mono:"Geist Mono",ui-monospace,monospace;--ease:cubic-bezier(.2,.8,.2,1);--pad:clamp(18px,3.4vw,48px)}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--paper);scroll-snap-type:y proximity}
+body{margin:0;color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:inherit}
+::selection{background:var(--hint)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+em{font-family:var(--serif);font-weight:400;font-style:italic;color:var(--blue);font-size:1.07em;letter-spacing:-.01em}
+
+.sky{position:fixed;inset:0;z-index:0;background:
+  radial-gradient(120% 70% at 78% 108%,rgba(246,214,170,.55),transparent 60%),
+  linear-gradient(180deg,#E6EAEA 0%,#EEEEE9 38%,#F4EFE6 72%,#F5ECE0 100%)}
+#scene{position:fixed;inset:0;z-index:1;width:100%;height:100%;display:block;pointer-events:none}
+.fallback{display:none}
+.no-gl .fallback{display:block;position:fixed;right:6vw;top:50%;width:min(520px,44vw);transform:translateY(-50%);z-index:1;opacity:.9}
+
+.nav{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;align-items:center;justify-content:space-between;padding:16px var(--pad)}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font:600 18px var(--sans);letter-spacing:-.01em}
+.brand svg{width:30px;height:25px}
+.links{display:flex;gap:26px;font-size:14px}
+.links a{text-decoration:none;color:var(--subtle)}
+.links a:hover,.links a.on{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:8px;text-decoration:none;border:0;cursor:pointer;font:500 14px/1 var(--sans);padding:12px 16px;border-radius:10px;background:var(--ink);color:var(--surface);transition:transform .35s var(--ease),background .3s}
+.btn:hover{transform:translateY(-1px);background:#000}
+.btn svg{width:14px;height:14px}
+.btn.ghost{background:rgba(253,252,248,.5);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.btn.ghost:hover{background:var(--surface)}
+.btn.blue{background:var(--blue)}
+.btn.blue:hover{background:#102c8c}
+
+/* scroll length: one screen per stage */
+.sec{height:100svh;scroll-snap-align:start}
+
+/* panels: fixed copy that crossfades with the flock */
+.panels{position:fixed;inset:0;z-index:3;pointer-events:none}
+.panel{position:absolute;left:var(--pad);top:0;bottom:0;width:min(440px,33vw);display:flex;flex-direction:column;justify-content:center;opacity:0;will-change:opacity,transform}
+.panel.on{pointer-events:auto}
+.kicker{display:flex;align-items:center;gap:10px;font:500 12px var(--mono);color:var(--blue);letter-spacing:.04em;margin-bottom:16px}
+.kicker::before{content:"";width:18px;height:1px;background:currentColor}
+h1{margin:0;font:600 clamp(38px,3.9vw,58px)/1.03 var(--sans);letter-spacing:-.035em}
+.panel.hero{width:min(560px,40vw)}
+h2{margin:0;font:600 clamp(30px,3.1vw,46px)/1.05 var(--sans);letter-spacing:-.03em}
+.panel p{margin:18px 0 0;color:var(--subtle);font-size:16px;max-width:400px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.tip{display:flex;align-items:center;gap:10px;margin-top:26px;font:500 12px var(--mono);color:var(--subtle)}
+.tip svg{width:22px;height:18px;animation:bob 2.4s var(--ease) infinite}
+@keyframes bob{50%{transform:translate(3px,-3px) rotate(-6deg)}}
+.specs{list-style:none;margin:22px 0 0;padding:0;display:grid;gap:0;max-width:400px;font-size:14px}
+.specs li{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-top:1px solid rgba(28,27,24,.1);color:var(--subtle)}
+.specs li b{font:500 12px var(--mono);color:var(--ink);white-space:nowrap}
+.keys{margin-top:18px!important;font-size:14px!important}
+kbd{font:500 12px var(--mono);background:var(--hint);color:var(--ink);border-radius:5px;padding:2px 7px;box-shadow:0 1px 0 rgba(0,0,0,.25)}
+.stat{display:flex;gap:28px;margin-top:22px}
+.stat div{display:grid;gap:2px}
+.stat b{font:600 36px/1 var(--sans);letter-spacing:-.03em;color:var(--blue);font-variant-numeric:tabular-nums}
+.stat b.z{color:var(--ink)}
+.stat small{font:500 11.5px var(--mono);color:var(--subtle)}
+.term{display:inline-flex;align-items:center;gap:10px;margin-top:14px;font-size:12px!important;background:rgba(28,27,24,.06);box-shadow:inset 0 0 0 1px rgba(28,27,24,.08);border-radius:12px;padding:8px 8px 8px 14px;font:500 12.5px var(--mono);max-width:100%}
+.term code{white-space:nowrap;overflow:auto}
+.term code::before{content:"$ ";opacity:.5}
+.term button{all:unset;cursor:pointer;background:var(--surface);box-shadow:0 0 0 1px var(--line);border-radius:8px;padding:6px 10px;font:500 12px var(--mono)}
+.note{font-size:13.5px!important;margin-top:14px!important}
+.foot{margin-top:26px;font:500 11.5px var(--mono);color:var(--subtle);display:flex;flex-wrap:wrap;gap:6px 16px}
+.foot a{text-decoration:none}
+
+/* annotations */
+.anns{position:fixed;inset:0;z-index:2;pointer-events:none}
+.anns svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.anns line{stroke:rgba(28,27,24,.45);stroke-width:1}
+.anns circle{fill:var(--paper);stroke:var(--ink);stroke-width:1.2}
+.ann{position:absolute;left:0;top:0;padding:6px 9px 7px;border-radius:8px;background:rgba(250,248,243,.86);box-shadow:0 0 0 1px rgba(28,27,24,.08),0 6px 16px -10px rgba(28,27,24,.35);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);white-space:nowrap;opacity:0}
+.ann b{display:block;font:500 11px/1.3 var(--mono);letter-spacing:.04em;text-transform:uppercase}
+.ann span{display:block;font-size:12.5px;line-height:1.35;color:var(--subtle)}
+.ann.c-blue b{color:var(--blue)}
+.ann.c-coral b{color:var(--coral)}
+
+/* the merlin you fly */
+.merlin{position:fixed;left:0;top:0;z-index:4;width:40px;height:33px;margin:-16px 0 0 -20px;pointer-events:none;opacity:0;will-change:transform}
+.merlin path{fill:var(--blue)}
+.fig{position:fixed;right:var(--pad);bottom:22px;z-index:3;font:500 11px var(--mono);color:var(--subtle);letter-spacing:.03em;text-align:right;transition:opacity .4s}
+.fig i{font-style:italic}
+.prog{position:fixed;left:var(--pad);bottom:22px;z-index:3;display:flex;align-items:center;gap:12px;font:500 11.5px var(--mono);color:var(--subtle);opacity:0;transition:opacity .4s}
+.prog .ticks{display:flex;gap:4px}
+.prog .ticks i{width:16px;height:2px;border-radius:1px;background:rgba(28,27,24,.15);transition:background .3s,width .3s}
+.prog .ticks i.on{background:var(--ink);width:26px}
+
+/* hidden extra: link hints */
+.hint{position:fixed;z-index:90;transform:translate(-4px,-60%);background:var(--hint);color:#151515;font:500 12px/1 var(--mono);padding:4px 5px;border-radius:4px;box-shadow:0 0 0 1px rgba(0,0,0,.2),0 2px 6px rgba(0,0,0,.2);pointer-events:none}
+.hint b{opacity:.35;font-weight:500}
+.modeline{position:fixed;left:16px;bottom:16px;z-index:95;font:500 12px var(--mono);background:var(--ink);color:var(--hint);padding:7px 11px;border-radius:7px;opacity:0;transform:translateY(8px);transition:opacity .25s,transform .25s;pointer-events:none}
+.modeline.on{opacity:1;transform:none}
+.toast{position:fixed;left:50%;bottom:22px;z-index:95;transform:translate(-50%,20px);opacity:0;transition:opacity .4s,transform .5s var(--ease);background:var(--ink);color:var(--surface);border-radius:10px;padding:11px 15px;font-size:14px;max-width:calc(100vw - 32px);pointer-events:none}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:760px){
+  .links{display:none}
+  .panels::before{content:"";position:absolute;left:0;right:0;bottom:0;height:62%;background:linear-gradient(180deg,rgba(244,239,230,0),rgba(244,239,230,.92) 30%,#F4EEE4)}
+  .panel,.panel.hero{left:var(--pad);right:var(--pad);width:auto;top:auto;bottom:0;justify-content:flex-end;padding-bottom:26px}
+  h1{font-size:36px}
+  h2{font-size:29px}
+  .panel p{font-size:15px;margin-top:12px}
+  .specs{display:none}
+  .stat b{font-size:30px}
+  .fig,.prog{display:none}
+  .term{font-size:11.5px}
+  .no-gl .fallback{top:22%;right:10vw;width:80vw}
+}
+@media (prefers-reduced-motion:reduce){.tip svg{animation:none}}
+</style>
+</head>
+<body>
+<div class="sky" aria-hidden="true"></div>
+<canvas id="scene" aria-hidden="true"></canvas>
+<svg class="fallback" viewBox="54 252 1060.22 881" aria-hidden="true"><path class="markPath" fill="#1738AB"/></svg>
+<div class="anns" aria-hidden="true"><svg></svg></div>
+<svg class="merlin" viewBox="54 252 1060.22 881" aria-hidden="true"><path class="markPath"/></svg>
+
+<header class="nav">
+  <a class="brand" href="#s0"><svg viewBox="54 252 1060.22 881" aria-hidden="true"><path class="markPath" fill="#1738AB"/></svg>Merlin</a>
+  <nav class="links" aria-label="Sections"><a href="#s1">Window</a><a href="#s2">Spaces</a><a href="#s3">Blocking</a><a href="https://github.com/kylianmarceau/merlin">Source</a></nav>
+  <a class="btn" href="#s4">Download<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a>
+</header>
+
+<main>
+  <section class="sec" id="s0" aria-label="Introduction"></section>
+  <section class="sec" id="s1" aria-label="The window"></section>
+  <section class="sec" id="s2" aria-label="Spaces"></section>
+  <section class="sec" id="s3" aria-label="Blocking"></section>
+  <section class="sec" id="s4" aria-label="Download"></section>
+</main>
+
+<div class="panels">
+  <div class="panel hero">
+    <span class="kicker">Merlin for macOS</span>
+    <h1>Quick, quiet, and <em>hard to track.</em></h1>
+    <p>Merlin is a Chromium browser for Mac. Spaces, split view and a built-in ad blocker, with no account and nothing sent home.</p>
+    <div class="row">
+      <a class="btn" href="#s4">Download for Mac<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a>
+      <a class="btn ghost" href="#s1">See the browser</a>
+    </div>
+    <div class="tip"><svg viewBox="54 252 1060.22 881" aria-hidden="true"><path class="markPath" fill="#1738AB"/></svg>Move to fly the merlin through the flock</div>
+  </div>
+
+  <div class="panel">
+    <span class="kicker">01 · The window</span>
+    <h2>Everything in <em>one calm window.</em></h2>
+    <p>Tabs live down the side, grouped and pinned. Drag one to either half to split the page. One palette for addresses, commands and search.</p>
+    <ul class="specs">
+      <li>Sidebar tabs, groups, sleeping tabs <b>⌘S hides it</b></li>
+      <li>Split view, two pages side by side <b>drag a tab</b></li>
+      <li>Command palette <b>⌘K</b></li>
+    </ul>
+    <p class="keys">Like keys? Press <kbd>f</kbd> anywhere on this page.</p>
+  </div>
+
+  <div class="panel">
+    <span class="kicker">02 · Spaces</span>
+    <h2>Work, trip, home. <em>Kept apart.</em></h2>
+    <p>Each Space has its own cookies, logins, history and extensions, so two accounts can sit side by side. Swipe sideways with two fingers to move between them.</p>
+    <ul class="specs">
+      <li>Own name, icon and colour <b>per space</b></li>
+      <li>Favourites follow you <b>every space</b></li>
+      <li>Swipe past the last one <b>new space</b></li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <span class="kicker">03 · Blocking</span>
+    <h2>Ads fall away <em>before they load.</em></h2>
+    <p>Brave's Rust filter engine runs inside Merlin, not as an extension. Ads, trackers and cookie banners are dropped before the page draws.</p>
+    <div class="stat">
+      <div><b class="count" data-n="1284">0</b><small>blocked this week</small></div>
+      <div><b class="z">0</b><small>requests sent home</small></div>
+    </div>
+  </div>
+
+  <div class="panel" id="download">
+    <span class="kicker">Download</span>
+    <h2>Free, open source, <em>and yours.</em></h2>
+    <p>For Apple Silicon Macs on macOS 14 or later. Version 0.5.34, built on Chromium 159.</p>
+    <div class="row">
+      <a class="btn blue" href="https://github.com/kylianmarceau/merlin/releases/latest">Download the .dmg<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a>
+      <a class="btn ghost" href="https://github.com/kylianmarceau/merlin">View the source</a>
+    </div>
+    <div class="term"><code>brew install --cask kylianmarceau/tap/merlin</code><button type="button" data-copy>Copy</button></div>
+    <p class="note">Merlin isn't notarized by Apple. On first launch, open System Settings › Privacy &amp; Security and click Open Anyway. You only do it once.</p>
+    <div class="foot"><span>Merlin 0.5.34 · BSD-3-Clause</span><span>No telemetry · no accounts · no AI</span><a href="https://github.com/kylianmarceau/merlin">github.com/kylianmarceau/merlin</a></div>
+  </div>
+</div>
+
+<div class="fig" aria-hidden="true">Fig. 1 &nbsp;<i>Sturnus vulgaris</i>, evading <i>Falco columbarius</i> (you)</div>
+<div class="prog" aria-hidden="true"><span class="ticks"><i></i><i></i><i></i><i></i><i></i></span><span class="lbl">01 / 05</span></div>
+<div class="modeline" aria-hidden="true">-- HINT --</div>
+<div class="toast" role="status"></div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
+{
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+$$('.markPath').forEach(p => p.setAttribute('d', window.FALCON.d));
+
+/* ---------- small things ---------- */
+const toast = $('.toast'); let tt;
+function say(m) { toast.textContent = m; toast.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toast.classList.remove('on'), 2800); }
+$$('[data-copy]').forEach(b => b.onclick = async () => {
+  const code = b.previousElementSibling;
+  try { await navigator.clipboard.writeText(code.textContent.trim()); b.textContent = 'Copied'; }
+  catch { b.textContent = 'Selected'; const r = document.createRange(); r.selectNodeContents(code); getSelection().removeAllRanges(); getSelection().addRange(r); }
+  setTimeout(() => b.textContent = 'Copy', 1800);
+});
+
+/* hidden extra: link hints */
+const modeline = $('.modeline'), HC = 'sadfjklewcmpgh';
+let hints = null, typed = '', usedHints = false;
+const labels = n => { if (n <= HC.length) return [...HC].slice(0, n); const o = []; for (const a of HC) for (const b of HC) { o.push(a + b); if (o.length === n) return o; } return o; };
+function startHints() {
+  const els = $$('a[href], button').filter(el => { const r = el.getBoundingClientRect(), p = el.closest('.panel'); return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && (!p || p.classList.contains('on')); });
+  if (!els.length) return;
+  const ls = labels(els.length);
+  hints = els.map((el, i) => { const r = el.getBoundingClientRect(), tag = document.createElement('span'); tag.className = 'hint'; tag.textContent = ls[i]; tag.style.left = Math.max(4, r.left) + 'px'; tag.style.top = Math.max(12, r.top) + 'px'; document.body.append(tag); return { el, label: ls[i], tag }; });
+  typed = ''; modeline.textContent = '-- HINT --'; modeline.classList.add('on');
+}
+function stopHints() { hints?.forEach(h => h.tag.remove()); hints = null; modeline.classList.remove('on'); }
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (hints) {
+    e.preventDefault();
+    if (e.key === 'Escape') return stopHints();
+    if (e.key === 'Backspace') typed = typed.slice(0, -1); else if (e.key.length === 1) typed += e.key.toLowerCase();
+    modeline.textContent = '-- HINT -- ' + typed;
+    const left = hints.filter(h => h.label.startsWith(typed));
+    hints.forEach(h => { const on = h.label.startsWith(typed); h.tag.style.display = on ? '' : 'none'; h.tag.innerHTML = on ? `<b>${typed}</b>${h.label.slice(typed.length)}` : ''; });
+    if (left.length === 1 && left[0].label === typed) { const el = left[0].el; stopHints(); el.focus({ preventScroll: true }); el.click(); } else if (!left.length) stopHints();
+    return;
+  }
+  if (e.key === 'f') { e.preventDefault(); startHints(); if (!usedHints) { usedHints = true; say('Merlin\'s link hints. Type a label to follow it, or Esc.'); } }
+});
+addEventListener('scroll', () => { hints && stopHints(); }, { passive: true });
+
+/* =========================================================
+   Shapes, drawn in code and sampled into particles.
+   Colour in the drawing says what kind of speck it becomes.
+   ========================================================= */
+const small = innerWidth < 760;
+const N = small ? 11000 : 28000;
+const rnd = Math.random, gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) / 2;
+const INK = '#ffffff', BLUE = '#2040ff', CORAL = '#ff5a4a', AMBER = '#ffd84a', GREEN = '#30c060';
+
+function rast(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.lineCap = 'round'; x.lineJoin = 'round'; draw(x);
+  const d = x.getImageData(0, 0, w, h).data, fill = [], edge = [];
+  for (let py = 1; py < h - 1; py++) for (let px = 1; px < w - 1; px++) {
+    const i = (py * w + px) * 4, a = d[i + 3]; if (a < 8 || rnd() * 255 > a) continue;
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const k = r > 200 && g < 140 && b < 140 ? 2 : b > 150 && r < 90 ? 1 : r > 200 && g > 170 && b < 120 ? 3 : g > 150 && r < 100 && b < 140 ? 4 : 0;
+    const e = d[i - 1] < 8 || d[i + 7] < 8 || d[i + 3 - w * 4] < 8 || d[i + 3 + w * 4] < 8;
+    (e ? edge : fill).push(px, py, k);
+  }
+  return { w, h, fill, edge };
+}
+function place(R, o, pos, kind, start, count) {
+  const s = o.worldW / R.w;
+  for (let n = 0; n < count; n++) {
+    let src, j, X, Y, Z, tries = 0;
+    do {
+      src = R.edge.length && rnd() < (o.edgeShare ?? .5) ? R.edge : R.fill.length ? R.fill : R.edge;
+      j = (rnd() * (src.length / 3) | 0) * 3;
+      X = (src[j] + rnd() - .5 - R.w / 2) * s; Y = -(src[j + 1] + rnd() - .5 - R.h / 2) * s;
+      Z = gauss() * (o.depth ?? .05); if (o.bend) Z -= o.bend * (X / (o.worldW / 2)) ** 2;
+    } while (o.hidden && o.hidden(X + (o.x || 0), Y + (o.y || 0), Z + (o.z || 0)) && ++tries < 40);
+    const i = start + n; pos[i * 3] = X + (o.x || 0); pos[i * 3 + 1] = Y + (o.y || 0); pos[i * 3 + 2] = Z + (o.z || 0); kind[i] = src[j + 2];
+  }
+}
+const anchorOf = (R, o) => (px, py) => new THREE.Vector3((px - R.w / 2) * o.worldW / R.w + (o.x || 0), -(py - R.h / 2) * o.worldW / R.w + (o.y || 0), o.z || 0);
+
+/* --- layout: where each shape sits, per screen size --- */
+function layoutFor(w, h) {
+  const sm = w < 760, aspect = w / h, camZ = aspect < 1 ? 16 : Math.max(14, 10.5 / aspect);
+  const halfH = camZ * Math.tan(17.5 * Math.PI / 180), vw = 2 * halfH * aspect;
+  if (sm) {
+    const y = halfH * .36;
+    return { sm, camZ, s: vw * .94 / 8.4, POS: [[0, y, 0], [0, y + .1, 0], [.25, y - .15, 0], [0, y + .1, 0], [0, y + .55, 0]], ROT: [[0, 0], [.05, -.12], [.06, -.08], [.04, -.1], [0, -.1]] };
+  }
+  const s = Math.min(1.05, vw * .58 / 8.4), cx = vw / 2 - 4.35 * s - vw * .035;
+  return { sm, camZ, s, POS: [[cx - .55, .35, 0], [cx, -.12, 0], [cx + .2, -.32, 0], [cx, -.08, 0], [cx + .15, -.05, 0]], ROT: [[0, 0], [.05, -.24], [.07, -.12], [.04, -.2], [0, -.16]] };
+}
+const L0 = layoutFor(innerWidth, innerHeight);
+
+/* --- pieces of the Merlin window (base 1200 x 780) --- */
+function frame(x, o) {
+  x.strokeStyle = INK; x.lineWidth = 4; x.beginPath(); x.roundRect(8, 8, 1184, 764, 30); x.stroke();
+  x.fillStyle = 'rgba(255,255,255,.05)'; x.beginPath(); x.roundRect(10, 10, 262, 760, [28, 0, 0, 28]); x.fill();
+  x.fillStyle = INK; [38, 62, 86].forEach(cx => { x.beginPath(); x.arc(cx, 38, 7, 0, 7); x.fill(); });
+  // omnibox
+  x.lineWidth = 2.5; x.beginPath(); x.roundRect(28, 64, 226, 36, 10); x.stroke(); x.fillRect(46, 80, 104, 4);
+  if (o.shield) { x.fillStyle = BLUE; x.beginPath(); x.moveTo(232, 72); x.lineTo(244, 76); x.lineTo(244, 84); x.quadraticCurveTo(243, 92, 232, 96); x.quadraticCurveTo(221, 92, 220, 84); x.lineTo(220, 76); x.closePath(); x.fill(); }
+  // favourites
+  x.fillStyle = INK;
+  for (let i = 0; i < 4; i++) { x.beginPath(); x.roundRect(28 + i * 58, 116, 50, 44, 10); x.stroke(); x.beginPath(); x.arc(53 + i * 58, 138, 7, 0, 7); x.fill(); }
+  // space label
+  x.fillStyle = o.col; x.beginPath(); x.arc(36, 188, 5.5, 0, 7); x.fill(); x.fillStyle = INK; x.fillRect(50, 186, 40, 4);
+  // tabs
+  const act = o.active ?? 0;
+  for (let i = 0; i < 7; i++) {
+    const y = 206 + i * 44, on = i === act;
+    if (on) { x.fillStyle = o.colSoft; x.beginPath(); x.roundRect(22, y, 238, 36, 9); x.fill(); x.strokeStyle = o.col; x.lineWidth = 2; x.stroke(); x.strokeStyle = INK; }
+    x.fillStyle = on ? o.col : INK; x.beginPath(); x.roundRect(36, y + 11, 14, 14, 4); x.fill();
+    x.fillStyle = INK; x.fillRect(62, y + 16, 70 + (i * 47) % 100, 4);
+  }
+  x.fillRect(35, 528, 12, 3); x.fillRect(39.5, 523.5, 3, 12); x.fillRect(58, 528, 64, 3);
+  // space switcher
+  [[40, o.col], [62, INK], [84, INK]].forEach(([cx, c], i) => { x.fillStyle = c; x.beginPath(); x.arc(cx, 742, i ? 5 : 7, 0, 7); x.fill(); });
+  x.fillStyle = INK; x.fillRect(240, 741, 12, 3); x.fillRect(244.5, 736.5, 3, 12);
+}
+function pane(x, x0, x1) {
+  x.strokeStyle = INK; x.lineWidth = 2.5; x.beginPath(); x.roundRect(x0, 22, x1 - x0, 736, 16); x.stroke();
+  x.fillStyle = INK; x.fillRect(x0 + 20, 44, 74, 3); [0, 1, 2].forEach(i => x.fillRect(x1 - 118 + i * 34, 44, 24, 3));
+}
+const HINT_AT = [];
+function article(x, x0, x1, o = {}) {
+  pane(x, x0, x1);
+  const L = x0 + 22, IW = x1 - x0 - 44;
+  x.fillStyle = 'rgba(255,255,255,.12)'; x.beginPath(); x.roundRect(L, 66, IW, 176, 12); x.fill();
+  x.strokeStyle = INK; x.lineWidth = 2; x.stroke();
+  x.beginPath(); x.arc(L + IW * .78, 112, 18, 0, 7); x.stroke();
+  x.beginPath(); x.moveTo(L + 8, 232); x.lineTo(L + IW * .22, 168); x.lineTo(L + IW * .38, 200); x.lineTo(L + IW * .56, 146); x.lineTo(L + IW - 8, 232); x.stroke();
+  x.fillStyle = INK; x.fillRect(L, 266, IW * .72, 13); x.fillRect(L, 288, IW * .44, 13); x.fillRect(L, 318, 88, 3);
+  let y = 346;
+  for (let i = 0; i < 10; i++, y += 22) {
+    const lw = IW * (.74 + ((i * 37) % 26) / 100);
+    x.fillStyle = INK; x.fillRect(L, y, lw, 4);
+    if (i === 1 || i === 4 || i === 7) {
+      const lx = L + lw * (.2 + i * .05); x.fillStyle = BLUE; x.fillRect(lx, y - 1, 66, 6);
+      if (o.hints) { x.fillStyle = AMBER; x.beginPath(); x.roundRect(lx - 10, y - 18, 24, 15, 3); x.fill(); HINT_AT.push([lx, y - 10]); }
+    }
+  }
+  x.strokeStyle = INK; x.lineWidth = 2; x.beginPath(); x.roundRect(L, 616, IW, 118, 12); x.stroke();
+  x.fillStyle = INK; x.fillRect(L + 18, 640, 96, 4);
+  x.fillStyle = BLUE; x.fillRect(L + 18, 668, 150, 4); x.fillRect(L + 18, 696, 120, 4);
+}
+function map(x, x0, x1) {
+  pane(x, x0, x1);
+  const L = x0 + 20, IW = x1 - x0 - 40, T = 122, H = 296;
+  x.fillStyle = INK; x.fillRect(L, 72, 118, 14); x.fillRect(L, 98, 210, 3);
+  x.save(); x.beginPath(); x.roundRect(L, T, IW, H, 12); x.clip();
+  x.fillStyle = 'rgba(255,255,255,.06)'; x.fillRect(L, T, IW, H);
+  x.fillStyle = 'rgba(32,64,255,.2)'; x.beginPath(); x.moveTo(L, T + H - 50); x.bezierCurveTo(L + IW * .3, T + H - 80, L + IW * .6, T + H - 20, L + IW, T + H - 60); x.lineTo(L + IW, T + H); x.lineTo(L, T + H); x.fill();
+  x.strokeStyle = 'rgba(255,255,255,.5)'; x.lineWidth = 1.5;
+  for (let i = -1; i < 9; i++) { x.beginPath(); x.moveTo(L + i * IW / 7, T); x.lineTo(L + i * IW / 7 + 60, T + H); x.stroke(); }
+  for (let j = 0; j < 6; j++) { x.beginPath(); x.moveTo(L, T + 22 + j * 50); x.lineTo(L + IW, T + 4 + j * 52); x.stroke(); }
+  const R = [[.04, .62], [.2, .42], [.38, .5], [.55, .26], [.74, .34], [.96, .16]].map(([a, b]) => [L + a * IW, T + b * H]);
+  x.strokeStyle = BLUE; x.lineWidth = 7; x.beginPath(); R.forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); x.stroke();
+  x.restore();
+  x.strokeStyle = INK; x.lineWidth = 2; x.beginPath(); x.roundRect(L, T, IW, H, 12); x.stroke();
+  R.slice(1, 5).forEach(([a, b]) => { x.fillStyle = INK; x.beginPath(); x.arc(a, b, 9, 0, 7); x.fill(); });
+  for (let i = 0; i < 5; i++) {
+    const y = 446 + i * 54; x.fillStyle = INK; x.beginPath(); x.arc(L + 8, y + 10, 5, 0, 7); x.fill();
+    x.fillRect(L + 26, y + 8, 90 + (i * 29) % 60, 4); x.fillRect(L + IW - 44, y + 8, 44, 4);
+    x.fillStyle = 'rgba(255,255,255,.3)'; x.fillRect(L, y + 34, IW, 1.5);
+  }
+}
+function sheet(x, x0, x1) {
+  pane(x, x0, x1);
+  const L = x0 + 22, IW = x1 - x0 - 44;
+  x.fillStyle = INK; x.fillRect(L, 72, 160, 14); x.fillRect(L, 98, 260, 3);
+  // bar chart
+  const B = [.35, .5, .42, .66, .58, .8, .72, .92];
+  B.forEach((v, i) => { x.fillStyle = i === 7 ? GREEN : 'rgba(255,255,255,.55)'; x.fillRect(L + i * 54, 300 - v * 160, 36, v * 160); });
+  x.fillStyle = INK; x.fillRect(L, 302, 8 * 54 - 18, 2);
+  x.strokeStyle = INK; x.lineWidth = 2; x.beginPath(); x.roundRect(L + 470, 124, IW - 470, 178, 12); x.stroke();
+  x.fillRect(L + 492, 150, 80, 4); x.fillStyle = GREEN; x.fillRect(L + 492, 176, 150, 18); x.fillStyle = INK; x.fillRect(L + 492, 214, 120, 3);
+  // grid
+  x.fillStyle = 'rgba(255,255,255,.14)'; x.fillRect(L, 334, IW, 32);
+  x.strokeStyle = 'rgba(255,255,255,.45)'; x.lineWidth = 1.5;
+  for (let r = 0; r <= 12; r++) { x.beginPath(); x.moveTo(L, 334 + r * 32); x.lineTo(L + IW, 334 + r * 32); x.stroke(); }
+  for (let c = 0; c <= 6; c++) { x.beginPath(); x.moveTo(L + c * IW / 6, 334); x.lineTo(L + c * IW / 6, 718); x.stroke(); }
+  x.fillStyle = INK;
+  for (let r = 0; r < 12; r++) for (let c = 0; c < 6; c++) if ((r * 7 + c * 3) % 5) x.fillRect(L + c * IW / 6 + 12, 334 + r * 32 + 14, 20 + ((r * 13 + c * 7) % 40), 3);
+}
+function videos(x, x0, x1) {
+  pane(x, x0, x1);
+  const L = x0 + 22, IW = x1 - x0 - 44, cw = (IW - 40) / 3;
+  x.fillStyle = INK; x.fillRect(L, 72, 120, 14);
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) {
+    const X = L + c * (cw + 20), Y = 112 + r * 310;
+    x.fillStyle = 'rgba(255,255,255,.14)'; x.beginPath(); x.roundRect(X, Y, cw, cw * .58, 12); x.fill(); x.strokeStyle = INK; x.lineWidth = 2; x.stroke();
+    x.fillStyle = r + c === 1 ? CORAL : INK; x.beginPath(); x.moveTo(X + cw / 2 - 12, Y + cw * .29 - 16); x.lineTo(X + cw / 2 + 18, Y + cw * .29); x.lineTo(X + cw / 2 - 12, Y + cw * .29 + 16); x.fill();
+    x.fillStyle = INK; x.fillRect(X, Y + cw * .58 + 18, cw * .8, 5); x.fillRect(X, Y + cw * .58 + 36, cw * .45, 3);
+  }
+}
+const AD_AT = [];
+function ad(x, X, Y, w, h) {
+  x.fillStyle = 'rgba(255,90,74,.9)'; x.beginPath(); x.roundRect(X, Y, w, h, 10); x.fill();
+  x.strokeStyle = INK; x.lineWidth = 2.5; x.setLineDash([12, 10]); x.beginPath(); x.roundRect(X, Y, w, h, 10); x.stroke(); x.setLineDash([]);
+  AD_AT.push([X + w / 2, Y + h / 2, X, Y, w, h]);
+}
+function news(x, x0, x1) {
+  pane(x, x0, x1);
+  const L = x0 + 22, R = x1 - 22, cr = R - 250;
+  ad(x, L, 62, R - L, 80);
+  const CW = cr - L - 26;
+  x.fillStyle = 'rgba(255,255,255,.12)'; x.beginPath(); x.roundRect(L, 166, CW, 150, 12); x.fill(); x.strokeStyle = INK; x.lineWidth = 2; x.stroke();
+  x.beginPath(); x.moveTo(L + 10, 306); x.lineTo(L + CW * .3, 236); x.lineTo(L + CW * .5, 270); x.lineTo(L + CW * .7, 214); x.lineTo(L + CW - 10, 306); x.stroke();
+  x.fillStyle = INK; x.fillRect(L, 338, CW * .8, 13); x.fillRect(L, 360, CW * .5, 13);
+  let y = 396;
+  for (let i = 0; i < 13; i++, y += 22) {
+    if (i === 5) { ad(x, L, y - 6, CW, 66); y += 76; }
+    if (y > 735) break;
+    x.fillStyle = INK; x.fillRect(L, y, CW * (.78 + ((i * 31) % 22) / 100), 4);
+  }
+  ad(x, cr, 166, 228, 196); ad(x, cr, 384, 228, 196);
+  x.fillStyle = INK; x.fillRect(cr, 610, 90, 5);
+  for (let i = 0; i < 4; i++) { x.fillRect(cr, 636 + i * 26, 150 + (i * 23) % 60, 3); }
+}
+const WIN = o => x => { frame(x, o); if (o.content === 'split') { article(x, 288, 734, o); map(x, 746, 1176); } else if (o.content === 'sheet') sheet(x, 288, 1176); else if (o.content === 'videos') videos(x, 288, 1176); else if (o.content === 'news') news(x, 288, 1176); };
+
+/* --- the shapes --- */
+const SHAPES = 5;
+const P = Array.from({ length: SHAPES }, () => new Float32Array(N * 3)), K = Array.from({ length: SHAPES }, () => new Float32Array(N));
+// 0  the flock: an even, sharp-edged cloud (the shader bends it about over time)
+for (let i = 0; i < N; i++) {
+  let x, y, z; do { x = rnd() * 2 - 1; y = rnd() * 2 - 1; z = rnd() * 2 - 1; } while (x * x + y * y + z * z > 1);
+  if (rnd() < .68) z *= .16;          // most birds in a thin sheet, so folds read darker
+  P[0].set([x * 3.1, y * 1.15, z * 1.3], i * 3); K[0][i] = rnd() < .04 ? 1 : 0;
+}
+// 1  the window
+const RW = rast(1200, 780, WIN({ content: 'split', col: BLUE, colSoft: 'rgba(32,64,255,.3)', hints: !small }));
+const OW = { worldW: 8.4, edgeShare: .55 };
+place(RW, OW, P[1], K[1], 0, N);
+// 2  three spaces, stacked in depth
+const SP = [
+  { o: { content: 'videos', col: CORAL, colSoft: 'rgba(255,90,74,.3)', active: 2 }, at: { worldW: 6, x: -2.05, y: 1.3, z: -3, edgeShare: .6 }, n: .24 },
+  { o: { content: 'sheet', col: GREEN, colSoft: 'rgba(48,192,96,.3)', active: 1 }, at: { worldW: 6, x: -.6, y: .55, z: -1.5, edgeShare: .58 }, n: .3 },
+  { o: { content: 'split', col: BLUE, colSoft: 'rgba(32,64,255,.3)', active: 0 }, at: { worldW: 6, x: .85, y: -.2, z: 0, edgeShare: .55 }, n: .46 },
+];
+// what the camera sees: a point at depth z, slid toward the camera axis by perspective
+const camL = { cx: -L0.POS[2][0] / L0.s, cy: -L0.POS[2][1] / L0.s, D: L0.camZ / L0.s };
+const seen = (X, Y, Z) => { const k = camL.D / (camL.D - Z); return [camL.cx + (X - camL.cx) * k, camL.cy + (Y - camL.cy) * k]; };
+const rectOf = a => { const hw = a.worldW / 2 + .06, hh = a.worldW * 780 / 1200 / 2 + .06, [x0, y0] = seen(a.x - hw, a.y - hh, a.z), [x1, y1] = seen(a.x + hw, a.y + hh, a.z); return [x0, y0, x1, y1]; };
+const inR = ([x, y], r) => x > r[0] && x < r[2] && y > r[1] && y < r[3];
+const rFront = rectOf(SP[2].at), rMid = rectOf(SP[1].at);
+SP[0].at.hidden = (X, Y, Z) => { const q = seen(X, Y, Z); return inR(q, rFront) || inR(q, rMid); };
+SP[1].at.hidden = (X, Y, Z) => inR(seen(X, Y, Z), rFront);
+let at = 0; const RS = [];
+SP.forEach((s, k) => { const R = rast(1200, 780, WIN(s.o)); RS.push(R); const c = k === 2 ? N - at : Math.round(N * s.n); place(R, s.at, P[2], K[2], at, c); at += c; });
+// 3  the blocker
+const RB = rast(1200, 780, WIN({ content: 'news', col: BLUE, colSoft: 'rgba(32,64,255,.3)', shield: true }));
+place(RB, OW, P[3], K[3], 0, N);
+// 4  the mark
+const [bx, by, bw, bh] = window.FALCON.box, mw = 900, mh = Math.round(900 * bh / bw);
+const RM = rast(mw, mh, x => { x.setTransform(mw / bw, 0, 0, mh / bh, -bx * mw / bw, -by * mh / bh); x.fillStyle = BLUE; x.fill(new Path2D(window.FALCON.d)); });
+place(RM, { worldW: 6.2, edgeShare: .38, depth: .14, bend: .45 }, P[4], K[4], 0, N);
+for (let i = 0; i < N; i++) if (rnd() < .1) K[4][i] = 0;
+
+/* =========================================================
+   Scene
+   ========================================================= */
+const canvas = $('#scene');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' }); if (!renderer.getContext()) throw 0; }
+catch (e) { document.body.classList.add('no-gl'); }
+
+if (renderer) {
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x000000, 0);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, .1, 100);
+const group = new THREE.Group(); scene.add(group);
+
+const geo = new THREE.BufferGeometry();
+const rand = new Float32Array(N * 4), kinds = new Float32Array(N * 4), k4 = new Float32Array(N);
+for (let i = 0; i < N; i++) { rand.set([rnd(), rnd(), rnd(), rnd()], i * 4); kinds.set([K[0][i], K[1][i], K[2][i], K[3][i]], i * 4); k4[i] = K[4][i]; }
+geo.setAttribute('position', new THREE.BufferAttribute(P[0], 3));
+for (let s = 1; s < SHAPES; s++) geo.setAttribute('aP' + s, new THREE.BufferAttribute(P[s], 3));
+geo.setAttribute('aRand', new THREE.BufferAttribute(rand, 4));
+geo.setAttribute('aK', new THREE.BufferAttribute(kinds, 4));
+geo.setAttribute('aK4', new THREE.BufferAttribute(k4, 1));
+
+const uniforms = {
+  uTime: { value: 0 }, uStage: { value: 0 }, uIntro: { value: 0 }, uSize: { value: small ? 1.9 : 2.2 }, uDpr: { value: renderer.getPixelRatio() },
+  uMouse: { value: new THREE.Vector3(99, 99, 0) }, uPush: { value: 0 }, uFlee: { value: new THREE.Vector3() }, uCamZ: { value: 14 },
+};
+const mat = new THREE.ShaderMaterial({
+  uniforms, transparent: true, depthWrite: false, depthTest: false, blending: THREE.NormalBlending,
+  vertexShader: `
+    uniform float uTime, uStage, uIntro, uSize, uDpr, uPush, uCamZ; uniform vec3 uMouse, uFlee;
+    attribute vec3 aP1, aP2, aP3, aP4; attribute vec4 aRand, aK; attribute float aK4;
+    varying float vA; varying vec3 vC;
+    vec2 rot(vec2 v, float a){ float c = cos(a), s = sin(a); return vec2(c*v.x - s*v.y, s*v.x + c*v.y); }
+    vec3 swirl(vec3 p, float t){ return vec3(sin(p.y*1.3+t)+sin(p.z*1.7-t*.7), sin(p.z*1.1+t*.8)+sin(p.x*1.5+t*.6), sin(p.x*1.2-t*.5)+sin(p.y*1.4+t*.9))*.5; }
+    // a murmuration: one cloud, stretched, folded, twisted and waved
+    vec3 flock(vec3 b, float t){
+      vec3 p = b;
+      p.x *= 1. + .26*sin(t*.21);
+      p.y *= 1. + .4*sin(t*.27 + 1.3);
+      p.y += .6*sin(p.x*.75 + t*.5);
+      p.z += .7*cos(p.x*.6 - t*.35);
+      p.yz = rot(p.yz, .55*sin(t*.15)*p.x);
+      p.y += .13*sin(p.x*3.1 - t*2.3);
+      float w = exp(-pow(p.x - 1.4*sin(t*.19), 2.)*1.1);
+      p.yz *= 1. - .45*w*(.5 + .5*sin(t*.33));
+      p.xz = rot(p.xz, .55*sin(t*.09));
+      p += vec3(1.1*sin(t*.07), .45*sin(t*.11 + .5), .6*sin(t*.05));
+      return p + uFlee;
+    }
+    vec3 at(float k, float t){ return k < .5 ? flock(position, t) : k < 1.5 ? aP1 : k < 2.5 ? aP2 : k < 3.5 ? aP3 : aP4; }
+    float kindAt(float k){ return k < .5 ? aK.x : k < 1.5 ? aK.y : k < 2.5 ? aK.z : k < 3.5 ? aK.w : aK4; }
+    vec3 kcol(float k){ return k < .5 ? vec3(.11,.105,.094) : k < 1.5 ? vec3(.09,.22,.67) : k < 2.5 ? vec3(.85,.33,.25) : k < 3.5 ? vec3(.86,.62,.1) : vec3(.16,.55,.32); }
+    void main(){
+      float t = uTime, ts = t - aRand.z*.5, skyw = 1. - clamp(uStage, 0., 1.);
+      float st = clamp(uStage, 0., 4.);
+      float i0 = min(floor(st), 3.), f = st - i0;
+      float ff = clamp((f - aRand.x*.4)/.6, 0., 1.); ff = ff*ff*(3. - 2.*ff);
+      vec3 p = mix(at(i0, ts), at(i0 + 1., ts), ff);
+      p += swirl(p*.5 + aRand.yzw*4., t*.6) * sin(3.14159*ff) * (.8 + aRand.y*1.2);
+      // ads drop out of the page in the blocking stage
+      float bw = clamp(1. - abs(uStage - 3.)*1.6, 0., 1.);
+      float isAd = step(1.5, aK.w) * step(aK.w, 2.5) * bw;
+      float ph = fract(t*.15 - aP3.y*.05 + aP3.x*.012 + aRand.x*.04);
+      float fp = smoothstep(.42, 1., ph);
+      p += isAd * vec3((aRand.y - .5)*1.1*fp + sin(fp*4. + aRand.z*9.)*.1*fp, -fp*fp*3.8 - fp*.2, (aRand.w - .5)*1.4*fp);
+      float adA = smoothstep(0., .1, ph) * (1. - smoothstep(.55, .92, ph));
+      // flutter
+      p += .022*vec3(sin(t*2.3 + aRand.y*60.), cos(t*1.9 + aRand.z*60.), sin(t*1.7 + aRand.w*60.));
+      // arrival: the flock streams in from the upper left
+      float it = clamp((uIntro - aRand.y*.5)/.5, 0., 1.); it = 1. - pow(1. - it, 3.);
+      vec3 from = p + vec3(-15. - aRand.z*6., 4. + aRand.w*3., -3.) + swirl(p*.4 + aRand.zyx*3., t*.4)*2.;
+      p = mix(from, p, it);
+      vec4 wp = modelMatrix * vec4(p, 1.);
+      // the predator: a hole opens around it, the flock flexes away
+      vec2 dm = wp.xy - uMouse.xy; float dist = length(dm);
+      float R = mix(1.05, 1.9, skyw);
+      float fall = smoothstep(R, 0., dist) * uPush;
+      wp.xy += normalize(dm + 1e-4) * fall * mix(.42, 1.05, skyw) + vec2(-dm.y, dm.x)/(dist + .4) * fall * .12;
+      wp.z += fall * .5;
+      vec4 mv = viewMatrix * wp;
+      gl_Position = projectionMatrix * mv;
+      gl_PointSize = uSize * (.55 + aRand.z*.95) * uDpr * (uCamZ / -mv.z);
+      float k = ff < .5 ? kindAt(i0) : kindAt(i0 + 1.);
+      vC = kcol(k);
+      float haze = clamp(1. - (-mv.z - (uCamZ - 1.2))*.17, .28, 1.);
+      vA = (.5 + .45*aRand.w) * haze * mix(1., adA, isAd) * smoothstep(0., .25, it) * (k > .5 ? 1.15 : 1.) * mix(1., .8, skyw*(1. - step(.5, k)));
+    }`,
+  fragmentShader: `
+    varying float vA; varying vec3 vC;
+    void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard; gl_FragColor = vec4(vC, smoothstep(.5, .28, d) * min(vA, 1.)); }`,
+});
+const points = new THREE.Points(geo, mat); points.frustumCulled = false; group.add(points);
+
+/* ---------- annotations ---------- */
+const aW = anchorOf(RW, OW), aB = anchorOf(RB, OW), aS = SP.map((s, k) => anchorOf(RS[k], s.at));
+const ANNS = [
+  { stage: 1, p: aW(141, 82), t: '⌘K · One palette', s: 'addresses, commands, search', dx: 24, dy: -96, c: 'blue' },
+  { stage: 1, p: aW(740, 24), t: 'Split view', s: 'drag a tab to either half', dx: 30, dy: -58 },
+  { stage: 1, p: aW(40, 742), t: 'Spaces', s: 'swipe between them', dx: 24, dy: 74, m: true },
+  ...(HINT_AT.length ? [{ stage: 1, p: aW(...HINT_AT[2]), t: 'f · Link hints', s: 'an extra, if you like keys', dx: 40, dy: 250 }] : []),
+  { stage: 2, p: aS[0](1150, 30), t: 'Home', s: 'own logins, own history', dx: 26, dy: -40, c: 'coral' },
+  { stage: 2, p: aS[1](1150, 30), t: 'Work', s: 'its own cookies and extensions', dx: 26, dy: -40 },
+  { stage: 2, p: aS[2](300, 770), t: 'Trip', s: 'favourites follow you', dx: 30, dy: 64, c: 'blue', m: true },
+  { stage: 3, p: aB(AD_AT[0][0] + 240, AD_AT[0][1] - 40), t: 'Blocked · 4 ads', s: "Brave's Rust engine, built in", dx: 26, dy: -96, c: 'coral', m: true },
+  { stage: 3, p: aB(232, 84), t: 'No telemetry', s: 'no account, nothing sent home', dx: -10, dy: -118, c: 'blue' },
+];
+const annLayer = $('.anns'), annSvg = $('svg', annLayer);
+const isSmall = () => innerWidth < 760;
+ANNS.forEach(a => {
+  a.el = document.createElement('div'); a.el.className = 'ann' + (a.c ? ' c-' + a.c : ''); a.el.innerHTML = `<b>${a.t}</b><span>${a.s}</span>`; annLayer.appendChild(a.el);
+  a.line = document.createElementNS('http://www.w3.org/2000/svg', 'line'); a.dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); a.dot.setAttribute('r', 3);
+  annSvg.append(a.line, a.dot);
+});
+
+/* ---------- layout ---------- */
+let POS, ROT;
+function resize() {
+  const w = innerWidth, h = innerHeight, L = layoutFor(w, h); renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.position.set(0, 0, L.camZ); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  uniforms.uCamZ.value = L.camZ; group.scale.setScalar(L.s); POS = L.POS; ROT = L.ROT;
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- the merlin: follows your pointer, flies itself when you rest ---------- */
+const bird = $('.merlin');
+const ndc = new THREE.Vector2(9, 9), ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit = new THREE.Vector3();
+let px = innerWidth * .7, py = innerHeight * .4, ptrX = px, ptrY = py, lastMove = -1e9, vx = 1, vy = 0;
+addEventListener('pointermove', e => { ptrX = e.clientX; ptrY = e.clientY; lastMove = performance.now(); }, { passive: true });
+const toNdc = (x, y) => ndc.set(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1);
+const project = v => { const q = v.clone().applyMatrix4(group.matrixWorld).project(camera); return [(q.x * .5 + .5) * innerWidth, (-q.y * .5 + .5) * innerHeight]; };
+
+/* ---------- scroll ---------- */
+const panels = $$('.panel'), ticks = $$('.prog .ticks i'), progLbl = $('.prog .lbl'), prog = $('.prog'), fig = $('.fig'), navLinks = $$('.links a');
+const NAMES = ['The flock', 'The window', 'Spaces', 'Blocking', 'Download'];
+function goal() { const s = scrollY / innerHeight, i = Math.floor(s), f = s - i; return Math.min(4, i + Math.min(1, Math.max(0, (f - .3) / .6))); }
+const lerp = (a, b, t) => a + (b - a) * t;
+let stage = goal(), active = -1, t0 = performance.now(), counted = false;
+const tmp = new THREE.Vector3(), flee = new THREE.Vector3(), center = new THREE.Vector3();
+
+function countUp(el) {
+  const n = +el.dataset.n, t1 = performance.now();
+  (function step(now) { const p = Math.min(1, (now - t1) / 1400), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(n * e).toLocaleString('en-US'); if (p < 1) requestAnimationFrame(step); })(t1);
+}
+
+renderer.setAnimationLoop(now => {
+  const t = (now - t0) / 1000, W = innerWidth, H = innerHeight;
+  const intro = reduce ? 1 : Math.min(1, Math.max(0, (t - .2) / 2.6));
+  stage = lerp(stage, goal(), reduce ? 1 : .075);
+  uniforms.uTime.value = reduce ? 0 : t; uniforms.uStage.value = stage; uniforms.uIntro.value = intro;
+
+  const i0 = Math.min(Math.floor(stage), 3), f = stage - i0, e = f * f * (3 - 2 * f);
+  const A = POS[i0], B = POS[i0 + 1];
+  group.position.set(lerp(A[0], B[0], e), lerp(A[1], B[1], e), lerp(A[2], B[2], e));
+  const mx = lastMove > 0 ? ptrX / W * 2 - 1 : 0, my = lastMove > 0 ? ptrY / H * 2 - 1 : 0;
+  group.rotation.x = lerp(ROT[i0][0], ROT[i0 + 1][0], e) + my * .06 * Math.min(1, stage);
+  group.rotation.y = lerp(ROT[i0][1], ROT[i0 + 1][1], e) + mx * .1 * Math.min(1, stage);
+  group.updateMatrixWorld();
+
+  // where is the flock, on screen
+  const tt = reduce ? 0 : t;
+  center.set(1.1 * Math.sin(tt * .07), .45 * Math.sin(tt * .11 + .5), 0).add(flee);
+  const [fcx, fcy] = project(center);
+
+  // fly the merlin
+  const sky = Math.max(0, 1 - stage * 1.8), idle = now - lastMove > 2600;
+  let tx = ptrX, ty = ptrY;
+  if (idle) { const k = tt * .55; tx = fcx + Math.cos(k) * W * (isSmall() ? .36 : .26); ty = fcy + Math.sin(k * 1.7) * H * (isSmall() ? .1 : .17); }
+  if (!isFinite(tx + ty)) { tx = W * .7; ty = H * .4; }
+  if (!isFinite(px + py + vx + vy)) { px = tx; py = ty; vx = 1; vy = 0; }
+  const nx = lerp(px, tx, idle ? .05 : .14), ny = lerp(py, ty, idle ? .05 : .14);
+  vx = lerp(vx, nx - px, .2); vy = lerp(vy, ny - py, .2); px = nx; py = ny;
+  const sp = Math.hypot(vx, vy), left = vx < -.15;
+  const ang = Math.max(-.7, Math.min(.7, Math.atan2(vy, Math.abs(vx) + .5)));
+  bird.style.opacity = (sky * intro).toFixed(3);
+  bird.style.transform = `translate(${px.toFixed(1)}px,${py.toFixed(1)}px) rotate(${(left ? -ang : ang).toFixed(3)}rad) scaleX(${left ? -1 : 1}) scale(${(1 + Math.min(.25, sp * .01)).toFixed(3)})`;
+
+  // the predator, in world space: the merlin in the sky, your cursor once the flock has settled
+  const usePtr = stage > .6;
+  toNdc(usePtr ? ptrX : px, usePtr ? ptrY : py);
+  ray.setFromCamera(ndc, camera); if (ray.ray.intersectPlane(plane, hit)) uniforms.uMouse.value.copy(hit);
+  const recent = now - lastMove < 160;
+  uniforms.uPush.value = lerp(uniforms.uPush.value, usePtr ? (recent ? 1 : 0) : 1, usePtr && !recent ? .03 : .15) * intro;
+  // the whole flock leans away from the merlin
+  const inv = new THREE.Vector3().copy(hit).applyMatrix4(new THREE.Matrix4().copy(group.matrixWorld).invert());
+  const d = Math.hypot(center.x - inv.x, center.y - inv.y);
+  const want = new THREE.Vector3(center.x - inv.x, center.y - inv.y, 0).normalize().multiplyScalar(usePtr ? 0 : 1.1 * Math.max(0, 1 - d / 4.2));
+  flee.lerp(want, .02); uniforms.uFlee.value.copy(flee);
+
+  renderer.render(scene, camera);
+
+  // copy
+  const near = Math.round(stage);
+  panels.forEach((p, i) => {
+    const dd = Math.abs(stage - i), op = Math.max(0, 1 - dd * 2.6);
+    p.style.opacity = op.toFixed(3); p.style.transform = `translate3d(0,${((stage - i) * -36).toFixed(1)}px,0)`;
+    const on = op > .5; if (p.classList.contains('on') !== on) { p.classList.toggle('on', on); p.inert = !on; }
+  });
+  if (near !== active) {
+    active = near;
+    ticks.forEach((k, i) => k.classList.toggle('on', i === near)); progLbl.textContent = `0${near + 1} / 05 · ${NAMES[near]}`;
+    navLinks.forEach((a, i) => a.classList.toggle('on', i < 3 && i + 1 === near));
+    if (near === 3 && !counted) { counted = true; countUp($('.count')); }
+  }
+  prog.style.opacity = stage > .5 ? 1 : 0; fig.style.opacity = Math.max(0, 1 - stage * 3) * intro;
+
+  // annotations
+  const sm = isSmall();
+  ANNS.forEach(a => {
+    const vis = (sm && !a.m) ? 0 : Math.max(0, 1 - Math.abs(stage - a.stage) * 5) * intro;
+    a.el.style.opacity = vis; a.line.style.opacity = vis; a.dot.style.opacity = vis;
+    if (vis <= 0) return;
+    tmp.copy(a.p).applyMatrix4(group.matrixWorld).project(camera);
+    const x = (tmp.x * .5 + .5) * W, y = (-tmp.y * .5 + .5) * H;
+    const dx = sm ? Math.sign(a.dx) * 16 : a.dx, dy = sm ? Math.sign(a.dy) * 34 : a.dy;
+    const lx = x + dx, ly = y + dy, ew = a.el.offsetWidth, eh = a.el.offsetHeight;
+    let ex = dx < 0 ? lx - ew : lx; ex = Math.max(8, Math.min(W - ew - 8, ex));
+    a.el.style.transform = `translate(${ex}px,${ly - (dy < 0 ? eh : 0)}px)`;
+    a.line.setAttribute('x1', x); a.line.setAttribute('y1', y); a.line.setAttribute('x2', lx); a.line.setAttribute('y2', ly);
+    a.dot.setAttribute('cx', x); a.dot.setAttribute('cy', y);
+  });
+});
+}
+}
+</script>
+</body>
+</html>

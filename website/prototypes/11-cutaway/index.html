@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merlin — Cutaway</title>
+<meta name="description" content="Merlin is a Chromium browser for macOS with sidebar tabs, Spaces, split view and a built-in ad blocker. No accounts, nothing sent home.">
+<link rel="icon" href="../assets/falcon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..700&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<script src="../assets/falcon.js"></script>
+<style>
+/* VOICE  a museum with one exhibit, and the drawings for it. Plain, exact, a little dry.
+   IDEA   Showcase x Blueprint. The knockout wordmark shows a technical drawing through its letters;
+          scroll into the "l" and the drawing is the browser window, as a blueprint. Keep scrolling and
+          it melts (Underpaint's liquid) into the real, running window, which then walks you round
+          seven rooms. The drawing is traced from the window's own DOM, so the two always match.
+   PICTURE the window is real HTML, animated with a pretend cursor; no images anywhere.
+   COLOUR  paper, Merlin's own warm UI tones, brand blue #1738AB for the desk.
+   TYPE    Fraunces for the wordmark and placards, Inter Tight to read, the system font inside the window. */
+:root{--paper:#F3F0E9;--surface:#FDFCF8;--base:#F8F5EE;--header:#ECE7DD;--omni:#EEE9DF;--ink:#1C1B18;--subtle:#615C51;--faint:#9A9384;--line:#DDD6C8;--blue:#1738AB;--hint:#F6D44A;--coral:#D9543F;
+  --serif:"Fraunces",Georgia,serif;--sans:"Inter Tight",-apple-system,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace;
+  --sys:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;--ease:cubic-bezier(.2,.8,.2,1);--pad:clamp(18px,3.4vw,52px)}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--paper)}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:inherit}
+::selection{background:var(--hint)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.serif{font-family:var(--serif);font-variation-settings:"opsz" 144;letter-spacing:-.02em}
+
+/* nav */
+.nav{position:fixed;inset:0 0 auto;z-index:40;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:16px var(--pad);transition:color .5s,background-color .5s,box-shadow .5s}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font:500 21px var(--serif);letter-spacing:-.01em}
+.brand svg{width:30px;height:25px}
+.brand path{fill:var(--blue);transition:fill .5s}
+.nav .mid{font:500 13px var(--sans);opacity:.75}
+.nav .right{justify-self:end;display:flex;gap:22px;align-items:center;font:500 14px var(--sans)}
+.nav .right a{text-decoration:none}
+.pill{border:1px solid currentColor;border-radius:999px;padding:9px 17px;transition:background .3s,color .3s}
+.pill:hover{background:var(--ink);color:var(--paper)}
+.nav.over{color:#fff}
+.nav.over .brand path{fill:#fff}
+.nav.over .pill:hover{background:#fff;color:var(--blue)}
+.nav.solid{background:rgba(243,240,233,.84);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 1px 0 var(--line)}
+
+/* the exhibit: one long pinned stage */
+.exhibit{position:relative}
+.stage{position:sticky;top:0;height:100svh;overflow:hidden}
+.desk{position:absolute;inset:0;background:
+  radial-gradient(90% 70% at 18% 8%,rgba(120,150,255,.55),transparent 60%),
+  radial-gradient(70% 60% at 92% 100%,rgba(246,190,140,.42),transparent 62%),
+  linear-gradient(165deg,#1A3DB8 0%,#1738AB 45%,#142F92 100%);transform-origin:50% 50%}
+.desk .wm{position:absolute;right:-6%;bottom:-14%;width:min(720px,60vw);opacity:.07}
+.desk .wm path{fill:#fff}
+#knock,#gl{position:absolute;inset:0;width:100%;height:100%;z-index:5;pointer-events:none}
+.gl #knock{display:none}
+.no-gl #gl{display:none}
+.caption{position:absolute;left:var(--pad);right:var(--pad);bottom:26px;z-index:6;display:flex;justify-content:space-between;align-items:end;gap:24px;font-size:14px;color:var(--ink);pointer-events:none}
+.caption p{margin:0;max-width:430px}
+.caption p i{font:italic 400 19px var(--serif)}
+.caption .scroll{display:flex;gap:10px;align-items:center;white-space:nowrap;font:500 12px var(--mono)}
+.caption .scroll i{display:block;width:44px;height:1px;background:currentColor;transform-origin:left;animation:sweep 2.2s cubic-bezier(.7,0,.2,1) infinite}
+@keyframes sweep{0%{transform:scaleX(0)}50%{transform:scaleX(1);transform-origin:left}51%{transform-origin:right}100%{transform:scaleX(0);transform-origin:right}}
+
+/* placard + room index */
+.wall{position:absolute;right:var(--pad);top:50%;width:330px;z-index:7;transform:translateY(-50%);opacity:0}
+.placards{position:relative;height:272px}
+.placard{position:absolute;inset:0;background:var(--surface);border-radius:4px;padding:24px 24px 22px;box-shadow:0 30px 60px -30px rgba(5,15,60,.6),0 0 0 1px rgba(0,0,0,.04);opacity:0;transform:translateY(10px);transition:opacity .5s,transform .6s var(--ease);display:flex;flex-direction:column}
+.placard.on{opacity:1;transform:none}
+.placard .no{font:500 11px var(--mono);color:var(--faint);letter-spacing:.06em}
+.placard h3{margin:14px 0 0;font:450 30px/1.05 var(--serif);font-variation-settings:"opsz" 96;letter-spacing:-.02em}
+.placard .med{margin:6px 0 0;font:italic 400 16px var(--serif);color:var(--subtle)}
+.placard p{margin:14px 0 0;font-size:14.5px;line-height:1.55;color:#3c3a34}
+.placard .try{margin-top:auto;padding-top:14px;border-top:1px solid var(--line);font:500 11.5px var(--mono);color:var(--subtle);display:flex;gap:8px;align-items:center}
+.placard.extra{background:#FFF9E3}
+kbd{font:500 11px var(--mono);background:var(--hint);color:var(--ink);border-radius:4px;padding:2px 6px;box-shadow:0 1px 0 rgba(0,0,0,.22)}
+.rooms{list-style:none;margin:22px 0 0;padding:0;display:grid;gap:2px}
+.rooms button{all:unset;cursor:pointer;display:flex;gap:12px;align-items:baseline;font:500 13px var(--sans);color:rgba(255,255,255,.55);padding:3px 0;transition:color .3s}
+.rooms button b{font:500 11px var(--mono);width:22px}
+.rooms button:hover,.rooms button.on{color:#fff}
+.rooms button.on::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.4);align-self:center}
+
+/* ============ the Merlin window (real HTML, base 1100 x 690) ============ */
+.mw{position:absolute;left:50%;top:50%;width:1100px;height:690px;margin:-345px 0 0 -550px;border-radius:14px;background:var(--header);display:flex;overflow:hidden;z-index:2;
+  font:13px/1.4 var(--sys);color:var(--ink);transform-origin:50% 50%;will-change:transform;
+  box-shadow:0 0 0 .5px rgba(0,0,0,.25),0 50px 90px -30px rgba(5,15,60,.65),0 20px 40px -24px rgba(5,15,60,.5)}
+.mw *{box-sizing:border-box}
+.side{width:236px;flex:none;padding:13px 10px 10px;display:flex;flex-direction:column;gap:10px;position:relative}
+.lights{display:flex;gap:8px;padding:1px 6px 4px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.15)}
+.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+.omni{height:32px;border-radius:8px;background:var(--omni);display:flex;align-items:center;gap:7px;padding:0 9px;color:var(--subtle);font-size:12.5px;white-space:nowrap;overflow:hidden}
+.omni svg{width:13px;height:13px;flex:none}
+.omni .url{flex:1;overflow:hidden;text-overflow:ellipsis}
+.omni .cnt{font:600 10.5px var(--sys);background:var(--blue);color:#fff;border-radius:6px;padding:1px 5px;transform:scale(0);transition:transform .35s var(--ease)}
+.omni .cnt.on{transform:none}
+.favs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.favs b{height:38px;border-radius:9px;background:var(--base);box-shadow:inset 0 0 0 1px var(--line);display:grid;place-items:center}
+.favs b i{width:16px;height:16px;border-radius:4px;background:var(--f)}
+.spaces{flex:1;overflow:hidden;position:relative}
+.strack{display:flex;width:300%;height:100%;transition:transform .75s cubic-bezier(.65,0,.2,1)}
+.space{width:33.3333%;padding:0 1px}
+.sname{display:flex;align-items:center;gap:7px;padding:4px 8px 6px;font-weight:600;font-size:11.5px;color:var(--subtle)}
+.sname i{width:9px;height:9px;border-radius:3px;background:var(--c)}
+.tabs{list-style:none;margin:0;padding:0;display:grid;gap:1px}
+.tabs li{display:flex;align-items:center;gap:9px;height:31px;padding:0 9px;border-radius:8px;white-space:nowrap;overflow:hidden;transition:background .2s,box-shadow .2s;cursor:default}
+.tabs li span{overflow:hidden;text-overflow:ellipsis}
+.tabs li i{width:16px;height:16px;border-radius:4px;background:var(--f);flex:none}
+.tabs li.hov{background:rgba(0,0,0,.045)}
+.tabs li.on{background:var(--surface);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 .5px rgba(0,0,0,.06)}
+.tabs li.lift{opacity:.35}
+.newtab{display:flex;gap:9px;align-items:center;padding:6px 9px;color:var(--subtle)}
+.switcher{display:flex;gap:9px;align-items:center;padding:2px 8px}
+.switcher i{width:8px;height:8px;border-radius:50%;background:#c9c1b2;transition:background .3s,transform .3s}
+.switcher i.on{background:var(--c);transform:scale(1.3)}
+.switcher span{margin-left:auto;color:var(--subtle);font-size:16px;line-height:1}
+
+.content{flex:1;padding:8px 8px 8px 0;display:flex;position:relative}
+.pane{background:var(--surface);border-radius:10px;box-shadow:0 0 0 .5px rgba(0,0,0,.1),0 1px 3px rgba(0,0,0,.05);overflow:hidden;position:relative;transition:flex-basis .7s var(--ease),margin .7s var(--ease),opacity .5s}
+.pane.left{flex:1 1 100%}
+.pane.right{flex:0 0 0%;margin-left:0;opacity:0}
+.split .pane.left{flex-basis:56%}
+.split .pane.right{flex:1 1 44%;margin-left:8px;opacity:1}
+.page{position:absolute;inset:0;padding:0 26px 30px;opacity:0;visibility:hidden;transition:opacity .35s,visibility 0s .35s;overflow:hidden}
+.page.on{opacity:1;visibility:visible;transition:opacity .35s}
+.pbar{display:flex;justify-content:space-between;align-items:center;height:42px;font-size:12px;color:var(--subtle);border-bottom:1px solid #EFEAE0;margin:0 -26px 0;padding:0 26px}
+.pbar b{font-weight:600;color:var(--ink)}
+.scroller{transition:transform .9s var(--ease)}
+
+/* article */
+.art h4{margin:14px 0 2px;font:500 30px/1.1 Georgia,"Times New Roman",serif;letter-spacing:-.01em}
+.art .meta{font-size:11.5px;color:var(--faint)}
+.art p{margin:10px 0 0;font:15px/1.6 Georgia,serif;color:#33312c;max-width:600px}
+.art a{color:var(--blue);text-decoration:underline;text-decoration-color:rgba(23,56,171,.3);text-underline-offset:2px;position:relative}
+.art a.flash{background:var(--hint);border-radius:3px}
+.ill{height:150px;border-radius:10px;margin-top:14px;position:relative;overflow:hidden;background:linear-gradient(180deg,#F7EADB,#F2D6B8)}
+.ill .sun{position:absolute;right:16%;top:20px;width:40px;height:40px;border-radius:50%;background:#F7C873}
+.ill .b{position:absolute;bottom:0;background:#EBC9A6;border-radius:3px 3px 0 0}
+.ill .h1{position:absolute;left:-10%;right:35%;bottom:-62px;height:120px;border-radius:50%;background:#E6B48A}
+.ill .h2{position:absolute;left:38%;right:-18%;bottom:-70px;height:130px;border-radius:50%;background:#DDA176}
+.ill .tram{position:absolute;bottom:34px;left:12%;width:92px;height:34px;border-radius:9px 9px 6px 6px;background:var(--hint);box-shadow:inset 0 -7px 0 #E2B52C;animation:tram 14s linear infinite}
+.ill .tram::before{content:"";position:absolute;left:8px;right:8px;top:7px;height:11px;border-radius:3px;background:repeating-linear-gradient(90deg,#FFF6D8 0 14px,transparent 14px 19px)}
+.ill .tram::after{content:"";position:absolute;left:44px;bottom:100%;width:1.5px;height:26px;background:#3b3a36;transform:rotate(24deg);transform-origin:bottom}
+@keyframes tram{from{transform:translateX(-140px)}to{transform:translateX(720px)}}
+.ad{height:64px;margin-top:14px;border-radius:8px;background:repeating-linear-gradient(135deg,#F8E4DD 0 10px,#F4D8CE 10px 20px);display:grid;place-items:center;font:600 9.5px var(--sys);letter-spacing:.12em;text-transform:uppercase;color:#B9604C;overflow:hidden;transition:height .55s var(--ease),margin .55s var(--ease),opacity .3s,box-shadow .2s}
+.ad.hit{box-shadow:inset 0 0 0 2px var(--coral)}
+.ad.gone{height:0;margin-top:0;opacity:0}
+.video{margin-top:14px;max-width:600px}
+.vf{height:170px;border-radius:10px;position:relative;overflow:hidden;background:linear-gradient(180deg,#2B3A78,#18204A)}
+.vf .hill{position:absolute;left:-20%;right:-20%;bottom:-40px;height:110px;border-radius:50%;background:#3E4E92}
+.vf .hill.b2{left:20%;right:-50%;bottom:-60px;background:#55639F}
+.vf .play{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(255,255,255,.9);transition:opacity .3s}
+.vf .play::after{content:"";position:absolute;left:17px;top:13px;border-left:14px solid #18204A;border-top:9px solid transparent;border-bottom:9px solid transparent}
+.vf .bar{position:absolute;left:12px;right:12px;bottom:10px;height:3px;border-radius:2px;background:rgba(255,255,255,.25)}
+.vf .bar i{position:absolute;left:0;top:0;bottom:0;width:22%;border-radius:2px;background:var(--hint)}
+.playing .vf .play{opacity:0}
+.playing .vf .hill{animation:drift 6s linear infinite}
+.playing .vf .bar i{animation:prog 14s linear infinite}
+@keyframes drift{to{transform:translateX(-18%)}}
+@keyframes prog{from{width:22%}to{width:100%}}
+.vcap{font-size:11.5px;color:var(--faint);margin-top:6px}
+
+/* map */
+.mp h4{margin:14px 0 0;font:600 22px var(--sys);letter-spacing:-.01em}
+.mp .meta{font-size:12px;color:var(--subtle)}
+.mapbox{height:250px;margin-top:12px;border-radius:10px;position:relative;overflow:hidden;background:
+  repeating-linear-gradient(72deg,transparent 0 42px,rgba(0,0,0,.07) 42px 43.5px),repeating-linear-gradient(-14deg,transparent 0 46px,rgba(0,0,0,.07) 46px 47.5px),#F1EEE6}
+.mapbox .river{position:absolute;left:-10%;right:-10%;bottom:-50px;height:110px;border-radius:50%;background:#CFDDF0;transform:rotate(-4deg)}
+.mapbox svg{position:absolute;inset:0;width:100%;height:100%}
+.stops{list-style:none;margin:12px 0 0;padding:0}
+.stops li{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #EFEAE0;font-size:12.5px}
+.stops li small{color:var(--faint)}
+
+/* doc + videos */
+.doc h4{margin:16px 0 2px;font:600 24px var(--sys);letter-spacing:-.015em}
+.doc .meta{font-size:12px;color:var(--faint)}
+.doc .ln{height:8px;border-radius:4px;background:#ECE7DD;margin-top:12px}
+.doc .chk{display:flex;gap:9px;align-items:center;margin-top:12px;font-size:13px}
+.doc .chk i{width:15px;height:15px;border-radius:4px;box-shadow:inset 0 0 0 1.5px #bdb5a5}
+.doc .chk i.y{background:#2E8B57;box-shadow:none}
+.doc table{width:100%;border-collapse:collapse;margin-top:18px;font-size:12.5px}
+.doc td,.doc th{border-bottom:1px solid #EFEAE0;padding:7px 4px;text-align:left}
+.doc th{color:var(--faint);font-weight:500}
+.vids h4{margin:16px 0 0;font:600 20px var(--sys)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+.grid .th{aspect-ratio:16/9;border-radius:9px;background:var(--g)}
+.grid p{margin:6px 0 0;font-size:12px;font-weight:500}
+.grid small{font-size:11px;color:var(--faint)}
+
+/* overlays inside the window */
+.pip{position:absolute;right:20px;bottom:20px;width:250px;z-index:5;border-radius:10px;overflow:hidden;box-shadow:0 20px 40px -14px rgba(0,0,0,.55),0 0 0 .5px rgba(0,0,0,.3);transform:translateY(30px) scale(.85);opacity:0;transition:transform .6s var(--ease),opacity .4s;pointer-events:none}
+.pip.on{transform:none;opacity:1}
+.pip .vf{height:141px;border-radius:0}
+.pip .vf .play{opacity:0}
+.pip.on .vf .hill{animation:drift 6s linear infinite}
+.pip.on .vf .bar i{animation:prog 14s linear infinite}
+.palette{position:absolute;left:50%;top:84px;width:540px;margin-left:-152px;z-index:6;background:rgba(253,252,248,.96);border-radius:14px;box-shadow:0 30px 60px -20px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.2);backdrop-filter:blur(20px);transform:scale(.96) translateY(-6px);opacity:0;transition:transform .35s var(--ease),opacity .25s;pointer-events:none;overflow:hidden}
+.palette.on{transform:none;opacity:1}
+.palette .q{display:flex;align-items:center;gap:10px;height:50px;padding:0 16px;font-size:17px;border-bottom:1px solid #EFEAE0}
+.palette .q svg{width:16px;height:16px;color:var(--faint)}
+.palette .q .typed{white-space:pre}
+.palette .q .caret{width:1.5px;height:20px;background:var(--blue);animation:blink 1s steps(2) infinite}
+.palette .q .ph{color:var(--faint)}
+@keyframes blink{50%{opacity:0}}
+.palette ul{list-style:none;margin:0;padding:6px}
+.palette li{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:8px;font-size:13.5px;opacity:0;transform:translateY(4px);transition:opacity .25s,transform .3s var(--ease),background .2s}
+.palette.res li{opacity:1;transform:none}
+.palette li i{width:16px;height:16px;border-radius:4px;background:var(--f)}
+.palette li small{margin-left:auto;color:var(--faint);font-size:11.5px}
+.palette li.sel{background:rgba(23,56,171,.1)}
+.palette li.sel small{color:var(--blue)}
+.mhint{position:absolute;z-index:6;background:var(--hint);color:#151515;font:600 11px/1 var(--mono);padding:3px 4px;border-radius:3px;box-shadow:0 0 0 1px rgba(0,0,0,.25),0 2px 4px rgba(0,0,0,.2);transform:translate(-50%,-100%) scale(.6);opacity:0;transition:transform .25s var(--ease),opacity .2s}
+.mhint.on{transform:translate(-50%,-100%);opacity:1}
+.mhint b{opacity:.35}
+.mmode{position:absolute;left:250px;bottom:16px;z-index:6;font:600 11px var(--mono);background:var(--ink);color:var(--hint);border-radius:5px;padding:4px 8px;opacity:0;transition:opacity .2s}
+.mmode.on{opacity:1}
+.drop{position:absolute;top:8px;bottom:8px;right:8px;width:43%;z-index:4;border-radius:10px;background:rgba(23,56,171,.08);box-shadow:inset 0 0 0 2px rgba(23,56,171,.5);opacity:0;transition:opacity .25s;pointer-events:none}
+.drop.on{opacity:1}
+.gtab{position:absolute;left:0;top:0;z-index:7;display:flex;align-items:center;gap:9px;height:31px;padding:0 12px;border-radius:8px;background:var(--surface);box-shadow:0 12px 28px -8px rgba(0,0,0,.35),0 0 0 .5px rgba(0,0,0,.15);font-size:13px;white-space:nowrap;opacity:0;pointer-events:none}
+.gtab i{width:16px;height:16px;border-radius:4px;background:#D9543F}
+.mcur{position:absolute;left:0;top:0;z-index:9;width:20px;height:26px;opacity:0;transition:opacity .3s;pointer-events:none}
+.mcur.on{opacity:1}
+.mcur svg{width:100%;height:100%;transition:transform .15s;transform-origin:2px 2px}
+.mcur.down svg{transform:scale(.85)}
+.swipe{position:absolute;left:118px;top:360px;z-index:8;display:flex;gap:5px;opacity:0;transition:opacity .2s;pointer-events:none}
+.swipe i{width:13px;height:13px;border-radius:50%;background:rgba(28,27,24,.25);box-shadow:0 0 0 2px rgba(255,255,255,.7)}
+.swipe.on{opacity:1}
+
+/* download */
+.dl{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(30px,5vw,80px);align-items:end;margin:clamp(70px,11vh,120px) var(--pad) clamp(50px,8vh,80px);padding:clamp(48px,9vh,96px) clamp(24px,5vw,72px);border-radius:28px;position:relative;overflow:hidden;color:#fff;
+  background:linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px) 0 0/24px 24px,linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px) 0 0/24px 24px,linear-gradient(rgba(255,255,255,.06) 1px,transparent 1px) 0 0/120px 120px,linear-gradient(90deg,rgba(255,255,255,.06) 1px,transparent 1px) 0 0/120px 120px,var(--blue)}
+.dl .wm{position:absolute;right:-4%;bottom:-16%;width:min(560px,50vw);opacity:.1;pointer-events:none}
+.dl .wm path{fill:none;stroke:#fff;stroke-width:3}
+.dl>div{position:relative}
+.dl .k{font:500 11.5px var(--mono);color:var(--hint);letter-spacing:.05em}
+.dl h2{margin:16px 0 0;font:400 clamp(40px,5vw,72px)/1 var(--serif);font-variation-settings:"opsz" 144;letter-spacing:-.03em}
+.dl h2 em{color:var(--hint)}
+.dl p{margin:0;color:rgba(255,255,255,.8);max-width:470px}
+.dl .btn{background:#fff;color:var(--blue)}
+.dl .btn:hover{background:#fff}
+.dl .btn.ghost{background:transparent;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.4)}
+.dl .btn.ghost:hover{background:rgba(255,255,255,.1)}
+.dl .term{background:rgba(0,0,0,.22)}
+.dl .term button{background:rgba(255,255,255,.16);box-shadow:none;color:#fff}
+.dl small{color:rgba(255,255,255,.72)!important}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.btn{display:inline-flex;align-items:center;gap:8px;text-decoration:none;border:0;cursor:pointer;font:500 14px/1 var(--sans);padding:13px 18px;border-radius:999px;background:var(--blue);color:#fff;transition:transform .35s var(--ease),background .3s}
+.btn:hover{transform:translateY(-1px);background:#102c8c}
+.btn svg{width:14px;height:14px}
+.btn.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.btn.ghost:hover{background:var(--header)}
+.term{display:inline-flex;align-items:center;gap:12px;margin-top:16px;background:var(--header);border-radius:12px;padding:8px 8px 8px 14px;font:500 12.5px var(--mono);max-width:100%}
+.term code{white-space:nowrap;overflow:auto}
+.term code::before{content:"$ ";opacity:.5}
+.term button{all:unset;cursor:pointer;background:var(--surface);box-shadow:0 0 0 1px var(--line);border-radius:8px;padding:6px 10px;font:500 12px var(--mono)}
+.dl small{display:block;margin-top:16px;max-width:470px;color:var(--subtle);font-size:13.5px}
+.also{list-style:none;margin:0 auto;padding:0 var(--pad) clamp(60px,10vh,100px);max-width:1360px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.also li{border-top:1px solid var(--ink);padding-top:12px;font-size:14px;color:var(--subtle)}
+.also li b{display:block;font:450 19px/1.2 var(--serif);color:var(--ink);margin-bottom:6px}
+footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;padding:18px var(--pad) 28px;font:500 11.5px var(--mono);color:var(--subtle);border-top:1px solid var(--line)}
+footer a{text-decoration:none}
+
+/* hidden extra: link hints on this page */
+.hint{position:fixed;z-index:90;transform:translate(-4px,-60%);background:var(--hint);color:#151515;font:500 12px/1 var(--mono);padding:4px 5px;border-radius:4px;box-shadow:0 0 0 1px rgba(0,0,0,.2),0 2px 6px rgba(0,0,0,.2);pointer-events:none}
+.hint b{opacity:.35;font-weight:500}
+.modeline{position:fixed;left:16px;bottom:16px;z-index:95;font:500 12px var(--mono);background:var(--ink);color:var(--hint);padding:7px 11px;border-radius:7px;opacity:0;transform:translateY(8px);transition:opacity .25s,transform .25s;pointer-events:none}
+.modeline.on{opacity:1;transform:none}
+.toast{position:fixed;left:50%;bottom:22px;z-index:95;transform:translate(-50%,20px);opacity:0;transition:opacity .4s,transform .5s var(--ease);background:var(--ink);color:var(--surface);border-radius:10px;padding:11px 15px;font-size:14px;max-width:calc(100vw - 32px);pointer-events:none}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:900px){
+  .nav{grid-template-columns:1fr auto}
+  .nav .mid,.nav .right a:not(.pill){display:none}
+  .wall{left:var(--pad);right:var(--pad);width:auto;top:auto;bottom:18px;transform:none}
+  .placards{height:236px}
+  .placard{padding:18px 18px 16px}
+  .placard h3{font-size:24px;margin-top:8px}
+  .placard p{font-size:13.5px;margin-top:8px}
+  .rooms{display:none}
+  .caption{flex-direction:column;align-items:flex-start;gap:10px}
+  .dl{grid-template-columns:minmax(0,1fr);align-items:start}
+  .also{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){.caption .scroll i,.ill .tram{animation:none}}
+</style>
+</head>
+<body>
+<header class="nav" id="nav">
+  <a class="brand" href="#top"><svg viewBox="54 252 1060.22 881" aria-hidden="true"><path class="markPath"/></svg>Merlin</a>
+  <span class="mid">A browser for macOS</span>
+  <div class="right"><a href="#exhibit">The exhibit</a><a href="https://github.com/kylianmarceau/merlin">Source</a><a class="pill" href="#download">Download</a></div>
+</header>
+
+<main id="top">
+  <section class="exhibit" id="exhibit" aria-label="Merlin, a tour of the browser">
+    <div class="stage">
+      <div class="desk" id="desk">
+        <svg class="wm" viewBox="54 252 1060.22 881" aria-hidden="true"><path class="markPath"/></svg>
+      </div>
+
+      <!-- the window -->
+      <div class="mw" id="mw" aria-hidden="true">
+        <aside class="side">
+          <div class="lights"><i></i><i></i><i></i></div>
+          <div class="omni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.8 13 3.6v4c0 3.1-2.1 5.4-5 6.6-2.9-1.2-5-3.5-5-6.6v-4Z"/></svg><span class="url">lisbon.guide/three-days</span><b class="cnt">0</b></div>
+          <div class="favs"><b><i style="--f:#E8663D"></i></b><b><i style="--f:#2F6FEB"></i></b><b><i style="--f:#1C1B18"></i></b><b><i style="--f:#2E8B57"></i></b></div>
+          <div class="spaces"><div class="strack" id="strack">
+            <div class="space" style="--c:#1738AB">
+              <div class="sname"><i></i>Trip</div>
+              <ul class="tabs">
+                <li class="on" data-page="art"><i style="--f:#E8663D"></i><span>Lisbon in three days</span></li>
+                <li data-page="map"><i style="--f:#D9543F"></i><span>Tram 28 · route map</span></li>
+                <li data-page="art"><i style="--f:#E9B949"></i><span>Pastel de nata, properly</span></li>
+                <li data-page="map"><i style="--f:#2F6FEB"></i><span>Flights to Lisbon</span></li>
+                <li data-page="map"><i style="--f:#2E8B57"></i><span>Hostel in Alfama</span></li>
+                <li data-page="art"><i style="--f:#7B5CC4"></i><span>Fado tonight</span></li>
+              </ul>
+              <div class="newtab">＋ New Tab</div>
+            </div>
+            <div class="space" style="--c:#2E8B57">
+              <div class="sname"><i></i>Work</div>
+              <ul class="tabs">
+                <li class="on"><i style="--f:#2E8B57"></i><span>Q3 planning</span></li>
+                <li><i style="--f:#2F6FEB"></i><span>Inbox (3)</span></li>
+                <li><i style="--f:#E9B949"></i><span>Standup notes</span></li>
+                <li><i style="--f:#7B5CC4"></i><span>Design review</span></li>
+                <li><i style="--f:#1C1B18"></i><span>Calendar</span></li>
+              </ul>
+              <div class="newtab">＋ New Tab</div>
+            </div>
+            <div class="space" style="--c:#D9543F">
+              <div class="sname"><i></i>Home</div>
+              <ul class="tabs">
+                <li class="on"><i style="--f:#D9543F"></i><span>Watch later</span></li>
+                <li><i style="--f:#E8663D"></i><span>Recipes · one pan</span></li>
+                <li><i style="--f:#2F6FEB"></i><span>Bills</span></li>
+                <li><i style="--f:#E9B949"></i><span>Photos</span></li>
+              </ul>
+              <div class="newtab">＋ New Tab</div>
+            </div>
+          </div></div>
+          <div class="switcher" id="switcher"><i class="on" style="--c:#1738AB"></i><i style="--c:#2E8B57"></i><i style="--c:#D9543F"></i><span>＋</span></div>
+        </aside>
+
+        <div class="content" id="content">
+          <div class="pane left">
+            <div class="page art on" data-p="art"><div class="scroller" id="artScroll">
+              <div class="pbar"><b>lisbon.guide</b><span>Guides &nbsp; Maps &nbsp; Food</span></div>
+              <div class="ad">Advertisement</div>
+              <div class="ill"><i class="b" style="left:8%;width:26px;height:58px"></i><i class="b" style="left:14%;width:18px;height:40px"></i><i class="b" style="left:62%;width:22px;height:50px"></i><i class="b" style="left:70%;width:30px;height:66px"></i><div class="sun"></div><div class="h1"></div><div class="h2"></div><div class="tram"></div></div>
+              <h4>Lisbon in three days</h4>
+              <div class="meta">8 min read · Updated in May</div>
+              <p>Start at the <a>Miradouro de Santa Luzia</a> at sunrise, when the river is still silver and the tiles are cool. Walk down through <a>Alfama</a> before the shops open.</p>
+              <div class="ad">Advertisement</div>
+              <div class="video" id="video"><div class="vf"><div class="hill"></div><div class="hill b2"></div><div class="play"></div><div class="bar"><i></i></div></div><div class="vcap">A ride on the 28, start to finish · 4:12</div></div>
+              <p>Ride <a id="tramLink">Tram 28</a> east from Martim Moniz early, or skip it and climb; the hills are the point. Lunch is grilled sardines on any terrace that smells right.</p>
+              <div class="ad">Advertisement</div>
+              <p>In the evening, cross to <a>Cacilhas</a> on the ferry for the view back across the water, and stay for one more glass.</p>
+            </div></div>
+            <div class="page mp" data-p="map">
+              <div class="pbar"><b>maps.example</b><span>Directions &nbsp; Saved</span></div>
+              <h4>Tram 28</h4>
+              <div class="meta">Martim Moniz → Campo Ourique · 48 min</div>
+              <div class="mapbox"><div class="river"></div><svg viewBox="0 0 600 250" preserveAspectRatio="none"><polyline points="20,170 120,120 210,140 300,80 410,104 580,46" fill="none" stroke="#D9543F" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/><g fill="#fff" stroke="#1C1B18" stroke-width="2" vector-effect="non-scaling-stroke"><circle cx="120" cy="120" r="5"/><circle cx="210" cy="140" r="5"/><circle cx="300" cy="80" r="5"/><circle cx="410" cy="104" r="5"/></g></svg></div>
+              <ul class="stops"><li>Martim Moniz<small>0 min</small></li><li>Graça<small>9 min</small></li><li>Alfama<small>17 min</small></li><li>Baixa<small>26 min</small></li><li>Estrela<small>39 min</small></li></ul>
+            </div>
+            <div class="page doc" data-p="doc">
+              <div class="pbar"><b>docs.example</b><span>Share &nbsp; ···</span></div>
+              <h4>Q3 planning</h4>
+              <div class="meta">Edited by you · 2 min ago</div>
+              <div class="ln" style="width:92%"></div><div class="ln" style="width:84%"></div><div class="ln" style="width:66%"></div>
+              <div class="chk"><i class="y"></i>Ship split view resizing</div>
+              <div class="chk"><i class="y"></i>Faster cold start</div>
+              <div class="chk"><i></i>Spaces sync, maybe</div>
+              <table><tr><th>Area</th><th>Owner</th><th>Status</th></tr><tr><td>Blocker lists</td><td>Kylian</td><td>Done</td></tr><tr><td>Tab sleeping</td><td>Kylian</td><td>Review</td></tr><tr><td>Onboarding</td><td>—</td><td>Next</td></tr></table>
+            </div>
+            <div class="page vids" data-p="vids">
+              <div class="pbar"><b>watch.example</b><span>Library</span></div>
+              <h4>Watch later</h4>
+              <div class="grid">
+                <div><div class="th" style="--g:linear-gradient(135deg,#2B3A78,#5664A8)"></div><p>A ride on the 28</p><small>4:12</small></div>
+                <div><div class="th" style="--g:linear-gradient(135deg,#E6B48A,#C97B54)"></div><p>One-pan orzo</p><small>9:40</small></div>
+                <div><div class="th" style="--g:linear-gradient(135deg,#2E8B57,#9CC9A2)"></div><p>Sintra in a day</p><small>21:05</small></div>
+                <div><div class="th" style="--g:linear-gradient(135deg,#7B5CC4,#C2B3EA)"></div><p>Fado, explained</p><small>12:30</small></div>
+                <div><div class="th" style="--g:linear-gradient(135deg,#E9B949,#F6E2A1)"></div><p>Tiles of Lisbon</p><small>6:58</small></div>
+                <div><div class="th" style="--g:linear-gradient(135deg,#1C1B18,#5C5850)"></div><p>Night ferry</p><small>3:20</small></div>
+              </div>
+            </div>
+          </div>
+          <div class="pane right">
+            <div class="page mp on" data-p="map2">
+              <div class="pbar"><b>maps.example</b><span>Directions</span></div>
+              <h4>Tram 28</h4>
+              <div class="meta">Martim Moniz → Campo Ourique · 48 min</div>
+              <div class="mapbox"><div class="river"></div><svg viewBox="0 0 600 250" preserveAspectRatio="none"><polyline points="20,170 120,120 210,140 300,80 410,104 580,46" fill="none" stroke="#D9543F" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/><g fill="#fff" stroke="#1C1B18" stroke-width="2" vector-effect="non-scaling-stroke"><circle cx="120" cy="120" r="5"/><circle cx="210" cy="140" r="5"/><circle cx="300" cy="80" r="5"/><circle cx="410" cy="104" r="5"/></g></svg></div>
+              <ul class="stops"><li>Martim Moniz<small>0 min</small></li><li>Graça<small>9 min</small></li><li>Alfama<small>17 min</small></li><li>Baixa<small>26 min</small></li></ul>
+            </div>
+          </div>
+          <div class="drop" id="drop"></div>
+        </div>
+
+        <div class="pip" id="pip"><div class="vf"><div class="hill"></div><div class="hill b2"></div><div class="bar"><i></i></div></div></div>
+        <div class="palette" id="palette">
+          <div class="q"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg><span class="typed"></span><i class="caret"></i><span class="ph">Search tabs, history and commands</span></div>
+          <ul>
+            <li class="sel"><i style="--f:#D9543F"></i>Tram 28 · route map<small>Switch to tab</small></li>
+            <li><i style="--f:#E8663D"></i>Tram 28 timetable, winter<small>History</small></li>
+            <li><i style="--f:#1738AB"></i>Split view with this tab<small>Command</small></li>
+            <li><i style="--f:#9A9384"></i>Search for “tram”<small>Search</small></li>
+          </ul>
+        </div>
+        <div class="mmode" id="mmode">-- HINT --</div>
+        <div class="gtab" id="ghost"><i></i>Tram 28 · route map</div>
+        <div class="swipe" id="swipe"><i></i><i></i></div>
+        <div class="mcur" id="mcur"><svg viewBox="0 0 20 26"><path d="M2 2v19l5-4.6 3.4 7.6 3.2-1.4-3.3-7.4H17Z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+      </div>
+
+      <canvas id="knock" aria-hidden="true"></canvas>
+      <canvas id="gl" aria-hidden="true"></canvas>
+      <div class="caption" id="cap">
+        <p><i>Merlin</i>, a Chromium browser for macOS. Calm on the surface, clever underneath. Drawn first, then built.</p>
+        <span class="scroll">Scroll into the l <i></i></span>
+      </div>
+
+      <div class="wall" id="wall">
+        <div class="placards">
+          <article class="placard intro"><span class="no">The exhibit · drawn, then built</span><h3>Calm on the surface.</h3><div class="med">Clever underneath.</div><p>That drawing was traced from the window you're looking at now: Merlin's own interface, rebuilt in HTML and running. Seven rooms ahead, one feature in each.</p><div class="try">Keep scrolling.</div></article>
+          <article class="placard"><span class="no">No. 1 of 7</span><h3>Sidebar tabs</h3><div class="med">Tabs, down the side</div><p>Titles get room to breathe. Group tabs, pin the ones you live in, and let the rest sleep until you come back.</p><div class="try">Hide the sidebar <kbd>⌘S</kbd></div></article>
+          <article class="placard"><span class="no">No. 2 of 7</span><h3>Spaces</h3><div class="med">Work, trip, home</div><p>Each Space keeps its own cookies, logins, history and extensions. Swipe sideways with two fingers to move between them; favourites come along.</p><div class="try">Two-finger swipe over the sidebar</div></article>
+          <article class="placard"><span class="no">No. 3 of 7</span><h3>Split view</h3><div class="med">Two pages, one window</div><p>Drag any tab onto either half of the page to read two things at once: the guide on the left, the map on the right.</p><div class="try">Drag a tab to the edge</div></article>
+          <article class="placard"><span class="no">No. 4 of 7</span><h3>Blocking</h3><div class="med">Brave's engine, built in</div><p>Ads, trackers and cookie banners are filtered by Brave's Rust engine inside the browser, before the page draws. Nothing to install.</p><div class="try">The shield counts what it caught</div></article>
+          <article class="placard"><span class="no">No. 5 of 7</span><h3>Picture in picture</h3><div class="med">Video that follows you</div><p>Switch tabs and the video keeps playing in a small window that floats above everything else.</p><div class="try">Just switch tabs</div></article>
+          <article class="placard"><span class="no">No. 6 of 7</span><h3>Command palette</h3><div class="med">One box for everything</div><p>Addresses, open tabs, history and commands in one place. Type a few letters and press Return.</p><div class="try">Open it <kbd>⌘K</kbd></div></article>
+          <article class="placard extra"><span class="no">No. 7 of 7 · an extra</span><h3>Link hints</h3><div class="med">For keyboard people. Optional.</div><p>Press f and every link gets a label; type it to follow. Vim-style motions too. One switch in Settings turns it all off.</p><div class="try">Try it on this page <kbd>f</kbd></div></article>
+        </div>
+        <ol class="rooms" id="rooms">
+          <li><button type="button"><b>01</b>Sidebar tabs</button></li><li><button type="button"><b>02</b>Spaces</button></li><li><button type="button"><b>03</b>Split view</button></li><li><button type="button"><b>04</b>Blocking</button></li><li><button type="button"><b>05</b>Picture in picture</button></li><li><button type="button"><b>06</b>Command palette</button></li><li><button type="button"><b>07</b>Link hints</button></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section class="dl" id="download" aria-labelledby="dh">
+    <svg class="wm" viewBox="54 252 1060.22 881" aria-hidden="true"><path class="markPath"/></svg>
+    <div>
+      <span class="k">SHEET 02 · EXIT THROUGH THE GIFT SHOP · EVERYTHING IS FREE</span>
+      <h2 id="dh">Free, open source, <em>and yours.</em></h2>
+    </div>
+    <div>
+      <p>For Apple Silicon Macs on macOS 14 or later. Version 0.5.34, built on Chromium 159.</p>
+      <div class="row">
+        <a class="btn" href="https://github.com/kylianmarceau/merlin/releases/latest">Download the .dmg<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a>
+        <a class="btn ghost" href="https://github.com/kylianmarceau/merlin">View the source</a>
+      </div>
+      <div class="term"><code>brew install --cask kylianmarceau/tap/merlin</code><button type="button" data-copy>Copy</button></div>
+      <small>Merlin isn't notarized by Apple. On first launch, open System Settings › Privacy &amp; Security and click Open Anyway. You only do it once.</small>
+    </div>
+  </section>
+  <ul class="also" aria-label="Also in the box">
+    <li><b>Private by default</b>No telemetry, crash reports, accounts or AI.</li>
+    <li><b>Native on Apple Silicon</b>An AppKit interface that follows light and dark mode.</li>
+    <li><b>Scriptable</b>The merlin command drives the running browser from your terminal.</li>
+    <li><b>Still Chromium</b>Extensions, passwords and DevTools work as they do in Chrome.</li>
+  </ul>
+</main>
+<footer><span>Merlin 0.5.34 · BSD-3-Clause</span><span>No telemetry · no accounts · no AI</span><a href="https://github.com/kylianmarceau/merlin">github.com/kylianmarceau/merlin</a></footer>
+<div class="modeline" aria-hidden="true">-- HINT --</div>
+<div class="toast" role="status"></div>
+
+<script>
+{
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+$$('.markPath').forEach(p => p.setAttribute('d', window.FALCON.d));
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t, ease = t => t * t * (3 - 2 * t);
+
+/* ---------- small things ---------- */
+const toast = $('.toast'); let tt;
+function say(m) { toast.textContent = m; toast.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toast.classList.remove('on'), 2800); }
+$$('[data-copy]').forEach(b => b.onclick = async () => {
+  const code = b.previousElementSibling;
+  try { await navigator.clipboard.writeText(code.textContent.trim()); b.textContent = 'Copied'; }
+  catch { b.textContent = 'Selected'; const r = document.createRange(); r.selectNodeContents(code); getSelection().removeAllRanges(); getSelection().addRange(r); }
+  setTimeout(() => b.textContent = 'Copy', 1800);
+});
+const modeline = $('.modeline'), HC = 'sadfjklewcmpgh';
+let hints = null, typed = '', usedHints = false;
+const labels = n => { if (n <= HC.length) return [...HC].slice(0, n); const o = []; for (const a of HC) for (const b of HC) { o.push(a + b); if (o.length === n) return o; } return o; };
+function startHints() {
+  const els = $$('a[href], button').filter(el => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el); return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && cs.visibility !== 'hidden' && +getComputedStyle(el.closest('.wall') || el).opacity !== 0; });
+  if (!els.length) return;
+  const ls = labels(els.length);
+  hints = els.map((el, i) => { const r = el.getBoundingClientRect(), tag = document.createElement('span'); tag.className = 'hint'; tag.textContent = ls[i]; tag.style.left = Math.max(4, r.left) + 'px'; tag.style.top = Math.max(12, r.top) + 'px'; document.body.append(tag); return { el, label: ls[i], tag }; });
+  typed = ''; modeline.textContent = '-- HINT --'; modeline.classList.add('on');
+}
+function stopHints() { hints?.forEach(h => h.tag.remove()); hints = null; modeline.classList.remove('on'); }
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (hints) {
+    e.preventDefault();
+    if (e.key === 'Escape') return stopHints();
+    if (e.key === 'Backspace') typed = typed.slice(0, -1); else if (e.key.length === 1) typed += e.key.toLowerCase();
+    modeline.textContent = '-- HINT -- ' + typed;
+    const left = hints.filter(h => h.label.startsWith(typed));
+    hints.forEach(h => { const on = h.label.startsWith(typed); h.tag.style.display = on ? '' : 'none'; h.tag.innerHTML = on ? `<b>${typed}</b>${h.label.slice(typed.length)}` : ''; });
+    if (left.length === 1 && left[0].label === typed) { const el = left[0].el; stopHints(); el.focus({ preventScroll: true }); el.click(); } else if (!left.length) stopHints();
+    return;
+  }
+  if (e.key === 'f') { e.preventDefault(); startHints(); if (!usedHints) { usedHints = true; say('Merlin\'s link hints. Type a label to follow it, or Esc.'); } }
+});
+addEventListener('scroll', () => { hints && stopHints(); }, { passive: true });
+
+/* =========================================================
+   The window: state, and a pretend cursor that drives it
+   ========================================================= */
+const mw = $('#mw'), cur = $('#mcur'), content = $('#content'), strack = $('#strack'), sw = $$('#switcher i');
+const spaces = $$('.space'), tabsOf = k => $$('.tabs li', spaces[k]), pages = $$('.pane.left .page');
+const omni = $('.omni', mw), omniUrl = $('.omni .url'), cnt = $('.omni .cnt'), ads = $$('.ad'), video = $('#video'), pip = $('#pip'), pal = $('#palette'), palTyped = $('.typed', pal), palPh = $('.ph', pal);
+const drop = $('#drop'), ghostTab = $('#ghost'), swipe = $('#swipe'), mmode = $('#mmode'), artScroll = $('#artScroll');
+const URLS = { art: 'lisbon.guide/three-days', map: 'maps.example/tram-28', doc: 'docs.example/q3-planning', vids: 'watch.example/later' };
+let run = 0;
+const wait = (ms, id) => new Promise((res, rej) => setTimeout(() => id === run ? res() : rej('stop'), reduce ? Math.min(ms, 400) : ms));
+const scaleOf = () => mw.getBoundingClientRect().width / 1100;
+function posOf(el, fx = .5, fy = .5) { const r = el.getBoundingClientRect(), m = mw.getBoundingClientRect(), k = scaleOf(); return [(r.left - m.left + r.width * fx) / k, (r.top - m.top + r.height * fy) / k]; }
+function place(x, y, ms = 0) {
+  const tr = ms ? `transform ${ms}ms cubic-bezier(.5,0,.2,1)` : 'none';
+  cur.style.transition = 'opacity .3s, ' + tr; cur.style.transform = `translate(${x}px,${y}px)`;
+}
+async function moveTo(el, ms, id, fx, fy) { const [x, y] = posOf(el, fx, fy); place(x, y, ms); hover(el); await wait(ms, id); }
+function hover(el) { $$('.tabs li.hov', mw).forEach(l => l.classList.remove('hov')); if (el && el.matches('.tabs li')) el.classList.add('hov'); }
+async function click(id) { cur.classList.add('down'); await wait(130, id); cur.classList.remove('down'); }
+
+function setPage(p) { pages.forEach(g => g.classList.toggle('on', g.dataset.p === p)); omniUrl.textContent = URLS[p]; }
+function activate(k, i) { tabsOf(k).forEach((l, j) => l.classList.toggle('on', j === i)); const li = tabsOf(k)[i]; if (li.dataset.page) setPage(li.dataset.page); }
+function setSpace(k) { strack.style.transform = `translateX(${-k * 33.3333}%)`; sw.forEach((d, i) => d.classList.toggle('on', i === k)); setPage(['art', 'doc', 'vids'][k]); if (k === 0) activate(0, 0); }
+function setBlocked(n) { cnt.textContent = n; cnt.classList.toggle('on', n > 0); }
+function reset() {
+  run++; setSpace(0); activate(0, 0); content.classList.remove('split');
+  ads.forEach(a => a.classList.remove('gone', 'hit')); setBlocked(0);
+  video.classList.remove('playing'); pip.classList.remove('on'); artScroll.style.transform = '';
+  pal.classList.remove('on', 'res'); palTyped.textContent = ''; palPh.style.display = '';
+  $$('.mhint', mw).forEach(h => h.remove()); mmode.classList.remove('on'); $$('.art a.flash', mw).forEach(a => a.classList.remove('flash'));
+  drop.classList.remove('on'); ghostTab.style.opacity = 0; swipe.classList.remove('on'); hover(null);
+  tabsOf(0).forEach(l => l.classList.remove('lift')); cur.classList.remove('down', 'on');
+}
+const T = (k, i) => tabsOf(k)[i];
+
+const ROOMS = [
+  // 1 sidebar tabs
+  async id => {
+    cur.classList.add('on'); place(560, 420);
+    for (;;) {
+      await moveTo(T(0, 3), 900, id, .4); await wait(500, id);
+      await moveTo(T(0, 1), 500, id, .4); await click(id); activate(0, 1); await wait(1700, id);
+      await moveTo(T(0, 4), 500, id, .4); await wait(450, id);
+      await moveTo(T(0, 0), 500, id, .4); await click(id); activate(0, 0); await wait(1700, id);
+    }
+  },
+  // 2 spaces
+  async id => {
+    cur.classList.add('on'); await moveTo($('.spaces', mw), 700, id, .5, .55);
+    for (;;) {
+      for (const k of [1, 2, 0]) {
+        await wait(1100, id); swipe.classList.add('on'); swipe.style.transition = 'none'; swipe.style.transform = 'translateX(30px)';
+        cur.classList.remove('on'); await wait(30, id); swipe.style.transition = 'transform .5s cubic-bezier(.5,0,.2,1)'; swipe.style.transform = k === 0 ? 'translateX(60px)' : 'translateX(-30px)';
+        setSpace(k); await wait(520, id); swipe.classList.remove('on'); cur.classList.add('on'); await wait(1300, id);
+      }
+    }
+  },
+  // 3 split view
+  async id => {
+    cur.classList.add('on'); place(600, 560);
+    for (;;) {
+      content.classList.remove('split'); await wait(700, id);
+      const tab = T(0, 1); await moveTo(tab, 700, id, .35); cur.classList.add('down'); await wait(220, id);
+      const [gx, gy] = posOf(tab, 0, .5); tab.classList.add('lift');
+      ghostTab.style.transition = 'none'; ghostTab.style.transform = `translate(${gx}px,${gy - 15}px)`; ghostTab.style.opacity = 1; await wait(30, id);
+      const tx = 830, ty = 330; ghostTab.style.transition = 'transform 1s cubic-bezier(.5,0,.2,1)'; ghostTab.style.transform = `translate(${tx - 30}px,${ty - 15}px)`; place(tx, ty, 1000);
+      await wait(500, id); drop.classList.add('on'); await wait(650, id);
+      cur.classList.remove('down'); ghostTab.style.opacity = 0; drop.classList.remove('on'); tab.classList.remove('lift'); content.classList.add('split');
+      await wait(3600, id); place(650, 600, 700); await wait(900, id);
+    }
+  },
+  // 4 blocking
+  async id => {
+    for (;;) {
+      ads.forEach(a => a.classList.remove('gone', 'hit')); setBlocked(0); await wait(1600, id);
+      let n = 0;
+      for (const a of ads) { a.classList.add('hit'); await wait(300, id); a.classList.add('gone'); n += 3 + (n % 4); setBlocked(n); await wait(560, id); }
+      await wait(2800, id);
+    }
+  },
+  // 5 picture in picture
+  async id => {
+    cur.classList.add('on'); place(700, 560);
+    for (;;) {
+      pip.classList.remove('on'); activate(0, 0); artScroll.style.transform = 'translateY(-250px)'; await wait(900, id);
+      await moveTo(video, 600, id); await click(id); video.classList.add('playing'); await wait(1600, id);
+      await moveTo(T(0, 4), 700, id, .4); await click(id); activate(0, 4); video.classList.remove('playing'); pip.classList.add('on'); await wait(3000, id);
+      await moveTo(T(0, 0), 600, id, .4); await click(id); pip.classList.remove('on'); activate(0, 0); video.classList.add('playing'); await wait(1400, id);
+      video.classList.remove('playing');
+    }
+  },
+  // 6 command palette
+  async id => {
+    for (;;) {
+      pal.classList.remove('on', 'res'); palTyped.textContent = ''; palPh.style.display = ''; activate(0, 0); await wait(900, id);
+      pal.classList.add('on'); await wait(500, id); palPh.style.display = 'none';
+      for (const ch of 'tram') { palTyped.textContent += ch; if (ch === 't') pal.classList.add('res'); await wait(170, id); }
+      await wait(1600, id); pal.classList.remove('on'); activate(0, 1); await wait(2400, id);
+    }
+  },
+  // 7 link hints
+  async id => {
+    for (;;) {
+      activate(0, 0); await wait(900, id);
+      const links = $$('.art a', mw), ls = ['sa', 'sd', 'sf', 'dj'];
+      const tags = links.map((a, i) => { const [x, y] = posOf(a, 0, 0); const h = document.createElement('span'); h.className = 'mhint'; h.textContent = ls[i]; h.style.left = (x + 4) + 'px'; h.style.top = (y + 6) + 'px'; mw.appendChild(h); return h; });
+      mmode.textContent = '-- HINT --'; mmode.classList.add('on'); await wait(40, id); tags.forEach(t => t.classList.add('on')); await wait(1500, id);
+      mmode.textContent = '-- HINT -- s'; tags.forEach(t => { t.innerHTML = t.textContent.startsWith('s') ? '<b>s</b>' + t.textContent.slice(1) : ''; if (!t.innerHTML) t.style.opacity = 0; }); await wait(700, id);
+      mmode.textContent = '-- HINT -- sf'; links[2].classList.add('flash'); tags.forEach(t => t.remove()); await wait(450, id);
+      mmode.classList.remove('on'); links[2].classList.remove('flash'); activate(0, 1); await wait(2300, id);
+    }
+  },
+];
+let room = -2;
+function enterRoom(i) {
+  if (i === room) return; room = i; reset(); const id = run;
+  if (i >= 0) ROOMS[i](id).catch(() => {});
+  $$('.placard').forEach((p, k) => p.classList.toggle('on', k === i + 1));
+  $$('#rooms button').forEach((b, k) => b.classList.toggle('on', k === i));
+}
+
+/* =========================================================
+   Layout. The scroll, top to bottom:
+   zoom   through the "l" of the wordmark; the letters show the drawing
+   melt   the window is a blueprint, and melts into the real page
+   hold   the window steps aside, the placards begin
+   rooms  seven of them
+   ========================================================= */
+const top = $('#knock'), tx = top.getContext('2d'), bot = document.createElement('canvas'), bx = bot.getContext('2d');
+const ex = $('#exhibit'), desk = $('#desk'), cap = $('#cap'), wall = $('#wall'), nav = $('#nav'), glc = $('#gl');
+let W = innerWidth, H = innerHeight, kd = 1, bd = 1, fontPx = 100, word = {}, L = {};
+function layout() {
+  W = innerWidth; H = innerHeight; const sm = W < 900;
+  kd = Math.min(devicePixelRatio || 1, 2); bd = Math.min(devicePixelRatio || 1, 1.5);
+  top.width = Math.round(W * kd); top.height = Math.round(H * kd); bot.width = Math.round(W * bd); bot.height = Math.round(H * bd);
+  tx.font = '600 100px Fraunces'; const w100 = tx.measureText('Merlin').width;
+  fontPx = Math.min((W * .9) / w100 * 100, H * (sm ? .4 : .62));
+  tx.font = `600 ${fontPx}px Fraunces`;
+  const m = tx.measureText('Merlin'), pre = tx.measureText('Mer').width, l = tx.measureText('l');
+  word = { w: m.width, x: (W - m.width) / 2 };
+  word.y = H * (sm ? .44 : .5) + m.actualBoundingBoxAscent * .42;
+  word.ox = word.x + pre + l.width * .5; word.oy = word.y - l.actualBoundingBoxAscent * .45;
+  L.sm = sm;
+  L.hs = sm ? (W - 24) / 1100 : Math.min(W * .8 / 1100, H * .74 / 690); L.h0 = Math.min(W * (sm ? .62 : .46) / 1100, H * .4 / 690);
+  if (sm) { L.ts = (W - 24) / 860; L.tx = 14 + 550 * L.ts - W / 2; L.ty = -H / 2 + 92 + 345 * L.ts; }
+  else { const wallW = 330, gap = clamp(W * .034, 18, 52), avail = W - wallW - 3 * gap; L.ts = Math.min(avail / 1100, (H - 150) / 690); const pad = (W - wallW - 1100 * L.ts) / 3; L.tx = pad + 550 * L.ts - W / 2; L.ty = 18; }
+  wall.style.top = sm ? (92 + 690 * L.ts + 22) + 'px' : ''; wall.style.bottom = sm ? 'auto' : '';
+  L.zoom = H * 1.5; L.melt = H * 1.3; L.hold = H * .9; L.step = H * .9;
+  ex.style.height = (H + L.zoom + L.melt + L.hold + 7 * L.step) + 'px';
+  if (glOK) sizeGL();
+  lastP = -1; lastBotY = null;
+}
+const zoomOf = p => Math.exp(Math.pow(p, 2.1) * Math.log(80));
+function drawTop(p) {
+  const c = tx; c.setTransform(kd, 0, 0, kd, 0, 0); c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, W, H);
+  if (p >= .995) return;
+  const s = zoomOf(p);
+  c.fillStyle = '#F3F0E9'; c.fillRect(0, 0, W, H);
+  c.globalCompositeOperation = 'destination-out';
+  c.translate(word.ox, word.oy); c.scale(s, s); c.translate(-word.ox, -word.oy);
+  c.font = `600 ${fontPx}px Fraunces`; c.fillText('Merlin', word.x, word.y);
+  c.globalCompositeOperation = 'source-over'; c.strokeStyle = 'rgba(28,27,24,.16)'; c.lineWidth = 1.2 / s; c.strokeText('Merlin', word.x, word.y);
+}
+$$('#rooms button').forEach((b, i) => b.onclick = () => { const y = ex.offsetTop + L.zoom + L.melt + L.hold + i * L.step + L.step * .3; scrollTo({ top: y, behavior: reduce ? 'auto' : 'smooth' }); });
+
+/* =========================================================
+   The drawing: generated from the window itself
+   ========================================================= */
+const BP = '#1738AB', HINT = '#F6D44A', MONO = '"JetBrains Mono", ui-monospace, monospace';
+const WHITE = a => `rgba(255,255,255,${a})`;
+const rng = document.createRange();
+const R = el => el.getBoundingClientRect();
+function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+function grid(c, x, y, w, h, s, ox = x, oy = y) {
+  const step = 24 * s, big = 120 * s;
+  c.fillStyle = WHITE(.07);
+  for (let gx = ox + Math.ceil((x - ox) / step) * step; gx < x + w; gx += step) c.fillRect(gx, y, 1, h);
+  for (let gy = oy + Math.ceil((y - oy) / step) * step; gy < y + h; gy += step) c.fillRect(x, gy, w, 1);
+  c.fillStyle = WHITE(.08);
+  for (let gx = ox + Math.ceil((x - ox) / big) * big; gx < x + w; gx += big) c.fillRect(gx, y, 1, h);
+  for (let gy = oy + Math.ceil((y - oy) / big) * big; gy < y + h; gy += big) c.fillRect(x, gy, w, 1);
+}
+function box(c, r, rad = 6, a = .8, dash) { c.strokeStyle = WHITE(a); c.lineWidth = 1; if (dash) c.setLineDash(dash); rr(c, r.left + .5, r.top + .5, r.width - 1, r.height - 1, rad); c.stroke(); c.setLineDash([]); }
+function textLines(c, el, a = .7) {
+  rng.selectNodeContents(el);
+  for (const r of rng.getClientRects()) { if (r.width < 2 || r.height < 2) continue; c.fillStyle = WHITE(a); c.fillRect(r.left, r.top + r.height * .5, r.width, Math.max(1.5, r.height * .2)); }
+}
+function realText(c, el, color) {
+  const r = R(el), cs = getComputedStyle(el), k = scaleOf();
+  rng.selectNodeContents(el); if ([...rng.getClientRects()].filter(q => q.width > 2).length > 1) return textLines(c, el, .85);
+  c.font = `${cs.fontStyle} ${cs.fontWeight} ${parseFloat(cs.fontSize) * k}px ${cs.fontFamily}`; c.fillStyle = color; c.textBaseline = 'alphabetic';
+  c.fillText(el.textContent.trim(), r.left, r.top + r.height * .78);
+}
+function tag(c, x, y, text) {
+  c.font = `500 10.5px ${MONO}`; const w = c.measureText(text).width + 8;
+  c.fillStyle = HINT; rr(c, x - 2, y - 15, w, 15, 3); c.fill();
+  c.fillStyle = '#151515'; c.textBaseline = 'alphabetic'; c.fillText(text, x + 2, y - 4);
+}
+function label(c, text, x, y, color = WHITE(.85), align = 'left') { c.font = `500 ${L.sm ? 8 : 10}px ${MONO}`; c.fillStyle = color; c.textAlign = align; c.textBaseline = 'alphabetic'; c.fillText(text, x, y); c.textAlign = 'left'; }
+function cross(c, r) { c.strokeStyle = WHITE(.35); c.lineWidth = 1; c.beginPath(); c.moveTo(r.left, r.top); c.lineTo(r.right, r.bottom); c.moveTo(r.right, r.top); c.lineTo(r.left, r.bottom); c.stroke(); }
+function triangle(c, r) { const cx = r.left + r.width / 2, cy = r.top + r.height / 2, s = Math.min(r.width, r.height) * .12; c.strokeStyle = WHITE(.9); c.beginPath(); c.moveTo(cx - s * .7, cy - s); c.lineTo(cx + s, cy); c.lineTo(cx - s * .7, cy + s); c.closePath(); c.stroke(); }
+// a callout: yellow dot, white leader, a label on a blue plate
+let key = [];
+function marker(c, x, y, n) { c.fillStyle = HINT; c.beginPath(); c.arc(x, y, 7, 0, 7); c.fill(); c.fillStyle = '#151515'; c.font = `600 9px ${MONO}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(n, x, y + .5); c.textAlign = 'left'; c.textBaseline = 'alphabetic'; }
+function note(c, el, lines, side) {
+  if (!el) return; const r = el.getBoundingClientRect ? R(el) : el; if (r.width < 2) return;
+  const m = R(mw), ax = side === 'l' ? r.left : side === 'c' ? r.left + r.width / 2 : r.right, ay = r.top + r.height / 2;
+  if (L.sm) { key.push(lines); marker(c, ax, ay, key.length); return; }
+  const left = ax > m.left + m.width * .62, dx = left ? -46 : 46, dy = ay > m.top + m.height * .7 ? -38 : 34;
+  const tx2 = ax + dx, ty2 = ay + dy, x = tx2 + (left ? -20 : 20);
+  c.font = `500 11px ${MONO}`; c.textBaseline = 'alphabetic';
+  const w = Math.max(...lines.map(l => c.measureText(l).width));
+  c.fillStyle = BP; c.fillRect(left ? x - w - 7 : x - 7, ty2 - 9, w + 14, lines.length * 15 + 8);
+  c.strokeStyle = WHITE(.85); c.lineWidth = 1; c.beginPath(); c.moveTo(ax, ay); c.lineTo(tx2, ty2); c.lineTo(tx2 + (left ? -14 : 14), ty2); c.stroke();
+  c.fillStyle = HINT; c.beginPath(); c.arc(ax, ay, 3.5, 0, 7); c.fill();
+  c.textAlign = left ? 'right' : 'left';
+  lines.forEach((l, i) => { c.fillStyle = i === 0 ? HINT : WHITE(.9); c.fillText(l, x, ty2 + 4 + i * 15); });
+  c.textAlign = 'left';
+}
+function drawPage(c, pg, k) {
+  const pb = pg.querySelector('.pbar'); if (pb) { const r = R(pb); c.fillStyle = WHITE(.45); c.fillRect(r.left, r.bottom, r.width, 1); pb.querySelectorAll('b,span').forEach(e => textLines(c, e, .7)); }
+  pg.querySelectorAll('h4').forEach(e => realText(c, e, '#fff'));
+  pg.querySelectorAll('.meta,.vcap').forEach(e => { const r = R(e); label(c, e.textContent.trim().toUpperCase(), r.left, r.top + r.height * .78, WHITE(.75)); });
+  pg.querySelectorAll('p,.stops li,.chk,td,th,.grid small').forEach(e => textLines(c, e, .55));
+  pg.querySelectorAll('.ill').forEach(e => { const r = R(e); box(c, r, 10 * k, .7, [5, 4]); cross(c, r); label(c, `IMG ${Math.round(r.width / k)} × ${Math.round(r.height / k)}`, r.left + 10, r.top + 18); });
+  pg.querySelectorAll('.ad').forEach(e => { const r = R(e); if (r.height < 8) return; c.strokeStyle = HINT; c.setLineDash([6, 5]); rr(c, r.left + .5, r.top + .5, r.width - 1, r.height - 1, 8 * k); c.stroke(); c.setLineDash([]); label(c, 'AD SLOT · FILTERED BY BRAVE\'S ENGINE', r.left + r.width / 2, r.top + r.height / 2 + 4, HINT, 'center'); });
+  pg.querySelectorAll('.vf').forEach(e => { const r = R(e); box(c, r, 10 * k, .85); triangle(c, r); label(c, 'VIDEO · FLOATS WHEN YOU LEAVE THE TAB', r.left + 10, r.top + 18, WHITE(.8)); });
+  let n = 0; pg.querySelectorAll('a').forEach(a => { rng.selectNodeContents(a); for (const r of rng.getClientRects()) { c.fillStyle = HINT; c.fillRect(r.left, r.bottom - 2, r.width, 1.5); } const r = R(a); tag(c, r.left, r.top + 2, labels(8)[n++] || 'sa'); });
+}
+function drawWindowPlan(c, withNotes) {
+  const m = R(mw), k = m.width / 1100; if (m.width < 20) return;
+  c.save();
+  rr(c, m.left, m.top, m.width, m.height, 14 * k); c.fillStyle = BP; c.fill(); c.clip();
+  grid(c, m.left, m.top, m.width, m.height, k);
+  const sd = R($('.side', mw)); c.fillStyle = WHITE(.04); c.fillRect(sd.left, sd.top, sd.width, sd.height);
+  c.fillStyle = WHITE(.5); c.fillRect(sd.right, m.top, 1, m.height);
+  $$('.lights i', mw).forEach(i => { const r = R(i); c.strokeStyle = WHITE(.85); c.beginPath(); c.arc(r.left + r.width / 2, r.top + r.height / 2, r.width / 2, 0, 7); c.stroke(); });
+  const om = R(omni); box(c, om, 8 * k); label(c, omniUrl.textContent, om.left + 26 * k, om.top + om.height * .64, WHITE(.8));
+  const sh = R($('.omni svg', mw)); c.strokeStyle = HINT; c.beginPath(); c.moveTo(sh.left + sh.width / 2, sh.top); c.lineTo(sh.right, sh.top + sh.height * .2); c.lineTo(sh.right, sh.top + sh.height * .55); c.lineTo(sh.left + sh.width / 2, sh.bottom); c.lineTo(sh.left, sh.top + sh.height * .55); c.lineTo(sh.left, sh.top + sh.height * .2); c.closePath(); c.stroke();
+  $$('.favs b', mw).forEach(b => { box(c, R(b), 8 * k, .7); box(c, R(b.firstElementChild), 3, .9); });
+  const sr = R($('.spaces', mw)); c.save(); c.beginPath(); c.rect(sr.left - 4, sr.top, sr.width + 8, sr.height); c.clip();
+  $$('.sname', mw).forEach(n => { const r = R(n); if (r.right < sr.left || r.left > sr.right) return; label(c, ('SPACE · ' + n.textContent).toUpperCase(), r.left + 6 * k, r.top + r.height * .72, HINT); });
+  $$('.tabs li', mw).forEach(li => {
+    const r = R(li); if (r.right < sr.left || r.left > sr.right) return;
+    if (li.classList.contains('on')) { c.fillStyle = WHITE(.12); rr(c, r.left, r.top, r.width, r.height, 7 * k); c.fill(); }
+    box(c, r, 7 * k, li.classList.contains('on') ? .9 : .35);
+    box(c, R(li.firstElementChild), 3, .9); textLines(c, li.lastElementChild, .75);
+  });
+  $$('.newtab', mw).forEach(n => textLines(c, n, .5));
+  c.restore();
+  $$('.switcher i', mw).forEach(d => { const r = R(d); c.beginPath(); c.arc(r.left + r.width / 2, r.top + r.height / 2, r.width / 2 + 1, 0, 7); if (d.classList.contains('on')) { c.fillStyle = HINT; c.fill(); } else { c.strokeStyle = WHITE(.8); c.stroke(); } });
+  $$('.pane', mw).forEach(pane => {
+    const r = R(pane); if (r.width < 30 || +getComputedStyle(pane).opacity < .3) return;
+    box(c, r, 10 * k, .9);
+    c.save(); c.beginPath(); c.rect(r.left, r.top, r.width, r.height); c.clip();
+    pane.querySelectorAll('.page.on').forEach(pg => drawPage(c, pg, k));
+    c.restore();
+  });
+  c.restore();
+  c.strokeStyle = WHITE(.9); c.lineWidth = 1; rr(c, m.left + .5, m.top + .5, m.width - 1, m.height - 1, 14 * k); c.stroke();
+  const dy = m.top - 16; c.strokeStyle = WHITE(.55); c.beginPath(); c.moveTo(m.left, dy); c.lineTo(m.right, dy); c.moveTo(m.left, dy - 5); c.lineTo(m.left, dy + 5); c.moveTo(m.right, dy - 5); c.lineTo(m.right, dy + 5); c.stroke();
+  label(c, L.sm ? 'MERLIN 0.5.34 · CHROMIUM 159' : 'MERLIN 0.5.34 · CHROMIUM 159 · 0 TELEMETRY REQUESTS · NO ACCOUNT', m.left + 8, dy - 6, WHITE(.85));
+  if (!withNotes) return;
+  key = [];
+  note(c, omni, ['0 TELEMETRY REQUESTS', 'no account · nothing sent home']);
+  note(c, $('.tabs li.on', spaces[0]), ['SIDEBAR TABS', 'groups · pins · sleeping tabs']);
+  note(c, $('#switcher'), ['SPACES', 'work · trip · home, kept apart'], 'c');
+  const h = $('.pane.left .page.on h4', mw); if (h) { rng.selectNodeContents(h); const q = rng.getClientRects()[0]; if (q) note(c, q, ['RENDERED BY CHROMIUM 159', 'extensions and DevTools work']); }
+  // phones: the key, under the drawing
+  key.forEach((lines, i) => {
+    const x = m.left + 8, y = m.bottom + 34 + i * 42;
+    marker(c, x + 7, y - 4, i + 1);
+    c.font = `500 11px ${MONO}`; c.textBaseline = 'alphabetic';
+    lines.forEach((l, j) => { c.fillStyle = j ? WHITE(.85) : HINT; c.fillText(l, x + 24, y + j * 15); });
+  });
+}
+// the whole sheet: paper-blue, the grid, the window as drawn, a title strip
+function drawSheet(c, pz) {
+  c.setTransform(bd, 0, 0, bd, 0, 0); c.clearRect(0, 0, W, H);
+  c.fillStyle = BP; c.fillRect(0, 0, W, H); grid(c, 0, 0, W, H, 1, 0, 0);
+  drawWindowPlan(c, pz > .6);
+  if (pz > .9) {
+    const y = H - (L.sm ? 22 : 30), x0 = L.sm ? 16 : Math.max(18, W * .034);
+    c.fillStyle = WHITE(.35); c.fillRect(x0, y - 18, W - 2 * x0, 1);
+    label(c, 'SHEET 01 · MERLIN, AS DRAWN', x0, y, HINT);
+    if (!L.sm) label(c, 'GENERATED FROM THE LIVE WINDOW · NO IMAGES', W / 2, y, WHITE(.7), 'center');
+    label(c, 'SCROLL TO BUILD IT ↓', W - x0, y, WHITE(.9), 'right');
+  }
+}
+
+/* =========================================================
+   The melt (Underpaint / Blueprint liquid, driven by scroll)
+   ========================================================= */
+const gl = glc.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance' });
+let glOK = !!gl, sim, comp, topTex, botTex, A, B, vao, lastP = -1, lastBotY = null;
+const VS = `#version 300 es
+in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
+const NOISE = `
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y); }
+float fbm(vec2 p){ float v=0., a=.5; for(int i=0;i<4;i++){ v+=a*noise(p); p=p*2.03+vec2(1.7,9.2); a*=.5; } return v; }`;
+// the pointer's own little melt, only while the blueprint is up
+const SIM = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform sampler2D uPrev; uniform vec2 uTexel, uA, uB; uniform float uAspect, uRadius, uStrength, uTime, uDecay, uSub;
+${NOISE}
+float seg(vec2 p, vec2 a, vec2 b){ vec2 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-7),0.,1.); return length(pa-ba*h); }
+void main(){
+  vec2 q = uv*vec2(uAspect,1.)*3.;
+  vec2 flow = (vec2(noise(q+uTime*.35), noise(q+vec2(7.1,3.7)-uTime*.3))-.5)*uTexel*2.5;
+  vec2 u = uv + flow;
+  float c = texture(uPrev,u).r*4.;
+  c += texture(uPrev,u+vec2(uTexel.x,0.)).r + texture(uPrev,u-vec2(uTexel.x,0.)).r;
+  c += texture(uPrev,u+vec2(0.,uTexel.y)).r + texture(uPrev,u-vec2(0.,uTexel.y)).r;
+  c = c/8.*uDecay - uSub;
+  vec2 s = vec2(uAspect,1.);
+  float d = seg(uv*s, uA*s, uB*s);
+  c += uStrength*(1.-smoothstep(uRadius*.25, uRadius, d));
+  o = vec4(clamp(c,0.,1.),0.,0.,1.);
+}`;
+// premultiplied. Top: the paper with the letters cut out. Under it: the drawing, which melts away
+// (from the "l" outward, with scroll) to nothing, so the live window shows through.
+const COMP = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform sampler2D uTop, uBot, uMask; uniform vec2 uRes, uC; uniform float uTime, uTopA, uMelt, uFx;
+${NOISE}
+float field(vec2 p){
+  float asp = uRes.x/uRes.y; vec2 s = vec2(asp,1.);
+  float far = length(max(uC, 1.-uC)*s);
+  vec2 q = p*s*1.7;
+  vec2 w = vec2(noise(q + vec2(0., uTime*.12)), noise(q + vec2(5.2, -uTime*.1))) - .5;
+  float d = length((p-uC)*s + w*.3);
+  float n = fbm(p*s*3. + vec2(uTime*.06, -uTime*.045));
+  return max(texture(uMask, p).r*1.2, (uMelt*(far+.55) - .16 - d)*3.5 + .41) + (n-.5)*.5;
+}
+void main(){
+  vec4 tp = texture(uTop, uv)*uTopA;
+  if (uFx < .5) { o = tp + texture(uBot, uv)*(1.-tp.a); return; }
+  vec2 e = 3./uRes;
+  float t = field(uv);
+  vec2 grad = vec2(field(uv+vec2(e.x,0.))-t, field(uv+vec2(0.,e.y))-t)/e;
+  float a = smoothstep(.40,.43,t);
+  float rim = smoothstep(.375,.405,t)*(1.-smoothstep(.405,.445,t));
+  float shade = smoothstep(.22,.40,t)*(1.-a);
+  vec2 refr = -grad*.0022*shade;
+  vec4 bt = vec4(texture(uBot, uv+refr*1.3).r, texture(uBot, uv+refr).g, texture(uBot, uv+refr*.7).ba);
+  bt.rgb *= 1.-shade*.14;
+  vec4 under = (bt*(1.-a) + vec4(rim*.42*bt.a))*(1.-smoothstep(.86, 1., uMelt));
+  o = clamp(tp + under*(1.-tp.a), 0., 1.);
+}`;
+function compile(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+function program(fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VS)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+  return { p, u };
+}
+function tex() { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; }
+function target(w, h) {
+  const t = tex(); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  return { t, f, w, h };
+}
+function upload(t, cv) { gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv); }
+function sizeGL() {
+  glc.width = Math.round(W * kd); glc.height = Math.round(H * kd);
+  const sw = Math.ceil(W / 3), sh = Math.ceil(H / 3);
+  if (A) { gl.deleteTexture(A.t); gl.deleteFramebuffer(A.f); gl.deleteTexture(B.t); gl.deleteFramebuffer(B.f); }
+  A = target(sw, sh); B = target(sw, sh);
+}
+try {
+  if (!gl) throw new Error('no webgl2');
+  sim = program(SIM); comp = program(COMP);
+  vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  topTex = tex(); botTex = tex();
+  document.documentElement.classList.add('gl');
+} catch (err) { console.warn(err); glOK = false; document.documentElement.classList.add('no-gl'); }
+
+const mouse = { x: .5, y: .5 }, prev = { x: .5, y: .5 }, goal = { x: .5, y: .5 };
+let lastMove = -1e9;
+addEventListener('pointermove', e => { goal.x = e.clientX / innerWidth; goal.y = 1 - e.clientY / innerHeight; lastMove = performance.now(); }, { passive: true });
+
+let t0 = performance.now(), last = t0, lastBot = 0, glShown = true;
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, .05); last = now; const t = (now - t0) / 1000, k = dt * 60;
+  const y = -ex.getBoundingClientRect().top;
+  const pz = clamp(y / L.zoom);
+  const pm = clamp((y - L.zoom - H * .1) / (L.melt * .7));
+  const pt = ease(clamp((y - L.zoom - L.melt * .82) / (H * .6)));
+  const ty = y - L.zoom - L.melt - L.hold;
+  // the window, and the wall
+  const s = lerp(lerp(L.h0, L.hs, ease(clamp(pz * 1.15))), L.ts, pt), x = lerp(0, L.tx, pt), yy = lerp(0, L.ty, pt);
+  mw.style.transform = `translate(${x}px,${yy}px) scale(${s})`;
+  desk.style.transform = `scale(${1.14 - .14 * ease(pz)})`;
+  wall.style.opacity = pt; wall.style.pointerEvents = pt > .5 ? 'auto' : 'none'; wall.style.translate = `${(1 - pt) * 40}px 0`;
+  enterRoom(pt < .6 ? -2 : ty < 0 ? -1 : Math.min(6, Math.floor(ty / L.step)));
+  cap.style.opacity = Math.max(0, 1 - pz * 6);
+  const exBottom = ex.getBoundingClientRect().bottom;
+  nav.classList.toggle('over', pz > .6 && exBottom > 60); nav.classList.toggle('solid', exBottom <= 60);
+  const topA = pz < .86 ? 1 : Math.max(0, 1 - (pz - .86) / .12);
+
+  if (!glOK) { if (Math.abs(pz - lastP) > .0004) { drawTop(pz); lastP = pz; } top.style.opacity = topA; top.style.visibility = pz >= .99 ? 'hidden' : 'visible'; requestAnimationFrame(frame); return; }
+
+  // once the drawing has melted away, the overlay rests
+  const needed = pm < 1 || pz < 1;
+  if (needed !== glShown) { glShown = needed; glc.style.visibility = needed ? 'visible' : 'hidden'; }
+  if (needed) {
+    if (Math.abs(pz - lastP) > .0004 && (pz < 1 || lastP < 1)) { drawTop(pz); upload(topTex, top); lastP = pz; }
+    if (lastBotY === null || (Math.abs(y - lastBotY) > .5 && now - lastBot > 24)) { drawSheet(bx, pz); upload(botTex, bot); lastBot = now; lastBotY = y; }
+
+    // the pointer can melt it too, while the blueprint is up
+    const live = pz > .97 && pm < 1 && now - lastMove < 1100 && !reduce;
+    prev.x = mouse.x; prev.y = mouse.y;
+    const f = 1 - Math.pow(1 - .35, k);
+    mouse.x += (goal.x - mouse.x) * f; mouse.y += (goal.y - mouse.y) * f;
+    if (!live) { prev.x = mouse.x; prev.y = mouse.y; }
+    const speed = Math.hypot(mouse.x - prev.x, mouse.y - prev.y) / Math.max(k, .2);
+
+    gl.bindVertexArray(vao);
+    gl.useProgram(sim.p); gl.bindFramebuffer(gl.FRAMEBUFFER, B.f); gl.viewport(0, 0, B.w, B.h);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A.t); gl.uniform1i(sim.u.uPrev, 0);
+    gl.uniform2f(sim.u.uTexel, 1 / A.w, 1 / A.h); gl.uniform2f(sim.u.uA, prev.x, prev.y); gl.uniform2f(sim.u.uB, mouse.x, mouse.y);
+    gl.uniform1f(sim.u.uAspect, W / H); gl.uniform1f(sim.u.uTime, t);
+    gl.uniform1f(sim.u.uRadius, Math.min(.15, .08 + speed * 2.2));
+    gl.uniform1f(sim.u.uStrength, live ? .2 * k : 0);
+    gl.uniform1f(sim.u.uDecay, Math.pow(.986, k)); gl.uniform1f(sim.u.uSub, .0022 * k);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    [A, B] = [B, A];
+
+    gl.useProgram(comp.p); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, glc.width, glc.height);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, topTex); gl.uniform1i(comp.u.uTop, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, botTex); gl.uniform1i(comp.u.uBot, 1);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, A.t); gl.uniform1i(comp.u.uMask, 2);
+    gl.uniform2f(comp.u.uRes, glc.width, glc.height); const mr = R(mw); gl.uniform2f(comp.u.uC, (mr.left + mr.width / 2) / W, 1 - (mr.top + mr.height / 2) / H);
+    gl.uniform1f(comp.u.uTime, reduce ? 0 : t); gl.uniform1f(comp.u.uTopA, topA); gl.uniform1f(comp.u.uMelt, pm);
+    gl.uniform1f(comp.u.uFx, pz > .9 ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  requestAnimationFrame(frame);
+}
+Promise.race([Promise.all([document.fonts.load('600 100px Fraunces'), document.fonts.load(`500 11px ${MONO}`)]), new Promise(r => setTimeout(r, 1600))]).then(() => { layout(); requestAnimationFrame(frame); });
+addEventListener('resize', layout);
+}
+</script>
+</body>
+</html>

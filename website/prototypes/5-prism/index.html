@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merlin — Prism</title>
+<meta name="description" content="Merlin is a private Chromium browser for macOS. Spaces with their own data, splits, built-in ad blocking and nothing sent home.">
+<link rel="icon" href="../assets/icons/ice-blue.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..700&family=Figtree:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<style>
+/* VOICE  quiet luxury: a glass object in a dark gallery, launched like a fragrance, but for a browser.
+   IDEA   the Merlin falcon cut from thick optical glass; every scene and the headline refract through it.
+   PICTURE the Night Watch paintings behind a dispersive glass falcon that you can turn by hand.
+   COLOUR near-black ground, ivory type; hint yellow only for the call to action and the hidden key hints.
+   TYPE   Bodoni Moda for display, Figtree for reading, IBM Plex Mono for labels. */
+:root{--bg:#07080b;--ivory:#f3eee4;--dim:rgba(243,238,228,.66);--faint:rgba(243,238,228,.4);--line:rgba(243,238,228,.16);--hint:#f6d44a;--tint:#9fc2ff;
+  --serif:"Bodoni Moda",Didot,"Bodoni 72",serif;--sans:"Figtree",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace;--ease:cubic-bezier(.2,.8,.2,1)}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ivory);font:17px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:inherit}
+::selection{background:var(--hint);color:#111}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:0;touch-action:pan-y;cursor:grab}
+#gl.drag{cursor:grabbing}
+.nogl #gl{display:none}
+.nogl body{background:#07080b url(../assets/scenes/alpine.jpg) center/cover fixed}
+.grain{position:fixed;inset:-50%;z-index:60;pointer-events:none;opacity:.07;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");animation:grain 1.2s steps(6) infinite}
+@keyframes grain{0%{transform:translate(0,0)}20%{transform:translate(-3%,2%)}40%{transform:translate(2%,-3%)}60%{transform:translate(-2%,-1%)}80%{transform:translate(3%,3%)}100%{transform:translate(0,0)}}
+
+/* loader */
+#loader{position:fixed;inset:0;z-index:100;background:var(--bg);display:grid;place-items:center;transition:opacity 1s var(--ease),visibility 1s}
+#loader.done{opacity:0;visibility:hidden}
+#loader .in{display:grid;justify-items:center;gap:18px}
+#loader b{font:italic 400 44px var(--serif);letter-spacing:-.01em}
+#loader i{display:block;width:160px;height:1px;background:var(--line);overflow:hidden}
+#loader i::after{content:"";display:block;height:100%;background:var(--ivory);transform:scaleX(var(--p,0));transform-origin:left;transition:transform .4s var(--ease)}
+#loader small{font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+
+/* nav */
+.nav{position:fixed;left:0;right:0;top:0;z-index:40;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:22px clamp(18px,3.4vw,48px);pointer-events:none}
+.nav>*{pointer-events:auto}
+.brand{display:flex;align-items:center;gap:11px;text-decoration:none;font:italic 500 25px/1 var(--serif);letter-spacing:-.01em}
+.brand img{width:34px;height:34px}
+.links{display:flex;gap:28px;font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase}
+.links a{text-decoration:none;color:var(--dim);transition:color .3s}
+.links a:hover{color:var(--ivory)}
+.pill{display:inline-flex;align-items:center;gap:10px;text-decoration:none;font:600 14px var(--sans);background:var(--ivory);color:#0b0b0e;padding:11px 18px;border-radius:999px;transition:transform .4s var(--ease),background .3s}
+.pill:hover{transform:translateY(-2px);background:#fff}
+.pill svg{width:15px;height:15px}
+.pill.ghost{background:transparent;color:var(--ivory);box-shadow:inset 0 0 0 1px var(--line)}
+.pill.ghost:hover{background:rgba(243,238,228,.08)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--hint);outline-offset:3px}
+
+/* chapter index */
+.index{position:fixed;right:clamp(14px,2.2vw,30px);top:50%;transform:translateY(-50%);z-index:30;display:grid;gap:12px;font:500 10px var(--mono);letter-spacing:.12em;color:var(--faint)}
+.index a{text-decoration:none;display:flex;align-items:center;gap:10px;justify-content:flex-end;transition:color .4s}
+.index a i{display:block;width:14px;height:1px;background:currentColor;transition:width .5s var(--ease)}
+.index a.on{color:var(--ivory)}
+.index a.on i{width:34px}
+
+main{position:relative;z-index:10;pointer-events:none}
+main a,main button,main .copy,main .term{pointer-events:auto}
+
+/* hero */
+.hero{height:100svh;position:relative}
+.eyebrow{position:absolute;left:0;right:0;top:clamp(92px,15vh,150px);text-align:center;font:500 11px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--dim)}
+.hero-foot{position:absolute;left:clamp(18px,3.4vw,48px);right:clamp(18px,3.4vw,48px);bottom:clamp(22px,4.6vh,44px);display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:end;gap:24px}
+.lead{margin:0;max-width:380px;color:var(--dim);font-size:15.5px}
+.lead strong{color:var(--ivory);font-weight:500}
+.turn{display:grid;justify-items:center;gap:8px;font:500 10.5px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
+.turn svg{width:44px;height:16px;overflow:visible}
+.turn path{stroke:currentColor;fill:none;stroke-width:1.2}
+.cta{justify-self:end;display:grid;justify-items:end;gap:10px}
+.cta small{font:500 11px var(--mono);letter-spacing:.06em;color:var(--faint)}
+
+/* chapters */
+.ch{height:190vh;position:relative}
+.pin{position:sticky;top:0;height:100svh;display:flex;align-items:center;padding:0 clamp(24px,7vw,120px)}
+.ch[data-side="right"] .pin{justify-content:flex-end}
+.copy{width:min(480px,40vw);opacity:0;transform:translateY(30px);filter:blur(8px);transition:opacity .9s var(--ease),transform 1.1s var(--ease),filter .9s var(--ease)}
+.ch.on .copy{opacity:1;transform:none;filter:none}
+.num{display:flex;align-items:center;gap:12px;font:500 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--tint);margin-bottom:22px}
+.num::before{content:"";width:28px;height:1px;background:currentColor}
+h2{margin:0 0 22px;font:400 clamp(44px,5.2vw,82px)/.98 var(--serif);letter-spacing:-.025em}
+h2 em{font-style:italic;color:var(--tint);transition:color .8s}
+.copy p{margin:0 0 22px;color:var(--dim)}
+.facts{list-style:none;margin:28px 0 0;padding:0;display:grid;border-top:1px solid var(--line)}
+.facts li{display:flex;justify-content:space-between;gap:18px;padding:13px 0;border-bottom:1px solid var(--line);font-size:14.5px}
+.facts li span{font:500 11px var(--mono);letter-spacing:.08em;color:var(--faint);text-transform:uppercase;padding-top:3px;text-align:right}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin-top:26px}
+.swatches button{all:unset;cursor:pointer;width:46px;height:46px;border-radius:13px;position:relative;transition:transform .4s var(--ease)}
+.swatches button img{width:100%;height:100%;display:block;filter:drop-shadow(0 8px 14px rgba(0,0,0,.45))}
+.swatches button:hover{transform:translateY(-4px)}
+.swatches button[aria-pressed="true"]::after{content:"";position:absolute;inset:-5px;border-radius:19px;box-shadow:0 0 0 1.5px var(--ivory)}
+.swatches button:focus-visible{outline:2px solid var(--hint);outline-offset:6px}
+.swatch-name{margin-top:14px;font:500 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+.mini{display:flex;gap:8px;margin-top:26px}
+.mini span{flex:1;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);padding:12px 14px;font:500 11px var(--mono);letter-spacing:.06em;color:var(--dim);background:rgba(10,11,16,.35);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.mini span b{display:block;font:500 14px var(--sans);letter-spacing:0;color:var(--ivory);margin-bottom:2px}
+.mini span i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:1px}
+kbd{font:500 .8em var(--mono);border:1px solid var(--line);border-radius:6px;padding:.1em .45em;background:rgba(243,238,228,.06);color:var(--ivory)}
+
+/* download */
+.dl{min-height:100svh;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center;padding:0 clamp(18px,5vw,60px) clamp(40px,8vh,90px)}
+.dl h2{font-size:clamp(60px,9vw,150px);margin-bottom:18px}
+.dl p{margin:0 auto 30px;max-width:560px;color:var(--dim)}
+.dl .row{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-bottom:26px}
+.term{display:inline-flex;align-items:center;gap:14px;font:500 13.5px var(--mono);background:rgba(10,11,16,.55);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px var(--line);border-radius:12px;padding:12px 12px 12px 18px;max-width:100%}
+.term code{overflow:auto;white-space:nowrap}
+.term code::before{content:"$ ";color:var(--faint)}
+.term button{all:unset;cursor:pointer;font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;background:rgba(243,238,228,.1);padding:8px 12px;border-radius:8px}
+.term button:hover{background:rgba(243,238,228,.18)}
+.note{font-size:13.5px;color:var(--faint);max-width:520px;margin:0 auto}
+footer{position:relative;z-index:10;display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;padding:26px clamp(18px,3.4vw,48px);border-top:1px solid var(--line);font:500 11px var(--mono);letter-spacing:.08em;color:var(--faint);background:linear-gradient(transparent,rgba(7,8,11,.8))}
+footer a{text-decoration:none}
+footer a:hover{color:var(--ivory)}
+
+/* hidden extra: link hints */
+.hint{position:fixed;z-index:90;transform:translate(-4px,-60%);background:var(--hint);color:#151515;font:700 12px/1 var(--mono);padding:4px 5px;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.4);text-transform:lowercase;pointer-events:none}
+.hint b{opacity:.35}
+.modeline{position:fixed;left:16px;bottom:16px;z-index:95;font:600 12px var(--mono);background:var(--hint);color:#151515;padding:6px 10px;border-radius:6px;opacity:0;transform:translateY(8px);transition:opacity .25s,transform .25s;pointer-events:none}
+.modeline.on{opacity:1;transform:none}
+.toast{position:fixed;left:50%;bottom:24px;z-index:95;transform:translate(-50%,20px);opacity:0;transition:opacity .4s,transform .5s var(--ease);background:rgba(16,17,24,.88);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:inset 0 0 0 1px var(--line);border-radius:12px;padding:12px 16px;font-size:14px;max-width:min(92vw,520px);pointer-events:none}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:860px){
+  .links,.index{display:none}
+  .hero-foot{grid-template-columns:minmax(0,1fr);justify-items:start;gap:18px}
+  .turn{display:none}
+  .cta{justify-self:start;justify-items:start}
+  .ch{height:160vh}
+  .pin{align-items:flex-end;padding:0 20px 7vh;justify-content:flex-start!important}
+  .copy{width:100%;padding:22px;border-radius:18px;background:rgba(7,8,11,.62);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px var(--line)}
+  h2{font-size:clamp(40px,11vw,56px)}
+  .facts{display:none}
+  .dl h2{font-size:clamp(54px,16vw,90px)}
+  .mini{flex-wrap:wrap}
+}
+@media (prefers-reduced-motion:reduce){.grain{animation:none}.copy{transition:opacity .3s;transform:none;filter:none}}
+</style>
+</head>
+<body>
+<div id="loader" aria-hidden="true"><div class="in"><b>Merlin</b><i></i><small>Polishing the glass</small></div></div>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="nav">
+  <a class="brand" href="#top"><img src="../assets/icons/ice-blue.png" alt="">Merlin</a>
+  <nav class="links" aria-label="Sections"><a href="#privacy">Privacy</a><a href="#spaces">Spaces</a><a href="#looks">Looks</a><a href="https://github.com/kylianmarceau/merlin">Source</a></nav>
+  <a class="pill" href="#download">Download<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a>
+</header>
+
+<nav class="index" aria-label="Chapters">
+  <a href="#top" data-i="0">00<i></i></a><a href="#privacy" data-i="1">01<i></i></a><a href="#spaces" data-i="2">02<i></i></a><a href="#splits" data-i="3">03<i></i></a><a href="#looks" data-i="4">04<i></i></a><a href="#keys" data-i="5">05<i></i></a><a href="#download" data-i="6">06<i></i></a>
+</nav>
+
+<main id="top">
+  <section class="hero" data-i="0">
+    <h1 class="sr">See the web clearly. Merlin, a Chromium browser for macOS.</h1>
+    <p class="eyebrow">A Chromium browser for macOS</p>
+    <div class="hero-foot">
+      <p class="lead"><strong>Merlin is Chromium with nothing in the way.</strong> Ads blocked natively, nothing sent home, and spaces that keep their own lives. Free and open source, for Apple Silicon.</p>
+      <div class="turn" aria-hidden="true"><svg viewBox="0 0 44 16"><path d="M4 8c6-6 30-6 36 0M36 4l4 4-4 4"/></svg>Drag to turn the glass</div>
+      <div class="cta"><a class="pill" href="#download">Download for Mac<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a><small>v0.5.34 · macOS 14+ · M1 or later</small></div>
+    </div>
+  </section>
+
+  <section class="ch" id="privacy" data-i="1" data-side="right"><div class="pin"><div class="copy">
+    <div class="num">01 — Privacy</div>
+    <h2>Nothing between you <em>and the page.</em></h2>
+    <p>Merlin has no telemetry, crash reporting, accounts or AI features. Gemini, Lens and Google's field trials are off. Ads and trackers are stopped by Brave's Rust filter engine, built in rather than bolted on.</p>
+    <ul class="facts"><li>Telemetry<span>None</span></li><li>Ad and tracker blocking<span>On by default</span></li><li>Your history, passwords, spaces<span>On your Mac</span></li></ul>
+  </div></div></section>
+
+  <section class="ch" id="spaces" data-i="2" data-side="left"><div class="pin"><div class="copy">
+    <div class="num">02 — Spaces</div>
+    <h2>A space for <em>every self.</em></h2>
+    <p>Work, home and the project you never finish each get a space with its own name, icon and colour. Give one its own logins, cookies and extensions, and stay signed in to two accounts side by side in one window.</p>
+    <div class="mini"><span><i style="background:#9fc2ff"></i><b>Work</b>own data</span><span><i style="background:#f0a67a"></i><b>Home</b>own data</span><span><i style="background:#b9a3f3"></i><b>Thesis</b>shares Home</span></div>
+  </div></div></section>
+
+  <section class="ch" id="splits" data-i="3" data-side="right"><div class="pin"><div class="copy">
+    <div class="num">03 — Tabs &amp; splits</div>
+    <h2>Two pages, <em>one window.</em></h2>
+    <p>Drag a tab onto either half of the page to split the window. Group tabs and recolour the group, pin the ones you live in, and let the rest sleep until you return. If anything crashes, your last session comes back.</p>
+    <ul class="facts"><li>Netflix, Disney+, Spotify<span>Play in the same tab</span></li><li>Picture in picture<span>When you switch away</span></li><li>Extensions, passwords, DevTools<span>As in Chrome</span></li></ul>
+  </div></div></section>
+
+  <section class="ch" id="looks" data-i="4" data-side="left"><div class="pin"><div class="copy">
+    <div class="num">04 — Looks</div>
+    <h2>Painted, <em>then polished.</em></h2>
+    <p>Eight painted falcon icons, ten workspace colours and Liquid Glass surfaces on macOS 26. Choose a colourway and the glass takes it on.</p>
+    <div class="swatches" role="group" aria-label="App icon colourways"></div>
+    <div class="swatch-name" aria-live="polite">Ice Blue · default</div>
+  </div></div></section>
+
+  <section class="ch" id="keys" data-i="5" data-side="right"><div class="pin"><div class="copy">
+    <div class="num">05 — An extra</div>
+    <h2>And for the <em>keyboard devoted.</em></h2>
+    <p>Merlin can be driven entirely from the keys: Vim motions, link hints, splits from the home row. It's there if you want it and gone if you don't; one switch in Settings makes Merlin a plain Chromium.</p>
+    <p>Press <kbd>f</kbd> anywhere on this page to see how it feels.</p>
+  </div></div></section>
+
+  <section class="dl" id="download" data-i="6">
+    <h2>Take it <em>home.</em></h2>
+    <p>Free for Apple Silicon Macs on macOS 14 or later. Drag Merlin into Applications and you're done.</p>
+    <div class="row">
+      <a class="pill" href="https://github.com/kylianmarceau/merlin/releases/latest">Download the .dmg<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a>
+      <a class="pill ghost" href="https://github.com/kylianmarceau/merlin">View the source</a>
+    </div>
+    <div class="term"><code>brew install --cask kylianmarceau/tap/merlin</code><button type="button" data-copy>Copy</button></div>
+    <p class="note" style="margin-top:22px">Merlin isn't notarized by Apple, so on first launch open System Settings › Privacy &amp; Security and click <b>Open Anyway</b>. You only do it once.</p>
+  </section>
+</main>
+<footer><span>Merlin 0.5.34 · Chromium 159 · BSD-3-Clause</span><span>No telemetry. No accounts. No AI.</span><a href="https://github.com/kylianmarceau/merlin">github.com/kylianmarceau/merlin</a></footer>
+
+<div class="modeline" aria-live="polite"></div>
+<div class="toast" role="status"></div>
+
+<script src="https://unpkg.com/lenis@1.1.13/dist/lenis.min.js"></script>
+<script src="../assets/falcon.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const loader = $('#loader');
+const setLoad = p => loader.style.setProperty('--p', p);
+let finished = false;
+function finishLoad() { if (finished) return; finished = true; setLoad(1); setTimeout(() => loader.classList.add('done'), 350); }
+setTimeout(finishLoad, 3200);
+
+/* ---------- colourways ---------- */
+const ICONS = [['ice-blue', 'Ice Blue', '#9fc2ff'], ['sea-glass', 'Sea Glass', '#86d8c2'], ['lapis', 'Lapis', '#5b84ff'], ['graphite', 'Graphite', '#c9ccd4'],
+  ['poppy', 'Poppy', '#ff8a5c'], ['mulberry', 'Mulberry', '#e2678f'], ['orchid', 'Orchid', '#b18cff'], ['citron', 'Citron', '#d9e64a']];
+const sw = $('.swatches'), swName = $('.swatch-name');
+let tintTarget = new THREE.Color(ICONS[0][2]);
+ICONS.forEach(([id, name, c], i) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.setAttribute('aria-pressed', i === 0); b.setAttribute('aria-label', name);
+  b.innerHTML = `<img src="../assets/icons/${id}.png" alt="">`;
+  b.onclick = () => {
+    $$('button', sw).forEach(x => x.setAttribute('aria-pressed', x === b));
+    swName.textContent = name + (i === 0 ? ' · default' : '');
+    tintTarget = new THREE.Color(c);
+    document.documentElement.style.setProperty('--tint', c);
+    $('.brand img').src = `../assets/icons/${id}.png`;
+  };
+  sw.append(b);
+});
+
+/* ---------- smooth scroll ---------- */
+let lenis = null;
+try { if (window.Lenis && !reduce) lenis = new Lenis({ lerp: .09 }); } catch {}
+$$('a[href^="#"]').forEach(a => a.addEventListener('click', e => {
+  const t = a.getAttribute('href') === '#top' ? 0 : $(a.getAttribute('href'));
+  if (t === null) return;
+  e.preventDefault();
+  if (lenis) lenis.scrollTo(t, { duration: 1.6 }); else (t === 0 ? scrollTo({ top: 0, behavior: 'smooth' }) : t.scrollIntoView({ behavior: 'smooth' }));
+}));
+
+/* ---------- chapters ---------- */
+const sections = $$('[data-i]', $('main'));
+const indexLinks = $$('.index a');
+let anchors = [];
+function measure() {
+  anchors = sections.map((s, i) => {
+    if (i === 0) return 0;
+    const top = s.getBoundingClientRect().top + scrollY;
+    if (s.classList.contains('ch')) return top + (s.offsetHeight - innerHeight) / 2;
+    return Math.min(top, document.documentElement.scrollHeight - innerHeight);
+  });
+}
+function chapterFloat(y) {
+  const n = anchors.length;
+  if (y <= anchors[0]) return 0;
+  for (let i = 0; i < n - 1; i++) {
+    if (y < anchors[i + 1]) {
+      const t = (y - anchors[i]) / (anchors[i + 1] - anchors[i]);
+      const k = Math.min(1, Math.max(0, (t - .22) / .56));
+      return i + k * k * (3 - 2 * k);
+    }
+  }
+  return n - 1;
+}
+
+/* ---------- copy to clipboard ---------- */
+const toast = $('.toast');
+let toastTimer;
+function say(msg) { toast.textContent = msg; toast.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('on'), 2600); }
+$$('[data-copy]').forEach(b => b.onclick = async () => {
+  const text = b.previousElementSibling.textContent.trim();
+  try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
+  catch { b.textContent = 'Select it'; const r = document.createRange(); r.selectNodeContents(b.previousElementSibling); getSelection().removeAllRanges(); getSelection().addRange(r); }
+  setTimeout(() => b.textContent = 'Copy', 1800);
+});
+
+/* ---------- hidden extra: link hints (f) ---------- */
+const modeline = $('.modeline');
+let hints = null, typed = '', usedHints = false;
+const HC = 'sadfjklewcmpgh';
+function labels(n) {
+  if (n <= HC.length) return [...HC].slice(0, n);
+  const out = []; for (const a of HC) for (const b of HC) { out.push(a + b); if (out.length === n) return out; } return out;
+}
+function startHints() {
+  const els = $$('a[href], button').filter(el => {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && cs.visibility !== 'hidden' && +cs.opacity !== 0 && !el.closest('[aria-hidden="true"]') && !el.closest('.index');
+  });
+  if (!els.length) return;
+  const ls = labels(els.length);
+  hints = els.map((el, i) => {
+    const r = el.getBoundingClientRect(), tag = document.createElement('span');
+    tag.className = 'hint'; tag.textContent = ls[i]; tag.style.left = Math.max(4, r.left) + 'px'; tag.style.top = Math.max(12, r.top) + 'px';
+    document.body.append(tag); return { el, label: ls[i], tag };
+  });
+  typed = ''; modeline.textContent = '-- HINT --'; modeline.classList.add('on');
+}
+function stopHints() { hints?.forEach(h => h.tag.remove()); hints = null; modeline.classList.remove('on'); }
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input,textarea')) return;
+  if (hints) {
+    e.preventDefault();
+    if (e.key === 'Escape') return stopHints();
+    if (e.key === 'Backspace') typed = typed.slice(0, -1); else if (e.key.length === 1) typed += e.key.toLowerCase();
+    modeline.textContent = '-- HINT -- ' + typed;
+    const left = hints.filter(h => h.label.startsWith(typed));
+    hints.forEach(h => { const on = h.label.startsWith(typed); h.tag.style.display = on ? '' : 'none'; h.tag.innerHTML = on ? `<b>${typed}</b>${h.label.slice(typed.length)}` : ''; });
+    if (left.length === 1 && left[0].label === typed) { const el = left[0].el; stopHints(); el.focus({ preventScroll: true }); el.click(); }
+    else if (!left.length) stopHints();
+    return;
+  }
+  if (e.key === 'f') { e.preventDefault(); startHints(); if (!usedHints) { usedHints = true; say('That is Merlin\'s link hints. Type a label to follow it, or press Esc.'); } }
+  else if (e.key === 'j' && !hints) (lenis ? lenis.scrollTo(scrollY + 120, { duration: .4 }) : scrollBy(0, 120));
+  else if (e.key === 'k' && !hints) (lenis ? lenis.scrollTo(scrollY - 120, { duration: .4 }) : scrollBy(0, -120));
+});
+addEventListener('scroll', () => { if (hints) stopHints(); }, { passive: true });
+
+/* ---------- WebGL ---------- */
+const canvas = $('#gl');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
+catch { document.documentElement.classList.add('nogl'); finishLoad(); }
+
+if (renderer) {
+  const small = () => innerWidth < 860;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, small() ? 1.5 : 2));
+  renderer.setClearColor(0x07080b, 1);
+  renderer.toneMapping = THREE.NoToneMapping;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(35, 1, .1, 100);
+  camera.position.set(0, 0, 12);
+
+  /* studio environment: soft boxes rendered into a PMREM so the glass has something to reflect */
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const studio = new THREE.Scene();
+  studio.background = new THREE.Color(0x07080c);
+  const strip = (w, h, p, col, k) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(k), side: THREE.DoubleSide }));
+    m.position.set(...p); m.lookAt(0, 0, 0); studio.add(m);
+  };
+  strip(9, 1.1, [0, 6.5, 3], '#ffffff', 7);
+  strip(1.2, 10, [-7, 0, 4], '#d4e3ff', 5);
+  strip(1.6, 10, [7.5, .5, -1], '#ffe6c4', 4);
+  strip(14, 14, [0, -9, 0], '#1c2230', 1.2);
+  strip(5, 3, [2, 1, 9], '#ffffff', 1.6);
+  strip(3, 3, [-4, -3, -7], '#8fb0ff', 2.5);
+  scene.environment = pmrem.fromScene(studio, .035).texture;
+
+  /* backdrop: the paintings, a noise wipe between chapters, and the hero headline, all in one opaque plane so the glass refracts them */
+  const SCENES = ['alpine', 'moor', 'aurora', 'dunes', 'tundra', 'lighthouse', 'alpine'];
+  const texLoader = new THREE.TextureLoader();
+  const uniq = [...new Set(SCENES)];
+  const TEX = {};
+  let loaded = 0;
+  const texReady = Promise.all(uniq.map(n => new Promise(res => {
+    TEX[n] = texLoader.load(`../assets/scenes/${n}.jpg`, () => { loaded++; setLoad(.2 + .6 * loaded / uniq.length); res(); }, undefined, res);
+    TEX[n].colorSpace = THREE.SRGBColorSpace;
+    TEX[n].minFilter = THREE.LinearFilter; TEX[n].generateMipmaps = false;
+  })));
+
+  const textCanvas = document.createElement('canvas');
+  const tctx = textCanvas.getContext('2d');
+  const textTex = new THREE.CanvasTexture(textCanvas);
+  textTex.colorSpace = THREE.SRGBColorSpace; textTex.minFilter = THREE.LinearFilter; textTex.generateMipmaps = false;
+
+  const backMat = new THREE.ShaderMaterial({
+    toneMapped: false, depthWrite: false,
+    uniforms: { uA: { value: null }, uB: { value: null }, uText: { value: textTex }, uMix: { value: 0 }, uTime: { value: 0 }, uAspect: { value: 1 },
+      uMouse: { value: new THREE.Vector2() }, uScroll: { value: 0 }, uTextAlpha: { value: 1 }, uSide: { value: 0 }, uGlow: { value: new THREE.Color('#ffd79a') } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
+    fragmentShader: `
+      uniform sampler2D uA, uB, uText; uniform float uMix, uTime, uAspect, uScroll, uTextAlpha, uSide; uniform vec2 uMouse; uniform vec3 uGlow;
+      varying vec2 vUv;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float n2(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.-2.*f);
+        return mix(mix(h(i), h(i+vec2(1,0)), u.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), u.x), u.y); }
+      float fbm(vec2 p){ float s = 0., a = .5; for (int i = 0; i < 5; i++){ s += a*n2(p); p = p*2.03 + 7.1; a *= .5; } return s; }
+      vec2 cover(vec2 uv){ float img = 1.6; vec2 s = uAspect > img ? vec2(1., img/uAspect) : vec2(uAspect/img, 1.); return (uv - .5)*s + .5; }
+      void main(){
+        vec2 uv = vUv;
+        vec2 p = (cover(uv) - .5)/1.07 + .5 + uMouse*.012 + vec2(sin(uTime*.05), cos(uTime*.043))*.006;
+        vec3 a = texture2D(uA, p).rgb, b = texture2D(uB, p).rgb;
+        float n = fbm(uv*vec2(uAspect, 1.)*2.4 + vec2(uTime*.02, 0.));
+        float w = n*.55 + uv.x*.3 + (1. - uv.y)*.15;
+        float thr = mix(-.1, 1.1, uMix);
+        float m = smoothstep(thr - .035, thr + .035, w);
+        vec3 col = mix(b, a, m);
+        float edge = (1. - smoothstep(0., .03, abs(w - thr))) * step(.002, uMix) * step(uMix, .998);
+        // grade: a dim gallery with a soft light falling from the top
+        float vig = smoothstep(1.3, .2, length((uv - vec2(.5, .58))*vec2(uAspect*.75, 1.)));
+        float side = uSide == 0. ? 1. : mix(1., .38, smoothstep(.2, .8, uSide > 0. ? uv.x : 1. - uv.x));
+        col *= .5 * mix(.32, 1., vig) * side;
+        col += uGlow*edge*.55;
+        vec4 tx = texture2D(uText, uv + vec2(0., -uScroll));
+        col = mix(col, tx.rgb, tx.a*uTextAlpha);
+        gl_FragColor = vec4(col, 1.);
+        #include <colorspace_fragment>
+      }`
+  });
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), backMat);
+  const BACK_Z = -7;
+  back.position.z = BACK_Z;
+  scene.add(back);
+
+  /* the falcon, cut from glass */
+  function rippleNormalMap() {
+    const s = 256, c = document.createElement('canvas'); c.width = c.height = s;
+    const g = c.getContext('2d'), img = g.createImageData(s, s);
+    const H = (x, y) => Math.sin(x * .049 + Math.sin(y * .031) * 2.2) * .6 + Math.sin(y * .043 + Math.cos(x * .027) * 1.7) * .4;
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+      const dx = H(x + 1, y) - H(x - 1, y), dy = H(x, y + 1) - H(x, y - 1);
+      const nx = -dx * 3, ny = -dy * 3, nz = 1, l = Math.hypot(nx, ny, nz), i = (y * s + x) * 4;
+      img.data[i] = (nx / l * .5 + .5) * 255; img.data[i + 1] = (ny / l * .5 + .5) * 255; img.data[i + 2] = (nz / l * .5 + .5) * 255; img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(.35, .35); return t;
+  }
+  const nums = window.FALCON.d.match(/-?\d*\.?\d+/g).map(Number);
+  const [bx, by, bw, bh] = window.FALCON.box, cx = bx + bw / 2, cy = by + bh / 2, S = bw / 5;
+  const pts = [];
+  for (let i = 0; i < nums.length; i += 2) pts.push(new THREE.Vector2((nums[i] - cx) / S, -(nums[i + 1] - cy) / S));
+  if (pts[0].distanceTo(pts[pts.length - 1]) < 1e-4) pts.pop();
+  const geo = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: .36, bevelEnabled: true, bevelThickness: .17, bevelSize: .065, bevelSegments: small() ? 5 : 9, curveSegments: 1, steps: 1 });
+  geo.center();
+  const sub = (g, withUv) => {
+    const b = new THREE.BufferGeometry();
+    b.setAttribute('position', new THREE.BufferAttribute(geo.attributes.position.array.slice(g.start * 3, (g.start + g.count) * 3), 3));
+    if (withUv) b.setAttribute('uv', new THREE.BufferAttribute(geo.attributes.uv.array.slice(g.start * 2, (g.start + g.count) * 2), 2));
+    return b;
+  };
+  const capsGeo = sub(geo.groups[0], true); capsGeo.computeVertexNormals();
+  let sideGeo = mergeVertices(sub(geo.groups[1], false), 1e-4); sideGeo.computeVertexNormals();
+
+  const glassBase = {
+    color: 0xffffff, metalness: 0, roughness: .05, transmission: 1, thickness: 1.5, ior: 1.52,
+    dispersion: small() ? 1.5 : 4.5, iridescence: .45, iridescenceIOR: 1.35, iridescenceThicknessRange: [120, 520],
+    clearcoat: 1, clearcoatRoughness: .04, specularIntensity: 1, envMapIntensity: 1.5,
+    attenuationColor: new THREE.Color(ICONS[0][2]), attenuationDistance: 1.8, side: THREE.DoubleSide
+  };
+  const capMat = new THREE.MeshPhysicalMaterial({ ...glassBase, normalMap: rippleNormalMap(), normalScale: new THREE.Vector2(.16, .16) });
+  const sideMat = new THREE.MeshPhysicalMaterial(glassBase);
+  const falcon = new THREE.Group();
+  falcon.add(new THREE.Mesh(capsGeo, capMat), new THREE.Mesh(sideGeo, sideMat));
+  scene.add(falcon);
+  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(4, 6, 6); scene.add(key);
+  const rim = new THREE.DirectionalLight(0xbcd2ff, 1.4); rim.position.set(-6, -2, 3); scene.add(rim);
+
+  /* poses per chapter: x as a share of the visible width, then y, rotation x/y/z and scale */
+  const POSE = [
+    [0, -.02, .12, -.26, .04, 1.16], [-.25, 0, .06, .42, -.06, .84], [.25, .08, -.06, -.48, .08, .84], [-.25, -.06, .2, .34, -.12, .84],
+    [.25, 0, .08, -.3, .05, .9], [-.25, .08, -.08, .55, 0, .8], [0, 1.12, .08, -.22, 0, .7]
+  ];
+  let visW = 10, visH = 7, aspect = 1;
+  function poseFor(i) {
+    const [xr, y, rx, ry, rz, s] = POSE[i];
+    if (aspect < .9) {
+      const sc = Math.min(.6, visW * .86 / 5);
+      if (i === 0) return [0, .15, rx, ry, rz, sc * 1.05];
+      return [0, visH * .22, rx * .6, ry * .7, rz, sc * .9];
+    }
+    const maxS = visW * .37 / 5;
+    return [xr * visW, y, rx, ry, rz, Math.min(s, maxS * (i === 0 ? 1.25 : 1))];
+  }
+
+  function drawText() {
+    const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, 2);
+    textCanvas.width = Math.round(w * r); textCanvas.height = Math.round(h * r);
+    tctx.setTransform(r, 0, 0, r, 0, 0); tctx.clearRect(0, 0, w, h);
+    const narrow = w < 860;
+    tctx.font = '400 100px "Bodoni Moda"';
+    const m1 = tctx.measureText('See the web').width / 100;
+    let fs = Math.min(w * .86 / m1, narrow ? h * .1 : h * .2);
+    const y1 = narrow ? h * .4 : h * .475;
+    tctx.textAlign = 'center'; tctx.textBaseline = 'alphabetic';
+    tctx.fillStyle = '#f3eee4'; tctx.font = `400 ${fs}px "Bodoni Moda"`;
+    tctx.fillText('See the web', w / 2, y1);
+    tctx.fillStyle = '#f6d44a'; tctx.font = `italic 400 ${fs * 1.12}px "Bodoni Moda"`;
+    tctx.fillText('clearly.', w / 2, y1 + fs * 1.02);
+    textTex.needsUpdate = true;
+  }
+
+  function resize() {
+    const w = innerWidth, h = innerHeight;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, small() ? 1.5 : 2));
+    renderer.setSize(w, h, false);
+    aspect = w / h; camera.aspect = aspect; camera.updateProjectionMatrix();
+    const dist = camera.position.z - BACK_Z, bh = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    back.scale.set(bh * aspect, bh, 1);
+    backMat.uniforms.uAspect.value = aspect;
+    visH = 2 * camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); visW = visH * aspect;
+    drawText(); measure();
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  /* pointer: tilt toward the cursor, drag to spin with inertia */
+  const mouse = new THREE.Vector2(), mouseS = new THREE.Vector2();
+  let dragging = false, lastX = 0, spin = 0, spinV = 0;
+  addEventListener('pointermove', e => {
+    mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight * 2 - 1));
+    if (dragging) { const dx = e.clientX - lastX; lastX = e.clientX; spinV = dx * .012; spin += spinV; }
+  }, { passive: true });
+  canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; spinV = 0; canvas.classList.add('drag'); });
+  const up = () => { dragging = false; canvas.classList.remove('drag'); };
+  addEventListener('pointerup', up); addEventListener('pointercancel', up);
+
+  const cur = poseFor(0).slice();
+  let fs = 0, lastI = -1;
+  const tint = new THREE.Color(ICONS[0][2]);
+  const clock = new THREE.Clock();
+  function frame(now) {
+    if (lenis) lenis.raf(now);
+    const t = clock.getElapsedTime();
+    const y = scrollY;
+    const f = chapterFloat(y);
+    fs += (f - fs) * (reduce ? 1 : .085);
+    const i = Math.min(Math.floor(fs), POSE.length - 1), k = Math.min(1, fs - i), j = Math.min(i + 1, POSE.length - 1);
+    if (i !== lastI) { backMat.uniforms.uA.value = TEX[SCENES[i]]; backMat.uniforms.uB.value = TEX[SCENES[j]]; lastI = i; }
+    backMat.uniforms.uMix.value = k;
+    const A = poseFor(i), B = poseFor(j);
+    for (let q = 0; q < 6; q++) cur[q] = A[q] + (B[q] - A[q]) * k;
+
+    const near = Math.round(f);
+    sections.forEach((s, q) => s.classList.toggle('on', q === near && Math.abs(f - near) < .3));
+    indexLinks.forEach((a, q) => a.classList.toggle('on', q === near));
+    const sideOf = q => q === 0 || q === 6 ? 0 : (sections[q].dataset.side === 'right' ? 1 : -1);
+    backMat.uniforms.uSide.value = aspect < .9 ? 0 : (k < .5 ? sideOf(i) : sideOf(j));
+
+    mouseS.lerp(mouse, .06);
+    backMat.uniforms.uMouse.value.copy(mouseS);
+    backMat.uniforms.uTime.value = t;
+    backMat.uniforms.uScroll.value = Math.min(y, innerHeight * 1.2) / innerHeight;
+    backMat.uniforms.uTextAlpha.value = 1 - Math.min(1, Math.max(0, (y / innerHeight - .25) / .55));
+
+    if (!dragging) {
+      spin += spinV; spinV *= .955;
+      if (Math.abs(spinV) < .004) { const home = Math.round(spin / (Math.PI * 2)) * Math.PI * 2; spin += (home - spin) * .03; }
+    }
+    const bob = reduce ? 0 : Math.sin(t * .9) * .07;
+    falcon.position.set(cur[0] + mouseS.x * .12, cur[1] + bob + mouseS.y * .08, 0);
+    falcon.rotation.set(cur[2] - mouseS.y * .22 + (reduce ? 0 : Math.sin(t * .5) * .04), cur[3] + mouseS.x * .38 + spin, cur[4] + (reduce ? 0 : Math.sin(t * .7) * .03));
+    falcon.scale.setScalar(cur[5]);
+    scene.environmentRotation.y = reduce ? .4 : t * .12;
+
+    tint.lerp(tintTarget, .05);
+    capMat.attenuationColor.copy(tint); sideMat.attenuationColor.copy(tint);
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+
+  const fontsReady = Promise.race([document.fonts.load('400 100px "Bodoni Moda"').then(() => document.fonts.load('italic 400 100px "Bodoni Moda"')), new Promise(r => setTimeout(r, 1500))]);
+  Promise.all([texReady, fontsReady]).then(() => {
+    drawText();
+    backMat.uniforms.uA.value = TEX[SCENES[0]]; backMat.uniforms.uB.value = TEX[SCENES[1]];
+    lastI = -1;
+    renderer.compile(scene, camera);
+    finishLoad();
+  });
+  requestAnimationFrame(frame);
+} else {
+  const io = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle('on', e.isIntersecting)), { rootMargin: '-35% 0px -35% 0px' });
+  sections.forEach(s => io.observe(s));
+  (function raf(now) { if (lenis) lenis.raf(now); requestAnimationFrame(raf); })();
+}
+</script>
+</body>
+</html>

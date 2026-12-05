@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merlin — Above the Clouds</title>
+<meta name="description" content="Merlin is a fast, private Chromium browser for macOS with Spaces, splits and a built-in ad blocker.">
+<link rel="icon" href="../assets/icons/ice-blue.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Manrope:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"}}</script>
+<style>
+/* VOICE  calm wonder: a long flight at altitude, a day passing from dawn to dusk.
+   IDEA   "Browse in full flight" made literal: scrolling is flying; each feature is a word you fly through.
+   PICTURE a sea of clouds, peaks breaking through, the falcon leading the way, the sky turning with the hours.
+   COLOUR the sky does the colour work (dawn rose, noon blue, gold, dusk violet); the interface stays white glass.
+   TYPE   DM Serif Display for sky words and headings, Manrope for reading, DM Mono for the flight instruments. */
+:root{--ink:#14183a;--white:#fffdf8;--glass:rgba(255,253,248,.16);--line:rgba(255,253,248,.32);--hint:#f6d44a;
+  --serif:"DM Serif Display",Georgia,serif;--sans:"Manrope",system-ui,sans-serif;--mono:"DM Mono",ui-monospace,monospace;--ease:cubic-bezier(.2,.8,.2,1);--pad:clamp(16px,3.2vw,44px)}
+*{box-sizing:border-box;min-width:0}
+html{background:#e9b9a6}
+body{margin:0;color:var(--white);font:16.5px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip;background:linear-gradient(#1f2a5c,#ffb48c)}
+a{color:inherit}
+::selection{background:var(--hint);color:#111}
+a:focus-visible,button:focus-visible{outline:2px solid var(--hint);outline-offset:3px}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+.whiteout{position:fixed;inset:0;z-index:70;background:#fff7f0;pointer-events:none;transition:opacity 2.2s cubic-bezier(.6,0,.2,1)}
+.whiteout.gone{opacity:0}
+.spacer{height:1000vh}
+.shadow{text-shadow:0 1px 24px rgba(20,24,58,.35)}
+
+/* nav */
+.nav{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px var(--pad);pointer-events:none}
+.nav>*{pointer-events:auto}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font:400 24px/1 var(--serif)}
+.brand img{width:34px;height:34px;filter:drop-shadow(0 4px 10px rgba(20,24,58,.25))}
+.glassy{background:rgba(24,26,62,.26);backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);box-shadow:inset 0 0 0 1px var(--line),0 10px 30px -14px rgba(20,24,58,.4)}
+.btn{display:inline-flex;align-items:center;gap:9px;text-decoration:none;cursor:pointer;border:0;font:700 14.5px/1 var(--sans);padding:13px 19px;border-radius:999px;background:var(--white);color:var(--ink);transition:transform .4s var(--ease),box-shadow .4s}
+.btn:hover{transform:translateY(-2px);box-shadow:0 14px 30px -12px rgba(20,24,58,.55)}
+.btn svg{width:15px;height:15px}
+.btn.g{background:rgba(24,26,62,.22);color:var(--white);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:inset 0 0 0 1px var(--line)}
+
+/* hero */
+.hero{position:fixed;left:var(--pad);right:var(--pad);bottom:clamp(30px,9vh,90px);z-index:20;max-width:780px;transition:opacity .6s,transform .8s var(--ease)}
+.hero.away{opacity:0;transform:translateY(-30px);pointer-events:none}
+.eyebrow{font:500 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;opacity:.9;margin-bottom:18px;display:inline-flex;gap:10px;align-items:center;padding:7px 12px;border-radius:999px}
+.eyebrow i{width:7px;height:7px;border-radius:50%;background:var(--hint)}
+h1{margin:0;font:400 clamp(56px,8.6vw,150px)/.9 var(--serif);letter-spacing:-.02em}
+h1 em{font-style:italic}
+.hero p{margin:22px 0 0;max-width:480px;font-size:18px;opacity:.95}
+.hero .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
+
+/* instruments */
+.hud{position:fixed;right:var(--pad);bottom:clamp(22px,4vh,40px);z-index:30;display:flex;gap:6px;font:500 11.5px var(--mono);letter-spacing:.06em;pointer-events:none}
+.hud span{padding:8px 11px;border-radius:10px}
+.hud b{font-weight:500;display:inline-block;min-width:4.2ch;text-align:right}
+.rail{position:fixed;left:var(--pad);top:50%;transform:translateY(-50%);z-index:30;display:grid;gap:14px;font:500 11px var(--mono);letter-spacing:.06em;transition:opacity .6s}
+.rail.hide{opacity:0;pointer-events:none}
+.dusk{position:fixed;inset:auto 0 0 0;height:55vh;z-index:1;pointer-events:none;background:linear-gradient(transparent,rgba(26,22,60,.28))}
+.rail a{display:flex;align-items:center;gap:10px;text-decoration:none;opacity:.55;transition:opacity .4s}
+.rail a i{width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1.5px currentColor;transition:background .4s,transform .4s var(--ease)}
+.rail a span{opacity:0;transform:translateX(-6px);transition:opacity .4s,transform .4s var(--ease)}
+.rail:hover a span,.rail a.on span{opacity:1;transform:none}
+.rail a.on{opacity:1}
+.rail a.on i{background:currentColor;transform:scale(1.3)}
+
+/* chapter panels */
+.panel{position:fixed;right:var(--pad);bottom:clamp(76px,13vh,130px);z-index:20;width:min(430px,calc(100vw - 2 * var(--pad)));padding:26px 26px 24px;border-radius:24px;opacity:0;transform:translateY(24px);transition:opacity .7s var(--ease),transform .9s var(--ease);pointer-events:none;color:var(--white)}
+.panel.on{opacity:1;transform:none;pointer-events:auto}
+.panel .n{font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;opacity:.85}
+.panel h2{margin:12px 0 12px;font:400 clamp(30px,2.8vw,40px)/1.02 var(--serif);letter-spacing:-.01em}
+.panel p{margin:0;font-size:15.5px;opacity:.95}
+.panel ul{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:8px;font-size:14px}
+.panel li{display:flex;gap:10px;align-items:baseline}
+.panel li::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;background:var(--hint);transform:translateY(-2px)}
+.icons{display:flex;gap:6px;margin-top:16px;flex-wrap:wrap}
+.icons img{width:38px;height:38px;filter:drop-shadow(0 6px 10px rgba(20,24,58,.35))}
+kbd{font:500 .85em var(--mono);padding:.1em .45em;border-radius:6px;background:rgba(255,253,248,.2);box-shadow:inset 0 0 0 1px var(--line)}
+
+/* landing */
+.land{position:fixed;inset:0;z-index:25;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;text-align:center;padding:0 var(--pad) clamp(70px,13vh,140px);opacity:0;transform:translateY(30px);transition:opacity .9s var(--ease),transform 1.1s var(--ease);pointer-events:none}
+.land.on{opacity:1;transform:none}
+.land .inner{width:100%;max-width:820px;display:flex;flex-direction:column;align-items:center}
+.land.on .inner{pointer-events:auto}
+.hud{transition:opacity .5s}
+.hud.hide{opacity:0}
+.land h2{margin:0;font:400 clamp(60px,9.5vw,160px)/.9 var(--serif);letter-spacing:-.02em}
+.land h2 em{font-style:italic}
+.land p{margin:18px auto 0;max-width:520px;font-size:17px;opacity:.95}
+.land .row{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:26px}
+.term{display:inline-flex;align-items:center;gap:12px;margin-top:18px;border-radius:14px;padding:9px 9px 9px 16px;font:500 13px var(--mono);max-width:100%}
+.term code{white-space:nowrap;overflow:auto}
+.term code::before{content:"$ ";opacity:.6}
+.term button{all:unset;cursor:pointer;padding:7px 11px;border-radius:9px;background:rgba(255,253,248,.22);font:500 11px var(--mono);letter-spacing:.06em;text-transform:uppercase}
+.land small{display:block;margin:16px auto 0;max-width:520px;font-size:13.5px;opacity:.85}
+.foot{position:fixed;left:0;right:0;bottom:0;z-index:26;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:12px var(--pad);font:500 11px var(--mono);opacity:0;transition:opacity .8s;pointer-events:none}
+.land.on~.foot{opacity:.8;pointer-events:auto}
+.foot a{text-decoration:none}
+
+/* hidden extra: link hints */
+.hint{position:fixed;z-index:90;transform:translate(-4px,-60%);background:var(--hint);color:#151515;font:500 12px/1 var(--mono);padding:4px 5px;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.3);pointer-events:none}
+.hint b{opacity:.35;font-weight:500}
+.modeline{position:fixed;left:16px;bottom:16px;z-index:95;font:500 12px var(--mono);background:var(--hint);color:#151515;padding:7px 11px;border-radius:7px;opacity:0;transform:translateY(8px);transition:opacity .25s,transform .25s;pointer-events:none}
+.modeline.on{opacity:1;transform:none}
+.toast{position:fixed;left:50%;top:84px;z-index:95;transform:translate(-50%,-14px);opacity:0;transition:opacity .4s,transform .5s var(--ease);border-radius:12px;padding:12px 16px;font-size:14px;max-width:min(92vw,520px);pointer-events:none}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+.nogl body{background:#1f2a5c url(../assets/scenes/alpine.jpg) center/cover fixed}
+@media (max-width:860px){
+  .rail{display:none}
+  .hud span:nth-child(3){display:none}
+  .hero{bottom:clamp(80px,14vh,120px)}
+  .hero p{font-size:16px}
+  .panel{left:var(--pad);right:var(--pad);width:auto;bottom:74px}
+  .nav .btn.g{display:none}
+}
+@media (prefers-reduced-motion:reduce){.panel,.hero,.land{transition:opacity .3s;transform:none}}
+</style>
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div class="dusk" aria-hidden="true"></div>
+<div class="whiteout" aria-hidden="true"></div>
+
+<header class="nav">
+  <a class="brand shadow" href="#top" data-p="0"><img src="../assets/icons/ice-blue.png" alt="">Merlin</a>
+  <div style="display:flex;gap:8px">
+    <a class="btn g" href="https://github.com/kylianmarceau/merlin">Source</a>
+    <a class="btn" href="#land" data-p="1">Download<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a>
+  </div>
+</header>
+
+<nav class="rail shadow" aria-label="Flight path"></nav>
+
+<section class="hero shadow" id="top">
+  <div class="eyebrow glassy"><i></i>Merlin 0.5.34 · Chromium for macOS</div>
+  <h1>Browse in<br><em>full flight.</em></h1>
+  <p>A fast, private Chromium for your Mac, with spaces, splits and an ad blocker built in. Nothing is sent home.</p>
+  <div class="row">
+    <a class="btn" href="#land" data-p="1">Download for Mac<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a>
+    <a class="btn g" href="#c1" data-p="0.142">Scroll to take off ↓</a>
+  </div>
+</section>
+
+<div class="hud" aria-hidden="true"><span class="glassy">ALT <b id="alt">31,000</b> ft</span><span class="glassy">SPD <b id="spd">0</b> kn</span><span class="glassy">HDG <b id="hdg">270</b>°</span></div>
+
+<article class="panel glassy" data-i="1" id="c1">
+  <div class="n">01 · Blocking</div>
+  <h2>Pages without the weight.</h2>
+  <p>Brave's Rust filter engine runs natively inside Merlin, not as an extension. Ads, trackers, cosmetic clutter and pop-ups are gone from the first page you open.</p>
+</article>
+<article class="panel glassy" data-i="2">
+  <div class="n">02 · Privacy</div>
+  <h2>Nothing follows you up here.</h2>
+  <p>No telemetry, crash reports, accounts or AI. Gemini, Lens and Google's field trials are off. Your history, passwords and spaces stay on your Mac.</p>
+</article>
+<article class="panel glassy" data-i="3">
+  <div class="n">03 · Spaces</div>
+  <h2>A sky for every part of you.</h2>
+  <p>Keep work, home and side projects in their own spaces, each with a name, icon and colour. Give a space its own logins, cookies and extensions, and be signed in to two accounts side by side.</p>
+</article>
+<article class="panel glassy" data-i="4">
+  <div class="n">04 · Tabs &amp; splits</div>
+  <h2>Two pages, one window.</h2>
+  <ul><li>Drag a tab onto either half of the page to split it.</li><li>Group, colour and pin tabs; let the rest sleep.</li><li>Netflix and Spotify play in the same tab, through WebKit.</li><li>Your session comes back, even after a crash.</li></ul>
+</article>
+<article class="panel glassy" data-i="5">
+  <div class="n">05 · Looks</div>
+  <h2>Eight falcons, ten colours.</h2>
+  <p>Painted app icons, workspace colours and Liquid Glass surfaces on macOS 26. Merlin follows light and dark mode and Reduce Motion.</p>
+  <div class="icons"><img src="../assets/icons/ice-blue.png" alt="Ice Blue"><img src="../assets/icons/sea-glass.png" alt="Sea Glass"><img src="../assets/icons/lapis.png" alt="Lapis"><img src="../assets/icons/graphite.png" alt="Graphite"><img src="../assets/icons/poppy.png" alt="Poppy"><img src="../assets/icons/mulberry.png" alt="Mulberry"><img src="../assets/icons/orchid.png" alt="Orchid"><img src="../assets/icons/citron.png" alt="Citron"></div>
+</article>
+<article class="panel glassy" data-i="6">
+  <div class="n">06 · An extra</div>
+  <h2>Fly it by hand, if you like.</h2>
+  <p>Merlin has an optional keyboard layer: Vim motions, link hints and splits from the home row. One switch in Settings turns it off. Press <kbd>f</kbd> to try the hints here.</p>
+</article>
+
+<section class="land shadow" id="land">
+  <div class="inner">
+    <h2>Land in <em>Applications.</em></h2>
+    <p>Free and open source for Apple Silicon Macs on macOS 14 or later.</p>
+    <div class="row">
+      <a class="btn" href="https://github.com/kylianmarceau/merlin/releases/latest">Download the .dmg<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10"/></svg></a>
+      <a class="btn g" href="https://github.com/kylianmarceau/merlin">View the source</a>
+    </div>
+    <div class="term glassy"><code>brew install --cask kylianmarceau/tap/merlin</code><button type="button" data-copy>Copy</button></div>
+    <small>Merlin isn't notarized by Apple: on first launch, open System Settings › Privacy &amp; Security and click Open Anyway. Once is enough.</small>
+  </div>
+</section>
+<footer class="foot shadow"><span>Merlin 0.5.34 · Chromium 159 · BSD-3-Clause</span><a href="https://github.com/kylianmarceau/merlin">github.com/kylianmarceau/merlin</a></footer>
+
+<div class="spacer" aria-hidden="true"></div>
+<div class="modeline" aria-live="polite"></div>
+<div class="toast glassy" role="status"></div>
+
+<script src="https://unpkg.com/lenis@1.1.13/dist/lenis.min.js"></script>
+<script src="../assets/falcon.js"></script>
+<script type="module">
+import * as THREE from 'three';
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const small = () => innerWidth < 860;
+
+/* chapters along the flight: progress where each word is 60 units ahead of the camera */
+const CH = [
+  { word: 'Takeoff', label: 'Takeoff', p: 0 },
+  { word: 'Lighter.', label: 'Blocking', p: 1 / 7 },
+  { word: 'Unwatched.', label: 'Privacy', p: 2 / 7 },
+  { word: 'Many skies.', label: 'Spaces', p: 3 / 7 },
+  { word: 'Side by side.', label: 'Splits', p: 4 / 7 },
+  { word: 'Painted.', label: 'Looks', p: 5 / 7 },
+  { word: 'By hand.', label: 'Keys', p: 6 / 7 },
+  { word: 'Land', label: 'Land', p: 1 },
+];
+const L = 1600;
+
+/* ---------- scrolling ---------- */
+let lenis = null;
+try { if (window.Lenis && !reduce) lenis = new Lenis({ lerp: .07, wheelMultiplier: .9 }); } catch {}
+const maxScroll = () => document.documentElement.scrollHeight - innerHeight;
+function flyTo(p) { const y = p * maxScroll(); lenis ? lenis.scrollTo(y, { duration: 2.4 }) : scrollTo({ top: y, behavior: reduce ? 'auto' : 'smooth' }); }
+const rail = $('.rail');
+rail.innerHTML = CH.map((c, i) => `<a href="#" data-p="${c.p}"><i></i><span>${String(i).padStart(2, '0')} ${c.label}</span></a>`).join('');
+$$('[data-p]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); flyTo(+a.dataset.p); }));
+
+/* ---------- copy, toast ---------- */
+const toast = $('.toast'); let tt;
+function say(m) { toast.textContent = m; toast.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toast.classList.remove('on'), 2800); }
+$$('[data-copy]').forEach(b => b.onclick = async () => {
+  const code = b.previousElementSibling;
+  try { await navigator.clipboard.writeText(code.textContent.trim()); b.textContent = 'Copied'; }
+  catch { b.textContent = 'Selected'; const r = document.createRange(); r.selectNodeContents(code); getSelection().removeAllRanges(); getSelection().addRange(r); }
+  setTimeout(() => b.textContent = 'Copy', 1800);
+});
+
+/* ---------- hidden extra: link hints ---------- */
+const modeline = $('.modeline'), HC = 'sadfjklewcmpgh';
+let hints = null, typed = '', usedHints = false;
+const labels = n => { if (n <= HC.length) return [...HC].slice(0, n); const o = []; for (const a of HC) for (const b of HC) { o.push(a + b); if (o.length === n) return o; } return o; };
+function startHints() {
+  const els = $$('a[href], button').filter(el => { const r = el.getBoundingClientRect(); let o = 1; for (let n = el; n && n !== document.body; n = n.parentElement) o *= +getComputedStyle(n).opacity; return r.width > 2 && r.height > 2 && r.bottom > 0 && r.top < innerHeight && o > .5 && !el.closest('[aria-hidden="true"]'); });
+  if (!els.length) return;
+  const ls = labels(els.length);
+  hints = els.map((el, i) => { const r = el.getBoundingClientRect(), tag = document.createElement('span'); tag.className = 'hint'; tag.textContent = ls[i]; tag.style.left = Math.max(4, r.left) + 'px'; tag.style.top = Math.max(12, r.top) + 'px'; document.body.append(tag); return { el, label: ls[i], tag }; });
+  typed = ''; modeline.textContent = '-- HINT --'; modeline.classList.add('on');
+}
+function stopHints() { hints?.forEach(h => h.tag.remove()); hints = null; modeline.classList.remove('on'); }
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (hints) {
+    e.preventDefault();
+    if (e.key === 'Escape') return stopHints();
+    if (e.key === 'Backspace') typed = typed.slice(0, -1); else if (e.key.length === 1) typed += e.key.toLowerCase();
+    modeline.textContent = '-- HINT -- ' + typed;
+    const left = hints.filter(h => h.label.startsWith(typed));
+    hints.forEach(h => { const on = h.label.startsWith(typed); h.tag.style.display = on ? '' : 'none'; h.tag.innerHTML = on ? `<b>${typed}</b>${h.label.slice(typed.length)}` : ''; });
+    if (left.length === 1 && left[0].label === typed) { const el = left[0].el; stopHints(); el.focus({ preventScroll: true }); el.click(); } else if (!left.length) stopHints();
+    return;
+  }
+  if (e.key === 'f') { e.preventDefault(); startHints(); if (!usedHints) { usedHints = true; say('Merlin\'s link hints. Type a label to follow it, or Esc.'); } }
+  else if (e.key === 'j') flyTo(clamp(scrollY / maxScroll() + .02));
+  else if (e.key === 'k') flyTo(clamp(scrollY / maxScroll() - .02));
+});
+addEventListener('scroll', () => hints && stopHints(), { passive: true });
+
+/* ---------- the sky ---------- */
+const canvas = $('#gl');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
+catch { document.documentElement.classList.add('nogl'); }
+
+const panels = $$('.panel'), hero = $('.hero'), land = $('.land'), railLinks = $$('.rail a');
+const altEl = $('#alt'), spdEl = $('#spd'), hdgEl = $('#hdg'), hud = $('.hud');
+
+function uiFor(p, camZ, vel, mx) {
+  hero.classList.toggle('away', p > .025);
+  rail.classList.toggle('hide', p < .025 || p > .94);
+  land.classList.toggle('on', p > .94);
+  hud.classList.toggle('hide', p > .94);
+  let best = -1, bestD = 1e9;
+  CH.forEach((c, i) => { if (i === 0 || i === 7) return; const d = camZ - c.z; if (d > -22 && d < 190 && Math.abs(d - 70) < bestD) { bestD = Math.abs(d - 70); best = i; } });
+  panels.forEach(el => el.classList.toggle('on', +el.dataset.i === best && p < .94));
+  let near = 0; CH.forEach((c, i) => { if (p >= c.p - .07) near = i; });
+  railLinks.forEach((a, i) => a.classList.toggle('on', i === near));
+  altEl.textContent = Math.round(31000 + Math.sin(performance.now() / 2400) * 140 + mx * 600 - p * 2500).toLocaleString('en-US');
+  spdEl.textContent = Math.round(Math.min(560, 140 + Math.abs(vel) * 9));
+  hdgEl.textContent = String(Math.round((270 + mx * 24 + 360) % 360)).padStart(3, '0');
+}
+
+if (!renderer) {
+  setTimeout(() => $('.whiteout').classList.add('gone'), 100);
+  (function raf(now) { if (lenis) lenis.raf(now); const p = clamp(scrollY / maxScroll()); CH.forEach(c => c.z = -c.p * L - 60); uiFor(p, -p * L, 0, 0); requestAnimationFrame(raf); })();
+} else {
+  renderer.setPixelRatio(Math.min(devicePixelRatio, small() ? 1.5 : 1.75));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(55, 1, .5, 1400);
+  scene.add(camera);
+  const fog = new THREE.Fog(0xffb48c, 140, 900);
+  scene.fog = fog;
+
+  /* sky keyframes through the day: dawn, noon, golden hour, sunset, dusk */
+  const K = [
+    { p: 0, zen: '#1d2763', hor: '#ffae86', low: '#a77a9c', sun: '#ffd29a', sy: .05, cloud: '#ffd9cf', light: '#ffc08e', stars: .25 },
+    { p: .3, zen: '#2a5ccc', hor: '#cfe2f7', low: '#8fa6cf', sun: '#fff6e2', sy: .42, cloud: '#ffffff', light: '#fff6e8', stars: 0 },
+    { p: .62, zen: '#334d9e', hor: '#ffd093', low: '#c49289', sun: '#ffd28e', sy: .13, cloud: '#ffe6c8', light: '#ffd39a', stars: 0 },
+    { p: .84, zen: '#2a2460', hor: '#ff8f6e', low: '#c4728c', sun: '#ffa070', sy: .02, cloud: '#f6bdb2', light: '#ffa27e', stars: .12 },
+    { p: 1, zen: '#0b0e2c', hor: '#80508f', low: '#3f3668', sun: '#ff7f62', sy: -.05, cloud: '#9a8fc4', light: '#a596d6', stars: 1 },
+  ].map(k => ({ ...k, zen: new THREE.Color(k.zen), hor: new THREE.Color(k.hor), low: new THREE.Color(k.low), sun: new THREE.Color(k.sun), cloud: new THREE.Color(k.cloud), light: new THREE.Color(k.light) }));
+  const S = { zen: new THREE.Color(), hor: new THREE.Color(), low: new THREE.Color(), sun: new THREE.Color(), cloud: new THREE.Color(), light: new THREE.Color(), sy: 0, stars: 0 };
+  function skyAt(p) {
+    let i = 0; while (i < K.length - 2 && p > K[i + 1].p) i++;
+    const a = K[i], b = K[i + 1], t = sstep(a.p, b.p, p);
+    for (const k of ['zen', 'hor', 'low', 'sun', 'cloud', 'light']) S[k].lerpColors(a[k], b[k], t);
+    S.sy = a.sy + (b.sy - a.sy) * t; S.stars = a.stars + (b.stars - a.stars) * t;
+  }
+
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { uZen: { value: S.zen }, uHor: { value: S.hor }, uLow: { value: S.low }, uSun: { value: S.sun }, uSunDir: { value: new THREE.Vector3(0, .05, -1) }, uStars: { value: 0 }, uTime: { value: 0 } },
+    vertexShader: `varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_Position = p.xyww; }`,
+    fragmentShader: `
+      uniform vec3 uZen, uHor, uLow, uSun, uSunDir; uniform float uStars, uTime; varying vec3 vDir;
+      float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+      void main(){
+        vec3 d = normalize(vDir);
+        float h = d.y;
+        vec3 col = mix(uHor, uZen, pow(smoothstep(-.02, .75, h), .7));
+        col = mix(col, uLow, smoothstep(.0, -.3, h));
+        float s = max(dot(d, normalize(uSunDir)), 0.);
+        col += uSun * (pow(s, 1400.) * 5. + pow(s, 60.) * .38 + pow(s, 6.) * .15 + pow(s, 2.) * .05);
+        if (uStars > 0.) {
+          vec3 q = d * 420.; vec3 c = floor(q); float r = hash(c);
+          float tw = .6 + .4 * sin(uTime * 2. + r * 60.);
+          float st = step(.9972, r) * smoothstep(.02, .3, h) * (1. - smoothstep(.0, .6, length(fract(q) - .5) * 2.));
+          col += vec3(1., .96, .9) * st * uStars * tw * 1.4;
+        }
+        gl_FragColor = vec4(col, 1.);
+        #include <colorspace_fragment>
+      }`
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 48, 24), skyMat);
+  sky.renderOrder = -10; sky.frustumCulled = false;
+  scene.add(sky);
+
+  /* light */
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x8890b8, 1.1); scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffffff, 2.4); scene.add(sun); scene.add(sun.target);
+  const front = new THREE.DirectionalLight(0xffe2c8, 1.6); front.position.set(.4, .5, 1); camera.add(front);
+
+  /* clouds: one instanced mesh of soft puffs, a sea below and banks to fly through */
+  function cloudTexture() {
+    const s = 256, c = document.createElement('canvas'); c.width = c.height = s;
+    const g = c.getContext('2d');
+    let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 34; i++) {
+      const x = s * (.22 + r() * .56), y = s * (.36 + r() * .3 - (Math.abs(x / s - .5)) * .2), rad = s * (.07 + r() * .15);
+      const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+      gr.addColorStop(0, 'rgba(255,255,255,.62)'); gr.addColorStop(.55, 'rgba(255,255,255,.3)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill();
+    }
+    g.globalCompositeOperation = 'source-atop';
+    const sh = g.createLinearGradient(0, s * .3, 0, s * .8);
+    sh.addColorStop(0, 'rgba(255,255,255,0)'); sh.addColorStop(1, 'rgba(96,98,150,.75)');
+    g.fillStyle = sh; g.fillRect(0, 0, s, s);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  const cloudMat = new THREE.MeshBasicMaterial({ map: cloudTexture(), transparent: true, depthWrite: false, fog: true, color: 0xffffff });
+  const items = [];
+  const seaN = small() ? 800 : 1400, bankN = small() ? 22 : 38;
+  for (let i = 0; i < seaN; i++) {
+    const z = 60 - Math.random() * (L + 520);
+    const spread = Math.random() < .55 ? 160 : 420;
+    items.push({ x: (Math.random() * 2 - 1) * spread, y: -34 + Math.random() * 12 - Math.random() * 5, z, w: 34 + Math.random() * 64, sea: true });
+  }
+  for (let c = 1; c < 7; c++) {
+    const zc = -(c / 7) * L - 60 - 34;
+    for (let i = 0; i < bankN; i++) items.push({ x: (Math.random() * 2 - 1) * 32, y: -8 + Math.random() * 13, z: zc + (Math.random() * 2 - 1) * 9, w: 14 + Math.random() * 20, sea: false });
+  }
+  items.sort((a, b) => a.z - b.z);
+  const clouds = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), cloudMat, items.length);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), col = new THREE.Color();
+  items.forEach((it, i) => {
+    q.setFromEuler(e3.set(0, 0, (Math.random() - .5) * .3));
+    m4.compose(new THREE.Vector3(it.x, it.y, it.z), q, new THREE.Vector3(it.w, it.w * (.5 + Math.random() * .2), 1));
+    clouds.setMatrixAt(i, m4);
+    const shade = it.sea ? .72 + clamp((it.y + 39) / 17) * .28 : .97;
+    clouds.setColorAt(i, col.setScalar(shade));
+  });
+  clouds.frustumCulled = false;
+  scene.add(clouds);
+
+  /* peaks breaking through the cloud sea */
+  const peakMat = new THREE.MeshStandardMaterial({ color: 0x5d6690, roughness: .95, flatShading: true });
+  const peaks = new THREE.Group();
+  for (let i = 0; i < (small() ? 10 : 16); i++) {
+    const h = 50 + Math.random() * 60, g = new THREE.ConeGeometry(28 + Math.random() * 30, h, 6 + Math.floor(Math.random() * 3), 4);
+    const pos = g.attributes.position;
+    for (let v = 0; v < pos.count; v++) { const y = pos.getY(v); if (y < h / 2 - .01) { pos.setX(v, pos.getX(v) * (.8 + Math.random() * .45)); pos.setZ(v, pos.getZ(v) * (.8 + Math.random() * .45)); pos.setY(v, y + (Math.random() - .5) * 6); } }
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, peakMat);
+    const side = i % 2 ? 1 : -1;
+    m.position.set(side * (70 + Math.random() * 150), -58 + h / 2, -Math.random() * (L + 300) - 120);
+    m.rotation.y = Math.random() * 3;
+    peaks.add(m);
+  }
+  scene.add(peaks);
+
+  /* words in the sky */
+  const words = [];
+  function wordTexture(text) {
+    const fs = 200, c = document.createElement('canvas'), g = c.getContext('2d');
+    g.font = `italic 400 ${fs}px "DM Serif Display"`;
+    const w = Math.ceil(g.measureText(text).width) + 120, h = Math.ceil(fs * 1.4);
+    c.width = w; c.height = h;
+    g.font = `italic 400 ${fs}px "DM Serif Display"`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.shadowColor = 'rgba(28,30,78,.5)'; g.shadowBlur = 34; g.shadowOffsetY = 6; g.fillStyle = '#fffdf8';
+    g.fillText(text, w / 2, h / 2);
+    g.shadowBlur = 0; g.shadowOffsetY = 0; g.fillText(text, w / 2, h / 2);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    return { t, aspect: w / h };
+  }
+  function buildWords() {
+    words.forEach(w => { scene.remove(w.mesh); w.mesh.material.map.dispose(); });
+    words.length = 0;
+    CH.forEach((c, i) => {
+      c.z = -c.p * L - 60;
+      if (i === 0 || i === 7) return;
+      const { t, aspect } = wordTexture(c.word);
+      const hgt = small() ? 7 : 9;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(hgt * aspect, hgt), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, fog: false, opacity: 0 }));
+      mesh.position.set(0, 2.6, c.z);
+      mesh.renderOrder = 5;
+      scene.add(mesh); words.push({ mesh, z: c.z });
+    });
+  }
+  CH.forEach(c => c.z = -c.p * L - 60);
+
+  /* the falcon, leading the way */
+  const nums = window.FALCON.d.match(/-?\d*\.?\d+/g).map(Number);
+  const [bx, by, bw, bh] = window.FALCON.box, cx = bx + bw / 2, cy = by + bh / 2, SC = bw / 5;
+  const pts = []; for (let i = 0; i < nums.length; i += 2) pts.push(new THREE.Vector2((nums[i] - cx) / SC, -(nums[i + 1] - cy) / SC));
+  if (pts[0].distanceTo(pts[pts.length - 1]) < 1e-4) pts.pop();
+  const fGeo = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: .22, bevelEnabled: true, bevelThickness: .06, bevelSize: .04, bevelSegments: 3, curveSegments: 1 });
+  fGeo.center();
+  const falcon = new THREE.Mesh(fGeo, new THREE.MeshStandardMaterial({ color: 0x232a52, roughness: .45, metalness: .25, emissive: 0x0b0f2a, emissiveIntensity: .4 }));
+  scene.add(falcon);
+
+  /* wind streaks that come with speed */
+  const SN = 140, streakGeo = new THREE.BufferGeometry(), sp = new Float32Array(SN * 6), sd = [];
+  for (let i = 0; i < SN; i++) { const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 16; sd.push({ x: Math.cos(a) * r, y: Math.sin(a) * r * .6, z: -Math.random() * 140, l: .6 + Math.random() }); }
+  streakGeo.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  const streakMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, fog: false, blending: THREE.AdditiveBlending });
+  const streaks = new THREE.LineSegments(streakGeo, streakMat);
+  streaks.frustumCulled = false;
+  camera.add(streaks);
+
+  function resize() {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, small() ? 1.5 : 1.75));
+    renderer.setSize(innerWidth, innerHeight, false);
+    camera.aspect = innerWidth / innerHeight; camera.fov = camera.aspect < .8 ? 70 : 55; camera.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize); resize();
+
+  const mouse = new THREE.Vector2(), ms = new THREE.Vector2();
+  addEventListener('pointermove', e => mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight * 2 - 1)), { passive: true });
+
+  let ps = 0, lastY = scrollY, vel = 0, lastT = performance.now();
+  const clock = new THREE.Clock();
+  function frame(now) {
+    if (lenis) lenis.raf(now);
+    const t = clock.getElapsedTime(), dt = Math.min(.05, (now - lastT) / 1000) || .016; lastT = now;
+    const p = clamp(scrollY / Math.max(1, maxScroll()));
+    ps += (p - ps) * (reduce ? 1 : .12);
+    vel += ((scrollY - lastY) / Math.max(dt, .001) / 60 - vel) * .15; lastY = scrollY;
+
+    const touch = !matchMedia('(hover:hover)').matches;
+    const target = touch ? new THREE.Vector2(Math.sin(t * .23) * .35, Math.sin(t * .17) * .2) : mouse;
+    ms.lerp(target, .04);
+
+    skyAt(ps);
+    skyMat.uniforms.uSunDir.value.set(-.15, S.sy, -1);
+    skyMat.uniforms.uStars.value = S.stars; skyMat.uniforms.uTime.value = t;
+    fog.color.copy(S.hor).lerp(S.low, .35);
+    cloudMat.color.copy(S.cloud);
+    peakMat.color.copy(S.low).multiplyScalar(.62);
+    hemi.color.copy(S.light); hemi.groundColor.copy(S.low).multiplyScalar(.6);
+    sun.color.copy(S.light); sun.position.set(camera.position.x - 15, camera.position.y + 40 + S.sy * 60, camera.position.z - 100); sun.target.position.copy(camera.position);
+
+    const camZ = -ps * L;
+    const bob = reduce ? 0 : Math.sin(t * .6) * .35;
+    camera.position.set(ms.x * 3.2, bob + ms.y * 1.4, camZ);
+    camera.rotation.set(ms.y * .06 - .05, -ms.x * .09, -ms.x * .1 - clamp(vel * .002, -.05, .05));
+    sky.position.copy(camera.position);
+
+    for (const w of words) {
+      const d = camZ - w.z;
+      w.mesh.material.opacity = sstep(460, 230, d) * sstep(3, 26, d);
+      w.mesh.visible = w.mesh.material.opacity > .001;
+      w.mesh.lookAt(camera.position.x * .5, w.mesh.position.y, camZ + 400);
+    }
+
+    /* the falcon: beside you at takeoff, then far ahead, then back for the landing */
+    const away = sstep(.0, .07, ps), back = sstep(.9, .985, ps);
+    const dist = 11 + away * 64 - back * 50;
+    const fx = (small() ? 0 : 3.4) * (1 - away) + (Math.sin(t * .31) * 5 + 3) * away * (1 - back) + (small() ? 0 : 0) * back;
+    const fy = (small() ? 3.1 : .9) * (1 - away) + (9.5 + Math.sin(t * .4) * 1.4) * away * (1 - back) + (small() ? 8 : 3.4) * back;
+    falcon.position.set(fx + camera.position.x * .3, fy + bob * .6, camZ - dist);
+    falcon.rotation.set(.05 + Math.sin(t * .9) * .03, -.42 + ms.x * .2, -ms.x * .18 + Math.sin(t * .7) * .05 + clamp(vel * -.003, -.2, .2));
+    falcon.scale.setScalar(small() ? .62 : .82);
+
+    /* streaks */
+    const spd = Math.abs(vel);
+    streakMat.opacity = clamp((spd - 4) * .03, 0, .55) * (1 - S.stars * .5);
+    for (let i = 0; i < SN; i++) {
+      const s = sd[i]; s.z += (2 + spd * 1.4) * dt * 20; if (s.z > 4) { s.z = -140; }
+      const len = s.l * (1 + spd * .5);
+      sp.set([s.x, s.y, s.z, s.x, s.y, s.z - len], i * 6);
+    }
+    streakGeo.attributes.position.needsUpdate = true;
+
+    uiFor(ps, camZ, vel, ms.x);
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+
+  Promise.race([document.fonts.load('italic 400 100px "DM Serif Display"'), new Promise(r => setTimeout(r, 1500))]).then(() => {
+    buildWords();
+    renderer.compile(scene, camera);
+    requestAnimationFrame(frame);
+    setTimeout(() => $('.whiteout').classList.add('gone'), 150);
+  });
+}
+</script>
+</body>
+</html>

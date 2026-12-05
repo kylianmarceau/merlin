@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merlin — Eleven Directions</title>
+<link rel="icon" href="assets/icons/ice-blue.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE  a calm studio presentation: four boards on a wall, one decision.
+   IDEA   a pin-up review: each direction gets its own board with what to try.
+   PICTURE four live hero captures, large, that open the prototypes.
+   COLOUR night ink ground so each direction's own colour carries its card.
+   TYPE   Instrument Serif titles, Inter for reading, JetBrains Mono for keys. */
+:root{--bg:#0b0d18;--card:#12152a;--ink:#e8eefc;--dim:#9aa3c0;--line:rgba(232,238,252,.12);--hint:#f6d44a;
+  --serif:"Instrument Serif",Georgia,serif;--sans:"Inter",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:inherit}
+header{max-width:1320px;margin:0 auto;padding:clamp(40px,7vh,80px) max(5vw,18px) 30px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:40px;align-items:end}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:26px;font:500 14px var(--sans);color:var(--dim)}
+.brand img{width:40px;height:40px}
+h1{margin:0;font:400 clamp(44px,6.4vw,96px)/.95 var(--serif);letter-spacing:-.02em}
+h1 em{color:var(--hint)}
+header p{margin:0;color:var(--dim);max-width:460px}
+kbd{font:500 .82em var(--mono);background:rgba(232,238,252,.08);border:1px solid var(--line);border-radius:6px;padding:.1em .4em;white-space:nowrap;color:var(--ink)}
+.grid{max-width:1320px;margin:0 auto;padding:10px max(5vw,18px) 60px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(18px,2.4vw,32px)}
+.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid.three .body h2{font-size:38px}
+.grid.one{grid-template-columns:minmax(0,1fr)}
+.grid.one .card{flex-direction:row}
+.grid.one .shot{flex:0 0 62%;aspect-ratio:16/10}
+.grid.one .body{align-content:center;padding:32px 36px}
+.round{max-width:1320px;margin:0 auto;padding:20px max(5vw,18px) 18px;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;border-top:1px solid var(--line)}
+.round h3{margin:0;font:400 32px/1 var(--serif);white-space:nowrap}
+.round span{font:500 12px var(--mono);color:var(--dim)}
+.new{position:absolute;right:14px;top:14px;font:600 11px var(--mono);background:var(--hint);color:#151515;padding:6px 9px;border-radius:999px}
+.card{background:var(--card);border-radius:22px;overflow:hidden;box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;text-decoration:none;transition:transform .5s cubic-bezier(.2,.8,.2,1),box-shadow .4s}
+.card:hover{transform:translateY(-6px);box-shadow:0 0 0 1px var(--c),0 30px 60px -20px rgba(0,0,0,.6)}
+.card:focus-visible{outline:3px solid var(--hint);outline-offset:4px}
+.shot{position:relative;aspect-ratio:16/10;overflow:hidden;background:#000}
+.shot img{width:100%;height:100%;object-fit:cover;display:block;transition:transform 1.2s cubic-bezier(.2,.8,.2,1)}
+.card:hover .shot img{transform:scale(1.045)}
+.shot .tag{position:absolute;left:14px;top:14px;font:500 12px var(--mono);background:rgba(11,13,24,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:var(--ink);padding:7px 10px;border-radius:999px}
+.body{padding:24px 26px 26px;display:grid;gap:14px;flex:1;align-content:start}
+.body h2{margin:0;font:400 44px/1 var(--serif);letter-spacing:-.01em;display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.body h2 span{font:500 13px var(--sans);color:var(--c);white-space:nowrap}
+.body p{margin:0;color:var(--dim)}
+.try{margin:2px 0 0;padding:14px 0 0;border-top:1px solid var(--line);font-size:14px;color:var(--ink)}
+.try b{display:block;font:500 12px var(--mono);color:var(--c);margin-bottom:6px}
+.open{margin-top:auto;padding-top:6px;font:600 14px var(--sans);color:var(--c)}
+footer{max-width:1320px;margin:0 auto;padding:0 max(5vw,18px) 60px;color:var(--dim);font-size:14px}
+footer p{margin:0 0 8px;max-width:820px}
+@media (max-width:1100px){.grid.three{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1100px){.grid.one .card{flex-direction:column}.grid.one .shot{flex:none}}
+@media (max-width:860px){header{grid-template-columns:minmax(0,1fr)}.grid,.grid.three{grid-template-columns:minmax(0,1fr)}.body h2{font-size:36px;flex-wrap:wrap}}
+@media (prefers-reduced-motion:reduce){.card,.shot img{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand"><img src="assets/icons/ice-blue.png" alt="">Merlin · website directions</div>
+    <h1>Eleven ways to <em>take flight.</em></h1>
+  </div>
+  <p>Each board opens a working prototype: the hero built for real, plus enough of the page below it to judge the direction. Copy and facts come from the README. Round four is the newest: Showcase and Blueprint in one. Round three (light, no paint, no generated imagery) and rounds one and two are kept below. Pick one, or mix parts, and that becomes the full site.</p>
+</header>
+
+<div class="round"><h3>Round four</h3><span>The mix · Showcase's wordmark and tour, Blueprint's liquid drawing</span></div>
+<section class="grid one" aria-label="Round four">
+  <a class="card" href="11-cutaway/" style="--c:#f6d44a">
+    <div class="shot"><img src="assets/thumbs/cutaway.jpg" alt="Cutaway: a blue technical drawing of the Merlin window melting away to reveal the real window underneath"><span class="tag">Blueprint's liquid · Showcase's tour</span><span class="new">New</span></div>
+    <div class="body">
+      <h2>Cutaway <span>Showcase × Blueprint</span></h2>
+      <p>Showcase's wordmark, but through the letters you see a technical drawing. Fly through the "l" and the browser window is a blueprint, traced live from its own layout. Keep scrolling and it melts, with Underpaint's liquid, into the real running window, which then walks you round the seven rooms.</p>
+      <p class="try"><b>Try</b>Scroll slowly through the blueprint to watch it melt. Move over it to melt it yourself. Press f on the last room.</p>
+      <span class="open">Open Cutaway →</span>
+    </div>
+  </a>
+</section>
+
+<div class="round"><h3>Round three</h3><span>Light · no paint, no generated images · the browser is the picture · keys only as an extra (press f)</span></div>
+<section class="grid three" aria-label="Round three">
+  <a class="card" href="8-blueprint/" style="--c:#6f8cff">
+    <div class="shot"><img src="assets/thumbs/blueprint.jpg" alt="Blueprint: a light Merlin window with a liquid hole showing its blue technical drawing underneath"><span class="tag">Underpaint's liquid · on the product</span></div>
+    <div class="body">
+      <h2>Blueprint <span>Light · precise</span></h2>
+      <p>Underpaint's liquid reveal, aimed at the browser. A Merlin window drawn in code sits on top. Your cursor melts through it to the same window as a blue technical drawing, annotated: ⌘K, Spaces, split view, the ad slots it blocked. Then a quiet bento of features and a blueprint download card.</p>
+      <p class="try"><b>Try</b>Sweep across the window, especially the ads and the map. Scroll to the bento and hover the cards.</p>
+      <span class="open">Open Blueprint →</span>
+    </div>
+  </a>
+  <a class="card" href="9-flock/" style="--c:#9fb4ff">
+    <div class="shot"><img src="assets/thumbs/flock.jpg" alt="Flock: a dark starling murmuration on a pale evening sky, with a small blue falcon diving at it"><span class="tag">Murmuration · in daylight</span></div>
+    <div class="body">
+      <h2>Flock <span>Light · alive</span></h2>
+      <p>Murmuration on a pale evening sky. A merlin is a small falcon that hunts starlings, so your cursor flies one and the flock bends around it. Scroll and the same 28,000 birds settle into the browser: the window, three stacked Spaces, a page whose ads drop out, and finally the mark.</p>
+      <p class="try"><b>Try</b>Dive the merlin through the middle of the flock. Scroll slowly and watch the ads fall away.</p>
+      <span class="open">Open Flock →</span>
+    </div>
+  </a>
+  <a class="card" href="10-showcase/" style="--c:#8fb0ff">
+    <div class="shot"><img src="assets/thumbs/showcase.jpg" alt="Showcase: a huge blue serif Merlin wordmark with a live browser window visible inside the letters"><span class="tag">Gallery's wordmark · a live window</span></div>
+    <div class="body">
+      <h2>Showcase <span>Light · editorial</span></h2>
+      <p>Gallery's wordmark, but the letters show the real thing: a live Merlin window built in HTML. Fly through the "l" onto a blue desk, then walk seven rooms with a museum placard for each: tabs, Spaces, split view, blocking, picture in picture, ⌘K and, last, link hints.</p>
+      <p class="try"><b>Try</b>Scroll into the l. Use the room list to jump around. Press f on the last room.</p>
+      <span class="open">Open Showcase →</span>
+    </div>
+  </a>
+</section>
+
+<div class="round"><h3>Round one</h3><span>After your references, plus two of mine</span></div>
+<main class="grid">
+  <a class="card" href="1-underpaint/" style="--c:#f6d44a">
+    <div class="shot"><img src="assets/thumbs/underpaint.jpg" alt="Underpaint: the falcon painting with a liquid hole showing an ultramarine engraving and a yellow hint label"><span class="tag">after Lando Norris · liquid reveal</span></div>
+    <div class="body">
+      <h2>Underpaint <span>Light · painterly</span></h2>
+      <p>The falcon painting sits on top. Your cursor melts through it like liquid and shows the same scene underneath as an ultramarine engraving, tagged with Merlin's yellow link hints. Then a giant mixed-type manifesto and a hover-reveal feature list.</p>
+      <p class="try"><b>Try</b>Sweep the cursor across the falcon's head. Scroll slowly through the manifesto. Hover the feature rows.</p>
+      <span class="open">Open Underpaint →</span>
+    </div>
+  </a>
+
+  <a class="card" href="2-murmuration/" style="--c:#9fb4ff">
+    <div class="shot"><img src="assets/thumbs/murmuration.jpg" alt="Murmuration: the falcon made of thousands of ice-white particles on a night-blue ground"><span class="tag">after Igloo Inc. · 3D particles</span></div>
+    <div class="body">
+      <h2>Murmuration <span>Dark · cinematic</span></h2>
+      <p>26,000 ice particles gather into the falcon, then re-form as a keyboard, a Merlin window with live hint labels and a portal around the download button as you scroll. Mono HUD labels point at the keys, Igloo-style.</p>
+      <p class="try"><b>Try</b>Brush the falcon to scatter the flock. Scroll slowly through all four shapes and watch the labels track them.</p>
+      <span class="open">Open Murmuration →</span>
+    </div>
+  </a>
+
+  <a class="card" href="3-gallery/" style="--c:#8fb0ff">
+    <div class="shot"><img src="assets/thumbs/gallery.jpg" alt="Gallery: a huge serif Merlin wordmark with the painted alpine film playing inside the letters"><span class="tag">painterly editorial · exhibition</span></div>
+    <div class="body">
+      <h2>Gallery <span>Light · cultured</span></h2>
+      <p>Merlin as an exhibition. The painted film plays inside a giant wordmark that you fly into through the "l". The eight app icons recolour the whole page, the scenes hang in a sideways gallery, and features read as wall labels.</p>
+      <p class="try"><b>Try</b>Scroll into the wordmark. Pick Orchid or Graphite under the big icon. Walk the scene gallery sideways.</p>
+      <span class="open">Open Gallery →</span>
+    </div>
+  </a>
+
+  <a class="card" href="4-home-row/" style="--c:#f6d44a">
+    <div class="shot"><img src="assets/thumbs/home-row.jpg" alt="Home Row: huge black stretching headline on hint yellow above a row of 3D keycaps"><span class="tag">kinetic type · the page is a Merlin tab</span></div>
+    <div class="body">
+      <h2>Home Row <span>Loud · hands-on</span></h2>
+      <p>Hint yellow, end to end. The page runs on Merlin's own keys: <kbd>j</kbd> <kbd>k</kbd> scroll, <kbd>f</kbd> labels every link, <kbd>J</kbd> <kbd>K</kbd> and <kbd>⌃w</kbd> <kbd>v</kbd> drive a live demo window, <kbd>yy</kbd> copies the install line. The headline stretches toward your cursor.</p>
+      <p class="try"><b>Try</b>Press f, then type a label. In the demo, press J, K and ⌃w then v. Press ? for the list.</p>
+      <span class="open">Open Home Row →</span>
+    </div>
+  </a>
+</main>
+
+<div class="round"><h3>Round two</h3><span>Original ideas · interactive · modal keys only as a hidden extra (press f)</span></div>
+<section class="grid three" aria-label="Round two">
+  <a class="card" href="5-prism/" style="--c:#b18cff">
+    <div class="shot"><img src="assets/thumbs/prism.jpg" alt="Prism: a refractive glass falcon over a night painting, bending the words See the web clearly"><span class="tag">3D glass · refraction</span></div>
+    <div class="body">
+      <h2>Prism <span>Dark · luxurious</span></h2>
+      <p>The falcon cut from thick optical glass. The headline and the paintings refract through it with rainbow edges. Scroll and it glides beside each chapter while the scene behind dissolves into the next. The eight icon colourways tint the glass.</p>
+      <p class="try"><b>Try</b>Drag anywhere to spin the glass. Scroll to Looks and pick Orchid or Citron.</p>
+      <span class="open">Open Prism →</span>
+    </div>
+  </a>
+  <a class="card" href="6-tab-storm/" style="--c:#ff8a5c">
+    <div class="shot"><img src="assets/thumbs/tab-storm.jpg" alt="Tab Storm: browser tabs piled on a huge headline reading All the tabs. None of the mess."><span class="tag">physics playground</span></div>
+    <div class="body">
+      <h2>Tab Storm <span>Light · playful</span></h2>
+      <p>Two dozen real tabs rain onto the headline and pile up. Throw them, close them, then hit Tidy up and they fly into Spaces. Below: a sidebar you swipe between spaces, tabs you drag into a split, and an ad shower the blocker zaps.</p>
+      <p class="try"><b>Try</b>Fling a tab, then Tidy up. Turn Blocking off, wait, turn it back on.</p>
+      <span class="open">Open Tab Storm →</span>
+    </div>
+  </a>
+  <a class="card" href="7-above/" style="--c:#ffb48c">
+    <div class="shot"><img src="assets/thumbs/above.jpg" alt="Above the Clouds: a sunrise over a sea of clouds with the falcon flying beside the words Browse in full flight"><span class="tag">scroll flight · 3D sky</span></div>
+    <div class="body">
+      <h2>Above the Clouds <span>Bright · cinematic</span></h2>
+      <p>Scrolling is flying. You cross a sea of clouds from dawn to dusk, through peaks and cloud banks, and each feature is a word in the sky you fly through. The falcon leads the way and comes back for the landing.</p>
+      <p class="try"><b>Try</b>Steer with the cursor. Scroll fast to see the wind streaks and the speed readout.</p>
+      <span class="open">Open Above the Clouds →</span>
+    </div>
+  </a>
+</section>
+
+<footer>
+  <p>Best viewed on a desktop browser at full width; every prototype also works on a phone. Download links point at the latest GitHub release, and the Homebrew line is the real one from the README.</p>
+  <p>The prototypes use the painted falcon, the eight icon colourways and the Night Watch scenes already in the repository. No new imagery was invented. Round two builds its 3D scenes from the Merlin mark itself. Rounds three and four use no imagery at all: the window, its blueprint and the flock are drawn in code from Merlin's own palette and mark.</p>
+</footer>
+</body>
+</html>
