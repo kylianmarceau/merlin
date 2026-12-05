@@ -13,8 +13,8 @@ import { Icon, geometry, opacity, radius, space, useBreathe, useEased, useTheme,
 export const Favicon = React.memo(function Favicon({ tab, large = false, busy = false, badges = false }: {
   tab: Tab; large?: boolean; busy?: boolean;
   /**
-   * Shows a Safari badge for WebKit tabs and a sound badge for muted or
-   * paused tabs. Pinned tabs keep their icon when their page unloads.
+   * Shows a Safari badge for WebKit tabs and a sound badge for unpinned
+   * tabs that are muted or paused. Pinned tabs keep their icon when their page unloads.
    */
   badges?: boolean;
 }) {
@@ -29,7 +29,7 @@ export const Favicon = React.memo(function Favicon({ tab, large = false, busy = 
       backgroundColor: colors.engineBadge }}>
       <Icon name="safari" tone="iconSecondary" size="chevron" />
     </View>}
-    {badges && !asleep && <SoundBadge tab={tab} />}
+    {badges && !asleep && !tab.pinned && <SoundBadge tab={tab} />}
   </Animated.View>;
 });
 
@@ -83,8 +83,9 @@ function PageIcon({ tab, large }: { tab: Tab; large: boolean }) {
   const key = tab.favicon ?? '';
   const { icon: url, tone } = useVisibleIcon(key);
   useEffect(() => { if (key && !url) actions.loadFavicon(tab.id, key); }, [actions, tab.id, key, url]);
-  const fallback = tab.audible ? 'speaker.wave.2' : isStartUrl(tab.url) ? 'magnifyingglass' : 'globe';
-  return <IconSlot large={large} url={url} tone={tone} fallback={fallback} fallbackTone={tab.loading && !tab.audible ? 'tabLoading' : 'iconSecondary'} />;
+  const showSpeaker = !tab.pinned && tab.audible;
+  const fallback = showSpeaker ? 'speaker.wave.2' : isStartUrl(tab.url) ? 'magnifyingglass' : 'globe';
+  return <IconSlot large={large} url={url} tone={tone} fallback={fallback} fallbackTone={tab.loading && !showSpeaker ? 'tabLoading' : 'iconSecondary'} />;
 }
 
 /**

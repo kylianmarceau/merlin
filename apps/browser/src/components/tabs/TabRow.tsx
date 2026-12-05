@@ -233,9 +233,6 @@ export const FavouriteTile = React.memo(function FavouriteTile({ tab, active, wi
         <Favicon tab={tab} large busy={tab.loading && !active} badges />
         {unread !== null && <UnreadBadge unread={unread} late={shown.current} />}
       </View>
-      {((tab.audible && !tab.muted) || (tab.muted && hovered)) && <View style={{ position: 'absolute', top: space.hair, right: space.hair }}>
-        <SoundButton tab={tab} title={title} />
-      </View>}
       {/* A tile that has left its pinned page says so with a dot under the icon. */}
       {away && <View pointerEvents="none" style={{ position: 'absolute', bottom: space.xs, width: space.xs, height: space.xs,
         borderRadius: radius.pill, backgroundColor: colors.iconSecondary }} />}

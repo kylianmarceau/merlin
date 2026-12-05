@@ -310,8 +310,7 @@ const StripTab = React.memo(function StripTab({ tab, slot, active, pinned, dragF
   const pan = useTabPan({ onDrag, onDrop });
   const ref = useRef<View>(null);
   const title = tabTitle(tab);
-  const sound = tab.audible || tab.muted;
-  const showSound = sound && (!tab.muted || hovered);
+  const showSound = !pinned && (tab.muted ? hovered : tab.audible);
   const trailing = geometry.stripCloseInset + (Number(showSound) + Number(closeOn || close.mounted)) * geometry.iconButton;
   const titleRoom = slot.width - geometry.stripLabelInset - geometry.favicon - geometry.stripLabelGap - trailing;
   const face = pinned ? pinFace : tabFace;
@@ -364,7 +363,7 @@ const StripTab = React.memo(function StripTab({ tab, slot, active, pinned, dragF
             onPress={() => { actions.closeHoverCard(); void actions.closeTab(tab.id); }} />
         </Animated.View>}
       </View>}
-      {/* An icon-only tab (pinned, or crowded) shows its sound as a small badge you can press. */}
+      {/* A crowded unpinned tab shows its sound as a small badge you can press. */}
       {iconOnly && showSound && <View style={{ position: 'absolute', right: -space.hair,
         top: (geometry.strip - space.xs) / 2 - geometry.iconButton - rowTop }}>
         <SoundButton tab={tab} title={title} />
