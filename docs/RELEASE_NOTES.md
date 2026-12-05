@@ -1,4 +1,4 @@
-Merlin 0.5.36-beta.2, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.5.36, a keyboard-driven browser for macOS built on Chromium.
 
 > **Updating from 0.5.31 or earlier? Install manually once.** Since 0.5.32, Merlin
 > is signed with a new release certificate, because the previous one was lost.
@@ -14,7 +14,11 @@ Merlin 0.5.36-beta.2, a keyboard-driven browser for macOS built on Chromium.
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux are not supported.
 
-## What's new in 0.5.36-beta.2
+## What's new in 0.5.36
+
+* **Instant Picture in Picture.** Video keeps playing as it floats out
+  immediately when you switch tabs. On a WebKit page, switching back while
+  the video is floating out returns it to the page immediately.
 
 * **Reopen a closed Space.** `:space close` keeps the Space’s data.
   Reopen it with `:space go` and its name. Permanent deletion asks for
@@ -40,34 +44,23 @@ or later (raised from macOS 13 in 0.1.0-beta.1). Intel Macs, Windows and Linux a
   Switching tabs reuses the recent-download list, and disabling global
   blocking releases the filter matcher.
 
-This candidate uses Chromium 159.0.8154.34. The package’s Build info
+This release uses Chromium 159.0.8154.34. The package’s Build info
 records the engine freshness check and the source and binary identities.
 All 47 native content-blocking browser tests and all 23 native modal
 browser unit tests passed on Apple Silicon.
 
-An isolated, re-signed copy from the disk image passed 210 end-to-end tests,
+These browser binaries passed 210 end-to-end tests in an isolated copy,
 including desktop downloads and Picture in Picture. Replacing the public
 0.5.34 app in a disposable profile preserved bookmarks, history, workspaces,
 a saved credential in the test keychain and a custom scroll setting.
+Fresh-account installation, real keychain and permission retention, and
+installation on macOS 14 Sonoma are still awaiting hands-on verification.
 
 On a 16 GiB M2, the resting welcome screen used 249 MiB, down from 794 MiB
 on 0.5.34. After the New Tab entrance finished, CPU use fell from 8.38% to
 0.52% of one core. The 100-tab workload used 2,417 MiB against 2,400 MiB on
 0.5.34. Five warm launches took a median 665 ms to show a window, compared
 with 604 ms on 0.5.34. These measurements used local pages on AC power.
-
-## What's new in 0.5.35
-
-* **Instant Picture in Picture.** When you switch away from a playing
-  video, it now floats immediately. The floating window appears at once
-  instead of fading in over half a second, and the video keeps playing
-  smoothly through the switch instead of freezing for a moment.
-* **WebKit video comes back right away.** On Netflix and other sites that
-  open in WebKit, switching back to the tab while the video is still
-  floating out now returns it to the page immediately. Before, it stayed
-  floating for up to a second.
-
-The separate Chromium `browser_tests` binary was unavailable for this release.
 
 ## What's new in 0.5.34
 
