@@ -19,6 +19,7 @@ use merlin_theme::tokens::geometry;
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::favicon::Favicon;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
+use merlin_ui::menu::context_menu;
 use merlin_ui::motion::use_eased;
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
@@ -141,7 +142,11 @@ pub fn tab_row(model: &Entity<WindowModel>, tab: &Arc<Tab>, active: bool, window
         .child(main)
         .children(sound_button)
         .child(close);
-    interaction.wire(row, true).into_any_element()
+    let (menu_model, menu_tab) = (model.clone(), tab.id.clone());
+    let row = context_menu(interaction.wire(row, true), move |_, cx| {
+        menu_model.update(cx, |model, cx| model.tab_menu(menu_tab.clone(), cx));
+    });
+    row.into_any_element()
 }
 
 /// A group's colour as a role.

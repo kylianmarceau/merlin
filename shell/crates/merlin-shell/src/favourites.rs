@@ -21,6 +21,7 @@ use merlin_theme::chrome::{pinned_tile_ring, pinned_tile_tint};
 use merlin_theme::tokens::geometry;
 use merlin_theme::{Mode, Role, Theme};
 use merlin_ui::favicon::Favicon;
+use merlin_ui::menu::context_menu;
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
@@ -199,7 +200,11 @@ fn favourite_tile(
                 }
             });
         });
-    interaction.wire(tile, true).into_any_element()
+    let (menu_model, menu_tab) = (model.clone(), tab.id.clone());
+    let tile = context_menu(interaction.wire(tile, true), move |_, cx| {
+        menu_model.update(cx, |model, cx| model.tab_menu(menu_tab.clone(), cx));
+    });
+    tile.into_any_element()
 }
 
 #[allow(clippy::too_many_arguments, reason = "a tile's facts, each read once")]

@@ -97,6 +97,13 @@ impl WindowModel {
         }
     }
 
+    /// Shows the engine's snapshot again with the window's own overlays
+    /// (tab names and symbols, WebKit's pages).
+    pub fn refresh_overlay(&mut self, prefs: &merlin_state::ShellPrefs, cx: &mut Context<Self>) {
+        self.store.refresh_overlay(prefs);
+        cx.notify();
+    }
+
     /// Keeps an icon, forgetting the oldest past the cache's limit.
     pub fn remember_favicon(&mut self, key: &str, url: &str, cx: &mut Context<Self>) {
         self.store.remember_favicon(key, url);

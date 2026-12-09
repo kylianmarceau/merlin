@@ -24,6 +24,7 @@ mod prefs;
 mod recovery;
 mod sidebar;
 mod status_line;
+mod tab_menu;
 mod toolbar;
 mod trace;
 
