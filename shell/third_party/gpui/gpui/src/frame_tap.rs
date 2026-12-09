@@ -8,6 +8,15 @@ pub const FRAME_TAP_ENV: &str = "ARDIA_FRAME_TAP";
 pub const BACKGROUND_ENV: &str = "ARDIA_BACKGROUND";
 
 static FRAME_TAP_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+/// Merlin: windows keep drawing while hidden or occluded (a test instance,
+/// whose windows sit behind the user's). Set before any window opens.
+static DRAW_HIDDEN_WINDOWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Merlin: makes windows opened from now on keep drawing while hidden or
+/// occluded, as the frame tap's do, without tapping frames.
+pub fn set_draw_hidden_windows(draw: bool) {
+    DRAW_HIDDEN_WINDOWS.store(draw, std::sync::atomic::Ordering::Relaxed);
+}
 
 pub fn frame_tap_dir() -> Option<&'static Path> {
     FRAME_TAP_DIR
@@ -21,7 +30,7 @@ pub fn frame_tap_dir() -> Option<&'static Path> {
 }
 
 pub fn films_hidden_windows() -> bool {
-    frame_tap_dir().is_some()
+    frame_tap_dir().is_some() || DRAW_HIDDEN_WINDOWS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn frame_tap_dir_from(tap: Option<&OsStr>, background: Option<&OsStr>) -> Option<PathBuf> {

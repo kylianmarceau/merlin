@@ -38,6 +38,12 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         return;
     }
     crate::trace::mark("gpui-start");
+    // A test instance runs in the background, behind whatever else is on
+    // screen; its windows draw anyway, as the React shell's did, so the
+    // e2e suite can see them draw and fail.
+    if std::env::args().any(|arg| arg == "--merlin-test-shell-api") {
+        gpui::frame_tap::set_draw_hidden_windows(true);
+    }
     let handle = gpui_platform::attached_macos_application().run_embedded(|cx| {
         crate::recovery::install_hook();
         merlin_macos::input::on_panic(crate::recovery::failed_outside_drawing);

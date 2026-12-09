@@ -26,11 +26,12 @@ loop and shows native views (pages, WebKit tabs) under its own content.
 | Licence | Apache-2.0 (`shell/third_party/gpui/LICENSE`), Zed Industries and the Ardia authors |
 | Lockfile | `shell/Cargo.lock`, seeded from Ardia's at the same commit |
 
-Copied whole and unchanged. Later cherry-picks are listed here, newest first:
+Copied whole. Later cherry-picks and Merlin's own edits are listed here,
+newest first:
 
 | Date | From | Change |
 |---|---|---|
-| — | — | none yet |
+| 2026-12-09 | Merlin | `frame_tap::set_draw_hidden_windows`: a test instance's windows keep drawing while hidden or occluded, as the frame tap's do, so the e2e suite can see them draw behind other apps' windows |
 
 To update: copy `third_party/gpui` from a newer Ardia commit, record it
 above, build `shell/` and run its tests and the e2e suite.
