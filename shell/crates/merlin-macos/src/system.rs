@@ -121,6 +121,26 @@ pub fn haptic(kind: Haptic) {
     }
 }
 
+/// The release this app is (`MerlinVersion` in its Info.plist), or `None`
+/// for a development build.
+pub fn release_version() -> Option<String> {
+    let key = NSString::from_str("MerlinVersion");
+    // SAFETY: `mainBundle` returns the process's bundle; reading an
+    // Info.plist key returns an object or nil, which is checked to be a
+    // string before it is read as one.
+    unsafe {
+        let bundle: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
+        let value: *mut AnyObject = msg_send![bundle, objectForInfoDictionaryKey: &*key];
+        let value = value.as_ref()?;
+        let is_string: bool = msg_send![value, isKindOfClass: class!(NSString)];
+        if !is_string {
+            return None;
+        }
+        let value = &*(value as *const AnyObject).cast::<NSString>();
+        Some(value.to_string()).filter(|v| !v.is_empty())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

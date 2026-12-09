@@ -45,8 +45,44 @@ struct Hooked {
     make_first_responder: Imp,
 }
 
+/// What hears a panic in input handling.
+type PanicHandler = Box<dyn Fn(String)>;
+
 thread_local! {
     static HOOKED: RefCell<Vec<Hooked>> = const { RefCell::new(Vec::new()) };
+    static ON_PANIC: RefCell<Option<PanicHandler>> = const { RefCell::new(None) };
+}
+
+/// Calls `handler` with the message when handling a window's input panics
+/// (a GPUI listener failed). The event is dropped; AppKit carries on.
+pub fn on_panic(handler: impl Fn(String) + 'static) {
+    ON_PANIC.with_borrow_mut(|slot| *slot = Some(Box::new(handler)));
+}
+
+/// The message a panic carried.
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic without a message".to_owned())
+}
+
+/// Runs an input hook's body, which must never unwind into AppKit.
+fn guarded<R>(fallback: R, body: impl FnOnce() -> R) -> R {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(result) => result,
+        Err(payload) => {
+            let message = panic_message(payload.as_ref());
+            log::error!("handling a window's input panicked: {message}");
+            ON_PANIC.with_borrow(|handler| {
+                if let Some(handler) = handler {
+                    handler(message);
+                }
+            });
+            fallback
+        }
+    }
 }
 
 /// The hooked class `this` is (or inherits from), nearest first.
@@ -95,6 +131,10 @@ unsafe fn call_bool(imp: Imp, this: &AnyObject, sel: Sel, argument: *mut AnyObje
 }
 
 extern "C-unwind" fn send_event(this: &AnyObject, sel: Sel, event: *mut AnyObject) {
+    guarded((), || send_event_inner(this, sel, event))
+}
+
+fn send_event_inner(this: &AnyObject, sel: Sel, event: *mut AnyObject) {
     let Some(hooked) = hooked_for(this) else { return };
     let Some(event_ptr) = NonNull::new(event.cast::<c_void>()) else { return };
     // SAFETY: `this` is a live window and `event` a live NSEvent; the closure
@@ -105,6 +145,10 @@ extern "C-unwind" fn send_event(this: &AnyObject, sel: Sel, event: *mut AnyObjec
 }
 
 extern "C-unwind" fn key_down(this: &AnyObject, sel: Sel, event: *mut AnyObject) {
+    guarded((), || key_down_inner(this, sel, event))
+}
+
+fn key_down_inner(this: &AnyObject, sel: Sel, event: *mut AnyObject) {
     let Some(hooked) = hooked_for(this) else { return };
     let Some(event_ptr) = NonNull::new(event.cast::<c_void>()) else { return };
     // SAFETY: As in `send_event`.
@@ -114,6 +158,10 @@ extern "C-unwind" fn key_down(this: &AnyObject, sel: Sel, event: *mut AnyObject)
 }
 
 extern "C-unwind" fn perform_key_equivalent(this: &AnyObject, sel: Sel, event: *mut AnyObject) -> Bool {
+    guarded(Bool::NO, || perform_key_equivalent_inner(this, sel, event))
+}
+
+fn perform_key_equivalent_inner(this: &AnyObject, sel: Sel, event: *mut AnyObject) -> Bool {
     let Some(hooked) = hooked_for(this) else { return Bool::NO };
     let Some(event_ptr) = NonNull::new(event.cast::<c_void>()) else { return Bool::NO };
     // SAFETY: As in `send_event`.
@@ -124,6 +172,10 @@ extern "C-unwind" fn perform_key_equivalent(this: &AnyObject, sel: Sel, event: *
 }
 
 extern "C-unwind" fn make_first_responder(this: &AnyObject, sel: Sel, responder: *mut AnyObject) -> Bool {
+    guarded(Bool::NO, || make_first_responder_inner(this, sel, responder))
+}
+
+fn make_first_responder_inner(this: &AnyObject, sel: Sel, responder: *mut AnyObject) -> Bool {
     let Some(hooked) = hooked_for(this) else { return Bool::NO };
     let responder_ptr = NonNull::new(responder.cast::<c_void>());
     // SAFETY: `this` is a live window and `responder` null or a live

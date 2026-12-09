@@ -13,6 +13,7 @@ mod gpui_app;
 mod host;
 mod look;
 mod platform;
+mod recovery;
 mod trace;
 
 merlin_abi::shell_main!(host::Shell::new());

@@ -9,6 +9,7 @@ pub mod favourite_grid;
 pub mod geometry;
 pub mod glass;
 pub mod hover;
+pub mod recovery;
 pub mod omnibox;
 pub mod pinned;
 pub mod prefs;

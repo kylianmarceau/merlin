@@ -145,16 +145,7 @@ impl ShellHost for Shell {
     fn reload(&self, reason: &str) {
         log::info!("reloading Merlin's interface: {reason}");
         if gpui_app::booted() {
-            gpui_app::later(|cx| {
-                let windows: Vec<_> = cx.global::<Windows>().0.values().cloned().collect();
-                for (handle, view) in windows {
-                    if let Some(view) = view.upgrade() {
-                        let _ = handle.update(cx, |_, window, cx| {
-                            view.update(cx, |view, cx| view.rebuild(window, cx));
-                        });
-                    }
-                }
-            });
+            gpui_app::later(crate::recovery::rebuild_every_window);
         }
     }
 }

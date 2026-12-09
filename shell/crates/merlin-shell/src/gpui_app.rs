@@ -39,6 +39,8 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
     }
     crate::trace::mark("gpui-start");
     let handle = gpui_platform::attached_macos_application().run_embedded(|cx| {
+        crate::recovery::install_hook();
+        merlin_macos::input::on_panic(crate::recovery::failed_outside_drawing);
         merlin_ui::field::bind_keys(cx);
         merlin_ui::icon::install_symbols(crate::platform::draw_symbol, cx);
         merlin_ui::menu::install_menus(crate::platform::show_menu, cx);
@@ -54,7 +56,8 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
     crate::trace::mark("gpui-started");
 }
 
-/// Runs `work` in GPUI on the next turn of the run loop.
+/// Runs `work` in GPUI on the next turn of the run loop. A panic in it
+/// recovers as one outside drawing does ([`crate::recovery`]).
 pub fn later(work: impl FnOnce(&mut App) + 'static) {
     GPUI.with(|gpui| {
         let Some(gpui) = gpui.get() else {
@@ -62,7 +65,15 @@ pub fn later(work: impl FnOnce(&mut App) + 'static) {
             return;
         };
         let app = gpui.app.clone();
-        gpui.executor.spawn(async move { app.update(work) }).detach();
+        gpui.executor
+            .spawn(async move {
+                app.update(|cx| {
+                    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(cx))) {
+                        crate::recovery::failed_outside_drawing(merlin_macos::input::panic_message(payload.as_ref()));
+                    }
+                })
+            })
+            .detach();
     });
 }
 
