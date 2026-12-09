@@ -1,0 +1,857 @@
+//! One store per window (`state/store.ts`). Chromium owns browser state and
+//! sends it as snapshots; the store adds only what the shell itself decides:
+//! which panel or popover is open, notices, address suggestions, icons and
+//! anchor places. Tabs the shell shows in WebKit are drawn over Chromium's:
+//! `snapshot` is what the window shows, `engine_snapshot` what Chromium sent.
+//!
+//! The store never calls Chromium. Handling an event returns the
+//! [`Effect`]s its owner carries out, so it is tested without a window.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
+
+use merlin_protocol::vocabulary::{PaletteKey, Panel as NativePanel};
+use merlin_protocol::{Call, Download, EngineEvent, Snapshot, Tab};
+
+use crate::favourite_grid::GridZone;
+use crate::geometry::{Panes, Rect};
+use crate::omnibox::{accept_results, Omnibox};
+use crate::pinned::PinnedHome;
+use crate::prefs::{CommandBarPlace, ShellPrefs};
+use crate::spaces::{own_spaces, space_view};
+use crate::tab_drag::{remember_active, TabDrag};
+use crate::tab_looks::{dress_snapshot, TabLooks};
+use crate::workspace_theme::WorkspaceTheme;
+
+/// A sheet or dialog over the window. `Location` is ⌘L's centred field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Panel {
+    Updates,
+    Settings,
+    History,
+    Bookmarks,
+    Downloads,
+    Command,
+    NewTab,
+    Location,
+}
+
+/// The shell's own popovers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PopoverName {
+    Extensions,
+    Downloads,
+}
+
+/// Places popovers attach to; `Page` is where pages show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum AnchorName {
+    Site,
+    Requests,
+    Extensions,
+    Downloads,
+    Address,
+    Page,
+}
+
+/// Which side a hover card opens on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardSide {
+    Right,
+    Below,
+}
+
+/// A tab's hover card.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoverCard {
+    pub tab_id: String,
+    pub anchor: Rect,
+    pub side: CardSide,
+}
+
+/// Naming a tab group, a tab, a folder or a space.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GroupDialog {
+    New { tab_id: String },
+    Rename { group_id: String },
+    RenameTab { tab_id: String },
+    RenameFolder { folder_id: String },
+    /// A new space with the colour it will take, and whether it keeps data of its own.
+    NewSpace { theme: Option<WorkspaceTheme>, own_data: bool },
+    RenameSpace { space_id: String },
+}
+
+/// A notice under the toolbar. `serial` tells notices with the same words apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusMessage {
+    pub text: String,
+    pub is_error: bool,
+    pub serial: u64,
+}
+
+/// Whether an icon is all one dark or light colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconTone {
+    Dark,
+    Light,
+    Mixed,
+    Colour,
+}
+
+/// A two-finger swipe over the page, as Chromium reports it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HistorySwipe {
+    pub back: bool,
+    pub progress: f64,
+    pub ready: bool,
+    pub ended: bool,
+}
+
+/// The last change of space, for the slide between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpaceMove {
+    /// 1 to the right.
+    pub direction: i8,
+    pub serial: u64,
+}
+
+/// A favourite folder opened under its tile.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenFolder {
+    pub folder_id: String,
+    pub anchor: Rect,
+}
+
+/// `BrowserState`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserState {
+    /// What the window shows: Chromium's snapshot, WebKit tabs as WebKit shows them.
+    pub snapshot: Option<Arc<Snapshot>>,
+    /// Chromium's own snapshot.
+    pub engine_snapshot: Option<Arc<Snapshot>>,
+    pub connection_error: Option<String>,
+    pub panel: Option<Panel>,
+    pub return_to_page: bool,
+    pub popover: Option<PopoverName>,
+    /// A quiet request the person chose to see.
+    pub revealed_prompt_id: Option<String>,
+    pub status_message: Option<StatusMessage>,
+    pub address_focus: u64,
+    pub address_revert: u64,
+    pub omnibox: Option<Omnibox>,
+    /// Icon data URLs by favicon key, oldest first.
+    pub favicons: HashMap<String, String>,
+    favicon_order: VecDeque<String>,
+    pub icon_tones: HashMap<String, IconTone>,
+    pub anchors: BTreeMap<AnchorName, Rect>,
+    pub window_size: (f64, f64),
+    /// Counts new downloads' icons reaching the downloads button.
+    pub download_landings: u64,
+    pub tab_drag: Option<TabDrag>,
+    /// Where each page on screen is, by tab.
+    pub panes: Panes,
+    pub favourite_zone: Option<GridZone>,
+    /// A tab dragged over the favourites, and the slot it would be pinned into.
+    pub pin_drop: Option<(String, usize)>,
+    /// Tabs most recently active first.
+    pub recent_tabs: Vec<String>,
+    pub group_dialog: Option<GroupDialog>,
+    pub open_folder: Option<OpenFolder>,
+    pub hover_card: Option<HoverCard>,
+    /// The hidden tabs, slid in over the page.
+    pub peeking: bool,
+    /// The window is in front.
+    pub window_key: bool,
+    /// macOS reports visible window content and normal power mode.
+    pub ambient_motion: bool,
+    /// Which of the window's edges meet the screen's: (left, top).
+    pub screen_edges: (bool, bool),
+    /// Deepest centre that keeps each window button inside its title bar.
+    pub window_buttons_max_center: f64,
+    pub history_swipe: Option<HistorySwipe>,
+    pub tab_looks: TabLooks,
+    /// Where each pinned tab started, by tab.
+    pub pinned_homes: BTreeMap<String, PinnedHome>,
+    /// The space the window shows; `None` in windows without spaces.
+    pub active_space: Option<String>,
+    /// The tab last selected in each space.
+    pub last_selected: BTreeMap<String, String>,
+    /// Every tab as `snapshot` would show them without spaces.
+    pub all_tabs: Vec<Arc<Tab>>,
+    pub space_move: Option<SpaceMove>,
+    /// Tests only: the window's interface fails as it next draws.
+    pub fail_in_render: bool,
+}
+
+impl Default for BrowserState {
+    fn default() -> Self {
+        Self {
+            snapshot: None,
+            engine_snapshot: None,
+            connection_error: None,
+            panel: None,
+            return_to_page: false,
+            popover: None,
+            revealed_prompt_id: None,
+            status_message: None,
+            address_focus: 0,
+            address_revert: 0,
+            omnibox: None,
+            favicons: HashMap::new(),
+            favicon_order: VecDeque::new(),
+            icon_tones: HashMap::new(),
+            anchors: BTreeMap::new(),
+            window_size: (0.0, 0.0),
+            download_landings: 0,
+            tab_drag: None,
+            panes: Vec::new(),
+            favourite_zone: None,
+            pin_drop: None,
+            recent_tabs: Vec::new(),
+            group_dialog: None,
+            open_folder: None,
+            hover_card: None,
+            peeking: false,
+            window_key: true,
+            ambient_motion: true,
+            screen_edges: (true, true),
+            window_buttons_max_center: 0.0,
+            history_swipe: None,
+            tab_looks: TabLooks::new(),
+            pinned_homes: BTreeMap::new(),
+            active_space: None,
+            last_selected: BTreeMap::new(),
+            all_tabs: Vec::new(),
+            space_move: None,
+            fail_in_render: false,
+        }
+    }
+}
+
+/// Draws the shell's own changes (WebKit tabs) over a Chromium snapshot.
+pub type SnapshotOverlay = Box<dyn Fn(&Arc<Snapshot>) -> Arc<Snapshot>>;
+
+/// What the store's owner does after an event.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// Make this call; a failure is shown as a status message.
+    Call(Call),
+    /// Read a current snapshot, accept it, then [`BrowserStore::retire_palette_after`].
+    RetirePalette(Panel),
+    /// A :space command for the window's spaces.
+    SpaceCommand { verb: String, arg: String, space_id: String },
+    /// Tests only: panic from a timer, outside drawing.
+    PanicInTimer,
+}
+
+const FAVICON_LIMIT: usize = 300;
+
+/// A window's store.
+pub struct BrowserStore {
+    pub window_id: String,
+    pub state: BrowserState,
+    overlay: Option<SnapshotOverlay>,
+    serial: u64,
+}
+
+impl std::fmt::Debug for BrowserStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BrowserStore").field("window_id", &self.window_id).finish_non_exhaustive()
+    }
+}
+
+fn is_blank(url: &str) -> bool {
+    url == "about:blank" || url.starts_with("chrome://") || url.starts_with("merlin://")
+}
+
+/// Each pinned tab's page when first seen pinned; unpinned and closed tabs
+/// are forgotten. `None` when nothing changed.
+pub fn remember_pinned_homes(homes: &BTreeMap<String, PinnedHome>, tabs: &[Arc<Tab>]) -> Option<BTreeMap<String, PinnedHome>> {
+    let mut next = BTreeMap::new();
+    let mut changed = false;
+    for tab in tabs.iter().filter(|t| t.pinned) {
+        let home = match homes.get(&tab.id) {
+            Some(home) => home.clone(),
+            None if !tab.url.is_empty() && !is_blank(&tab.url) => {
+                changed = true;
+                PinnedHome { url: tab.url.clone(), title: tab.title.clone() }
+            }
+            None => continue,
+        };
+        next.insert(tab.id.clone(), home);
+    }
+    (changed || next.len() != homes.len()).then_some(next)
+}
+
+/// Keeps the previous `Arc`s for tabs and downloads that did not change, so
+/// their rows skip drawing: a snapshot arrives whenever any tab loads, but
+/// usually only one row changed.
+pub fn share_unchanged(previous: &Snapshot, next: Snapshot) -> Snapshot {
+    fn reuse<T: PartialEq + HasId>(old: &[Arc<T>], fresh: Vec<Arc<T>>) -> Vec<Arc<T>> {
+        let by_id: HashMap<&str, &Arc<T>> = old.iter().map(|item| (item.id(), item)).collect();
+        let mut same = old.len() == fresh.len();
+        let merged: Vec<Arc<T>> = fresh
+            .into_iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let kept = match by_id.get(item.id()) {
+                    Some(before) if ***before == *item => (*before).clone(),
+                    _ => item,
+                };
+                if old.get(i).is_none_or(|o| !Arc::ptr_eq(o, &kept)) {
+                    same = false;
+                }
+                kept
+            })
+            .collect();
+        if same { old.to_vec() } else { merged }
+    }
+    let Snapshot { tabs, downloads, .. } = &next;
+    let (tabs, downloads) = (tabs.clone(), downloads.clone());
+    Snapshot { tabs: reuse(&previous.tabs, tabs), downloads: reuse(&previous.downloads, downloads), ..next }
+}
+
+/// Items kept by ID between snapshots.
+pub trait HasId {
+    fn id(&self) -> &str;
+}
+impl HasId for Tab {
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+impl HasId for Download {
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl BrowserStore {
+    pub fn new(window_id: impl Into<String>) -> Self {
+        Self { window_id: window_id.into(), state: BrowserState::default(), overlay: None, serial: 0 }
+    }
+
+    /// Sets how WebKit tabs are drawn over Chromium's snapshot.
+    pub fn set_overlay(&mut self, overlay: SnapshotOverlay) {
+        self.overlay = Some(overlay);
+    }
+
+    fn next_serial(&mut self) -> u64 {
+        self.serial += 1;
+        self.serial
+    }
+
+    /// What the window shows of Chromium's snapshot: WebKit's pages and the
+    /// tabs' own names over it, then only the space showing.
+    fn present(&self, engine: &Arc<Snapshot>, prefs: &ShellPrefs) -> (Arc<Snapshot>, Vec<Arc<Tab>>) {
+        let overlaid = self.overlay.as_ref().map_or_else(|| engine.clone(), |overlay| overlay(engine));
+        let dressed = dress_snapshot(&overlaid, &self.state.tab_looks);
+        let mine = own_spaces(&prefs.spaces, engine.data.as_deref());
+        let view = space_view(&dressed, &mine, self.state.active_space.as_deref());
+        (view, dressed.tabs.clone())
+    }
+
+    /// Applies a validated snapshot unless an equal or newer one from this
+    /// session is shown. True when it was applied.
+    pub fn accept_snapshot(&mut self, next: Snapshot, prefs: &ShellPrefs) -> bool {
+        let current = self.state.engine_snapshot.clone();
+        if let Some(current) = &current
+            && current.session == next.session
+            && current.revision >= next.revision
+        {
+            return false;
+        }
+        let engine = Arc::new(match &current {
+            Some(current) => share_unchanged(current, next),
+            None => next,
+        });
+        let ids: Vec<String> = engine.tabs.iter().map(|t| t.id.clone()).collect();
+        if let Some(recent) = remember_active(&self.state.recent_tabs, engine.active_tab_id.as_deref(), &ids) {
+            self.state.recent_tabs = recent;
+        }
+        let (snapshot, all_tabs) = self.present(&engine, prefs);
+        if let Some(homes) = remember_pinned_homes(&self.state.pinned_homes, &snapshot.tabs) {
+            self.state.pinned_homes = homes;
+        }
+        // A card for a tab that closed, or one the keyboard moved on from,
+        // goes; so does a peek once the tabs show again.
+        let before = self.state.snapshot.clone();
+        let keyed = before.as_ref().is_some_and(|before| {
+            before.active_tab_id != snapshot.active_tab_id
+                || before.tabs.len() != snapshot.tabs.len()
+                || (!before.find.as_ref().is_some_and(|f| f.visible) && snapshot.find.as_ref().is_some_and(|f| f.visible))
+                || before.modal.pending != snapshot.modal.pending
+        });
+        if self.state.hover_card.as_ref().is_some_and(|card| keyed || !snapshot.tabs.iter().any(|t| t.id == card.tab_id)) {
+            self.state.hover_card = None;
+        }
+        self.state.peeking = self.state.peeking && snapshot.modal.sidebar_hidden.unwrap_or(false);
+        let modal = &snapshot.modal;
+        let changed = before.as_ref().is_none_or(|b| b.modal.message != modal.message || b.modal.message_is_error != modal.message_is_error);
+        if !modal.message.is_empty() && changed {
+            let (text, is_error) = (modal.message.clone(), modal.message_is_error.unwrap_or(false));
+            let serial = self.next_serial();
+            self.state.status_message = Some(StatusMessage { text, is_error, serial });
+        }
+        self.state.engine_snapshot = Some(engine);
+        self.state.snapshot = Some(snapshot);
+        self.state.all_tabs = all_tabs;
+        self.state.connection_error = None;
+        true
+    }
+
+    /// Shows the snapshot again after the overlay's own state changed.
+    pub fn refresh_overlay(&mut self, prefs: &ShellPrefs) {
+        let Some(engine) = self.state.engine_snapshot.clone() else { return };
+        let (snapshot, all_tabs) = self.present(&engine, prefs);
+        self.state.snapshot = Some(snapshot);
+        self.state.all_tabs = all_tabs;
+    }
+
+    /// Shows a notice; returns its serial for [`Self::dismiss_status_message`].
+    pub fn show_status_message(&mut self, text: impl Into<String>, is_error: bool) -> u64 {
+        let serial = self.next_serial();
+        self.state.status_message = Some(StatusMessage { text: text.into(), is_error, serial });
+        serial
+    }
+
+    /// Hides the notice `serial`, if it still shows.
+    pub fn dismiss_status_message(&mut self, serial: u64) {
+        if self.state.status_message.as_ref().is_some_and(|m| m.serial == serial) {
+            self.state.status_message = None;
+        }
+    }
+
+    /// A failure: a notice once the window shows, else the connection error.
+    pub fn fail(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if self.state.snapshot.is_some() {
+            self.show_status_message(message, true);
+        } else {
+            self.state.connection_error = Some(message);
+        }
+    }
+
+    /// Native requests to open a panel. Extensions is a popover here.
+    pub fn open_native_panel(&mut self, panel: NativePanel) {
+        let panel = match panel.as_str() {
+            "extensions" => {
+                self.state.popover = Some(PopoverName::Extensions);
+                self.state.panel = None;
+                return;
+            }
+            "newTab" => {
+                // Command-T again while the pop-up is open asks its field for the focus.
+                if self.state.panel == Some(Panel::NewTab) {
+                    self.state.address_focus += 1;
+                }
+                Panel::NewTab
+            }
+            "settings" => Panel::Settings,
+            "history" => Panel::History,
+            "bookmarks" => Panel::Bookmarks,
+            "downloads" => Panel::Downloads,
+            _ => Panel::Updates,
+        };
+        self.state.return_to_page =
+            matches!(panel, Panel::Settings | Panel::History | Panel::Bookmarks | Panel::Downloads) || (panel == Panel::NewTab && self.state.return_to_page);
+        if panel == Panel::NewTab {
+            self.state.return_to_page = false;
+        }
+        self.state.panel = Some(panel);
+        self.state.popover = None;
+    }
+
+    /// Keeps an icon, forgetting the oldest past the limit.
+    pub fn remember_favicon(&mut self, key: &str, url: &str) {
+        if self.state.favicons.get(key).is_some_and(|known| known == url) {
+            return;
+        }
+        if self.state.favicons.insert(key.to_owned(), url.to_owned()).is_none() {
+            self.state.favicon_order.push_back(key.to_owned());
+        }
+        if self.state.favicons.len() > FAVICON_LIMIT
+            && let Some(oldest) = self.state.favicon_order.pop_front()
+        {
+            self.state.favicons.remove(&oldest);
+            self.state.icon_tones.remove(&oldest);
+        }
+    }
+
+    fn native_panel(panel: NativePanel) -> Panel {
+        match panel.as_str() {
+            "settings" => Panel::Settings,
+            "history" => Panel::History,
+            "bookmarks" => Panel::Bookmarks,
+            "downloads" => Panel::Downloads,
+            "newTab" => Panel::NewTab,
+            _ => Panel::Updates,
+        }
+    }
+
+    fn palette_visible(&self) -> bool {
+        self.state.snapshot.as_ref().and_then(|s| s.modal.palette.as_ref()).is_some_and(|p| p.visible)
+    }
+
+    /// After the current snapshot a retiring sheet asked for: the palette
+    /// goes if it shows while the sheet is still up.
+    pub fn retire_palette_after(&self, panel: Panel) -> Option<Call> {
+        let showing = if panel == Panel::Updates && self.state.popover == Some(PopoverName::Extensions) {
+            true
+        } else {
+            self.state.panel == Some(panel)
+        };
+        (showing && self.palette_visible()).then_some(Call::ModalPaletteKey { key: PaletteKey::Cancel })
+    }
+
+    /// Handles one event for this window.
+    pub fn handle_event(&mut self, event: EngineEvent, prefs: &ShellPrefs) -> Vec<Effect> {
+        match event {
+            EngineEvent::Snapshot { snapshot } => {
+                self.accept_snapshot(*snapshot, prefs);
+            }
+            EngineEvent::AddressFocus { .. } => {
+                // ⌘L in the centre edits the current page's address over the page.
+                let active = self.state.snapshot.as_ref().is_some_and(|s| s.active_tab_id.is_some());
+                if prefs.command_bar_placement == CommandBarPlace::Centred && self.state.panel != Some(Panel::NewTab) && active {
+                    self.state.panel = Some(Panel::Location);
+                    self.state.popover = None;
+                }
+                self.state.address_focus += 1;
+            }
+            EngineEvent::AddressRevert { .. } => {
+                self.state.address_revert += 1;
+                self.state.omnibox = None;
+            }
+            EngineEvent::CommandOpen { .. } => {
+                self.state.panel = Some(Panel::Command);
+                self.state.popover = None;
+            }
+            EngineEvent::PanelOpen { panel, .. } => {
+                // A menu shortcut can open a sheet while the command palette
+                // still owns the keyboard: the palette is retired first. The
+                // shown snapshot may not have it open yet, so a current one is
+                // asked for when it doesn't.
+                let retire = if self.palette_visible() {
+                    Effect::Call(Call::ModalPaletteKey { key: PaletteKey::Cancel })
+                } else if panel.as_str() == "extensions" {
+                    Effect::RetirePalette(Panel::Updates)
+                } else {
+                    Effect::RetirePalette(Self::native_panel(panel))
+                };
+                self.open_native_panel(panel);
+                return vec![retire];
+            }
+            EngineEvent::HistorySwipe { direction, progress, ready, ended, .. } => {
+                let back = direction == merlin_protocol::events::SwipeDirection::Back;
+                self.state.history_swipe = Some(HistorySwipe { back, progress, ready, ended });
+            }
+            EngineEvent::SpaceCommand { verb, arg, space_id, .. } => {
+                return vec![Effect::SpaceCommand { verb, arg, space_id }];
+            }
+            EngineEvent::OmniboxResults { query_id, items, .. } => {
+                // Results for an older query never replace newer ones.
+                if let Some(next) = accept_results(self.state.omnibox.as_ref(), &query_id, items) {
+                    self.state.omnibox = Some(next);
+                }
+            }
+            EngineEvent::EngineError { message, .. } => {
+                self.show_status_message(message, true);
+            }
+            EngineEvent::TestThrow { r#where, .. } => {
+                if r#where == merlin_protocol::events::ThrowSite::Render {
+                    self.state.fail_in_render = true;
+                } else {
+                    return vec![Effect::PanicInTimer];
+                }
+            }
+            EngineEvent::Reply { .. } => {}
+        }
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pinned::away_from_home;
+    use crate::testing::snapshot_value;
+    use merlin_protocol::{CommandPalette, DownloadState, FindState, TabMedia, Zoom};
+
+    fn snapshot(revision: u32) -> Snapshot {
+        let mut s = snapshot_value();
+        s.session = "s".into();
+        s.window_id = "w".into();
+        s.revision = revision.into();
+        s
+    }
+
+    fn with_tabs(revision: u32, tabs: Vec<Tab>, active: Option<&str>) -> Snapshot {
+        let mut s = snapshot(revision);
+        s.tabs = tabs.into_iter().map(Arc::new).collect();
+        s.active_tab_id = active.map(Into::into);
+        s
+    }
+
+    fn tab(id: &str, title: &str) -> Tab {
+        Tab { id: id.into(), title: title.into(), url: "https://a.test/".into(), ..Tab::default() }
+    }
+
+    fn palette(visible: bool) -> CommandPalette {
+        CommandPalette {
+            visible,
+            prompt: "History".into(),
+            placeholder: String::new(),
+            text: String::new(),
+            rows: vec![],
+            selected: -1.0,
+            error: String::new(),
+            status: String::new(),
+        }
+    }
+
+    fn prefs() -> ShellPrefs {
+        ShellPrefs::default()
+    }
+
+    #[test]
+    fn a_late_initial_response_cannot_overwrite_a_newer_tab_event() {
+        let mut store = BrowserStore::new("w");
+        store.handle_event(EngineEvent::Snapshot { snapshot: Box::new(snapshot(3)) }, &prefs());
+        assert!(!store.accept_snapshot(snapshot(1), &prefs()));
+        assert_eq!(store.state.snapshot.as_ref().unwrap().revision, 3.0);
+    }
+
+    #[test]
+    fn status_messages_survive_unrelated_browser_updates_and_an_earlier_dismissal() {
+        let mut store = BrowserStore::new("w");
+        let mut first = snapshot(1);
+        first.modal.message = "Saved workspace".into();
+        store.accept_snapshot(first.clone(), &prefs());
+        let command = store.state.status_message.clone().unwrap();
+        assert_eq!((command.text.as_str(), command.is_error), ("Saved workspace", false));
+        store.show_status_message("This download could not be opened", true);
+        store.accept_snapshot(Snapshot { revision: 2.0, ..first.clone() }, &prefs());
+        store.dismiss_status_message(command.serial);
+        let failure = store.state.status_message.clone().unwrap();
+        assert_eq!((failure.text.as_str(), failure.is_error), ("This download could not be opened", true));
+        store.dismiss_status_message(failure.serial);
+        store.accept_snapshot(Snapshot { revision: 3.0, ..first }, &prefs());
+        assert_eq!(store.state.status_message, None);
+    }
+
+    #[test]
+    fn suggestions_for_an_older_query_are_ignored() {
+        use crate::omnibox::SearchOwner;
+        use merlin_protocol::{Suggestion, SuggestionKind};
+        let mut store = BrowserStore::new("w");
+        store.state.omnibox = Some(Omnibox {
+            query_id: "q2".into(),
+            text: "exa".into(),
+            items: vec![],
+            items_query_id: None,
+            selected: -1,
+            owner: SearchOwner::Address,
+            address_dark: None,
+        });
+        let item = Suggestion {
+            kind: SuggestionKind::Url,
+            title: "Example".into(),
+            detail: "example.com".into(),
+            url: "https://example.com/".into(),
+            completion: "mple.com".into(),
+            default: true,
+        };
+        let results = |id: &str| EngineEvent::OmniboxResults { window_id: "w".into(), query_id: id.into(), items: vec![item.clone()] };
+        store.handle_event(results("q1"), &prefs());
+        assert!(store.state.omnibox.as_ref().unwrap().items.is_empty());
+        store.handle_event(results("q2"), &prefs());
+        assert_eq!(store.state.omnibox.as_ref().unwrap().items[0].url, "https://example.com/");
+    }
+
+    fn panel(name: &str) -> EngineEvent {
+        EngineEvent::PanelOpen { window_id: "w".into(), panel: NativePanel::parse(name).unwrap() }
+    }
+
+    #[test]
+    fn opening_settings_from_the_native_menu_dismisses_an_active_command_palette() {
+        let mut store = BrowserStore::new("w");
+        let mut s = snapshot(1);
+        s.modal.palette = Some(palette(true));
+        store.accept_snapshot(s, &prefs());
+        let effects = store.handle_event(panel("settings"), &prefs());
+        assert_eq!(effects, [Effect::Call(Call::ModalPaletteKey { key: PaletteKey::Cancel })]);
+        assert_eq!(store.state.panel, Some(Panel::Settings));
+    }
+
+    #[test]
+    fn a_sheet_that_opens_before_the_snapshot_showing_the_palette_still_dismisses_it_and_never_one_opened_afterwards() {
+        let mut store = BrowserStore::new("w");
+        store.accept_snapshot(snapshot(1), &prefs());
+        let effects = store.handle_event(panel("downloads"), &prefs());
+        assert_eq!(effects, [Effect::RetirePalette(Panel::Downloads)]);
+        assert_eq!(store.state.panel, Some(Panel::Downloads));
+        // The current snapshot, asked for then, shows the palette open.
+        let mut current = snapshot(2);
+        current.modal.palette = Some(palette(true));
+        store.accept_snapshot(current, &prefs());
+        assert_eq!(store.retire_palette_after(Panel::Downloads), Some(Call::ModalPaletteKey { key: PaletteKey::Cancel }));
+
+        // No palette when the sheet opened: one opened later stays.
+        store.state.panel = None;
+        store.accept_snapshot(snapshot(3), &prefs());
+        let effects = store.handle_event(panel("history"), &prefs());
+        assert_eq!(effects, [Effect::RetirePalette(Panel::History)]);
+        assert_eq!(store.retire_palette_after(Panel::History), None);
+        let mut later = snapshot(4);
+        later.modal.palette = Some(palette(true));
+        store.handle_event(EngineEvent::Snapshot { snapshot: Box::new(later) }, &prefs());
+    }
+
+    #[test]
+    fn native_menu_commands_open_the_matching_panel_or_popover() {
+        let mut store = BrowserStore::new("w");
+        store.open_native_panel(NativePanel::parse("extensions").unwrap());
+        assert_eq!(store.state.popover, Some(PopoverName::Extensions));
+        store.open_native_panel(NativePanel::parse("history").unwrap());
+        assert_eq!((store.state.panel, store.state.popover), (Some(Panel::History), None));
+    }
+
+    #[test]
+    fn command_t_opens_the_new_tab_pop_up_and_again_asks_its_field_for_the_focus() {
+        let mut store = BrowserStore::new("w");
+        store.open_native_panel(NativePanel::parse("newTab").unwrap());
+        assert_eq!(store.state.panel, Some(Panel::NewTab));
+        let focus = store.state.address_focus;
+        store.open_native_panel(NativePanel::parse("newTab").unwrap());
+        assert_eq!(store.state.address_focus, focus + 1);
+    }
+
+    #[test]
+    fn unchanged_tabs_and_downloads_keep_their_objects_so_their_rows_skip_rendering() {
+        let download = Download {
+            id: "d".into(),
+            name: "f.zip".into(),
+            received: 1.0,
+            total: 2.0,
+            state: DownloadState::Progress,
+            status: None,
+            detail: None,
+            url: None,
+            path: None,
+        };
+        let mut store = BrowserStore::new("w");
+        let mut first = with_tabs(1, vec![tab("1", "One"), tab("2", "Two")], None);
+        first.downloads = vec![Arc::new(download.clone())];
+        store.accept_snapshot(first, &prefs());
+        let before = store.state.snapshot.clone().unwrap();
+        let mut second = with_tabs(2, vec![tab("1", "One"), tab("2", "Two, loaded")], None);
+        second.downloads = vec![Arc::new(download.clone())];
+        store.accept_snapshot(second, &prefs());
+        let after = store.state.snapshot.clone().unwrap();
+        assert!(Arc::ptr_eq(&after.tabs[0], &before.tabs[0]));
+        assert!(!Arc::ptr_eq(&after.tabs[1], &before.tabs[1]));
+        assert_eq!(after.tabs[1].title, "Two, loaded");
+        assert!(Arc::ptr_eq(&after.downloads[0], &before.downloads[0]));
+        store.accept_snapshot(with_tabs(3, vec![tab("2", "Two, loaded"), tab("1", "One")], None), &prefs());
+        let moved = store.state.snapshot.clone().unwrap();
+        assert!(Arc::ptr_eq(&moved.tabs[0], &after.tabs[1]));
+        assert!(moved.downloads.is_empty());
+    }
+
+    #[test]
+    fn tabs_keep_their_objects_when_only_freshly_parsed_nested_records_arrive() {
+        let nested = |id: &str, percent: f64, playing: bool| Tab {
+            audible: playing,
+            zoom: Some(Zoom { percent, default: percent == 100.0 }),
+            media: Some(TabMedia { playing, title: "Song".into(), artist: "Band".into(), can_next: true, can_previous: false }),
+            ..tab(id, id)
+        };
+        let mut store = BrowserStore::new("w");
+        store.accept_snapshot(with_tabs(1, vec![nested("1", 100.0, false), nested("2", 100.0, true)], None), &prefs());
+        let before = store.state.snapshot.clone().unwrap();
+        store.accept_snapshot(with_tabs(2, vec![nested("1", 100.0, false), nested("2", 100.0, true)], None), &prefs());
+        let same = store.state.snapshot.clone().unwrap();
+        assert!(Arc::ptr_eq(&same.tabs[0], &before.tabs[0]));
+        assert!(Arc::ptr_eq(&same.tabs[1], &before.tabs[1]));
+        store.accept_snapshot(with_tabs(3, vec![nested("1", 125.0, false), nested("2", 100.0, false)], None), &prefs());
+        let changed = store.state.snapshot.clone().unwrap();
+        assert!(!Arc::ptr_eq(&changed.tabs[0], &same.tabs[0]));
+        assert_eq!(changed.tabs[0].zoom, Some(Zoom { percent: 125.0, default: false }));
+        assert!(!Arc::ptr_eq(&changed.tabs[1], &same.tabs[1]));
+        let no_media = Tab { media: None, ..nested("2", 100.0, false) };
+        store.accept_snapshot(with_tabs(4, vec![nested("1", 125.0, false), no_media], None), &prefs());
+        let removed = store.state.snapshot.clone().unwrap();
+        assert!(Arc::ptr_eq(&removed.tabs[0], &changed.tabs[0]));
+        assert!(removed.tabs[1].media.is_none());
+    }
+
+    #[test]
+    fn a_pinned_tab_remembers_the_page_it_was_pinned_on_until_it_is_unpinned_or_closes() {
+        let pinned = |id: &str, url: &str, pinned: bool| Tab { id: id.into(), title: url.into(), url: url.into(), pinned, ..Tab::default() };
+        let mut store = BrowserStore::new("w");
+        store.accept_snapshot(with_tabs(1, vec![pinned("1", "merlin://newtab", true), pinned("2", "https://b.test/", false)], None), &prefs());
+        assert!(store.state.pinned_homes.is_empty());
+        store.accept_snapshot(with_tabs(2, vec![pinned("1", "https://a.test/", true), pinned("2", "https://b.test/", true)], None), &prefs());
+        let homes = store.state.pinned_homes.clone();
+        assert_eq!(homes["1"].url, "https://a.test/");
+        assert_eq!(homes["2"].url, "https://b.test/");
+        store.accept_snapshot(with_tabs(3, vec![pinned("1", "https://a.test/elsewhere", true), pinned("2", "https://b.test/", true)], None), &prefs());
+        assert_eq!(store.state.pinned_homes, homes);
+        assert!(away_from_home(&store.state.snapshot.as_ref().unwrap().tabs[0], homes.get("1")));
+        assert!(!away_from_home(&pinned("2", "https://b.test/#top", true), homes.get("2")));
+        store.accept_snapshot(with_tabs(4, vec![pinned("1", "https://a.test/elsewhere", false)], None), &prefs());
+        assert!(store.state.pinned_homes.is_empty());
+    }
+
+    fn card(tab: &str) -> HoverCard {
+        HoverCard { tab_id: tab.into(), anchor: Rect::new(0.0, 0.0, 10.0, 10.0), side: CardSide::Right }
+    }
+
+    #[test]
+    fn a_hover_card_goes_with_its_tab_and_a_peek_with_the_tabs_shown_again() {
+        let mut store = BrowserStore::new("w");
+        let hidden = |revision: u32, tabs: Vec<Tab>, hidden: bool| {
+            let mut s = with_tabs(revision, tabs, None);
+            s.modal.sidebar_hidden = Some(hidden);
+            s
+        };
+        store.accept_snapshot(hidden(1, vec![tab("1", "A")], true), &prefs());
+        store.state.hover_card = Some(card("1"));
+        store.state.peeking = true;
+        store.accept_snapshot(hidden(2, vec![tab("1", "A")], true), &prefs());
+        assert!(store.state.hover_card.is_some());
+        assert!(store.state.peeking);
+        store.accept_snapshot(hidden(3, vec![], false), &prefs());
+        assert!(store.state.hover_card.is_none());
+        assert!(!store.state.peeking);
+    }
+
+    #[test]
+    fn a_hover_card_goes_when_the_keyboard_moves_on() {
+        let mut store = BrowserStore::new("w");
+        let tabs = |ids: &[&str]| ids.iter().map(|id| Tab { url: format!("https://{id}.test/"), ..tab(id, id) }).collect::<Vec<_>>();
+        store.accept_snapshot(with_tabs(1, tabs(&["a", "b"]), Some("b")), &prefs());
+        store.state.hover_card = Some(card("a"));
+        store.accept_snapshot(with_tabs(2, tabs(&["a", "b", "c"]), Some("c")), &prefs());
+        assert!(store.state.hover_card.is_none(), "Command-T");
+        store.state.hover_card = Some(card("a"));
+        store.accept_snapshot(with_tabs(3, tabs(&["a", "b", "c"]), Some("b")), &prefs());
+        assert!(store.state.hover_card.is_none(), "switching tabs");
+        store.state.hover_card = Some(card("a"));
+        let mut find = with_tabs(4, tabs(&["a", "b", "c"]), Some("b"));
+        find.find = Some(FindState { visible: true, text: String::new(), matches: 0.0, ordinal: 0.0, focus: 0.0 });
+        store.accept_snapshot(find, &prefs());
+        assert!(store.state.hover_card.is_none(), "the find bar");
+    }
+
+    #[test]
+    fn the_favicon_cache_forgets_its_oldest_icon() {
+        let mut store = BrowserStore::new("w");
+        for i in 0..=FAVICON_LIMIT {
+            store.remember_favicon(&i.to_string(), "data:image/png;base64,AA==");
+        }
+        assert_eq!(store.state.favicons.len(), FAVICON_LIMIT);
+        assert!(!store.state.favicons.contains_key("0"));
+    }
+}

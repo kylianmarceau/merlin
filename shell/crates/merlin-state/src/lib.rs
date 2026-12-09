@@ -1,1 +1,29 @@
-//! Placeholder.
+//! The shell's own state, in plain Rust: what Chromium's snapshots don't
+//! say and the shell decides for itself. No GPUI here, so every rule is
+//! tested without a window. Chromium stays the authority on browser state;
+//! nothing here is kept in its place.
+
+pub mod engines;
+pub mod favourite_folders;
+pub mod favourite_grid;
+pub mod geometry;
+pub mod glass;
+pub mod omnibox;
+pub mod pinned;
+pub mod prefs;
+pub mod private_site_prefs;
+pub mod spaces;
+pub mod splits;
+pub mod store;
+pub mod surfaces;
+pub mod tab_drag;
+pub mod tab_looks;
+pub mod unread;
+pub mod workspace_theme;
+
+#[cfg(test)]
+pub(crate) mod testing;
+
+pub use geometry::Rect;
+pub use prefs::{PreferenceStore, ShellPrefs};
+pub use store::{BrowserState, BrowserStore, Effect, Panel, PopoverName};
