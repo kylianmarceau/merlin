@@ -11,14 +11,19 @@ use std::sync::Arc;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton, NativeView,
-    ParentElement, Render, SharedString, Styled, Subscription, Window, div, prelude::FluentBuilder, px, rgb, rgba,
+    ParentElement, Render, SharedString, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
 use merlin_macos::page::PageHolder;
 use merlin_protocol::events::ThrowSite;
 use merlin_protocol::vocabulary::ShellReport;
 use merlin_protocol::vocabulary::method;
 use merlin_protocol::{EngineEvent, Snapshot, Tab};
+use merlin_theme::Role;
+use merlin_theme::tokens::geometry;
 use merlin_ui::field::{FieldEvent, TextField};
+use merlin_ui::icon::{IconSize, IconWeight, icon};
+use merlin_ui::rows::ListRow;
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 use serde_json::json;
 
 pub struct BrowserWindow {
@@ -221,24 +226,11 @@ impl BrowserWindow {
     fn render_tab(&self, tab: &Arc<Tab>, active: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let id = tab.id.clone();
         let title: SharedString = if tab.title.is_empty() { tab.url.clone().into() } else { tab.title.clone().into() };
-        div()
-            .id(SharedString::from(format!("tab-{}", tab.id)))
-            .px(px(10.))
-            .py(px(6.))
-            .rounded(px(8.))
-            .text_size(px(13.))
-            .text_color(rgb(0x1d1d1f))
-            .when(active, |row| row.bg(rgba(0x0000_0014)))
-            .hover(|row| row.bg(rgba(0x0000_000c)))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .child(title)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, _| {
-                    this.call(method::TABS_ACTIVATE, json!({ "tabId": id }));
-                }),
-            )
+        ListRow::new(SharedString::from(format!("tab-{}", tab.id)), title)
+            .selected(active)
+            .on_click(cx.listener(move |this, _, _, _| {
+                this.call(method::TABS_ACTIVATE, json!({ "tabId": id }));
+            }))
             .into_any_element()
     }
 }
@@ -411,30 +403,51 @@ impl BrowserWindow {
             })
             .collect();
 
+        let theme = theme(cx);
+        let address = div()
+            .id("address")
+            .flex_1()
+            .h(pt(geometry::ADDRESS))
+            .pad_x(Space::Md)
+            .flex()
+            .items_center()
+            .radius(Radius::Field)
+            .fill(Role::FillField, &theme)
+            .map(|field| {
+                if self.editing {
+                    field.child(self.address.clone())
+                } else {
+                    field.child(text(shown_url, TextVariant::Body, None, &theme)).on_mouse_down(MouseButton::Left, edit)
+                }
+            });
         let content = div()
             .size_full()
             .flex()
             .flex_row()
+            .fill(Role::WindowBackground, &theme)
             .child(
                 div()
-                    .w(px(240.))
+                    .w(pt(geometry::SIDEBAR))
                     .h_full()
-                    .pt(px(44.))
-                    .px(px(8.))
+                    .pt(pt(geometry::TOOLBAR))
+                    .pad_x(Space::Sm)
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
-                    .bg(rgb(0xf2f2f4))
+                    .gap_t(Space::Hair)
                     .children(rows)
                     .child(
-                        div()
-                            .id("new-tab")
-                            .px(px(10.))
-                            .py(px(6.))
-                            .text_size(px(13.))
-                            .text_color(rgb(0x6e6e73))
-                            .child("+ New Tab")
-                            .on_mouse_down(MouseButton::Left, new_tab),
+                        ListRow::new("new-tab", "New Tab")
+                            .leading(icon(
+                                "plus",
+                                Role::IconSecondary,
+                                IconSize::Regular,
+                                IconWeight::Regular,
+                                &theme,
+                                window,
+                                cx,
+                            ))
+                            .tone(Role::TextSecondary)
+                            .on_click(new_tab),
                     ),
             )
             .child(
@@ -443,29 +456,14 @@ impl BrowserWindow {
                     .h_full()
                     .flex()
                     .flex_col()
+                    .child(div().h(pt(geometry::TOOLBAR)).pad_x(Space::Md).flex().items_center().child(address))
                     .child(
-                        div().h(px(44.)).px(px(12.)).flex().items_center().bg(rgb(0xf2f2f4)).child(
-                            div()
-                                .id("address")
-                                .flex_1()
-                                .h(px(30.))
-                                .px(px(10.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(8.))
-                                .bg(rgb(0xffffff))
-                                .text_size(px(13.))
-                                .text_color(rgb(0x1d1d1f))
-                                .map(|field| {
-                                    if self.editing {
-                                        field.child(self.address.clone())
-                                    } else {
-                                        field.child(shown_url).on_mouse_down(MouseButton::Left, edit)
-                                    }
-                                }),
-                        ),
-                    )
-                    .child(div().flex_1().w_full().bg(rgb(0xffffff)).when_some(self.page.clone(), |slot, page| slot.child(page))),
+                        div()
+                            .flex_1()
+                            .w_full()
+                            .fill(Role::ContentBackground, &theme)
+                            .when_some(self.page.clone(), |slot, page| slot.child(page)),
+                    ),
             );
         content.into_any_element()
     }

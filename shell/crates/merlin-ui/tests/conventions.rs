@@ -62,15 +62,19 @@ fn sources(krate: &str) -> Vec<Source> {
         .collect()
 }
 
-/// The crates whose components must name tokens. The shell joins them once
-/// its phase 1 spike is drawn with tokens.
-const COMPONENT_CRATES: &[&str] = &["merlin-ui"];
+/// The crates that draw, so must name tokens.
+const COMPONENT_CRATES: &[&str] = &["merlin-ui", "merlin-shell"];
 
 /// Lines matching `pattern` in the component crates, except `allowed` files.
 fn violations(pattern: &str, allowed: &[&str]) -> Vec<String> {
+    violations_in(COMPONENT_CRATES, pattern, allowed)
+}
+
+/// Lines matching `pattern` in `krates`, except `allowed` files.
+fn violations_in(krates: &[&str], pattern: &str, allowed: &[&str]) -> Vec<String> {
     let pattern = Regex::new(pattern).unwrap();
     let mut found = Vec::new();
-    for krate in COMPONENT_CRATES {
+    for krate in krates {
         for source in sources(krate) {
             if allowed.contains(&source.path.as_str()) {
                 continue;
@@ -192,6 +196,7 @@ fn only_the_platform_crates_touch_appkit_or_unsafe_code() {
 #[test]
 fn components_act_through_the_shell_never_on_the_engine() {
     // merlin-ui can't reach the engine by its dependencies; this catches a
-    // path that goes round them.
-    assert_eq!(violations(r"\bmerlin_abi\b|\bmerlin_shell\b|\bmerlin_macos\b", &[]), Vec::<String>::new());
+    // path that goes round them. The shell is where it may.
+    let engine = r"\bmerlin_abi\b|\bmerlin_shell\b|\bmerlin_macos\b";
+    assert_eq!(violations_in(&["merlin-ui"], engine, &[]), Vec::<String>::new());
 }
