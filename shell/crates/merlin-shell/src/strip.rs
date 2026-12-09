@@ -467,14 +467,6 @@ fn strip_tab(
                     .fill(Role::TabDivider, theme),
             )
         })
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            pick.update(cx, |model, cx| {
-                model.close_hover_card(cx);
-                if !was_active {
-                    model.activate_tab(tab_id.clone(), cx);
-                }
-            });
-        })
         .child(body)
         .when(!icon_only, |view| {
             view.child(
@@ -491,7 +483,17 @@ fn strip_tab(
             )
         });
     let (menu_model, menu_tab) = (model.clone(), tab.id.clone());
-    let tab_view = context_menu(interaction.wire(tab_view, true), move |_, cx| {
+    // After the press wiring, which keeps a press from reaching the window's
+    // drag region beneath, so this handler runs first.
+    let tab_view = interaction.wire(tab_view, true).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        pick.update(cx, |model, cx| {
+            model.close_hover_card(cx);
+            if !was_active {
+                model.activate_tab(tab_id.clone(), cx);
+            }
+        });
+    });
+    let tab_view = context_menu(tab_view, move |_, cx| {
         menu_model.update(cx, |model, cx| {
             model.close_hover_card(cx);
             model.tab_menu(menu_tab.clone(), cx);

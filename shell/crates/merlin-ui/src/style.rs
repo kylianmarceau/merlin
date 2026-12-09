@@ -294,6 +294,14 @@ pub fn text(content: impl Into<SharedString>, variant: TextVariant, tone: Option
     div().type_style(variant).tone(tone.unwrap_or(variant.default_tone()), theme).child(content)
 }
 
+/// Words a screen reader (and the e2e suite) can read, as a native label's
+/// are: GPUI keeps text out of the accessibility tree unless it has an
+/// element id, so `element`, showing `words`, becomes a labelled static text.
+/// `id` must be unique among its siblings.
+pub fn spoken(element: Div, id: impl Into<gpui::ElementId>, words: impl Into<SharedString>) -> gpui::Stateful<Div> {
+    element.id(id).role(gpui::Role::Label).aria_label(words.into())
+}
+
 /// Draws `child` with `theme` instead of the window's (`ThemeScope` in
 /// `theme.tsx`): a part that keeps its own look, such as the error
 /// boundary, Settings' preview of a style, or the gallery's light and dark

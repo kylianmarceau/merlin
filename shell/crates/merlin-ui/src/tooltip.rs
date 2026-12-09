@@ -24,7 +24,7 @@ use merlin_theme::tokens::{font, geometry, space};
 use crate::motion::{use_latest, use_presence};
 use crate::popover::Frame;
 use crate::rule::KeyCap;
-use crate::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
+use crate::style::{Radius, Space, TextVariant, Tokens, pt, spoken, text, theme};
 use crate::surface::{Elevation, Panel};
 
 /// What a control's tooltip says.
@@ -243,7 +243,11 @@ pub fn tooltip_layer(bounds: (f32, f32), suppress: bool, window: &mut Window, cx
         .flex_row()
         .items_center()
         .gap_t(Space::Sm)
-        .child(text(spec.text.clone(), TextVariant::Label, None, &theme).font_weight(FontWeight(font::weight::REGULAR)))
+        .child(spoken(
+            text(spec.text.clone(), TextVariant::Label, None, &theme).font_weight(FontWeight(font::weight::REGULAR)),
+            "tooltip-text",
+            spec.text.clone(),
+        ))
         .when(!spec.keys.is_empty(), |line| {
             line.child(div().flex().flex_row().gap_t(Space::Hair).children(spec.keys.iter().cloned().map(KeyCap)))
         });
@@ -254,7 +258,9 @@ pub fn tooltip_layer(bounds: (f32, f32), suppress: bool, window: &mut Window, cx
         .px(pt(pad_x))
         .py(pt(pad_y))
         .child(line)
-        .children(spec.detail.map(|detail| text(detail, TextVariant::Caption, Some(Role::TextSecondary), &theme)));
+        .children(spec.detail.map(|detail| {
+            spoken(text(detail.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme), "tooltip-detail", detail)
+        }));
     gpui::deferred(
         div().absolute().left(pt(left)).top(pt(top)).max_w(pt(geometry::TOOLTIP)).opacity(opacity as f32).child(bubble),
     )

@@ -22,7 +22,7 @@ use merlin_theme::motion::duration;
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::{ButtonVariant, IconButton, IconButtonSize};
 use merlin_ui::motion::use_eased;
-use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, spoken, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
 
 use crate::model::WindowModel;
@@ -280,21 +280,26 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
         .flex()
         .flex_col()
         .gap(pt(Space::Hair.value()))
-        .child(text(title, TextVariant::BodyStrong, None, &theme).line_clamp(2))
+        .child(spoken(text(title.clone(), TextVariant::BodyStrong, None, &theme).line_clamp(2), "card-title", title))
         .when(page && !address.is_empty(), |card| {
-            card.child(text(address, TextVariant::Caption, Some(Role::TextSecondary), &theme).truncate())
+            card.child(spoken(
+                text(address.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme).truncate(),
+                "card-address",
+                address,
+            ))
         })
         .when_some(home.filter(|_| away), |card, home| {
             let place = if home.title.is_empty() { home.url } else { home.title };
-            card.child(text(format!("Pinned on {place}"), TextVariant::Caption, Some(Role::TextTertiary), &theme).truncate())
+            let words = format!("Pinned on {place}");
+            card.child(spoken(
+                text(words.clone(), TextVariant::Caption, Some(Role::TextTertiary), &theme).truncate(),
+                "card-home",
+                words,
+            ))
         })
         .when(tab.discarded == Some(true), |card| {
-            card.child(text(
-                "Asleep to save memory; it reloads when you open it",
-                TextVariant::Caption,
-                Some(Role::TextTertiary),
-                &theme,
-            ))
+            let words = "Asleep to save memory; it reloads when you open it";
+            card.child(spoken(text(words, TextVariant::Caption, Some(Role::TextTertiary), &theme), "card-asleep", words))
         })
         .child(actions);
     Some(
