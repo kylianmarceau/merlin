@@ -229,3 +229,11 @@ impl WindowModel {
         .detach();
     }
 }
+
+impl WindowModel {
+    /// A pinned tab goes back to the page it was pinned on.
+    pub fn return_to_pinned_page(&mut self, tab_id: String, cx: &mut Context<Self>) -> bool {
+        let Some(home) = self.state().pinned_homes.get(&tab_id).cloned() else { return false };
+        self.run(Call::NavigationOpen { tab_id, text: home.url }, cx)
+    }
+}

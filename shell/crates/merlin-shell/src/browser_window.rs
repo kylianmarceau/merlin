@@ -21,10 +21,14 @@ use merlin_protocol::{Call, EngineEvent, Tab};
 use merlin_theme::Role;
 use merlin_theme::tokens::geometry;
 use merlin_ui::field::{FieldEvent, TextField};
+use merlin_ui::rule::DashedRule;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
 
 use crate::model::WindowModel;
+
+/// The sidebar's padding either side of its contents (`sidePadding`).
+const SIDE_PADDING: f32 = Space::Md.value() + Space::Sm.value() + Space::Hair.value();
 use crate::page_area::page_area;
 use crate::status_line::status_line;
 use crate::toolbar::{ToolbarLayout, toolbar};
@@ -557,6 +561,14 @@ impl BrowserWindow {
                 .flex_col()
                 .gap_t(Space::Hair)
                 .children(sidebar_address.map(|address| div().pad_bottom(Space::Sm).flex().child(address)))
+                .children(
+                    crate::favourites::favourite_grid(&self.model, prefs.sidebar_width as f32 - SIDE_PADDING, window, cx).map(
+                        |grid| {
+                            // As in Ardia, a dashed rule closes the favourites.
+                            div().flex().flex_col().gap_t(Space::Sm).child(grid).child(DashedRule::new().inset(Space::Xs))
+                        },
+                    ),
+                )
                 .child(div().id("tab-list").flex_shrink(1.0).min_h_0().overflow_y_scroll().child(crate::sidebar::tab_list(
                     &self.model,
                     window,

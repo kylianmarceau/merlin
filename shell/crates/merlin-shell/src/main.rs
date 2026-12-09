@@ -12,6 +12,7 @@ mod actions;
 mod browser_window;
 mod chrome;
 mod engine;
+mod favourites;
 mod footer;
 mod gpui_app;
 mod host;
