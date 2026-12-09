@@ -309,13 +309,20 @@ static NSRect AxFrame(id element, NSWindow* window) {
   return NSMakeRect(NSMinX(frame), NSHeight(content.bounds) - NSMaxY(frame), NSWidth(frame), NSHeight(frame));
 }
 
-// GPUI follows the pointer through the events it is sent, not by asking
-// where the mouse is: move it with one.
-static void PostPointerMove(NSWindow* window, NSPoint inWindow) {
-  [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:inWindow modifierFlags:0
-                                     timestamp:NSProcessInfo.processInfo.systemUptime
-                                  windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0]
-           atStart:NO];
+// A mouse event at `inWindow`, as the window server would send it.
+static NSEvent* PointerEvent(NSEventType kind, NSWindow* window, NSPoint inWindow) {
+  BOOL down = kind == NSEventTypeLeftMouseDown;
+  return [NSEvent mouseEventWithType:kind location:inWindow modifierFlags:0
+                           timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                             context:nil eventNumber:0 clickCount:kind == NSEventTypeMouseMoved ? 0 : 1
+                            pressure:down ? 1 : 0];
+}
+
+// GPUI follows the pointer through the events its view's tracking area
+// gets, which a background window posted to never sees: the view is told
+// directly, as the tracking area would tell it.
+static void MoveGpuiPointer(NSView* root, NSWindow* window, NSPoint inWindow) {
+  [root mouseMoved:PointerEvent(NSEventTypeMouseMoved, window, inWindow)];
 }
 
 static NSWindow* ShellWindow(void) {
@@ -388,12 +395,20 @@ static void WatchPointer(NSString* path) {
         NSRect screen = [element accessibilityFrame];
         NSPoint middle = NSMakePoint(NSMidX(screen), NSMidY(screen));
         MoveTestPointer(middle, window.windowNumber);
-        PostPointerMove(window, [window convertPointFromScreen:middle]);
+        MoveGpuiPointer(root, window, [window convertPointFromScreen:middle]);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(ms * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
           MoveTestPointer(NSMakePoint(-100000, -100000), 0);
-          PostPointerMove(window, NSMakePoint(-100000, -100000));
+          MoveGpuiPointer(root, window, NSMakePoint(-100000, -100000));
         });
       }
+    } else if (gpui && [verb isEqualToString:@"click"]) {
+      // A press GPUI's view gets as a background window's first click would.
+      // The pointer gets there first, as a hand's would: GPUI presses what
+      // the pointer is over.
+      NSPoint point = at();
+      MoveGpuiPointer(root, window, point);
+      [root mouseDown:PointerEvent(NSEventTypeLeftMouseDown, window, point)];
+      [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
     } else if (gpui && [verb isEqualToString:@"texts"]) {
       NSMutableArray<NSString*>* texts = [NSMutableArray array];
       AxTexts(root, texts, 0);
