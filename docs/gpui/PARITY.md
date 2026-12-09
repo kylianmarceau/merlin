@@ -47,6 +47,13 @@ paths on `main`.
 | Platform | Window drag and the double-click action; sideways swipes; file drags out | `ShellWindow.swift`, `ShellSwipe.swift`, `FileDrag` | `merlin-ui/src/gesture.rs` (GPUI's own drag and scroll events) | `gesture.rs` tests | Ported |
 | Platform | Root view appearance; Reduce Motion and dark mode followed | `ShellWindowAppearance.swift`, `theme.tsx` | `merlin-macos/src/{root,system}.rs`, `merlin-shell/src/look.rs` | `system.rs` test | Ported |
 | Recovery | Error boundary, Reload Interface, Copy Diagnostics; bridge reload after failures outside drawing, three a minute | `InterfaceBoundary.tsx`, `AppDelegate.mm` | `merlin-shell/src/{recovery,browser_window}.rs`, `merlin-state/src/recovery.rs` | e2e `test_interface` | Done |
+| Sidebar | Tab menu: pin, duplicate, mute, sleep, rename, look, move to a space, split, WebKit, close others and below | `state/actions.ts` (`tabMenu`) | `merlin-state/src/tab_menu.rs`, `merlin-shell/src/tab_menu.rs` | `tab_menu.rs` tests | Ported; rename waits for the naming dialog |
+| Sidebar | Group menu: rename, colour, collapse, ungroup, close | `state/actions.ts` (`groupMenu`) | `tab_menu.rs` (`group_menu`, `group_choice`) | `tab_menu.rs` tests | Ported; rename waits for the naming dialog |
+| Sidebar | Hover card on the hover gate: title, address, home of a pinned tab, actions | `tabs/HoverCard.tsx`, `lib/hover.ts` | `merlin-shell/src/hover_card.rs` | e2e `test_tab_strip` | Done |
+| Tab strip | Layout: pinned dock, groups and their chips, splits, widths held while closing, scrolling lane | `tabs/stripLayout.ts` | `merlin-state/src/strip_layout.rs` | `strip_layout.rs` (every `stripLayout.test.ts` case) | Done |
+| Tab strip | The strip: joined active tab, washes, close and sound buttons, New tab, downloads, drag regions | `tabs/TabStrip.tsx` | `merlin-shell/src/strip.rs` | e2e `test_tab_strip` 3/3 | Ported; drags and slide pending |
+| Spaces | The space manager: which space shows, new tabs join it, strays, switching, `:space` commands, saved spaces | `state/spaceManager.ts` | `merlin-state/src/space_manager.rs`, `merlin-shell/src/model.rs` | `space_manager.rs` tests; e2e `test_workspaces`, `test_space_data` | Ported |
+| Tests | Pointer commands find, probe, hover and press GPUI's controls through its accessibility tree | `tests/e2e/background_app.m` (React views) | the same file's GPUI branches | e2e `test_tab_strip` | Done |
 | Rules | House rules: tokens only, layers downwards, unsafe only in platform crates | `conventions.test.ts` | `merlin-ui/tests/conventions.rs` | itself | Done |
 
 ## Deliberate differences
@@ -71,3 +78,9 @@ paths on `main`.
   Chromium would.
 - **Hidden windows** stop drawing until they are on screen; a test instance
   (`--merlin-test-shell-api`) keeps drawing them, as React did.
+- **Tests read GPUI through accessibility.** React's views were native
+  views the harness walked; GPUI draws one view, so the harness finds,
+  probes and reads controls through AccessKit's tree, and sends pointer
+  events to the view as its tracking area would. Words a test reads
+  (tooltips, hover cards) are labelled static text, which VoiceOver reads
+  too; other plain text stays out of the tree until it has an element id.

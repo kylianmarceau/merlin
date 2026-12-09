@@ -50,8 +50,9 @@ goes into phase 7's engine-change batch instead.
 - [x] `merlin-state`: the WebKit model, updates, bookmark export and
   import, the media player, formatting, security badges, prompts, clear
   data, icons and tab groups.
-- [ ] `merlin-state`: the space manager and the rest of `actions.ts`, as
-  the features that need them are ported.
+- [x] `merlin-state`: the space manager.
+- [ ] `merlin-state`: the rest of `actions.ts`, as the features that need
+  it are ported.
 - [x] `merlin-macos`: user defaults, SF Symbols, native pop-up menus.
 - [x] `merlin-macos`: root view appearance, accessibility display options
   and their changes, haptics, the release version, panics caught at the
@@ -90,8 +91,13 @@ goes into phase 7's engine-change batch instead.
   and the inactive fade.
 - [x] 3.2 The sidebar: tab rows with icons and their tones, groups,
   splits, favourite tiles and folders, New Tab, and the footer.
-- [ ] 3.2 Dragging rows and tiles, hover cards, the tab and group menus,
-  spaces, the resize edge, the media player and sidebar bookmarks.
+- [x] 3.2 Hover cards, the tab and group menus, the tab strip with its
+  layout, and spaces at work (switching, new tabs joining the space
+  showing, `:space` commands, saved spaces). On the GPUI build
+  `test_tab_strip`, `test_workspaces` and `test_space_data` pass 18 of 18.
+- [ ] 3.2 Dragging rows, tiles and strip tabs; the space switcher, heading,
+  chip and slide; the naming dialog; the resize edge, the media player,
+  sidebar bookmarks, the folder pop-over and peek.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It
