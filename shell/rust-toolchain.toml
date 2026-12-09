@@ -1,0 +1,7 @@
+# Applies only inside shell/. CI installs the same version for the shell
+# (.github/workflows/check.yml). GPUI compiles Metal shaders: a fresh Mac
+# needs `xcodebuild -downloadComponent MetalToolchain` once (docs/TESTING.md).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
