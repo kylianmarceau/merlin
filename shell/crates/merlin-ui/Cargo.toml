@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 gpui.workspace = true
+merlin-protocol.workspace = true
 merlin-state.workspace = true
 merlin-theme.workspace = true
 unicode-segmentation = "1.10"

@@ -87,7 +87,8 @@ fn violations(pattern: &str, allowed: &[&str]) -> Vec<String> {
 
 #[test]
 fn the_source_tree_is_where_these_rules_expect_it() {
-    for file in ["merlin-theme/src/tokens.rs", "merlin-theme/src/motion.rs", "merlin-theme/src/palette.rs", "merlin-ui/src/style.rs"]
+    for file in
+        ["merlin-theme/src/tokens.rs", "merlin-theme/src/motion.rs", "merlin-theme/src/palette.rs", "merlin-ui/src/style.rs"]
     {
         assert!(crates().join(file).is_file(), "{file} is missing");
     }
@@ -165,6 +166,7 @@ fn layers_depend_only_downwards() {
 #[test]
 fn only_the_platform_crates_touch_appkit_or_unsafe_code() {
     let platform = ["merlin-macos", "merlin-abi"];
+    let unsafe_code = Regex::new(r"\bunsafe\s*(\{|fn\b|impl\b|extern\b)").unwrap();
     let mut found = Vec::new();
     for entry in fs::read_dir(crates()).unwrap() {
         let krate = entry.unwrap().file_name().to_string_lossy().into_owned();
@@ -176,7 +178,6 @@ fn only_the_platform_crates_touch_appkit_or_unsafe_code() {
                 found.push(format!("{krate} depends on {dependency}"));
             }
         }
-        let unsafe_code = Regex::new(r"\bunsafe\s*(\{|fn\b|impl\b|extern\b)").unwrap();
         for source in sources(&krate) {
             for (i, line) in source.text.lines().enumerate() {
                 if unsafe_code.is_match(line) {

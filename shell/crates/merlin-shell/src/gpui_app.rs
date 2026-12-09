@@ -53,6 +53,9 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         cx.set_global(Windows::default());
         crate::look::install(cx);
         on_launch(cx);
+        if std::env::var_os("MERLIN_GPUI_GALLERY").is_some_and(|v| v == "1") {
+            open_gallery(cx);
+        }
     });
     let app = handle.to_async();
     let executor = app.foreground_executor().clone();
@@ -60,6 +63,18 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         let _ = gpui.set(Gpui { _handle: handle, app, executor });
     });
     crate::trace::mark("gpui-started");
+}
+
+/// A window of every primitive in light and dark, for comparing them with
+/// the React shell's (`MERLIN_GPUI_GALLERY=1`).
+fn open_gallery(cx: &mut App) {
+    let options = gpui::WindowOptions {
+        titlebar: Some(gpui::TitlebarOptions { title: Some("Merlin Gallery".into()), ..Default::default() }),
+        ..Default::default()
+    };
+    if let Err(error) = cx.open_window(options, |_, cx| gpui::AppContext::new(cx, merlin_ui::gallery::Gallery::new)) {
+        log::error!("the gallery didn't open: {error:#}");
+    }
 }
 
 /// Runs `work` in GPUI on the next turn of the run loop. A panic in it

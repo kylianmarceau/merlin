@@ -268,3 +268,98 @@ pub fn text(content: impl Into<SharedString>, variant: TextVariant, tone: Option
     let content: SharedString = if variant == TextVariant::Section { content.to_uppercase().into() } else { content };
     div().type_style(variant).tone(tone.unwrap_or(variant.default_tone()), theme).child(content)
 }
+
+/// Draws `child` with `theme` instead of the window's (`ThemeScope` in
+/// `theme.tsx`): a part that keeps its own look, such as the error
+/// boundary, Settings' preview of a style, or the gallery's light and dark
+/// columns side by side.
+///
+/// Components read the theme as they render, lay out and paint, so the
+/// scope holds for those phases. Layers they defer to the window's top
+/// (pop-overs, tooltips) and listeners that run later see the window's.
+pub struct ThemeScope {
+    theme: Arc<Theme>,
+    child: gpui::AnyElement,
+}
+
+impl std::fmt::Debug for ThemeScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThemeScope").field("mode", &self.theme.mode).finish_non_exhaustive()
+    }
+}
+
+impl ThemeScope {
+    pub fn new(theme: Theme, child: impl IntoElement) -> Self {
+        Self { theme: Arc::new(theme), child: child.into_any_element() }
+    }
+
+    /// Runs `body` with the scope's theme as the current one.
+    fn within<R>(theme: &Arc<Theme>, cx: &mut App, body: impl FnOnce(&mut App) -> R) -> R {
+        let outer = cx.try_global::<CurrentTheme>().cloned();
+        cx.set_global(CurrentTheme(theme.clone()));
+        let result = body(cx);
+        match outer {
+            Some(outer) => cx.set_global(outer),
+            None => {
+                cx.remove_global::<CurrentTheme>();
+            }
+        }
+        result
+    }
+}
+
+impl gpui::Element for ThemeScope {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        let theme = self.theme.clone();
+        let child = &mut self.child;
+        (Self::within(&theme, cx, |cx| child.request_layout(window, cx)), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<Pixels>,
+        _: &mut (),
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) {
+        let theme = self.theme.clone();
+        let child = &mut self.child;
+        Self::within(&theme, cx, |cx| {
+            child.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) {
+        let theme = self.theme.clone();
+        let child = &mut self.child;
+        Self::within(&theme, cx, |cx| child.paint(window, cx));
+    }
+}
