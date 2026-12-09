@@ -12,6 +12,29 @@ The scripts expect the Chromium checkout at `~/chromium/src`
 (`scripts/bootstrap_chromium.sh` makes one), synced to this tag with the
 whole series applied. [TESTING.md](TESTING.md) lists the test suites.
 
+## GPUI (the shell's UI framework)
+
+The GPUI shell (`shell/`, [GPUI_PORT_PLAN](gpui/README.md)) vendors GPUI in
+`shell/third_party/gpui`: Ardia's fork, which runs attached to Chromium's run
+loop and shows native views (pages, WebKit tabs) under its own content.
+
+| | |
+|---|---|
+| Source | [ardia-browser/ardia](https://github.com/ardia-browser/ardia) `third_party/gpui` |
+| Commit | `95dceb4312173f8b7327d947e831b78b2c8da37a` (main, 2026-12-05) |
+| Based on Zed | `a3ce8d5e88e35697b2ba1cf9cb3c6816089b8281` ([zed-industries/zed](https://github.com/zed-industries/zed)); GPUI's own Zed dependencies (`collections`, `gpui_macros`, `refineable`, `scheduler`, `sum_tree` and others) resolve to this revision |
+| Licence | Apache-2.0 (`shell/third_party/gpui/LICENSE`), Zed Industries and the Ardia authors |
+| Lockfile | `shell/Cargo.lock`, seeded from Ardia's at the same commit |
+
+Copied whole and unchanged. Later cherry-picks are listed here, newest first:
+
+| Date | From | Change |
+|---|---|---|
+| — | — | none yet |
+
+To update: copy `third_party/gpui` from a newer Ardia commit, record it
+above, build `shell/` and run its tests and the e2e suite.
+
 ## Patch inventory
 
 `patches/` holds **86 patches**, the only edits to upstream files. Merlin's own

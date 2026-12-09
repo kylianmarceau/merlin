@@ -37,7 +37,14 @@ licensed under the Apache License, Version 2.0
   and what Enter opens, and how pages are scored (from Ardia's
   packages/core/src/suggest.ts, pageMatch.ts and pageText.ts).
 
-All of it comes from Ardia's own source files (apps/browser, packages/shell,
+GPUI, the UI framework of the GPUI shell, is vendored in
+shell/third_party/gpui: Copyright Zed Industries, Inc., with changes by the
+Ardia authors, licensed under the Apache License, Version 2.0 (see
+shell/third_party/gpui/LICENSE). It comes from Ardia's third_party/gpui
+(docs/UPSTREAM.md records the commit), which is Apache-2.0 like the rest
+of GPUI.
+
+All of the Ardia code above comes from Ardia's own source files (apps/browser, packages/shell,
 packages/core and the root patches/ folder), which Ardia licenses under
 Apache-2.0. None comes from Ardia's engine patches (engine/), which are
 GPL-3.0.
