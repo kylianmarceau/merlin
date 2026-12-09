@@ -41,6 +41,8 @@ pub struct BrowserWindow {
     /// The tab whose page is in the holder.
     attached: Option<String>,
     address: Entity<TextField>,
+    /// The naming dialog's field.
+    naming: crate::naming::Naming,
     editing: bool,
     /// The store's address focus and revert counts last acted on.
     address_focus: u64,
@@ -80,8 +82,10 @@ impl BrowserWindow {
         };
         let model = WindowModel::new(window_id.clone(), cx);
         let address = cx.new(|cx| TextField::new("Search or enter address", cx));
+        let naming = crate::naming::Naming::new(cx);
         let subscriptions = vec![
             cx.subscribe_in(&address, window, Self::on_address_event),
+            cx.subscribe_in(&naming.field, window, |this, _, event, _, cx| this.naming.on_event(&this.model, event, cx)),
             cx.observe_in(&model, window, Self::model_changed),
             cx.observe_window_activation(window, |_, window, cx| {
                 if !window.is_window_active() {
@@ -98,6 +102,7 @@ impl BrowserWindow {
             page,
             attached: None,
             address,
+            naming,
             editing: false,
             address_focus: 0,
             address_revert: 0,
@@ -600,7 +605,8 @@ impl BrowserWindow {
             .children(sidebar)
             .child(card)
             .children(strip)
-            .children(crate::hover_card::hover_card_overlay(&self.model, window, cx));
+            .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
+            .children(self.naming.render(&self.model.clone(), window, cx));
         content.into_any_element()
     }
 }

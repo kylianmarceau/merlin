@@ -6,7 +6,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, Role as AxRole, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, FontWeight, Role as AxRole, SharedString, Window, div,
+    prelude::*,
 };
 use merlin_theme::chrome::LEGIBLE_GLASS;
 use merlin_theme::motion::{APPEAR_FROM, curve, duration, presence, spring};
@@ -17,6 +18,7 @@ use smallvec::SmallVec;
 use crate::button::{IconButton, RoundButton};
 use crate::dismiss::{self, CloseReason};
 use crate::feedback::shake;
+use crate::field::TextField;
 use crate::icon::{IconSize, IconWeight, icon};
 use crate::motion::{use_eased, use_latest, use_presence, use_spring, use_tween};
 use crate::press::Interaction;
@@ -821,7 +823,8 @@ impl RenderOnce for PopupRow {
     }
 }
 
-fn hint(keys: &'static str, label: SharedString, theme: &Theme) -> impl IntoElement {
+/// A key and what it does, as a centred pop-up's footer shows them.
+pub fn popup_hint(keys: &'static str, label: SharedString, theme: &Theme) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
@@ -841,11 +844,34 @@ pub fn popup_footer(accept: impl Into<SharedString>, extra: Vec<AnyElement>, the
         .px(pt(space::LG + space::XS))
         .py(pt(space::SM + space::HAIR))
         .edge_top(Role::BorderSubtle, theme)
-        .child(hint("↩", accept.into(), theme))
-        .child(hint("↑↓", "Move".into(), theme))
+        .child(popup_hint("↩", accept.into(), theme))
+        .child(popup_hint("↑↓", "Move".into(), theme))
         .children(extra)
         .child(div().flex_1())
-        .child(hint("esc", "Close".into(), theme))
+        .child(popup_hint("esc", "Close".into(), theme))
+}
+
+/// The field across the top of a centred pop-up (`PopupField`): its icon,
+/// then the text in the input size, over a hairline.
+pub fn popup_field(
+    input: &Entity<TextField>,
+    symbol: impl Into<SharedString>,
+    trailing: Option<AnyElement>,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(pt(space::MD))
+        .h(pt(geometry::PALETTE_INPUT))
+        .px(pt(space::LG + space::XS))
+        .edge_bottom(Role::BorderSubtle, theme)
+        .child(icon(symbol, Role::IconSecondary, IconSize::Large, IconWeight::Regular, theme, window, cx))
+        .child(div().flex_1().min_w_0().overflow_hidden().text_size(pt(font::size::INPUT)).child(input.clone()))
+        .children(trailing)
 }
 
 /// A titled group of settings drawn as one rounded card, its rows split by

@@ -192,6 +192,14 @@ impl TextField {
         self
     }
 
+    /// What the field shows while empty, and its name for assistive
+    /// technology: a field that names different things in turn.
+    pub fn set_hint(&mut self, placeholder: impl Into<SharedString>, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.into();
+        self.label = label.into();
+        cx.notify();
+    }
+
     /// Up, Down and Tab go to the owner as [`FieldEvent::Key`].
     pub fn handing_keys(mut self) -> Self {
         self.hands_keys = true;

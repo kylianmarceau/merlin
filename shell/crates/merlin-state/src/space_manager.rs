@@ -21,6 +21,7 @@ use crate::spaces::{
     HOME_DATA, MAX_SPACES, SPACE_ICONS, Space, arrival_tab, clean_name, data_of, find_space, first_space, neighbour,
     new_space_id, next_name, own_spaces, saved_spaces, starting_space, strays,
 };
+use crate::workspace_theme::WorkspaceTheme;
 
 /// How long a switch waits for Chromium to show the space's tab before the
 /// active tab's space counts again.
@@ -294,9 +295,16 @@ impl SpaceManager {
         self.switch_to(facts, &to, Some(step))
     }
 
-    /// Makes a space after the others with the window's data and shows it,
-    /// as Arc's New Space does.
-    pub fn create(&mut self, facts: &SpaceFacts<'_>, name: Option<&str>) -> Vec<SpaceEffect> {
+    /// Makes a space after the others and shows it, as Arc's New Space does:
+    /// in `theme`, with `data` of its own when given (made beforehand),
+    /// else the window's.
+    pub fn create(
+        &mut self,
+        facts: &SpaceFacts<'_>,
+        name: Option<&str>,
+        theme: Option<WorkspaceTheme>,
+        data: Option<String>,
+    ) -> Vec<SpaceEffect> {
         let all = facts.spaces;
         if !facts.enabled() || all.iter().any(|s| s.deleting && Some(data_of(s)) == Some(facts.data().unwrap_or(HOME_DATA))) {
             return vec![];
@@ -306,7 +314,8 @@ impl SpaceManager {
         }
         let named = Some(clean_name(name.unwrap_or_default())).filter(|n| !n.is_empty()).unwrap_or_else(|| next_name(all));
         let mut space = Space::new(new_space_id(), named, fresh_icon(all));
-        space.data = own_data(facts.data());
+        space.data = own_data(data.as_deref().or(facts.data()));
+        space.theme = theme;
         let id = space.id.clone();
         let mut next = all.to_vec();
         next.push(space);
@@ -418,7 +427,7 @@ impl SpaceManager {
                     None => vec![SpaceEffect::Fail(format!("No space {arg}"))],
                 }
             }
-            "new" => self.create(facts, Some(arg)),
+            "new" => self.create(facts, Some(arg), None, None),
             "rename" => facts.active.map(|active| self.rename(facts, active, arg)).unwrap_or_default(),
             "close" => facts.active.map(|active| self.close(facts, active)).unwrap_or_default(),
             "switch" => self.switch_to(facts, space_id, None),

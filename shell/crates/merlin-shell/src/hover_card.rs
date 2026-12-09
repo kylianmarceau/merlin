@@ -154,8 +154,8 @@ pub fn with_hover_card(
 pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let theme = theme(cx);
     let state = model.read(cx);
-    // A panel open over the window hides the card.
-    let card = state.state().hover_card.clone().filter(|_| state.state().panel.is_none());
+    // A panel or the naming dialog open over the window hides the card.
+    let card = state.state().hover_card.clone().filter(|_| state.state().panel.is_none() && state.state().group_dialog.is_none());
     let snapshot = state.snapshot().cloned();
     let homes = state.state().pinned_homes.clone();
     let shown = use_eased("hover-card", card.is_some(), theme.reduce_motion, window, cx);

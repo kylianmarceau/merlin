@@ -19,6 +19,7 @@ mod host;
 mod hover_card;
 mod look;
 mod model;
+mod naming;
 mod page_area;
 mod platform;
 mod prefs;

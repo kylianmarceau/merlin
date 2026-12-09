@@ -6,8 +6,12 @@ use gpui::{Context, SharedString};
 use merlin_protocol::Call;
 use merlin_protocol::vocabulary::SplitSide;
 use merlin_state::favourite_folders::{favourite_folder_key, leave_folder};
+use merlin_state::spaces::SPACE_ICONS;
+use merlin_state::store::GroupDialog;
 use merlin_state::tab_looks::{TabLook, with_look};
-use merlin_state::tab_menu::{Entry, GroupChoice, TabChoice, TabMenuFacts, group_choice, group_menu, tab_choice, tab_menu};
+use merlin_state::tab_menu::{
+    Entry, GroupChoice, SpaceChoice, TabChoice, TabMenuFacts, group_choice, group_menu, tab_choice, tab_menu,
+};
 use merlin_ui::menu::{MenuItem, show_menu};
 
 use crate::model::WindowModel;
@@ -50,6 +54,18 @@ impl WindowModel {
         let key = tab.pinned.then(|| self.favourite_key(tab_id)).flatten();
         let look = state.tab_looks.get(tab_id);
         let groups = snapshot.groups.clone().unwrap_or_default();
+        // The spaces it can move to: all but its own.
+        let own = tab.space.as_deref().or(state.active_space.as_deref());
+        let other_spaces: Vec<SpaceChoice> = prefs::get(cx)
+            .spaces
+            .iter()
+            .filter(|s| Some(s.id.as_str()) != own)
+            .map(|s| SpaceChoice {
+                id: s.id.clone(),
+                name: s.name.clone(),
+                symbol: SPACE_ICONS.contains(&s.icon.as_str()).then(|| s.icon.clone()),
+            })
+            .collect();
         let facts = TabMenuFacts {
             tabs: &snapshot.tabs,
             active_id: snapshot.active_tab_id.as_deref(),
@@ -58,9 +74,8 @@ impl WindowModel {
             in_folder: key.is_some_and(|key| folders.iter().any(|f| f.members.contains(&key))),
             look_symbol: look.and_then(|l| l.symbol.as_deref()),
             look_named: look.is_some_and(|l| l.name.as_deref().is_some_and(|n| !n.is_empty())),
-            // Spaces arrive with the space manager.
-            spaces: false,
-            other_spaces: &[],
+            spaces: state.active_space.is_some(),
+            other_spaces: &other_spaces,
         };
         Some(read(&facts))
     }
@@ -115,8 +130,7 @@ impl WindowModel {
                         Some(GroupChoice::Close) => {
                             model.run(Call::GroupsClose { group_id }, cx);
                         }
-                        // The naming dialog arrives with phase 3.3's fields.
-                        Some(GroupChoice::Rename) => log::info!("renaming group {group_id} is not in the GPUI shell yet"),
+                        Some(GroupChoice::Rename) => model.name_group(GroupDialog::Rename { group_id }, cx),
                         None => {}
                     }
                 });
@@ -192,16 +206,18 @@ impl WindowModel {
             TabChoice::Group(group_id) => {
                 self.run(Call::TabsGroup { tab_id, group_id: Some(group_id), title: None }, cx);
             }
-            // The naming dialog, WebKit's site moves and spaces arrive with
-            // their own features.
-            TabChoice::Rename | TabChoice::NewGroup | TabChoice::OpenInWebKit(_) | TabChoice::Space(_) => {
-                log::info!("{choice:?} for tab {tab_id} is not in the GPUI shell yet");
+            TabChoice::Rename => self.name_group(GroupDialog::RenameTab { tab_id }, cx),
+            TabChoice::NewGroup => self.name_group(GroupDialog::New { tab_id }, cx),
+            TabChoice::Space(space_id) => {
+                self.with_spaces(cx, |manager, facts| manager.move_tab(facts, &tab_id, &space_id));
             }
+            // WebKit's site moves arrive with the WebKit pages.
+            TabChoice::OpenInWebKit(_) => log::info!("{choice:?} for tab {tab_id} is not in the GPUI shell yet"),
         }
     }
 
     /// The name or symbol the person gives a tab.
-    fn set_tab_look(&mut self, tab_id: &str, change: TabLook, cx: &mut Context<Self>) {
+    pub(crate) fn set_tab_look(&mut self, tab_id: &str, change: TabLook, cx: &mut Context<Self>) {
         let open: Vec<String> =
             self.state().engine_snapshot.as_ref().map(|s| s.tabs.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
         let open: Vec<&str> = open.iter().map(String::as_str).collect();

@@ -14,6 +14,7 @@ pub mod geometry;
 pub mod glass;
 pub mod hover;
 pub mod media_player;
+pub mod naming;
 pub mod omnibox;
 pub mod pinned;
 pub mod prefs;

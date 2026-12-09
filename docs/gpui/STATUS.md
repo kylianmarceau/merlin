@@ -95,8 +95,10 @@ goes into phase 7's engine-change batch instead.
   layout, and spaces at work (switching, new tabs joining the space
   showing, `:space` commands, saved spaces). On the GPUI build
   `test_tab_strip`, `test_workspaces` and `test_space_data` pass 18 of 18.
+- [x] 3.2 The naming dialog (tabs, groups, folders, spaces), from the tab,
+  group and folder menus; moving a tab to another space.
 - [ ] 3.2 Dragging rows, tiles and strip tabs; the space switcher, heading,
-  chip and slide; the naming dialog; the resize edge, the media player,
+  chip and slide; the resize edge, the media player,
   sidebar bookmarks, the folder pop-over and peek.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
