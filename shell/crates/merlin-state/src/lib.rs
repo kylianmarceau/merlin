@@ -28,6 +28,7 @@ pub mod tab_drag;
 pub mod tab_looks;
 pub mod unread;
 pub mod updates;
+pub mod webkit_model;
 pub mod workspace_theme;
 
 #[cfg(test)]
