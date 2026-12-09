@@ -47,8 +47,11 @@ goes into phase 7's engine-change batch instead.
 - [x] `merlin-theme`: palette, site colours, glass, falcon, tokens, curves
   and springs, compared with the React values and React Native's own
   maths.
-- [ ] `merlin-state`: actions, WebKit model, space manager, updates,
-  imports and the rest of `lib/`.
+- [x] `merlin-state`: the WebKit model, updates, bookmark export and
+  import, the media player, formatting, security badges, prompts, clear
+  data, icons and tab groups.
+- [ ] `merlin-state`: the space manager and the rest of `actions.ts`, as
+  the features that need them are ported.
 - [x] `merlin-macos`: user defaults, SF Symbols, native pop-up menus.
 - [x] `merlin-macos`: root view appearance, accessibility display options
   and their changes, haptics, the release version, panics caught at the
@@ -72,3 +75,30 @@ goes into phase 7's engine-change batch instead.
   `merlin-theme/src/design.rs`.
 - [ ] Gate 2's side-by-side screenshots of the gallery and the React
   components.
+
+## Phase 3: features
+
+- [x] 3.1 The window frame: the page card on the shell with the page
+  frame, the toolbar (site colours, sidebar toggle, back and forward with
+  their history menus, reload or stop, extensions), the status line
+  (mode, which-key, messages), the page area (no tabs, crashed page, link
+  hints) and the window's own state (full screen, key, screen edges,
+  traffic lights on the toolbar's line, the front tab's title). On the
+  GPUI build `test_tabs`, `test_interface`, `test_keys`, `test_hints`,
+  `test_crash`, `test_private` and `test_session` pass 43 of 44.
+- [ ] 3.1 Pop-up windows, the private window label, WorkspaceTint, peek
+  and the inactive fade.
+- [x] 3.2 The sidebar: tab rows with icons and their tones, groups,
+  splits, favourite tiles and folders, New Tab, and the footer.
+- [ ] 3.2 Dragging rows and tiles, hover cards, the tab and group menus,
+  spaces, the resize edge, the media player and sidebar bookmarks.
+
+`test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
+build in some full runs (it passed 4 of 4 alone, and React passes it). It
+presses F as soon as browserctl reports the switch back to the hints tab.
+At that moment the page has just been attached to the shell again and can
+still lay out at 0×0 for about 30 ms, so the hint scan finds no links and
+the next key closes the tab in normal mode. Sizing the page after attach
+(as the React page view does) made it rarer. What remains is how soon the
+shell attaches after the switch; snapshot pacing in hidden test windows is
+the likely difference.
