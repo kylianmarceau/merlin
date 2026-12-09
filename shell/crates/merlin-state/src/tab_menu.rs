@@ -394,6 +394,12 @@ pub fn group_choice(group: &TabGroup, id: &str) -> Option<GroupChoice> {
     })
 }
 
+/// A favourite folder tile's own menu (`folderMenu`): rename it, or put
+/// its favourites back as tiles of their own.
+pub fn folder_menu() -> Vec<Entry> {
+    vec![Entry::action("rename", "Rename Folder…", "pencil"), Entry::action("ungroup", "Ungroup Folder", "folder.badge.minus")]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

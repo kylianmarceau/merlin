@@ -44,10 +44,11 @@ pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Wind
     }
     let homes = state.state().pinned_homes.clone();
     let data = state.state().engine_snapshot.as_ref().and_then(|s| s.data.clone());
+    let (folders, _) = state.folders(cx);
     let items = grid_items(
         &pinned,
         |t| favourite_folder_key(homes.get(&t.id).map_or(t.url.as_str(), |h| h.url.as_str()), data.as_deref()),
-        &prefs.favourite_folders,
+        &folders,
     );
     let columns = columns_for(items.len(), prefs.adaptive_favorites.then_some(f64::from(width)));
     let tile = tile_width(f64::from(width), columns, f64::from(TILE_GAP)) as f32;
@@ -264,5 +265,12 @@ fn folder_tile(
                 .child(div().w(pt(grid)).flex().flex_row().flex_wrap().gap(pt(Space::Hair.value())).children(icons))
                 .children(unread.map(|unread| unread_badge(unread, grid, &theme))),
         );
-    interaction.wire(tile, true).into_any_element()
+    let (menu_model, folder) = (model.clone(), id.to_owned());
+    context_menu(interaction.wire(tile, true), move |_, cx| {
+        menu_model.update(cx, |model, cx| {
+            model.close_hover_card(cx);
+            model.folder_menu(folder.clone(), cx);
+        });
+    })
+    .into_any_element()
 }

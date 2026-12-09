@@ -47,7 +47,8 @@ impl Naming {
             return None;
         };
         let prefs = prefs::get(cx);
-        let shown = naming(&dialog, model.read(cx).snapshot().map(|s| &**s), &prefs.spaces, &prefs.favourite_folders);
+        let (folders, _) = model.read(cx).folders(cx);
+        let shown = naming(&dialog, model.read(cx).snapshot().map(|s| &**s), &prefs.spaces, &folders);
         let Some(shown) = shown else {
             self.key = None;
             model.update(cx, |model, cx| model.close_group_dialog(cx));
@@ -173,8 +174,8 @@ impl WindowModel {
                 self.close_group_dialog(cx);
             }
             GroupDialog::RenameFolder { folder_id } => {
-                let folders = rename_folder(&prefs::get(cx).favourite_folders, &folder_id, &name);
-                prefs::set_favourite_folders(cx, folders, None);
+                let (folders, session) = self.folders(cx);
+                prefs::set_favourite_folders(cx, rename_folder(&folders, &folder_id, &name), session.as_deref());
                 self.close_group_dialog(cx);
             }
             GroupDialog::NewSpace { theme, own_data } => {

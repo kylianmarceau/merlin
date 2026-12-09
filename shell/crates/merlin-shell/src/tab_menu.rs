@@ -5,12 +5,14 @@
 use gpui::{Context, SharedString};
 use merlin_protocol::Call;
 use merlin_protocol::vocabulary::SplitSide;
-use merlin_state::favourite_folders::{favourite_folder_key, leave_folder};
+use merlin_state::favourite_folders::{FavouriteFolder, favourite_folder_key, leave_folder, ungroup_folder};
+use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::spaces::SPACE_ICONS;
 use merlin_state::store::GroupDialog;
 use merlin_state::tab_looks::{TabLook, with_look};
 use merlin_state::tab_menu::{
-    Entry, GroupChoice, SpaceChoice, TabChoice, TabMenuFacts, group_choice, group_menu, tab_choice, tab_menu,
+    Entry, GroupChoice, SpaceChoice, TabChoice, TabMenuFacts, folder_menu as folder_entries, group_choice, group_menu,
+    tab_choice, tab_menu,
 };
 use merlin_ui::menu::{MenuItem, show_menu};
 
@@ -49,7 +51,7 @@ impl WindowModel {
     fn with_menu_facts<T>(&self, tab_id: &str, cx: &Context<Self>, read: impl FnOnce(&TabMenuFacts<'_>) -> T) -> Option<T> {
         let snapshot = self.snapshot()?.clone();
         let state = self.state();
-        let folders = prefs::get(cx).favourite_folders.clone();
+        let (folders, _) = self.folders(cx);
         let tab = snapshot.tabs.iter().find(|t| t.id == tab_id)?;
         let key = tab.pinned.then(|| self.favourite_key(tab_id)).flatten();
         let look = state.tab_looks.get(tab_id);
@@ -94,6 +96,34 @@ impl WindowModel {
                         return;
                     };
                     model.apply_tab_choice(tab_id.clone(), choice, cx);
+                });
+            },
+            cx,
+        );
+    }
+
+    /// The window's favourite folders, and the private session they are
+    /// kept for, if any: a private window's start empty and are its own.
+    pub(crate) fn folders(&self, cx: &gpui::App) -> (Vec<FavouriteFolder>, Option<String>) {
+        let session = private_session(self.state().engine_snapshot.as_deref());
+        (site_prefs(&prefs::get(cx), session.as_deref()).favourite_folders, session)
+    }
+
+    /// A folder tile's own menu: rename it, or put its favourites back as
+    /// tiles of their own.
+    pub fn folder_menu(&mut self, folder_id: String, cx: &mut Context<Self>) {
+        let items = folder_entries().into_iter().map(menu_item).collect();
+        let this = cx.weak_entity();
+        show_menu(
+            items,
+            move |choice, cx| {
+                let _ = this.update(cx, |model, cx| match choice.as_deref() {
+                    Some("rename") => model.name_group(GroupDialog::RenameFolder { folder_id: folder_id.clone() }, cx),
+                    Some("ungroup") => {
+                        let (folders, session) = model.folders(cx);
+                        prefs::set_favourite_folders(cx, ungroup_folder(&folders, &folder_id), session.as_deref());
+                    }
+                    _ => {}
                 });
             },
             cx,
@@ -146,8 +176,8 @@ impl WindowModel {
             }
             TabChoice::LeaveFolder => {
                 if let Some(key) = self.favourite_key(&tab_id) {
-                    let folders = leave_folder(&prefs::get(cx).favourite_folders, &key);
-                    prefs::set_favourite_folders(cx, folders, None);
+                    let (folders, session) = self.folders(cx);
+                    prefs::set_favourite_folders(cx, leave_folder(&folders, &key), session.as_deref());
                 }
             }
             TabChoice::UsePageTitle => self.set_tab_look(&tab_id, TabLook { name: Some(String::new()), symbol: None }, cx),
