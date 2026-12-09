@@ -221,6 +221,7 @@ impl BrowserWindow {
         if let Some(tab) = active
             && engine.attach_page(&self.window_id, &tab, self.holder.raw()).is_some()
         {
+            self.holder.fit();
             self.attached = Some(tab);
         }
     }

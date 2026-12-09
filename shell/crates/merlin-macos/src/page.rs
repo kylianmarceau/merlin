@@ -45,6 +45,8 @@ fn fill(holder: &AnyObject) {
             if frame != bounds {
                 let () = msg_send![view, setFrame: bounds];
             }
+            // NSViewWidthSizable | NSViewHeightSizable.
+            let () = msg_send![view, setAutoresizingMask: 2usize | 16usize];
         }
     }
 }
@@ -85,6 +87,13 @@ impl PageHolder {
     pub fn raw(&self) -> RawView {
         // SAFETY: `self.view` keeps the view alive while `self` lives.
         unsafe { RawView::new(NonNull::from(&*self.view).cast()) }
+    }
+
+    /// Sizes a page just attached to the holder. Chromium may set the page's
+    /// frame after adding it, so the holder's own sizing on adding it isn't
+    /// enough; a page laid out at zero size has no links to hint.
+    pub fn fit(&self) {
+        fill(&self.view);
     }
 
     /// Whether the holder is in a window, which `attach_page` requires.
