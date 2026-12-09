@@ -71,4 +71,3 @@ fn refresh(cx: &mut App) {
         merlin_ui::style::set_theme(theme, cx);
     }
 }
-

@@ -308,7 +308,15 @@ pub enum DownloadAction {
 
 impl DownloadAction {
     /// Every value, in the table's order.
-    pub const ALL: [Self; 7] = [Self::Open, Self::Show, Self::Cancel, Self::Pause, Self::Retry, Self::Discard, Self::Forget];
+    pub const ALL: [Self; 7] = [
+        Self::Open,
+        Self::Show,
+        Self::Cancel,
+        Self::Pause,
+        Self::Retry,
+        Self::Discard,
+        Self::Forget,
+    ];
 
     /// The value as the bridge spells it.
     pub const fn as_str(self) -> &'static str {
@@ -453,8 +461,17 @@ pub enum GroupColor {
 
 impl GroupColor {
     /// Every value, in the table's order.
-    pub const ALL: [Self; 9] =
-        [Self::Grey, Self::Blue, Self::Red, Self::Yellow, Self::Green, Self::Pink, Self::Purple, Self::Cyan, Self::Orange];
+    pub const ALL: [Self; 9] = [
+        Self::Grey,
+        Self::Blue,
+        Self::Red,
+        Self::Yellow,
+        Self::Green,
+        Self::Pink,
+        Self::Purple,
+        Self::Cyan,
+        Self::Orange,
+    ];
 
     /// The value as the bridge spells it.
     pub const fn as_str(self) -> &'static str {
@@ -584,7 +601,12 @@ pub enum BooleanOption {
 
 impl BooleanOption {
     /// Every value, in the table's order.
-    pub const ALL: [Self; 4] = [Self::ModalBrowsing, Self::AutoInsert, Self::SmoothScroll, Self::Browserctl];
+    pub const ALL: [Self; 4] = [
+        Self::ModalBrowsing,
+        Self::AutoInsert,
+        Self::SmoothScroll,
+        Self::Browserctl,
+    ];
 
     /// The value as the bridge spells it.
     pub const fn as_str(self) -> &'static str {
@@ -735,7 +757,14 @@ pub enum Panel {
 
 impl Panel {
     /// Every value, in the table's order.
-    pub const ALL: [Self; 6] = [Self::Settings, Self::History, Self::Bookmarks, Self::Downloads, Self::Extensions, Self::NewTab];
+    pub const ALL: [Self; 6] = [
+        Self::Settings,
+        Self::History,
+        Self::Bookmarks,
+        Self::Downloads,
+        Self::Extensions,
+        Self::NewTab,
+    ];
 
     /// The value as the bridge spells it.
     pub const fn as_str(self) -> &'static str {
@@ -772,7 +801,13 @@ pub enum Security {
 
 impl Security {
     /// Every value, in the table's order.
-    pub const ALL: [Self; 5] = [Self::Secure, Self::Insecure, Self::Dangerous, Self::Internal, Self::Pending];
+    pub const ALL: [Self; 5] = [
+        Self::Secure,
+        Self::Insecure,
+        Self::Dangerous,
+        Self::Internal,
+        Self::Pending,
+    ];
 
     /// The value as the bridge spells it.
     pub const fn as_str(self) -> &'static str {
@@ -863,7 +898,12 @@ pub enum TestShellAction {
 
 impl TestShellAction {
     /// Every value, in the table's order.
-    pub const ALL: [Self; 4] = [Self::State, Self::ThrowInRender, Self::ThrowInTimer, Self::ReloadBridge];
+    pub const ALL: [Self; 4] = [
+        Self::State,
+        Self::ThrowInRender,
+        Self::ThrowInTimer,
+        Self::ReloadBridge,
+    ];
 
     /// The value as the bridge spells it.
     pub const fn as_str(self) -> &'static str {
@@ -900,8 +940,14 @@ pub enum Protection {
 
 impl Protection {
     /// Every value, in the table's order.
-    pub const ALL: [Self; 6] =
-        [Self::Enabled, Self::DisabledGlobally, Self::SiteException, Self::NotReady, Self::Degraded, Self::NotApplicable];
+    pub const ALL: [Self; 6] = [
+        Self::Enabled,
+        Self::DisabledGlobally,
+        Self::SiteException,
+        Self::NotReady,
+        Self::Degraded,
+        Self::NotApplicable,
+    ];
 
     /// The value as the bridge spells it.
     pub const fn as_str(self) -> &'static str {
