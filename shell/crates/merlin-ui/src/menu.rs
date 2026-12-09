@@ -1,6 +1,6 @@
 //! Native menus, shown by the platform (`showMenu` in the React shell).
 
-use gpui::{App, Global, SharedString};
+use gpui::{App, Global, SharedString, Window};
 
 /// One entry of a native menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,4 +73,26 @@ pub fn show_menu(items: Vec<MenuItem>, done: impl FnOnce(Option<SharedString>, &
         Some(show) => show(items, Box::new(done), cx),
         None => done(None, cx),
     }
+}
+
+/// Turns a right click or Control-click inside `element` into `on_open`,
+/// for a native menu of what was clicked (`ContextMenu` in `Native.tsx`).
+pub fn context_menu(
+    element: gpui::Stateful<gpui::Div>,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    use gpui::{InteractiveElement, MouseButton};
+    let on_open = std::rc::Rc::new(on_open);
+    let control_click = on_open.clone();
+    element
+        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+            cx.stop_propagation();
+            on_open(window, cx);
+        })
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            if event.modifiers.control {
+                cx.stop_propagation();
+                control_click(window, cx);
+            }
+        })
 }

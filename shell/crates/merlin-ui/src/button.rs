@@ -10,10 +10,19 @@ use merlin_theme::tokens::{font, geometry, opacity, space};
 
 use crate::icon::{IconSize, IconWeight, icon};
 use crate::motion::use_spring;
+use crate::popover::Frame;
 use crate::press::Interaction;
 use crate::style::{Radius, TextVariant, Tokens, color, pt, text, theme};
+use crate::tooltip::{TooltipSpec, with_tooltip};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+/// Hears an element's frame.
+pub type OnFrame = Rc<dyn Fn(Frame, &mut Window, &mut App)>;
+
+/// An invisible child that reports its parent's frame as it is laid out.
+pub fn frame_probe(report: OnFrame) -> impl IntoElement {
+    gpui::canvas(move |bounds, window, cx| report(Frame::of(bounds), window, cx), |_, (), _, _| {}).absolute().inset_0()
+}
 
 /// A button's colours.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -261,16 +270,19 @@ pub struct IconButton {
     tone: Option<Role>,
     disabled: bool,
     art: Option<AnyElement>,
+    tip: Option<TooltipSpec>,
+    on_frame: Option<OnFrame>,
     on_click: Option<OnClick>,
 }
 
-debug_fields!(IconButton { id, label, symbol, variant, size, selected, disabled });
+debug_fields!(IconButton { id, label, symbol, variant, size, selected, disabled, tip });
 
 impl IconButton {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, symbol: impl Into<SharedString>) -> Self {
+        let label: SharedString = label.into();
         Self {
             id: id.into(),
-            label: label.into(),
+            label: label.clone(),
             symbol: symbol.into(),
             variant: ButtonVariant::Ghost,
             size: IconButtonSize::default(),
@@ -279,8 +291,27 @@ impl IconButton {
             tone: None,
             disabled: false,
             art: None,
+            tip: Some(TooltipSpec::new(label)),
+            on_frame: None,
             on_click: None,
         }
+    }
+    /// Its tooltip; the label unless given, `None` for none.
+    pub fn tip(mut self, tip: Option<TooltipSpec>) -> Self {
+        self.tip = tip;
+        self
+    }
+    /// Its shortcut, shown as keys in its tooltip.
+    pub fn keys(mut self, keys: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        if let Some(tip) = self.tip.take() {
+            self.tip = Some(tip.keys(keys));
+        }
+        self
+    }
+    /// Reports the button's frame in the window, for anchoring a popover.
+    pub fn on_frame(mut self, report: impl Fn(Frame, &mut Window, &mut App) + 'static) -> Self {
+        self.on_frame = Some(Rc::new(report));
+        self
     }
     /// Ghost (the default), plate, secondary or primary.
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
@@ -361,8 +392,10 @@ impl RenderOnce for IconButton {
                 let hover = color(theme.colors.get(look.hover));
                 b.hover(move |s| s.bg(hover))
             })
-            .child(div().scale(scale as f32).child(glyph));
+            .child(div().scale(scale as f32).child(glyph))
+            .when_some(self.on_frame, |button, report| button.child(frame_probe(report)));
         let button = interaction.wire(button, !self.disabled);
+        let button = with_tooltip(button, (self.id.clone(), "tip"), self.tip, window, cx);
         match (self.on_click, self.disabled) {
             (Some(handler), false) => button.on_click(move |event, window, cx| handler(event, window, cx)),
             _ => button,
