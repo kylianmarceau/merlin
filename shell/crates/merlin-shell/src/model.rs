@@ -20,6 +20,8 @@ pub struct WindowModel {
     engine: Rc<Engine>,
     /// The popover an outside press last closed, and when (ms).
     pub(crate) last_closed: Option<(PopoverName, u64)>,
+    /// Icons asked of Chromium and not yet answered, by key.
+    pub(crate) favicon_loads: std::collections::HashSet<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -41,6 +43,7 @@ impl WindowModel {
                 engine: Engine::new(window_id.clone()),
                 store: BrowserStore::new(window_id),
                 last_closed: None,
+                favicon_loads: std::collections::HashSet::new(),
                 _subscriptions: subscriptions,
             }
         })
@@ -70,6 +73,12 @@ impl WindowModel {
     /// Changes the window's own state and redraws its views.
     pub fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut BrowserState)) {
         change(&mut self.store.state);
+        cx.notify();
+    }
+
+    /// Keeps an icon, forgetting the oldest past the cache's limit.
+    pub fn remember_favicon(&mut self, key: &str, url: &str, cx: &mut Context<Self>) {
+        self.store.remember_favicon(key, url);
         cx.notify();
     }
 

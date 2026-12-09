@@ -6,6 +6,7 @@
 pub mod bookmarks;
 pub mod clear_data;
 pub mod engines;
+pub mod favicon;
 pub mod favourite_folders;
 pub mod favourite_grid;
 pub mod format;

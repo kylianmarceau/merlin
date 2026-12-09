@@ -15,7 +15,7 @@ merlin-protocol.workspace = true
 merlin-state.workspace = true
 merlin-theme.workspace = true
 unicode-segmentation = "1.10"
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp", "bmp"] }
 smallvec = "1.6"
 
 [dev-dependencies]

@@ -176,3 +176,38 @@ impl WindowModel {
         true
     }
 }
+
+impl WindowModel {
+    /// Asks Chromium for a tab's icon once, and learns whether it is all
+    /// one dark or light colour.
+    pub fn load_favicon(&mut self, tab_id: &str, key: &str, cx: &mut Context<Self>) {
+        let state = self.state();
+        if !merlin_state::favicon::loads_from_chromium(key)
+            || state.favicons.contains_key(key)
+            || !self.favicon_loads.insert(key.to_owned())
+        {
+            return;
+        }
+        let answer = self.engine().call(&Call::FaviconsGet { tab_id: tab_id.to_owned() });
+        self.favicon_loads.remove(key);
+        let Ok(Answer::Favicon(Some(icon))) = answer else { return };
+        self.remember_favicon(&icon.key, &icon.url, cx);
+        let (key, url) = (icon.key, icon.url);
+        let tone = cx.background_executor().spawn({
+            let url = url.clone();
+            async move { merlin_ui::favicon::image_tone(&url) }
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(tone) = tone.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let state = this.state();
+                if state.favicons.get(&key) == Some(&url) && state.icon_tones.get(&key) != Some(&tone) {
+                    this.update_state(cx, |state| {
+                        state.icon_tones.insert(key, tone);
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+}
