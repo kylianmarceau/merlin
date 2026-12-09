@@ -20,8 +20,11 @@ use gpui::{
 /// Empty space that moves the window when dragged and zooms it (or what
 /// System Settings says) on a double click. Controls inside it keep their
 /// presses: [`crate::press::Interaction`] stops a press from reaching here.
+///
+/// Assistive technology sees it as the window's title bar, under the name
+/// React's drag region views had, which tests probe for.
 pub fn drag_region(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
-    div().id(id).on_mouse_down(gpui::MouseButton::Left, |event, window, cx| {
+    div().id(id).role(gpui::Role::TitleBar).accessibility_id("MerlinWindowDragRegion").on_mouse_down(gpui::MouseButton::Left, |event, window, cx| {
         if event.click_count >= 2 {
             window.titlebar_double_click();
         } else {
