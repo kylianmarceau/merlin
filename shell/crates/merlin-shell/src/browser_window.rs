@@ -14,6 +14,8 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
 use merlin_macos::page::PageHolder;
+use merlin_macos::root::HostWindow;
+use merlin_macos::window_state::{WindowFacts, WindowWatch};
 use merlin_protocol::vocabulary::ShellReport;
 use merlin_protocol::{Call, EngineEvent, Tab};
 use merlin_theme::Role;
@@ -48,6 +50,10 @@ pub struct BrowserWindow {
     failure: Option<Failure>,
     /// Hides the status message it was started for.
     status_timer: Option<(u64, gpui::Task<()>)>,
+    /// The window's facts and its traffic lights.
+    watch: Option<WindowWatch>,
+    /// In macOS full screen (not a page's own fullscreen).
+    mac_full_screen: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -61,7 +67,7 @@ pub struct Failure {
 }
 
 impl BrowserWindow {
-    pub fn new(window_id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window_id: String, host: HostWindow, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let holder = PageHolder::new();
         let page = match holder.native_view(window, cx) {
             Ok(page) => Some(page),
@@ -97,8 +103,19 @@ impl BrowserWindow {
             reported_ready: false,
             failure: None,
             status_timer: None,
+            watch: None,
+            mac_full_screen: false,
             _subscriptions: subscriptions,
         };
+        let mut this = this;
+        let me = cx.entity().downgrade();
+        this.watch = Some(WindowWatch::new(host, move |facts| {
+            // AppKit reports from its own notifications, outside GPUI.
+            let me = me.clone();
+            crate::gpui_app::later(move |cx| {
+                let _ = me.update(cx, |this, cx| this.window_facts(facts, cx));
+            });
+        }));
         model.update(cx, |model, cx| model.read_snapshot(cx));
         this
     }
@@ -117,6 +134,28 @@ impl BrowserWindow {
 
     pub fn handle_event(&mut self, event: EngineEvent, _window: &mut Window, cx: &mut Context<Self>) {
         self.model.update(cx, |model, cx| model.handle_event(event, cx));
+    }
+
+    /// Window activity, screen edges and the title bar's clickable depth.
+    fn window_facts(&mut self, facts: WindowFacts, cx: &mut Context<Self>) {
+        self.mac_full_screen = facts.full_screen;
+        self.model.update(cx, |model, cx| {
+            let state = model.state();
+            let edges = (facts.left_edge, facts.top_edge);
+            if state.window_key != facts.key
+                || state.ambient_motion != facts.ambient_motion
+                || state.screen_edges != edges
+                || state.window_buttons_max_center != facts.window_buttons_max_center
+            {
+                model.update_state(cx, |state| {
+                    state.window_key = facts.key;
+                    state.ambient_motion = facts.ambient_motion;
+                    state.screen_edges = edges;
+                    state.window_buttons_max_center = facts.window_buttons_max_center;
+                });
+            }
+        });
+        cx.notify();
     }
 
     /// The window's state changed: follow it outside drawing.
@@ -411,7 +450,9 @@ impl BrowserWindow {
         // Settings › Appearance › Page frame: the room around the page card.
         // At 0 the page goes edge to edge with square corners.
         let (min, max, _) = merlin_state::prefs::PAGE_FRAME;
-        let frame = if !tabs_shown || prefs.borderless_mode { 0.0 } else { prefs.page_frame.clamp(min, max) as f32 };
+        let zero =
+            self.mac_full_screen && (prefs.page_frame_zero_in_full_screen || (prefs.page_frame_zero_when_tabs_hidden && hidden));
+        let frame = if !tabs_shown || prefs.borderless_mode || zero { 0.0 } else { prefs.page_frame.clamp(min, max) as f32 };
         let framed = frame > 0.0;
         let address_in_toolbar = prefs.address_bar == merlin_state::prefs::AddressBarPlace::Toolbar;
         let toolbar_height = if prefs.compact_toolbar {
@@ -423,7 +464,32 @@ impl BrowserWindow {
         };
         // Fit the shared centreline inside AppKit's clickable area, even
         // with a thick page frame.
-        let toolbar_top = if side { frame.min((window_buttons_max_center - toolbar_height / 2.0).max(0.0)) } else { frame };
+        let toolbar_top = if side && !self.mac_full_screen {
+            frame.min((window_buttons_max_center - toolbar_height / 2.0).max(0.0))
+        } else {
+            frame
+        };
+        // The traffic lights hide with the tabs, as in Dia, and come back
+        // with them when they peek in; they sit on the toolbar's line.
+        let peeking = state.state().peeking;
+        let peekable = hidden && !fullscreen;
+        let peek_inset = Space::Xs.value() + Space::Hair.value();
+        let peek_center = (peek_inset + geometry::TITLEBAR / 2.0).min(window_buttons_max_center);
+        let buttons_center = if fullscreen {
+            0.0
+        } else if top {
+            geometry::STRIP / 2.0 + if peekable && peeking { geometry::STRIP_PEEK_TOP } else { 0.0 }
+        } else if side {
+            toolbar_top + toolbar_height / 2.0
+        } else if peeking {
+            peek_center
+        } else {
+            0.0
+        };
+        if let Some(watch) = &self.watch {
+            watch.set_buttons(!peekable || peeking || self.mac_full_screen, f64::from(buttons_center));
+            watch.set_title(active_tab.as_deref().map(|tab| merlin_state::format::tab_title(tab, "New Tab")).as_deref());
+        }
         let sidebar_header = toolbar_top + toolbar_height;
         let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, &theme);
         let shown_url: SharedString =

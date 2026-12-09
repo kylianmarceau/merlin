@@ -75,7 +75,7 @@ fn open_window(window_id: String, host: HostWindow, view: merlin_abi::RawView, c
         ..Default::default()
     };
     let id = window_id.clone();
-    let opened = cx.open_window(options, move |window, cx| cx.new(|cx| BrowserWindow::new(id, window, cx)));
+    let opened = cx.open_window(options, move |window, cx| cx.new(|cx| BrowserWindow::new(id, host, window, cx)));
     match opened {
         Ok(handle) => {
             merlin_macos::input::route_through_gpui(host);

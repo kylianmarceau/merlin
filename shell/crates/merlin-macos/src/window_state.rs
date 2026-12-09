@@ -1,0 +1,386 @@
+//! A browser window's own facts and its traffic lights (`MerlinWindowState`
+//! in `ShellSystem.swift`): whether it is in macOS full screen and in
+//! front, which screen edges it meets, whether anything of it shows, and
+//! how deep its title bar takes clicks. The traffic lights hide with the
+//! tabs, as in Dia, and centre on the toolbar's line; the window takes the
+//! front tab's title for the Window menu and Mission Control.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
+use objc2::{class, msg_send, sel};
+use objc2_foundation::{NSPoint, NSRect, NSString};
+
+use crate::root::HostWindow;
+
+/// What the window says about itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WindowFacts {
+    /// In macOS full screen (not a page's own fullscreen).
+    pub full_screen: bool,
+    /// The window is in front and Merlin is active.
+    pub key: bool,
+    /// Some of the window shows and the Mac isn't saving power.
+    pub ambient_motion: bool,
+    /// The window's left and top edges meet the screen's.
+    pub left_edge: bool,
+    pub top_edge: bool,
+    /// The deepest centre that keeps a traffic light inside the title bar,
+    /// where it still takes clicks.
+    pub window_buttons_max_center: f64,
+}
+
+type Listener = Box<dyn Fn(WindowFacts)>;
+
+struct Placed {
+    button: usize,
+    original: f64,
+    placed: f64,
+}
+
+struct Watch {
+    window: *mut AnyObject,
+    listener: Listener,
+    shown: bool,
+    center: f64,
+    title: Option<String>,
+    last: Option<WindowFacts>,
+    placed: HashMap<isize, Placed>,
+    watched_buttons: HashMap<isize, usize>,
+}
+
+thread_local! {
+    /// Each window's watch, by its observer's address.
+    static WATCHES: RefCell<HashMap<usize, Rc<RefCell<Watch>>>> = RefCell::new(HashMap::new());
+}
+
+// NSWindowButton: close, miniaturize, zoom.
+const BUTTONS: [isize; 3] = [0, 1, 2];
+// NSWindowStyleMaskFullScreen.
+const FULL_SCREEN: usize = 1 << 14;
+// NSWindowOcclusionStateVisible.
+const OCCLUSION_VISIBLE: usize = 1 << 1;
+
+fn watch_of(observer: &AnyObject) -> Option<Rc<RefCell<Watch>>> {
+    let key = observer as *const AnyObject as usize;
+    WATCHES.with_borrow(|watches| watches.get(&key).cloned())
+}
+
+extern "C" fn changed(observer: &AnyObject, _: Sel, note: *mut AnyObject) {
+    let Some(watch) = watch_of(observer) else { return };
+    // SAFETY: `note` is the NSNotification AppKit delivered; `name` is its
+    // NSString name.
+    let name = unsafe {
+        let name: *mut NSString = msg_send![note, name];
+        name.as_ref().map(ToString::to_string).unwrap_or_default()
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if name == "NSWindowWillEnterFullScreenNotification" {
+            apply_buttons(&watch, true);
+        } else if name == "NSViewFrameDidChangeNotification" {
+            // AppKit retiles the title bar as a group; place them again once it has.
+            // SAFETY: Schedules `retile` on this observer for the next turn
+            // of the run loop; the observer lives until its watch is dropped,
+            // which cancels pending requests first.
+            unsafe {
+                let () = msg_send![observer, performSelector: sel!(retile:), withObject: std::ptr::null_mut::<AnyObject>(), afterDelay: 0.0f64];
+            }
+        } else {
+            apply_buttons(&watch, false);
+            report(&watch);
+        }
+    }));
+    if result.is_err() {
+        log::error!("the window watch panicked handling {name}");
+    }
+}
+
+extern "C" fn retile(observer: &AnyObject, _: Sel, _: *mut AnyObject) {
+    if let Some(watch) = watch_of(observer) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply_buttons(&watch, false)));
+    }
+}
+
+fn observer_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let name = c"MerlinWindowWatch";
+        let Some(mut builder) = ClassBuilder::new(name, class!(NSObject)) else {
+            return AnyClass::get(name).expect("MerlinWindowWatch is registered");
+        };
+        // SAFETY: Both functions match `(void)name:(id)argument`.
+        unsafe {
+            builder.add_method(sel!(changed:), changed as extern "C" fn(_, _, _));
+            builder.add_method(sel!(retile:), retile as extern "C" fn(_, _, _));
+        }
+        builder.register()
+    })
+}
+
+fn notification_center() -> *mut AnyObject {
+    // SAFETY: `defaultCenter` returns the process's notification centre.
+    unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] }
+}
+
+fn observe(observer: *mut AnyObject, name: &str, object: *mut AnyObject) {
+    let name = NSString::from_str(name);
+    // SAFETY: `observer` implements `changed:`, and is removed from the
+    // centre before it is released.
+    unsafe {
+        let () = msg_send![notification_center(), addObserver: observer, selector: sel!(changed:), name: &*name, object: object];
+    }
+}
+
+/// Watches a browser window until dropped.
+#[derive(Debug)]
+pub struct WindowWatch {
+    observer: *mut AnyObject,
+}
+
+impl std::fmt::Debug for Watch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Watch").field("shown", &self.shown).field("center", &self.center).finish_non_exhaustive()
+    }
+}
+
+impl WindowWatch {
+    /// Watches `window`, calling `listener` with its facts now and whenever
+    /// they change. Call on the main thread.
+    pub fn new(window: HostWindow, listener: impl Fn(WindowFacts) + 'static) -> Self {
+        let window = window.as_non_null().as_ptr().cast::<AnyObject>();
+        // SAFETY: `window` is a live NSWindow; it is retained here and
+        // released when the watch drops, so it outlives every use below.
+        // The observer is a fresh instance of a class with `changed:`.
+        let observer: *mut AnyObject = unsafe {
+            let _: *mut AnyObject = msg_send![window, retain];
+            msg_send![observer_class(), new]
+        };
+        let watch = Rc::new(RefCell::new(Watch {
+            window,
+            listener: Box::new(listener),
+            shown: true,
+            center: 0.0,
+            title: None,
+            last: None,
+            placed: HashMap::new(),
+            watched_buttons: HashMap::new(),
+        }));
+        WATCHES.with_borrow_mut(|watches| watches.insert(observer as usize, watch.clone()));
+        for name in [
+            "NSWindowWillEnterFullScreenNotification",
+            "NSWindowDidEnterFullScreenNotification",
+            "NSWindowDidExitFullScreenNotification",
+            "NSWindowDidBecomeKeyNotification",
+            "NSWindowDidResignKeyNotification",
+            "NSWindowDidMoveNotification",
+            "NSWindowDidResizeNotification",
+            "NSWindowDidChangeScreenNotification",
+            "NSWindowDidChangeOcclusionStateNotification",
+        ] {
+            observe(observer, name, window);
+        }
+        for name in [
+            "NSApplicationDidBecomeActiveNotification",
+            "NSApplicationDidResignActiveNotification",
+            "NSProcessInfoPowerStateDidChangeNotification",
+        ] {
+            observe(observer, name, std::ptr::null_mut());
+        }
+        apply_buttons(&watch, false);
+        report(&watch);
+        Self { observer }
+    }
+
+    /// Shows or hides the traffic lights, and centres them `center` points
+    /// below the top of the content (0 lets AppKit place them). They never
+    /// hide in macOS full screen, where they live in the menu bar's
+    /// drop-down title bar.
+    pub fn set_buttons(&self, shown: bool, center: f64) {
+        let Some(watch) = self.watch() else { return };
+        {
+            let mut state = watch.borrow_mut();
+            if state.shown == shown && state.center == center {
+                return;
+            }
+            state.shown = shown;
+            state.center = center;
+        }
+        apply_buttons(&watch, false);
+    }
+
+    /// Names the window after its front tab. Chromium names every window
+    /// "Merlin" whenever a tab changes, so this is called again each time.
+    pub fn set_title(&self, title: Option<&str>) {
+        let Some(watch) = self.watch() else { return };
+        let window = {
+            let mut state = watch.borrow_mut();
+            state.title = title.map(str::to_owned);
+            state.window
+        };
+        let Some(title) = title.filter(|t| !t.is_empty()) else { return };
+        // SAFETY: `window` is the retained NSWindow; `title` and
+        // `setTitle:` take and return NSStrings.
+        unsafe {
+            let current: *mut NSString = msg_send![window, title];
+            if current.as_ref().is_some_and(|c| c.to_string() == title) {
+                return;
+            }
+            let title = NSString::from_str(title);
+            let () = msg_send![window, setTitle: &*title];
+        }
+    }
+
+    fn watch(&self) -> Option<Rc<RefCell<Watch>>> {
+        WATCHES.with_borrow(|watches| watches.get(&(self.observer as usize)).cloned())
+    }
+}
+
+impl Drop for WindowWatch {
+    fn drop(&mut self) {
+        let watch = WATCHES.with_borrow_mut(|watches| watches.remove(&(self.observer as usize)));
+        // SAFETY: The observer stops hearing notifications and pending
+        // `retile:` requests before it is released; the window, retained
+        // in `new`, is released once.
+        unsafe {
+            let () = msg_send![notification_center(), removeObserver: self.observer];
+            let () = msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: self.observer];
+            let () = msg_send![self.observer, release];
+            if let Some(watch) = watch {
+                let window = watch.borrow().window;
+                let () = msg_send![window, release];
+            }
+        }
+    }
+}
+
+/// The window's facts now.
+fn facts(window: *mut AnyObject) -> WindowFacts {
+    // SAFETY: `window` is a retained NSWindow; each message reads a
+    // property of it, its screen, the app or the process.
+    unsafe {
+        let style: usize = msg_send![window, styleMask];
+        let is_key: bool = msg_send![window, isKeyWindow];
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let active: bool = msg_send![app, isActive];
+        let occlusion: usize = msg_send![window, occlusionState];
+        let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+        let low_power: bool = msg_send![info, isLowPowerModeEnabled];
+        let mut screen: *mut AnyObject = msg_send![window, screen];
+        if screen.is_null() {
+            screen = msg_send![class!(NSScreen), mainScreen];
+        }
+        let visible: NSRect = if screen.is_null() { NSRect::ZERO } else { msg_send![screen, visibleFrame] };
+        let frame: NSRect = msg_send![window, frame];
+        let slack = 2.0;
+        WindowFacts {
+            full_screen: style & FULL_SCREEN != 0,
+            key: is_key && active,
+            ambient_motion: occlusion & OCCLUSION_VISIBLE != 0 && !low_power,
+            left_edge: frame.origin.x <= visible.origin.x + slack,
+            top_edge: frame.origin.y + frame.size.height >= visible.origin.y + visible.size.height - slack,
+            window_buttons_max_center: buttons_max_center(window),
+        }
+    }
+}
+
+/// A button can draw past the title bar, but it stops taking clicks there.
+fn buttons_max_center(window: *mut AnyObject) -> f64 {
+    // SAFETY: `window` is a retained NSWindow; its content view, close
+    // button and the button's superview are views of it, read in place.
+    unsafe {
+        let content: *mut AnyObject = msg_send![window, contentView];
+        let button: *mut AnyObject = msg_send![window, standardWindowButton: 0isize];
+        if content.is_null() || button.is_null() {
+            return 0.0;
+        }
+        let titlebar: *mut AnyObject = msg_send![button, superview];
+        if titlebar.is_null() {
+            return 0.0;
+        }
+        let bounds: NSRect = msg_send![titlebar, bounds];
+        let region: NSRect = msg_send![titlebar, convertRect: bounds, toView: content];
+        let content_bounds: NSRect = msg_send![content, bounds];
+        let flipped: bool = msg_send![content, isFlipped];
+        let bottom = if flipped {
+            region.origin.y + region.size.height - content_bounds.origin.y
+        } else {
+            content_bounds.origin.y + content_bounds.size.height - region.origin.y
+        };
+        let button_frame: NSRect = msg_send![button, frame];
+        (bottom - button_frame.size.height / 2.0).floor().max(0.0)
+    }
+}
+
+fn report(watch: &Rc<RefCell<Watch>>) {
+    let window = watch.borrow().window;
+    let facts = facts(window);
+    if watch.borrow().last == Some(facts) {
+        return;
+    }
+    watch.borrow_mut().last = Some(facts);
+    (watch.borrow().listener)(facts);
+}
+
+fn apply_buttons(watch: &Rc<RefCell<Watch>>, restore: bool) {
+    let mut state = watch.borrow_mut();
+    let window = state.window;
+    let observer = WATCHES.with_borrow(|watches| watches.iter().find(|(_, w)| Rc::ptr_eq(w, watch)).map(|(key, _)| *key));
+    // SAFETY: `window` is a retained NSWindow; its buttons, their
+    // superviews and its content view are read and moved in place on the
+    // main thread, as AppKit allows.
+    unsafe {
+        let content: *mut AnyObject = msg_send![window, contentView];
+        if content.is_null() {
+            return;
+        }
+        let style: usize = msg_send![window, styleMask];
+        let full_screen = style & FULL_SCREEN != 0;
+        let hide = !state.shown && !full_screen;
+        for kind in BUTTONS {
+            let button: *mut AnyObject = msg_send![window, standardWindowButton: kind];
+            if button.is_null() {
+                continue;
+            }
+            let parent: *mut AnyObject = msg_send![button, superview];
+            if parent.is_null() {
+                continue;
+            }
+            let hidden: bool = msg_send![button, isHidden];
+            if hidden != hide {
+                let () = msg_send![button, setHidden: hide];
+            }
+            let frame: NSRect = msg_send![button, frame];
+            let current = frame.origin;
+            let original = match state.placed.get(&kind) {
+                Some(placed) if placed.button == button as usize && placed.placed == current.y => placed.original,
+                _ => current.y,
+            };
+            if full_screen || restore || hide || state.center <= 0.0 {
+                state.placed.remove(&kind);
+                if original != current.y {
+                    let () = msg_send![button, setFrameOrigin: NSPoint::new(current.x, original)];
+                }
+                continue;
+            }
+            if let Some(observer) = observer
+                && state.watched_buttons.get(&kind) != Some(&(button as usize))
+            {
+                let () = msg_send![button, setPostsFrameChangedNotifications: true];
+                observe(observer as *mut AnyObject, "NSViewFrameDidChangeNotification", button);
+                state.watched_buttons.insert(kind, button as usize);
+            }
+            let bounds: NSRect = msg_send![content, bounds];
+            let flipped: bool = msg_send![content, isFlipped];
+            let y = if flipped { bounds.origin.y + state.center } else { bounds.origin.y + bounds.size.height - state.center };
+            let center: NSPoint = msg_send![parent, convertPoint: NSPoint::new(0.0, y), fromView: content];
+            let origin = center.y - frame.size.height / 2.0;
+            state.placed.insert(kind, Placed { button: button as usize, original, placed: origin });
+            if current.y != origin {
+                let () = msg_send![button, setFrameOrigin: NSPoint::new(current.x, origin)];
+            }
+        }
+    }
+}

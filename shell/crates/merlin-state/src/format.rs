@@ -215,6 +215,21 @@ pub fn page_label(title: Option<&str>, url: Option<&str>) -> String {
     if address.is_empty() { "Untitled".to_owned() } else { address }
 }
 
+/// A tab's name in its row, the Window menu and the tab switcher
+/// (`tabTitle`): the name the person gave it, "New Tab" for the start
+/// page, its page's title, else its address.
+pub fn tab_title(tab: &merlin_protocol::Tab, fallback: &str) -> String {
+    if let Some(name) = tab.name.as_deref().filter(|name| !name.is_empty()) {
+        return name.to_owned();
+    }
+    let title = if is_start_url(Some(&tab.url)) { "New Tab" } else { page_title(Some(&tab.title)) };
+    if !title.is_empty() {
+        return title.to_owned();
+    }
+    let address = tab.display_url.clone().unwrap_or_else(|| display_address(&tab.url));
+    if address.is_empty() { fallback.to_owned() } else { left_to_right(&address) }
+}
+
 /// New tabs show the shell's start page instead of a web page.
 pub fn is_start_url(url: Option<&str>) -> bool {
     let Some(url) = url.filter(|url| !url.is_empty() && *url != "about:blank") else { return true };
@@ -324,6 +339,16 @@ mod tests {
         assert_eq!(address_parts("chrome://version", Some("merlin://version"), Some("")), parts("merlin://version", ""));
         // An older engine: the shell's own fallback, without the user name.
         assert_eq!(address_parts("https://me@www.example.com/a", None, None), parts("example.com", "/a"));
+    }
+
+    #[test]
+    fn a_tab_is_named_by_its_name_then_its_title_then_its_address() {
+        let tab = |url: &str, title: &str| merlin_protocol::Tab { url: url.into(), title: title.into(), ..Default::default() };
+        assert_eq!(tab_title(&tab("https://a.test/x", "A page"), "New Tab"), "A page");
+        assert_eq!(tab_title(&tab("chrome://newtab/", "chrome://newtab"), "New Tab"), "New Tab");
+        assert_eq!(tab_title(&tab("https://www.a.test/x", "about:blank"), "New Tab"), "\u{200E}a.test/x");
+        let named = merlin_protocol::Tab { name: Some("Mail".into()), ..tab("https://a.test/", "Inbox") };
+        assert_eq!(tab_title(&named, "New Tab"), "Mail");
     }
 
     #[test]
