@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use merlin_protocol::{Call, Request, Snapshot, WindowKind};
 
 use crate::spaces::{
-    HOME_DATA, MAX_SPACES, SPACE_ICONS, Space, arrival_tab, clean_name, data_of, find_space, first_space, neighbour,
-    new_space_id, next_name, own_spaces, saved_spaces, starting_space, strays,
+    HOME_DATA, MAX_SPACES, SPACE_ICONS, Space, arrival_tab, clean_name, data_left_unused, data_of, find_space, first_space,
+    neighbour, new_space_id, next_name, own_spaces, saved_spaces, starting_space, strays,
 };
 use crate::workspace_theme::WorkspaceTheme;
 
@@ -43,6 +43,8 @@ pub struct SpaceFacts<'a> {
     pub active: Option<&'a str>,
     /// The tab last selected in each space.
     pub last_selected: &'a BTreeMap<String, String>,
+    /// Data being deleted, in any window.
+    pub deleting_data: &'a HashSet<String>,
     /// Milliseconds on any steady clock.
     pub now: u64,
 }
@@ -82,6 +84,9 @@ pub enum SpaceEffect {
     Remember { space: String, tab: String },
     /// Say what went wrong.
     Fail(String),
+    /// Delete space `space` with its data, which no other space uses: mark
+    /// it deleting, have Chromium delete the data, then forget the space.
+    DeleteData { space: String, data: String },
 }
 
 /// A window's space manager.
@@ -179,7 +184,8 @@ impl SpaceManager {
             // Data no space has any more (its spaces deleted while it was
             // closed): a space of its own takes its tabs.
             let data = facts.data().unwrap_or(HOME_DATA);
-            if facts.closed.iter().any(|s| data_of(s) == data) || every.len() >= MAX_SPACES {
+            if facts.closed.iter().any(|s| data_of(s) == data) || every.len() >= MAX_SPACES || facts.deleting_data.contains(data)
+            {
                 return out;
             }
             let mut space = Space::new(new_space_id(), next_name(every), fresh_icon(every));
@@ -327,13 +333,32 @@ impl SpaceManager {
 
     /// Close puts the space aside with its identity intact; its own tabs close.
     pub fn close(&mut self, facts: &SpaceFacts<'_>, id: &str) -> Vec<SpaceEffect> {
+        self.remove(facts, id, false, None)
+    }
+
+    /// Delete forgets the space, and deletes its data when no other space
+    /// uses it; the menu asked first, about `confirmed_data`.
+    pub fn delete(&mut self, facts: &SpaceFacts<'_>, id: &str, confirmed_data: Option<&str>) -> Vec<SpaceEffect> {
+        self.remove(facts, id, true, confirmed_data)
+    }
+
+    fn remove(&mut self, facts: &SpaceFacts<'_>, id: &str, permanent: bool, confirmed_data: Option<&str>) -> Vec<SpaceEffect> {
         let all = facts.spaces;
-        let Some(gone) = all.iter().find(|s| s.id == id).filter(|s| !s.deleting) else { return vec![] };
-        if !facts.enabled() {
+        let Some(gone) = all.iter().find(|s| s.id == id) else { return vec![] };
+        if !facts.enabled() || (gone.deleting && !permanent) {
             return vec![];
         }
         if !all.iter().any(|s| !s.deleting && s.id != id) {
             return vec![SpaceEffect::Fail("Merlin keeps at least one space".into())];
+        }
+        let data = data_of(gone);
+        if facts.deleting_data.contains(data) {
+            return vec![];
+        }
+        let catalog: Vec<Space> = all.iter().chain(facts.closed).cloned().collect();
+        let wipe = permanent && data_left_unused(&catalog, id);
+        if wipe && confirmed_data != Some(data) {
+            return vec![SpaceEffect::Fail("The space’s data changed. Choose Delete Space again.".into())];
         }
         let own = facts.mine().iter().any(|s| s.id == id);
         let doomed: Vec<String> = match facts.snapshot {
@@ -355,10 +380,18 @@ impl SpaceManager {
             }
             out.extend(switched);
         }
+        if wipe {
+            // Deleting the data closes its tabs with it.
+            out.push(SpaceEffect::DeleteData { space: id.to_owned(), data: data.to_owned() });
+            return out;
+        }
         let remaining: Vec<Space> = all.iter().filter(|s| s.id != id).cloned().collect();
-        let mut closed = facts.closed.to_vec();
-        closed.push(gone.clone());
-        out.push(SpaceEffect::Save { spaces: remaining, closed: Some(closed) });
+        let closed = (!permanent).then(|| {
+            let mut closed = facts.closed.to_vec();
+            closed.push(gone.clone());
+            closed
+        });
+        out.push(SpaceEffect::Save { spaces: remaining, closed });
         out.extend(doomed.into_iter().map(|tab_id| SpaceEffect::Call(Call::TabsClose { tab_id })));
         out
     }
@@ -387,12 +420,23 @@ impl SpaceManager {
         if clean.is_empty() {
             return vec![];
         }
-        let spaces = facts
-            .spaces
-            .iter()
-            .map(|s| if s.id == id { Space { name: clean.clone(), ..s.clone() } } else { s.clone() })
-            .collect();
+        self.update(facts, id, |space| space.name = clean)
+    }
+
+    /// Changes one space (its icon, its colour).
+    pub fn update(&self, facts: &SpaceFacts<'_>, id: &str, change: impl FnOnce(&mut Space)) -> Vec<SpaceEffect> {
+        let mut spaces = facts.spaces.to_vec();
+        let Some(space) = spaces.iter_mut().find(|s| s.id == id) else { return vec![] };
+        change(space);
         vec![SpaceEffect::Save { spaces, closed: None }]
+    }
+
+    /// Moves a space to `index` in the switcher.
+    pub fn move_space(&self, facts: &SpaceFacts<'_>, id: &str, index: usize) -> Vec<SpaceEffect> {
+        let Some(space) = facts.spaces.iter().find(|s| s.id == id).cloned() else { return vec![] };
+        let mut rest: Vec<Space> = facts.spaces.iter().filter(|s| s.id != id).cloned().collect();
+        rest.insert(index.min(rest.len()), space);
+        vec![SpaceEffect::Save { spaces: rest, closed: None }]
     }
 
     /// Puts a tab in another space; the window goes with it when it is the
@@ -515,7 +559,17 @@ mod tests {
         active: Option<&'a str>,
         last: &'a BTreeMap<String, String>,
     ) -> SpaceFacts<'a> {
-        SpaceFacts { snapshot: Some(snapshot), spaces, closed: &[], loaded: true, active, last_selected: last, now: 1000 }
+        static NONE: std::sync::LazyLock<HashSet<String>> = std::sync::LazyLock::new(HashSet::new);
+        SpaceFacts {
+            snapshot: Some(snapshot),
+            spaces,
+            closed: &[],
+            loaded: true,
+            active,
+            last_selected: last,
+            deleting_data: &NONE,
+            now: 1000,
+        }
     }
 
     fn calls(effects: &[SpaceEffect]) -> Vec<String> {
@@ -627,6 +681,25 @@ mod tests {
         assert!(!calls(&manager.sync(&facts(&opening, &all, Some("home"), &last))).iter().any(|c| c.starts_with("place 2")));
         let effects = manager.command(&facts(&snap, &all, Some("home"), &last), "saved", "notes", "work");
         assert!(matches!(&effects[..], [SpaceEffect::Save { spaces, .. }] if spaces[1].saved.as_deref() == Some("notes")));
+    }
+
+    #[test]
+    fn deleting_a_space_with_data_of_its_own_deletes_the_data_once_confirmed() {
+        let mut all = spaces();
+        all[1].data = Some("work-data".into());
+        let last = BTreeMap::new();
+        let snap = snapshot(vec![tab("1", Some("home"))], "1");
+        let own = facts(&snap, &all, Some("home"), &last);
+        assert_eq!(
+            SpaceManager::default().delete(&own, "work", Some("work-data")),
+            [SpaceEffect::DeleteData { space: "work".into(), data: "work-data".into() }]
+        );
+        assert!(matches!(&SpaceManager::default().delete(&own, "work", None)[..], [SpaceEffect::Fail(_)]));
+        // Sharing Home's data, it is only forgotten: not put aside as Close does.
+        let effects = SpaceManager::default().delete(&facts(&snap, &spaces(), Some("home"), &last), "work", None);
+        assert_eq!(effects, [SpaceEffect::Save { spaces: vec![spaces()[0].clone()], closed: None }]);
+        let moved = SpaceManager::default().move_space(&own, "work", 0);
+        assert!(matches!(&moved[..], [SpaceEffect::Save { spaces, .. }] if spaces[0].id == "work"));
     }
 
     #[test]

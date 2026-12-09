@@ -20,16 +20,21 @@ pub enum Entry {
 }
 
 impl Entry {
-    fn action(id: impl Into<String>, title: impl Into<String>, symbol: &str) -> Self {
+    pub(crate) fn action(id: impl Into<String>, title: impl Into<String>, symbol: &str) -> Self {
         Self::plain(id, title).symbol(symbol)
     }
 
+    /// A submenu of `children`.
+    pub(crate) fn submenu(title: impl Into<String>, symbol: Option<&str>, children: Vec<Entry>) -> Self {
+        Self::Submenu { title: title.into(), symbol: symbol.map(str::to_owned), enabled: true, children }
+    }
+
     /// An item with no symbol.
-    fn plain(id: impl Into<String>, title: impl Into<String>) -> Self {
+    pub(crate) fn plain(id: impl Into<String>, title: impl Into<String>) -> Self {
         Self::Action { id: id.into(), title: title.into(), symbol: None, enabled: true, checked: false, destructive: false }
     }
 
-    fn symbol(self, symbol: &str) -> Self {
+    pub(crate) fn symbol(self, symbol: &str) -> Self {
         match self {
             Self::Action { id, title, enabled, checked, destructive, .. } => {
                 Self::Action { id, title, symbol: Some(symbol.to_owned()), enabled, checked, destructive }
@@ -38,7 +43,7 @@ impl Entry {
         }
     }
 
-    fn destructive(self) -> Self {
+    pub(crate) fn destructive(self) -> Self {
         match self {
             Self::Action { id, title, symbol, enabled, checked, .. } => {
                 Self::Action { id, title, symbol, enabled, checked, destructive: true }
@@ -47,7 +52,7 @@ impl Entry {
         }
     }
 
-    fn enabled(self, on: bool) -> Self {
+    pub(crate) fn enabled(self, on: bool) -> Self {
         match self {
             Self::Action { id, title, symbol, checked, destructive, .. } => {
                 Self::Action { id, title, symbol, enabled: on, checked, destructive }
@@ -57,7 +62,7 @@ impl Entry {
         }
     }
 
-    fn checked(self, on: bool) -> Self {
+    pub(crate) fn checked(self, on: bool) -> Self {
         match self {
             Self::Action { id, title, symbol, enabled, destructive, .. } => {
                 Self::Action { id, title, symbol, enabled, checked: on, destructive }

@@ -23,6 +23,7 @@ pub mod prompts;
 pub mod recovery;
 pub mod security;
 pub mod space_manager;
+pub mod space_menu;
 pub mod spaces;
 pub mod splits;
 pub mod store;
