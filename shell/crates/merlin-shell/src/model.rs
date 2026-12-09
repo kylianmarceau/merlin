@@ -76,6 +76,20 @@ impl WindowModel {
         cx.notify();
     }
 
+    /// Asks for the icons of tabs whose icon the window hasn't got.
+    fn load_missing_favicons(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.snapshot() else { return };
+        let missing: Vec<(String, String)> = snapshot
+            .tabs
+            .iter()
+            .filter_map(|tab| Some((tab.id.clone(), tab.favicon.clone()?)))
+            .filter(|(_, key)| !self.state().favicons.contains_key(key))
+            .collect();
+        for (tab_id, key) in missing {
+            self.load_favicon(&tab_id, &key, cx);
+        }
+    }
+
     /// Keeps an icon, forgetting the oldest past the cache's limit.
     pub fn remember_favicon(&mut self, key: &str, url: &str, cx: &mut Context<Self>) {
         self.store.remember_favicon(key, url);
@@ -118,6 +132,7 @@ impl WindowModel {
         for effect in effects {
             self.run_effect(effect, cx);
         }
+        self.load_missing_favicons(cx);
     }
 
     fn run_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {

@@ -26,6 +26,7 @@ pub mod splits;
 pub mod store;
 pub mod surfaces;
 pub mod tab_drag;
+pub mod tab_groups;
 pub mod tab_looks;
 pub mod unread;
 pub mod updates;

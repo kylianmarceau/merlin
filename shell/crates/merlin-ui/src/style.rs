@@ -170,6 +170,10 @@ pub trait Tokens: Styled + Sized {
     fn tone(self, role: Role, theme: &Theme) -> Self {
         self.text_color(color(theme.colors.get(role)))
     }
+    /// Text in a weight of the type scale (`Text.tsx`'s `weight`).
+    fn weight(self, weight: Weight) -> Self {
+        self.font_weight(FontWeight(weight.value()))
+    }
     /// Text in a type style.
     fn type_style(self, variant: TextVariant) -> Self {
         let style = variant.style();
@@ -182,6 +186,27 @@ pub trait Tokens: Styled + Sized {
 }
 
 impl<T: Styled> Tokens for T {}
+
+/// A weight from the type scale, to set apart from a style's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weight {
+    Regular,
+    Medium,
+    Semibold,
+    Bold,
+}
+
+impl Weight {
+    pub fn value(self) -> f32 {
+        use merlin_theme::tokens::font::weight;
+        match self {
+            Self::Regular => weight::REGULAR,
+            Self::Medium => weight::MEDIUM,
+            Self::Semibold => weight::SEMIBOLD,
+            Self::Bold => weight::BOLD,
+        }
+    }
+}
 
 /// A type style (`Text.tsx`'s variants).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

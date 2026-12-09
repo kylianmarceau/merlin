@@ -20,6 +20,7 @@ mod page_area;
 mod platform;
 mod prefs;
 mod recovery;
+mod sidebar;
 mod status_line;
 mod toolbar;
 mod trace;

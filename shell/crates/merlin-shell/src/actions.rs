@@ -54,6 +54,24 @@ impl WindowModel {
         self.run(Call::TabsActivate { tab_id }, cx)
     }
 
+    pub fn close_tab(&mut self, tab_id: String, cx: &mut Context<Self>) -> bool {
+        self.run(Call::TabsClose { tab_id }, cx)
+    }
+
+    pub fn mute_tab(&mut self, tab_id: String, muted: bool, cx: &mut Context<Self>) -> bool {
+        self.run(Call::TabsMute { tab_id, muted }, cx)
+    }
+
+    /// Folds a group's tabs away, or shows them again.
+    pub fn toggle_group(&mut self, group_id: String, cx: &mut Context<Self>) -> bool {
+        let Some(collapsed) =
+            self.snapshot().and_then(|s| s.groups.as_ref()?.iter().find(|g| g.id == group_id).map(|g| g.collapsed))
+        else {
+            return false;
+        };
+        self.run(Call::GroupsUpdate { group_id, title: None, color: None, collapsed: Some(!collapsed) }, cx)
+    }
+
     // The active page.
 
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {

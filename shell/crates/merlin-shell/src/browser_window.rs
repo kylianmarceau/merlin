@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton, NativeView,
-    ParentElement, Render, SharedString, Styled, Subscription, Window, div, prelude::FluentBuilder,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
 use merlin_macos::page::PageHolder;
 use merlin_macos::root::HostWindow;
@@ -21,8 +21,6 @@ use merlin_protocol::{Call, EngineEvent, Tab};
 use merlin_theme::Role;
 use merlin_theme::tokens::geometry;
 use merlin_ui::field::{FieldEvent, TextField};
-use merlin_ui::icon::{IconSize, IconWeight, icon};
-use merlin_ui::rows::ListRow;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
 
@@ -269,17 +267,6 @@ impl BrowserWindow {
         }
         cx.notify();
     }
-
-    fn render_tab(&self, tab: &Arc<Tab>, active: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let id = tab.id.clone();
-        let title: SharedString = if tab.title.is_empty() { tab.url.clone().into() } else { tab.title.clone().into() };
-        ListRow::new(SharedString::from(format!("tab-{}", tab.id)), title)
-            .selected(active)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.run(Call::TabsActivate { tab_id: id.clone() }, cx);
-            }))
-            .into_any_element()
-    }
 }
 
 impl Focusable for BrowserWindow {
@@ -441,8 +428,6 @@ impl BrowserWindow {
         let snapshot = state.snapshot().cloned();
         let window_buttons_max_center = state.state().window_buttons_max_center as f32;
         let active_tab = state.active_tab().cloned();
-        let active = snapshot.as_ref().and_then(|s| s.active_tab_id.clone());
-        let tabs: Vec<_> = snapshot.as_ref().map(|s| s.tabs.to_vec()).unwrap_or_default();
         let fullscreen = snapshot.as_ref().is_some_and(|s| s.fullscreen == Some(true));
         let hidden = snapshot.as_ref().is_some_and(|s| s.modal.sidebar_hidden == Some(true));
         let top = snapshot.as_ref().is_some_and(|s| s.modal.tab_layout == Some(merlin_protocol::TabLayout::Top));
@@ -495,15 +480,7 @@ impl BrowserWindow {
         let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, &theme);
         let shown_url: SharedString =
             active_tab.as_ref().map(|tab| tab.display_url.clone().unwrap_or_else(|| tab.url.clone())).unwrap_or_default().into();
-        let new_tab = cx.listener(|this, _, _, cx| this.model.update(cx, |model, cx| model.open_new_tab(cx)));
         let edit = cx.listener(|this, _, window, cx| this.edit_address(window, cx));
-        let rows: Vec<_> = tabs
-            .iter()
-            .map(|tab| {
-                let is_active = active.as_deref() == Some(tab.id.as_str());
-                self.render_tab(tab, is_active, cx)
-            })
-            .collect();
 
         let address = div()
             .id("address")
@@ -580,13 +557,18 @@ impl BrowserWindow {
                 .flex_col()
                 .gap_t(Space::Hair)
                 .children(sidebar_address.map(|address| div().pad_bottom(Space::Sm).flex().child(address)))
-                .children(rows)
-                .child(
-                    ListRow::new("new-tab", "New Tab")
-                        .leading(icon("plus", Role::IconSecondary, IconSize::Regular, IconWeight::Regular, &theme, window, cx))
-                        .tone(Role::TextSecondary)
-                        .on_click(new_tab),
-                )
+                .child(div().id("tab-list").flex_shrink(1.0).min_h_0().overflow_y_scroll().child(crate::sidebar::tab_list(
+                    &self.model,
+                    window,
+                    cx,
+                )))
+                .child(div().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(&self.model, window, cx)))
+                // Double-clicking the empty space under the tabs opens a new one, as in Arc.
+                .child(div().id("under-tabs").flex_1().on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                    if event.click_count() == 2 {
+                        this.model.update(cx, |model, cx| model.open_new_tab(cx));
+                    }
+                })))
         });
         let shell = tabs_shown;
         let content = div()
