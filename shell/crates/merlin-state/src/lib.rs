@@ -3,17 +3,21 @@
 //! tested without a window. Chromium stays the authority on browser state;
 //! nothing here is kept in its place.
 
+pub mod clear_data;
 pub mod engines;
 pub mod favourite_folders;
 pub mod favourite_grid;
+pub mod format;
 pub mod geometry;
 pub mod glass;
 pub mod hover;
-pub mod recovery;
 pub mod omnibox;
 pub mod pinned;
 pub mod prefs;
 pub mod private_site_prefs;
+pub mod prompts;
+pub mod recovery;
+pub mod security;
 pub mod spaces;
 pub mod splits;
 pub mod store;
@@ -21,6 +25,7 @@ pub mod surfaces;
 pub mod tab_drag;
 pub mod tab_looks;
 pub mod unread;
+pub mod updates;
 pub mod workspace_theme;
 
 #[cfg(test)]
