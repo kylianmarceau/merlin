@@ -24,6 +24,7 @@ pub mod security;
 pub mod spaces;
 pub mod splits;
 pub mod store;
+pub mod strip_layout;
 pub mod surfaces;
 pub mod tab_drag;
 pub mod tab_groups;
