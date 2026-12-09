@@ -252,6 +252,215 @@ pub fn use_latest<T: Clone + 'static>(
     })
 }
 
+/// One step of a keyframed run: to `to` over `length` along `curve`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub to: f64,
+    pub length: Duration,
+    pub curve: Curve,
+}
+
+impl Segment {
+    pub const fn new(to: f64, length: Duration, curve: Curve) -> Self {
+        Self { to, length, curve }
+    }
+}
+
+/// A run of segments from `from` (`Animated.sequence`): the value
+/// `elapsed` in, and whether it has finished.
+pub fn sequence(from: f64, segments: &[Segment], elapsed: Duration) -> (f64, bool) {
+    let mut start = from;
+    let mut left = elapsed;
+    for segment in segments {
+        if left < segment.length {
+            let t = left.as_secs_f64() / segment.length.as_secs_f64();
+            return (start + (segment.to - start) * segment.curve.ease(t), false);
+        }
+        left -= segment.length;
+        start = segment.to;
+    }
+    (start, true)
+}
+
+/// A run of segments repeated for ever (`Animated.loop`): the first time
+/// from `from`, then from where the run ends.
+pub fn looped(from: f64, segments: &[Segment], elapsed: Duration) -> f64 {
+    let period: Duration = segments.iter().map(|segment| segment.length).sum();
+    if period.is_zero() || elapsed < period {
+        return sequence(from, segments, elapsed).0;
+    }
+    let end = segments.last().map_or(from, |segment| segment.to);
+    let into = Duration::from_secs_f64(elapsed.as_secs_f64() % period.as_secs_f64());
+    sequence(end, segments, into).0
+}
+
+/// How long since `key` last changed under `id` (the moment an effect
+/// re-ran in React), or `None` before the first change when `skip_first`.
+pub fn use_since<K: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    key: K,
+    skip_first: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Duration> {
+    let state = window.use_keyed_state(id, cx, |_, _| (key.clone(), if skip_first { None } else { Some(Instant::now()) }));
+    state.update(cx, |(last, since), _| {
+        if *last != key {
+            *last = key;
+            *since = Some(Instant::now());
+        }
+        since.map(|at| at.elapsed())
+    })
+}
+
+/// A refused input's shake (`useShake`): its sideways shift and, with
+/// reduced motion, a red flash instead, `elapsed` after the refusal.
+pub fn shake_at(elapsed: Duration, reduce: bool) -> (f64, f64, bool) {
+    use merlin_theme::motion::{SHAKE_REACH, SHAKE_SWINGS};
+    if reduce {
+        let flash =
+            [Segment::new(1.0, duration::FAST, curve::ENTER), Segment::new(0.0, duration::SHAKE - duration::FAST, curve::EXIT)];
+        let (value, done) = sequence(0.0, &flash, elapsed);
+        return (0.0, value, done);
+    }
+    let step = duration::SHAKE / SHAKE_SWINGS.len() as u32;
+    let swings: Vec<Segment> = SHAKE_SWINGS.iter().map(|share| Segment::new(share * SHAKE_REACH, step, curve::MOVE)).collect();
+    let (x, done) = sequence(0.0, &swings, elapsed);
+    (x, 0.0, done)
+}
+
+/// A playing tab's equaliser bars (`useEqualiser`), each rising and falling
+/// on its own period; at rest when not playing.
+pub fn equaliser_at(elapsed: Option<Duration>) -> [f64; 3] {
+    use merlin_theme::motion::{EQUALISER_LOW, EQUALISER_REST};
+    let Some(elapsed) = elapsed else { return EQUALISER_REST };
+    std::array::from_fn(|i| {
+        let d = duration::EQUALISER[i];
+        looped(EQUALISER_REST[i], &[Segment::new(1.0, d, curve::MOVE), Segment::new(EQUALISER_LOW, d, curve::MOVE)], elapsed)
+    })
+}
+
+/// An opacity breathing gently while busy (`useBreathe`).
+pub fn breathe_at(elapsed: Option<Duration>) -> f64 {
+    use merlin_theme::motion::BREATHE_LOW;
+    let Some(elapsed) = elapsed else { return 1.0 };
+    looped(
+        1.0,
+        &[Segment::new(BREATHE_LOW, duration::BREATHE, Curve::SinInOut), Segment::new(1.0, duration::BREATHE, Curve::SinInOut)],
+        elapsed,
+    )
+}
+
+/// The new tab page's area light, dimming once and coming back
+/// (`useAreaLight`).
+pub fn area_light_at(elapsed: Duration) -> (f64, bool) {
+    use merlin_theme::motion::AREA_LIGHT_LOW;
+    sequence(
+        1.0,
+        &[
+            Segment::new(AREA_LIGHT_LOW, duration::AREA_LIGHT, Curve::SinInOut),
+            Segment::new(1.0, duration::AREA_LIGHT, Curve::SinInOut),
+        ],
+        elapsed,
+    )
+}
+
+/// The address field's loading bar (`useLoadingBar`): `fill` runs 0 to 1
+/// while loading and on to 2 as it finishes, `comet` 0 to 1 over the
+/// finish, and `opacity` shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoadingBar {
+    pub fill: f64,
+    pub opacity: f64,
+    pub comet: f64,
+}
+
+/// Where a loading bar is: it waits a moment before showing, so a quick
+/// load never flashes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LoadingPhase {
+    Hidden,
+    /// Loading, not shown yet.
+    Waiting(Instant),
+    /// Loading and shown since then.
+    Loading(Instant),
+    /// Finished at that moment, from where the fill and opacity were.
+    Finishing(Instant, f64, f64),
+}
+
+impl LoadingPhase {
+    /// What the bar shows at `now`, and whether it is still moving.
+    pub fn sample(self, now: Instant, reduce: bool) -> (LoadingBar, bool) {
+        use merlin_theme::motion::Curve::{CubicOut, QuadIn};
+        let hidden = LoadingBar { fill: 0.0, opacity: 0.0, comet: 0.0 };
+        match self {
+            Self::Hidden => (hidden, false),
+            Self::Waiting(since) => (hidden, now.saturating_duration_since(since) < duration::LOAD_DELAY),
+            Self::Loading(since) => {
+                if reduce {
+                    return (LoadingBar { fill: 0.32, opacity: 1.0, comet: 0.0 }, false);
+                }
+                let t = now.saturating_duration_since(since);
+                let (opacity, _) = sequence(0.0, &[Segment::new(1.0, duration::LOAD_SHOW, CubicOut)], t);
+                let (fill, done) = sequence(
+                    0.0,
+                    &[Segment::new(0.32, duration::LOAD_START, CubicOut), Segment::new(1.0, duration::LOAD_CREEP, CubicOut)],
+                    t,
+                );
+                (LoadingBar { fill, opacity, comet: 0.0 }, !done)
+            }
+            Self::Finishing(since, fill_from, opacity_from) => {
+                let t = now.saturating_duration_since(since);
+                let (rise, _) = sequence(opacity_from, &[Segment::new(1.0, duration::LOAD_SHOW, CubicOut)], t);
+                let (fill, _) = sequence(fill_from, &[Segment::new(2.0, duration::LOAD_FINISH, CubicOut)], t);
+                let (comet, _) = sequence(0.0, &[Segment::new(1.0, duration::LOAD_FINISH, CubicOut)], t);
+                let hold = duration::LOAD_FINISH + duration::LOAD_HOLD;
+                if t < hold {
+                    return (LoadingBar { fill, opacity: rise, comet }, true);
+                }
+                let (opacity, done) = sequence(rise, &[Segment::new(0.0, duration::LOAD_FADE, QuadIn)], t - hold);
+                (LoadingBar { fill, opacity, comet }, !done)
+            }
+        }
+    }
+
+    /// The phase after `loading` is seen at `now`.
+    pub fn next(self, loading: bool, now: Instant, reduce: bool) -> Self {
+        match (self, loading) {
+            (Self::Hidden, true) => Self::Waiting(now),
+            (Self::Waiting(since), true) if now.saturating_duration_since(since) >= duration::LOAD_DELAY => {
+                Self::Loading(since + duration::LOAD_DELAY)
+            }
+            (Self::Finishing(..), true) => Self::Loading(now),
+            (Self::Waiting(_), false) => Self::Hidden,
+            (Self::Loading(_), false) if reduce => Self::Hidden,
+            (phase @ Self::Loading(_), false) => {
+                let (bar, _) = phase.sample(now, reduce);
+                Self::Finishing(now, bar.fill, bar.opacity)
+            }
+            (phase, _) => phase,
+        }
+    }
+}
+
+/// The loading bar for a field under `id`.
+pub fn use_loading_bar(id: impl Into<ElementId>, loading: bool, reduce: bool, window: &mut Window, cx: &mut App) -> LoadingBar {
+    let state = window.use_keyed_state(id, cx, |_, _| LoadingPhase::Hidden);
+    let now = Instant::now();
+    let (bar, moving) = state.update(cx, |phase, _| {
+        *phase = phase.next(loading, now, reduce);
+        let (bar, moving) = phase.sample(now, reduce);
+        if !moving && matches!(phase, LoadingPhase::Finishing(..)) {
+            *phase = LoadingPhase::Hidden;
+        }
+        (bar, moving)
+    });
+    if moving || loading {
+        window.request_animation_frame();
+    }
+    bar
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,5 +540,44 @@ mod tests {
         // Reduced motion: gone at once.
         shown.set(true, presence::POPOVER, true);
         assert_eq!(shown.value(), 1.0);
+    }
+
+    #[test]
+    fn a_sequence_runs_its_segments_in_turn_and_a_loop_repeats() {
+        let steps = [
+            Segment::new(1.0, Duration::from_millis(100), Curve::Linear),
+            Segment::new(0.0, Duration::from_millis(100), Curve::Linear),
+        ];
+        assert_eq!(sequence(0.0, &steps, Duration::from_millis(50)), (0.5, false));
+        assert_eq!(sequence(0.0, &steps, Duration::from_millis(150)), (0.5, false));
+        assert_eq!(sequence(0.0, &steps, Duration::from_millis(250)), (0.0, true));
+        assert!((looped(0.0, &steps, Duration::from_millis(250)) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_shake_swings_and_settles_and_reduced_motion_flashes() {
+        let (x, flash, done) = shake_at(duration::SHAKE / 14, false);
+        assert!(x > 0.0 && flash == 0.0 && !done);
+        assert_eq!(shake_at(duration::SHAKE, false), (0.0, 0.0, true));
+        let (x, flash, _) = shake_at(duration::FAST, true);
+        assert_eq!((x, flash), (0.0, 1.0));
+    }
+
+    #[test]
+    fn a_loading_bar_waits_creeps_and_sweeps_out() {
+        let start = Instant::now();
+        let mut phase = LoadingPhase::Hidden.next(true, start, false);
+        assert!(matches!(phase, LoadingPhase::Waiting(_)));
+        // A quick load never shows.
+        assert_eq!(phase.next(false, start + Duration::from_millis(50), false), LoadingPhase::Hidden);
+        phase = phase.next(true, start + duration::LOAD_DELAY, false);
+        let shown = start + duration::LOAD_DELAY + duration::LOAD_START;
+        let (bar, moving) = phase.sample(shown, false);
+        assert!((bar.fill - 0.32).abs() < 1e-9 && bar.opacity == 1.0 && moving);
+        phase = phase.next(false, shown, false);
+        let (bar, _) = phase.sample(shown + duration::LOAD_FINISH, false);
+        assert_eq!((bar.fill, bar.comet, bar.opacity), (2.0, 1.0, 1.0));
+        let end = shown + duration::LOAD_FINISH + duration::LOAD_HOLD + duration::LOAD_FADE;
+        assert_eq!(phase.sample(end, false), (LoadingBar { fill: 2.0, opacity: 0.0, comet: 1.0 }, false));
     }
 }

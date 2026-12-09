@@ -1,0 +1,670 @@
+//! Rows (`Menu.tsx`, `ListRow.tsx`, `rowActions.ts`): popover and menu
+//! rows after Ardia's panels (text 16 pt from the panel's edge; rows inset
+//! 6 pt with 10 pt of their own padding and a concentric 6 pt corner), and
+//! list rows whose secondary actions need no pointer.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, KeyDownEvent, Keystroke, Role as AxRole, SharedString, Window, div, prelude::*,
+};
+use merlin_theme::chrome::{CONTROL_GLASS_STRENGTH, GlassState};
+use merlin_theme::tokens::{geometry, opacity, space};
+use merlin_theme::{Role, Theme};
+use smallvec::SmallVec;
+
+use crate::icon::{IconSize, IconWeight, icon};
+use crate::motion::use_eased;
+use crate::press::Interaction;
+use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
+use crate::surface::glass_fill;
+
+type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+/// Runs a row action.
+pub type RunAction = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Popover content is inset this far from the panel's sides.
+pub const POPOVER_INSET: f32 = space::LG;
+
+/// A row's highlight state from hover, press and selection.
+pub const fn row_state(hovered: bool, pressed: bool, selected: bool) -> GlassState {
+    if pressed {
+        GlassState::Pressed
+    } else if selected {
+        GlassState::Active
+    } else if hovered {
+        GlassState::Lit
+    } else {
+        GlassState::Rest
+    }
+}
+
+/// The row highlight: glass with Glass, a soft wash with Classic.
+pub fn row_fill(state: GlassState, selected_role: Role, theme: &Theme) -> Option<AnyElement> {
+    if state == GlassState::Rest {
+        return None;
+    }
+    let classic = match state {
+        GlassState::Pressed => Role::RowPressed,
+        GlassState::Active => selected_role,
+        _ => Role::RowHover,
+    };
+    glass_fill(Radius::BubbleRow.value(), state, Some(classic), None, CONTROL_GLASS_STRENGTH, theme)
+}
+
+/// A command inside a popover or menu: its label first, then a shortcut or
+/// value. Icons are optional and only for rows where they say something.
+#[derive(IntoElement)]
+pub struct MenuRow {
+    id: ElementId,
+    label: SharedString,
+    icon: Option<SharedString>,
+    shortcut: Option<SharedString>,
+    detail: Option<SharedString>,
+    trailing: Option<AnyElement>,
+    disabled: bool,
+    destructive: bool,
+    selected: bool,
+    on_click: Option<OnClick>,
+}
+
+debug_fields!(MenuRow { id, label, shortcut, detail, disabled, destructive, selected });
+
+impl MenuRow {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            shortcut: None,
+            detail: None,
+            trailing: None,
+            disabled: false,
+            destructive: false,
+            selected: false,
+            on_click: None,
+        }
+    }
+    pub fn icon(mut self, symbol: impl Into<SharedString>) -> Self {
+        self.icon = Some(symbol.into());
+        self
+    }
+    pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(keys.into());
+        self
+    }
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+    pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for MenuRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let interaction = Interaction::of(&self.id, window, cx);
+        let enabled = !self.disabled;
+        let state = row_state(interaction.hovered(cx) && enabled, interaction.pressed(cx), self.selected);
+        let tone = if self.destructive {
+            Role::TextDanger
+        } else if self.selected {
+            Role::SuggestionSelectedText
+        } else {
+            Role::TextPrimary
+        };
+        let mut words = div().flex_1().min_w_0().child(text(self.label.clone(), TextVariant::Row, Some(tone), &theme).truncate());
+        if let Some(detail) = self.detail.clone() {
+            words = words.child(text(detail, TextVariant::RowDetail, None, &theme).truncate());
+        }
+        let body = div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(pt(geometry::PANEL_ICON_GAP))
+            .min_h(pt(geometry::PANEL_ROW))
+            .px(pt(geometry::PANEL_ROW_PADDING))
+            .when(self.detail.is_some(), |row| row.pad_y(Space::Xs))
+            .radius(Radius::BubbleRow)
+            .children(row_fill(state, Role::SuggestionSelected, &theme))
+            .when_some(self.icon.clone(), |row, name| {
+                row.child(icon(
+                    name,
+                    if self.destructive { Role::TextDanger } else { Role::IconSecondary },
+                    IconSize::Small,
+                    IconWeight::Medium,
+                    &theme,
+                    window,
+                    cx,
+                ))
+            })
+            .child(words)
+            .when_some(self.shortcut.clone(), |row, keys| {
+                row.child(text(keys, TextVariant::Label, Some(Role::TextTertiary), &theme).font_weight(gpui::FontWeight::NORMAL))
+            })
+            .children(self.trailing);
+        let mut row = div()
+            .id(self.id.clone())
+            .role(AxRole::MenuItem)
+            .aria_label(self.label)
+            .aria_disabled(self.disabled)
+            .aria_selected(self.selected)
+            .mx(pt(geometry::PANEL_ROW_INSET))
+            .when(self.disabled, |row| row.opacity(opacity::DISABLED))
+            .child(body);
+        row = interaction.wire(row, enabled);
+        if let (Some(handler), true) = (self.on_click, enabled) {
+            row = row.on_click(move |event, window, cx| handler(event, window, cx));
+        }
+        row
+    }
+}
+
+/// A hairline between groups of menu rows.
+pub fn menu_separator(theme: &Theme) -> impl IntoElement {
+    div()
+        .h(pt(geometry::HAIRLINE / 2.0))
+        .bg(color(theme.colors.get(Role::BorderDefault)))
+        .my(pt(geometry::PANEL_SEPARATOR_GAP))
+        .mx(pt(POPOVER_INSET))
+}
+
+/// An uppercase heading over a group of rows, with an optional quiet action
+/// at its end ("Clear").
+pub fn menu_section(title: impl Into<SharedString>, trailing: Option<AnyElement>, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(pt(geometry::PANEL_HEADER))
+        .pl(pt(POPOVER_INSET))
+        .pr(pt(POPOVER_INSET - space::SM))
+        .child(div().flex_1().child(text(title, TextVariant::Section, Some(Role::TextSecondary), theme)))
+        .children(trailing)
+}
+
+/// A quiet text button: a section header's Clear, or (`footer`) the
+/// "View all …  ›" row that ends a popover.
+#[derive(IntoElement)]
+pub struct MenuTextButton {
+    id: ElementId,
+    label: SharedString,
+    footer: bool,
+    on_click: OnClick,
+}
+
+debug_fields!(MenuTextButton { id, label, footer });
+
+impl MenuTextButton {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { id: id.into(), label: label.into(), footer: false, on_click: Rc::new(on_click) }
+    }
+
+    /// The row that ends a popover, with a chevron.
+    pub fn footer(mut self) -> Self {
+        self.footer = true;
+        self
+    }
+}
+
+impl RenderOnce for MenuTextButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let interaction = Interaction::of(&self.id, window, cx);
+        let hovered = interaction.hovered(cx);
+        let state = row_state(hovered, interaction.pressed(cx), false);
+        let tone = if hovered { Role::TextPrimary } else { Role::TextSecondary };
+        let label = text(self.label.clone(), TextVariant::Row, Some(tone), &theme);
+        let body = if self.footer {
+            div()
+                .relative()
+                .flex()
+                .flex_row()
+                .items_center()
+                .h(pt(geometry::PANEL_ROW))
+                .px(pt(geometry::PANEL_ROW_PADDING))
+                .radius(Radius::BubbleRow)
+                .children(row_fill(state, Role::RowHover, &theme))
+                .child(div().flex_1().child(label))
+                .child(icon("chevron.right", Role::TextTertiary, IconSize::Chevron, IconWeight::Semibold, &theme, window, cx))
+        } else {
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .h(pt(geometry::PANEL_HEADER))
+                .pad_x(Space::Sm)
+                .radius(Radius::BubbleRow)
+                .children(row_fill(state, Role::RowHover, &theme))
+                .child(label)
+        };
+        let handler = self.on_click;
+        let row = div()
+            .id(self.id.clone())
+            .role(AxRole::Button)
+            .aria_label(self.label)
+            .when(self.footer, |row| row.mx(pt(geometry::PANEL_ROW_INSET)))
+            .child(body)
+            .on_click(move |event, window, cx| handler(event, window, cx));
+        interaction.wire(row, true)
+    }
+}
+
+/// One item in a popover: something on the left (a file, a profile, a
+/// site), a title with a detail line, and actions on the right.
+/// `hover_trailing` shows only while the row is hovered, its own buttons
+/// included.
+#[derive(IntoElement)]
+pub struct PopoverRow {
+    id: ElementId,
+    title: SharedString,
+    detail: Option<SharedString>,
+    leading: Option<AnyElement>,
+    trailing: Option<AnyElement>,
+    hover_trailing: Option<AnyElement>,
+    children: SmallVec<[AnyElement; 1]>,
+    selected: bool,
+    title_tone: Role,
+    detail_tone: Role,
+    wrap: bool,
+    strike: bool,
+    label: Option<SharedString>,
+    on_click: Option<OnClick>,
+}
+
+debug_fields!(PopoverRow { id, title, detail, selected, wrap, strike });
+
+impl PopoverRow {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            detail: None,
+            leading: None,
+            trailing: None,
+            hover_trailing: None,
+            children: SmallVec::new(),
+            selected: false,
+            title_tone: Role::TextPrimary,
+            detail_tone: Role::TextSecondary,
+            wrap: false,
+            strike: false,
+            label: None,
+            on_click: None,
+        }
+    }
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+    pub fn leading(mut self, leading: impl IntoElement) -> Self {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+    pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
+        self
+    }
+    pub fn hover_trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.hover_trailing = Some(trailing.into_any_element());
+        self
+    }
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    pub fn tones(mut self, title: Role, detail: Role) -> Self {
+        self.title_tone = title;
+        self.detail_tone = detail;
+        self
+    }
+    /// Lets the title and detail run onto more lines.
+    pub fn wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
+        self
+    }
+    /// The file is gone: the title is struck through.
+    pub fn strike(mut self, strike: bool) -> Self {
+        self.strike = strike;
+        self
+    }
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl ParentElement for PopoverRow {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for PopoverRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let interaction = Interaction::of(&self.id, window, cx);
+        let pressable = self.on_click.is_some();
+        let hovered = interaction.hovered(cx);
+        let state = row_state(pressable && hovered, pressable && interaction.pressed(cx), self.selected);
+        let mut title = text(self.title.clone(), TextVariant::Row, Some(self.title_tone), &theme);
+        if !self.wrap {
+            title = title.truncate();
+        }
+        if self.strike {
+            title = title.line_through();
+        }
+        let mut words = div().flex_1().min_w_0().child(title).children(self.children);
+        if let Some(detail) = self.detail {
+            let mut detail = text(detail, TextVariant::RowDetail, Some(self.detail_tone), &theme);
+            if !self.wrap {
+                detail = detail.truncate();
+            }
+            words = words.child(detail);
+        }
+        let hover_trailing = self.hover_trailing.map(|trailing| {
+            div()
+                .w(pt(geometry::ROW_BUTTON))
+                .mr(pt(-(geometry::ROW_BUTTON - geometry::ROW_GLYPH) / 2.0))
+                .when(!hovered, |slot| slot.opacity(0.0).invisible())
+                .child(trailing)
+        });
+        let body = div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(pt(geometry::PANEL_ICON_GAP))
+            .min_h(pt(geometry::DOWNLOAD_ROW))
+            .px(pt(geometry::PANEL_ROW_PADDING))
+            .pad_y(Space::Xs)
+            .radius(Radius::BubbleRow)
+            .children(row_fill(state, Role::RowHover, &theme))
+            .children(self.leading)
+            .child(words)
+            .children(self.trailing)
+            .children(hover_trailing);
+        let mut row = div().id(self.id.clone()).mx(pt(geometry::PANEL_ROW_INSET)).child(body);
+        row = interaction.watch_hover(row);
+        if let Some(handler) = self.on_click {
+            row = interaction
+                .wire(row, true)
+                .role(AxRole::Button)
+                .aria_label(self.label.unwrap_or(self.title))
+                .aria_selected(self.selected)
+                .on_click(move |event, window, cx| handler(event, window, cx));
+        }
+        row
+    }
+}
+
+/// Free content in a popover, inset like its rows.
+pub fn popover_body(gap: Space) -> gpui::Div {
+    div().px(pt(POPOVER_INSET)).pad_y(Space::Sm).flex().flex_col().gap_t(gap)
+}
+
+/// A key with its modifiers; a modifier left out must be up. Keys use
+/// GPUI's names ("backspace", "up", "enter").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowKey {
+    pub key: &'static str,
+    pub cmd: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub ctrl: bool,
+}
+
+impl RowKey {
+    pub const fn plain(key: &'static str) -> Self {
+        Self { key, cmd: false, alt: false, shift: false, ctrl: false }
+    }
+
+    /// Whether `stroke` is this key, every modifier matching.
+    pub fn matches(&self, stroke: &Keystroke) -> bool {
+        let m = &stroke.modifiers;
+        stroke.key == self.key && m.platform == self.cmd && m.alt == self.alt && m.shift == self.shift && m.control == self.ctrl
+    }
+
+    /// The key as menus write it, such as ⌘⌫ or ⌥↑ (`keyGlyphs`).
+    pub fn glyphs(&self) -> String {
+        let glyph = match self.key {
+            "up" => "↑".to_string(),
+            "down" => "↓".to_string(),
+            "left" => "←".to_string(),
+            "right" => "→".to_string(),
+            "backspace" => "⌫".to_string(),
+            "enter" => "↩".to_string(),
+            key => key.to_uppercase(),
+        };
+        format!(
+            "{}{}{}{}{glyph}",
+            if self.ctrl { "⌃" } else { "" },
+            if self.alt { "⌥" } else { "" },
+            if self.shift { "⇧" } else { "" },
+            if self.cmd { "⌘" } else { "" },
+        )
+    }
+}
+
+/// A list row's secondary action (edit, delete, move), offered as a button
+/// that shows while the row is hovered, selected or focused, and as a key
+/// while the row has focus.
+#[derive(Clone)]
+pub struct RowAction {
+    /// A stable name.
+    pub name: &'static str,
+    /// What VoiceOver reads.
+    pub label: SharedString,
+    pub key: Option<RowKey>,
+    pub run: RunAction,
+}
+
+debug_fields!(RowAction { name, label, key });
+
+/// The action a key press asks for, if any.
+pub fn row_action_for_key<'a>(actions: &'a [RowAction], stroke: &Keystroke) -> Option<&'a RowAction> {
+    actions.iter().find(|action| action.key.is_some_and(|key| key.matches(stroke)))
+}
+
+/// One row in a list: an icon, a title with optional detail, and trailing
+/// controls (`ListRow.tsx`).
+#[derive(IntoElement)]
+pub struct ListRow {
+    id: ElementId,
+    title: SharedString,
+    detail: Option<SharedString>,
+    leading: Option<AnyElement>,
+    trailing: Option<AnyElement>,
+    hover_trailing: Option<AnyElement>,
+    actions: Vec<RowAction>,
+    selected: bool,
+    tall: bool,
+    label: Option<SharedString>,
+    selected_fill: Role,
+    tone: Role,
+    on_click: Option<OnClick>,
+}
+
+debug_fields!(ListRow { id, title, detail, actions, selected, tall });
+
+impl ListRow {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            detail: None,
+            leading: None,
+            trailing: None,
+            hover_trailing: None,
+            actions: Vec::new(),
+            selected: false,
+            tall: false,
+            label: None,
+            selected_fill: Role::FillSelected,
+            tone: Role::TextPrimary,
+            on_click: None,
+        }
+    }
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+    pub fn leading(mut self, leading: impl IntoElement) -> Self {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+    pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
+        self
+    }
+    /// Shown only while the row is hovered, selected or has keyboard focus.
+    /// It stays in the key loop while hidden, so Tab reaches it and it then
+    /// shows.
+    pub fn hover_trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.hover_trailing = Some(trailing.into_any_element());
+        self
+    }
+    pub fn actions(mut self, actions: Vec<RowAction>) -> Self {
+        self.actions = actions;
+        self
+    }
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    pub fn tall(mut self, tall: bool) -> Self {
+        self.tall = tall;
+        self
+    }
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+    pub fn selected_fill(mut self, fill: Role) -> Self {
+        self.selected_fill = fill;
+        self
+    }
+    pub fn tone(mut self, tone: Role) -> Self {
+        self.tone = tone;
+        self
+    }
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for ListRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let interaction = Interaction::of(&self.id, window, cx);
+        let hovered = interaction.hovered(cx);
+        let focus_within = interaction.focus_within(window, cx);
+        let highlight = use_eased((self.id.clone(), "highlight"), hovered && !self.selected, theme.reduce_motion, window, cx);
+        let show_trailing = hovered || self.selected || focus_within;
+        let mut title = text(self.title.clone(), TextVariant::Body, Some(self.tone), &theme).truncate();
+        if self.selected {
+            title = title.font_weight(gpui::FontWeight::MEDIUM);
+        }
+        let mut words = div().flex_1().min_w_0().child(title);
+        if let Some(detail) = self.detail {
+            words = words.child(text(detail, TextVariant::Caption, None, &theme).truncate());
+        }
+        let enabled = self.on_click.is_some();
+        let mut press = div()
+            .id((self.id.clone(), "press"))
+            .flex_1()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_t(Space::Sm)
+            .min_h(pt(if self.tall { geometry::ROW_TALL } else { geometry::ROW }))
+            .pad_x(Space::Sm)
+            .when(self.tall, |row| row.pad_y(Space::Xs))
+            .role(AxRole::Button)
+            .aria_label(self.label.unwrap_or(self.title))
+            .aria_selected(self.selected)
+            .children(self.leading)
+            .child(words);
+        press = interaction.wire(press, enabled);
+        if let Some(handler) = self.on_click {
+            press = press.on_click(move |event, window, cx| handler(event, window, cx));
+        }
+        if !self.actions.is_empty() {
+            let actions = self.actions.clone();
+            press = press.on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if let Some(action) = row_action_for_key(&actions, &event.keystroke) {
+                    (action.run)(window, cx);
+                    cx.stop_propagation();
+                }
+            });
+        }
+        let hover_trailing = self
+            .hover_trailing
+            .map(|trailing| div().when(!show_trailing, |slot| slot.opacity(0.0)).child(trailing).into_any_element());
+        let r = pt(Radius::Row.value());
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .rounded(r)
+            .when(self.selected, |row| row.fill(self.selected_fill, &theme))
+            .child(div().absolute().inset_0().rounded(r).fill(Role::FillHover, &theme).opacity(highlight as f32))
+            .child(press)
+            .children(hover_trailing)
+            .children(self.trailing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_shows_its_strongest_state() {
+        assert_eq!(row_state(true, true, true), GlassState::Pressed);
+        assert_eq!(row_state(true, false, true), GlassState::Active);
+        assert_eq!(row_state(true, false, false), GlassState::Lit);
+        assert_eq!(row_state(false, false, false), GlassState::Rest);
+    }
+
+    #[test]
+    fn a_key_matches_only_with_its_exact_modifiers() {
+        let delete = RowKey { cmd: true, ..RowKey::plain("backspace") };
+        assert!(delete.matches(&Keystroke::parse("cmd-backspace").unwrap()));
+        assert!(!delete.matches(&Keystroke::parse("cmd-shift-backspace").unwrap()));
+        assert!(!delete.matches(&Keystroke::parse("backspace").unwrap()));
+        assert_eq!(delete.glyphs(), "⌘⌫");
+        assert_eq!(RowKey { alt: true, ..RowKey::plain("up") }.glyphs(), "⌥↑");
+        assert_eq!(RowKey::plain("e").glyphs(), "E");
+    }
+}
