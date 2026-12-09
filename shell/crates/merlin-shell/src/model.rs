@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Entity, Subscription};
 use merlin_protocol::{Answer, Call, EngineEvent, Snapshot, Tab};
-use merlin_state::store::{BrowserState, BrowserStore, Effect};
+use merlin_state::store::{BrowserState, BrowserStore, Effect, PopoverName};
 
 use crate::engine::Engine;
 use crate::prefs::{self, Prefs};
@@ -18,6 +18,8 @@ use crate::prefs::{self, Prefs};
 pub struct WindowModel {
     store: BrowserStore,
     engine: Rc<Engine>,
+    /// The popover an outside press last closed, and when (ms).
+    pub(crate) last_closed: Option<(PopoverName, u64)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -35,7 +37,12 @@ impl WindowModel {
                 this.store.refresh_overlay(&prefs::get(cx));
                 cx.notify();
             })];
-            Self { engine: Engine::new(window_id.clone()), store: BrowserStore::new(window_id), _subscriptions: subscriptions }
+            Self {
+                engine: Engine::new(window_id.clone()),
+                store: BrowserStore::new(window_id),
+                last_closed: None,
+                _subscriptions: subscriptions,
+            }
         })
     }
 

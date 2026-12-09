@@ -8,15 +8,20 @@
 
 #![no_main]
 
+mod actions;
 mod browser_window;
+mod chrome;
 mod engine;
 mod gpui_app;
 mod host;
 mod look;
 mod model;
+mod page_area;
 mod platform;
 mod prefs;
 mod recovery;
+mod status_line;
+mod toolbar;
 mod trace;
 
 merlin_abi::shell_main!(host::Shell::new());

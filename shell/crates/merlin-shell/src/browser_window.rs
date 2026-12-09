@@ -22,8 +22,12 @@ use merlin_ui::field::{FieldEvent, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::rows::ListRow;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
+use merlin_ui::surface::{Elevation, Panel};
 
 use crate::model::WindowModel;
+use crate::page_area::page_area;
+use crate::status_line::status_line;
+use crate::toolbar::{ToolbarLayout, toolbar};
 
 pub struct BrowserWindow {
     window_id: String,
@@ -42,6 +46,8 @@ pub struct BrowserWindow {
     reported_ready: bool,
     /// Drawing panicked; the window shows its error boundary.
     failure: Option<Failure>,
+    /// Hides the status message it was started for.
+    status_timer: Option<(u64, gpui::Task<()>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -90,6 +96,7 @@ impl BrowserWindow {
             drew_once: false,
             reported_ready: false,
             failure: None,
+            status_timer: None,
             _subscriptions: subscriptions,
         };
         model.update(cx, |model, cx| model.read_snapshot(cx));
@@ -114,10 +121,26 @@ impl BrowserWindow {
 
     /// The window's state changed: follow it outside drawing.
     fn model_changed(&mut self, model: Entity<WindowModel>, window: &mut Window, cx: &mut Context<Self>) {
-        let (appearance, focus, revert) = {
+        let (appearance, focus, revert, message) = {
             let state = model.read(cx).state();
-            (state.snapshot.as_ref().map(|s| s.appearance), state.address_focus, state.address_revert)
+            (
+                state.snapshot.as_ref().map(|s| s.appearance),
+                state.address_focus,
+                state.address_revert,
+                state.status_message.as_ref().map(|m| m.serial),
+            )
         };
+        // A command result or error shows briefly.
+        if message != self.status_timer.as_ref().map(|(serial, _)| *serial) {
+            self.status_timer = message.map(|serial| {
+                let model = model.downgrade();
+                let task = cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(merlin_theme::motion::duration::STATUS_MESSAGE).await;
+                    let _ = model.update(cx, |model, cx| model.dismiss_status_message(serial, cx));
+                });
+                (serial, task)
+            });
+        }
         if let Some(appearance) = appearance {
             crate::look::set_appearance(appearance, cx);
         }
@@ -372,14 +395,40 @@ impl BrowserWindow {
                 crate::host::content_appeared(&window_id);
             });
         }
-        let snapshot = self.model.read(cx).snapshot().cloned();
+        let theme = theme(cx);
+        let prefs = crate::prefs::get(cx);
+        let state = self.model.read(cx);
+        let snapshot = state.snapshot().cloned();
+        let window_buttons_max_center = state.state().window_buttons_max_center as f32;
+        let active_tab = state.active_tab().cloned();
         let active = snapshot.as_ref().and_then(|s| s.active_tab_id.clone());
         let tabs: Vec<_> = snapshot.as_ref().map(|s| s.tabs.to_vec()).unwrap_or_default();
+        let fullscreen = snapshot.as_ref().is_some_and(|s| s.fullscreen == Some(true));
+        let hidden = snapshot.as_ref().is_some_and(|s| s.modal.sidebar_hidden == Some(true));
+        let top = snapshot.as_ref().is_some_and(|s| s.modal.tab_layout == Some(merlin_protocol::TabLayout::Top));
+        let tabs_shown = !hidden && !fullscreen;
+        let side = tabs_shown && !top;
+        // Settings › Appearance › Page frame: the room around the page card.
+        // At 0 the page goes edge to edge with square corners.
+        let (min, max, _) = merlin_state::prefs::PAGE_FRAME;
+        let frame = if !tabs_shown || prefs.borderless_mode { 0.0 } else { prefs.page_frame.clamp(min, max) as f32 };
+        let framed = frame > 0.0;
+        let address_in_toolbar = prefs.address_bar == merlin_state::prefs::AddressBarPlace::Toolbar;
+        let toolbar_height = if prefs.compact_toolbar {
+            geometry::TOOLBAR_COMPACT
+        } else if side {
+            geometry::TITLEBAR
+        } else {
+            geometry::TOOLBAR
+        };
+        // Fit the shared centreline inside AppKit's clickable area, even
+        // with a thick page frame.
+        let toolbar_top = if side { frame.min((window_buttons_max_center - toolbar_height / 2.0).max(0.0)) } else { frame };
+        let sidebar_header = toolbar_top + toolbar_height;
+        let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, &theme);
         let shown_url: SharedString =
-            self.active_tab(cx).map(|tab| tab.display_url.clone().unwrap_or_else(|| tab.url.clone())).unwrap_or_default().into();
-        let new_tab = cx.listener(|this, _, _, cx| {
-            this.run(Call::TabsCreate { url: None, opener: None, peek: None }, cx);
-        });
+            active_tab.as_ref().map(|tab| tab.display_url.clone().unwrap_or_else(|| tab.url.clone())).unwrap_or_default().into();
+        let new_tab = cx.listener(|this, _, _, cx| this.model.update(cx, |model, cx| model.open_new_tab(cx)));
         let edit = cx.listener(|this, _, window, cx| this.edit_address(window, cx));
         let rows: Vec<_> = tabs
             .iter()
@@ -389,7 +438,6 @@ impl BrowserWindow {
             })
             .collect();
 
-        let theme = theme(cx);
         let address = div()
             .id("address")
             .flex_1()
@@ -405,52 +453,84 @@ impl BrowserWindow {
                 } else {
                     field.child(text(shown_url, TextVariant::Body, None, &theme)).on_mouse_down(MouseButton::Left, edit)
                 }
-            });
+            })
+            .into_any_element();
+        let layout = ToolbarLayout {
+            height: toolbar_height,
+            compact: prefs.compact_toolbar,
+            navigation_only: side && !address_in_toolbar,
+        };
+        let navigation_only = layout.navigation_only;
+        let (sidebar_address, toolbar_address) =
+            if navigation_only { (Some(address), div().into_any_element()) } else { (None, address) };
+        let toolbar = (!fullscreen).then(|| {
+            let rule = if chrome.seamless {
+                merlin_ui::style::color(chrome.bar)
+            } else {
+                merlin_ui::style::color(theme.colors.get(Role::ToolbarDivider))
+            };
+            div().border_b(pt(geometry::HAIRLINE)).border_color(rule).child(toolbar(
+                &self.model,
+                layout,
+                &chrome,
+                toolbar_address,
+                window,
+                cx,
+            ))
+        });
+        let page = self.page.clone().map(|page| page.into_any_element());
+        let page_area = page_area(&self.model, page, window, cx);
+        let status = (!fullscreen).then(|| status_line(&self.model, cx)).flatten();
+        let card = div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .pad(Space::None)
+            .p(pt(frame))
+            .when(side, |card| card.pl_0())
+            .pt(pt(if tabs_shown && top { geometry::STRIP } else { toolbar_top }));
+        let card = card.child(
+            Panel::new()
+                .fill(Role::ContentBackground)
+                .radius(if framed { Radius::Window } else { Radius::None })
+                .border(framed.then_some(Role::ContentBorder))
+                .elevation(if framed { Elevation::Card } else { Elevation::None })
+                .flex_1()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .children(toolbar)
+                .child(page_area)
+                .children(status),
+        );
+        let sidebar = side.then(|| {
+            div()
+                .w(pt(prefs.sidebar_width as f32))
+                .h_full()
+                .pt(pt(sidebar_header))
+                .pad_x(Space::Sm)
+                .flex()
+                .flex_col()
+                .gap_t(Space::Hair)
+                .children(sidebar_address.map(|address| div().pad_bottom(Space::Sm).flex().child(address)))
+                .children(rows)
+                .child(
+                    ListRow::new("new-tab", "New Tab")
+                        .leading(icon("plus", Role::IconSecondary, IconSize::Regular, IconWeight::Regular, &theme, window, cx))
+                        .tone(Role::TextSecondary)
+                        .on_click(new_tab),
+                )
+        });
+        let shell = tabs_shown;
         let content = div()
+            .relative()
             .size_full()
             .flex()
-            .flex_row()
-            .fill(Role::WindowBackground, &theme)
-            .child(
-                div()
-                    .w(pt(geometry::SIDEBAR))
-                    .h_full()
-                    .pt(pt(geometry::TOOLBAR))
-                    .pad_x(Space::Sm)
-                    .flex()
-                    .flex_col()
-                    .gap_t(Space::Hair)
-                    .children(rows)
-                    .child(
-                        ListRow::new("new-tab", "New Tab")
-                            .leading(icon(
-                                "plus",
-                                Role::IconSecondary,
-                                IconSize::Regular,
-                                IconWeight::Regular,
-                                &theme,
-                                window,
-                                cx,
-                            ))
-                            .tone(Role::TextSecondary)
-                            .on_click(new_tab),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(div().h(pt(geometry::TOOLBAR)).pad_x(Space::Md).flex().items_center().child(address))
-                    .child(
-                        div()
-                            .flex_1()
-                            .w_full()
-                            .fill(Role::ContentBackground, &theme)
-                            .when_some(self.page.clone(), |slot, page| slot.child(page)),
-                    ),
-            );
+            .map(|root| if top { root.flex_col() } else { root.flex_row() })
+            .fill(if shell { Role::SidebarFallback } else { Role::ContentBackground }, &theme)
+            .when(shell, |root| root.child(merlin_ui::gesture::drag_region("shell-drag").absolute().inset_0()))
+            .children(sidebar)
+            .child(card);
         content.into_any_element()
     }
 }

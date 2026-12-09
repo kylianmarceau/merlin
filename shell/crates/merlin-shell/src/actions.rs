@@ -1,0 +1,178 @@
+//! What a window's views can ask for (`state/actions.ts`), as
+//! [`WindowModel`] methods. Views never hold the engine; failures become
+//! notices.
+
+#![allow(dead_code, reason = "the window's views call the rest as phase 3 ports them")]
+
+use gpui::{Context, WeakEntity};
+use merlin_protocol::{Answer, Call};
+use merlin_state::format::page_label;
+use merlin_state::store::{Panel, PopoverName};
+use merlin_ui::menu::{MenuItem, show_menu};
+
+use crate::model::WindowModel;
+use crate::prefs;
+
+/// How soon after an outside press closes a popover its own button is
+/// ignored, in ms.
+const REOPEN_GUARD_MS: u64 = 400;
+
+/// Which way history goes from the current page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Back,
+    Forward,
+}
+
+impl WindowModel {
+    fn active_id(&self) -> Option<String> {
+        self.active_tab().map(|tab| tab.id.clone())
+    }
+
+    // Tabs.
+
+    pub fn new_tab(&mut self, url: Option<String>, cx: &mut Context<Self>) -> bool {
+        self.run(Call::TabsCreate { url, opener: None, peek: None }, cx)
+    }
+
+    /// The New Tab buttons: a pop-up over the page when Settings asks for
+    /// one, otherwise a blank tab.
+    pub fn open_new_tab(&mut self, cx: &mut Context<Self>) {
+        let has_tabs = self.snapshot().is_some_and(|s| !s.tabs.is_empty());
+        if prefs::get(cx).new_tab_popup && has_tabs {
+            self.update_state(cx, |state| {
+                state.panel = Some(Panel::NewTab);
+                state.popover = None;
+                state.address_focus += 1;
+            });
+        } else {
+            self.new_tab(None, cx);
+        }
+    }
+
+    pub fn activate_tab(&mut self, tab_id: String, cx: &mut Context<Self>) -> bool {
+        self.run(Call::TabsActivate { tab_id }, cx)
+    }
+
+    // The active page.
+
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.active_id() else { return false };
+        self.run(Call::NavigationBack { tab_id }, cx)
+    }
+
+    pub fn forward(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.active_id() else { return false };
+        self.run(Call::NavigationForward { tab_id }, cx)
+    }
+
+    pub fn reload_tab(&mut self, tab_id: String, cx: &mut Context<Self>) -> bool {
+        self.run(Call::NavigationReload { tab_id }, cx)
+    }
+
+    pub fn reload_or_stop(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.active_tab().cloned() else { return false };
+        let tab_id = tab.id.clone();
+        self.run(if tab.loading { Call::NavigationStop { tab_id } } else { Call::NavigationReload { tab_id } }, cx)
+    }
+
+    /// Back or Forward held, or right-clicked: the pages that way, nearest
+    /// first, as a native menu, as in Safari and Dia. Choosing one goes
+    /// there. A WebKit tab's history is WebKit's own; it has no list here.
+    pub fn history_menu(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab().cloned() else { return };
+        if tab.engine.is_some() {
+            return;
+        }
+        let history = match self.engine().call(&Call::NavigationHistory { tab_id: tab.id.clone() }) {
+            Ok(Answer::NavigationHistory(history)) => history,
+            Ok(_) => return,
+            Err(error) => return self.fail(error.0, cx),
+        };
+        let mut entries: Vec<_> = history
+            .entries
+            .iter()
+            .filter(|e| if direction == Direction::Back { e.index < history.current } else { e.index > history.current })
+            .collect();
+        if direction == Direction::Back {
+            entries.reverse();
+        }
+        if entries.is_empty() {
+            return;
+        }
+        let items = entries
+            .iter()
+            .take(20)
+            .map(|e| MenuItem::action((e.index as i64).to_string(), page_label(Some(&e.title), Some(&e.url))))
+            .collect();
+        let this: WeakEntity<Self> = cx.weak_entity();
+        let tab_id = tab.id.clone();
+        show_menu(
+            items,
+            move |choice, cx| {
+                let Some(index) = choice.and_then(|c| c.parse::<i64>().ok()) else { return };
+                let _ = this.update(cx, |model, cx| model.run(Call::NavigationGo { tab_id, index }, cx));
+            },
+            cx,
+        );
+    }
+
+    /// A command line command (`:sidebar`, `:space next`).
+    pub fn command(&mut self, text: impl Into<String>, cx: &mut Context<Self>) -> bool {
+        self.run(Call::ModalCommand { text: text.into() }, cx)
+    }
+
+    // The hidden tabs peeking in from the window's edge.
+
+    pub fn end_peek(&mut self, cx: &mut Context<Self>) {
+        if self.state().peeking {
+            self.update_state(cx, |state| state.peeking = false);
+        }
+    }
+
+    // Panels and popovers.
+
+    pub fn open_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.update_state(cx, |state| {
+            state.panel = Some(panel);
+            state.popover = None;
+            state.return_to_page = false;
+        });
+    }
+
+    fn showing_popover(&self) -> Option<PopoverName> {
+        self.state().popover.or_else(|| self.snapshot().and_then(|s| s.extension_popup.as_ref()).map(|_| PopoverName::Extensions))
+    }
+
+    pub fn toggle_popover(&mut self, popover: PopoverName, cx: &mut Context<Self>) {
+        if self.showing_popover() == Some(popover) {
+            return self.close_popover(cx);
+        }
+        // The press that closed this popover from outside also lands on its
+        // button; it must not open it again.
+        if self.last_closed.is_some_and(|(name, at)| name == popover && crate::recovery::now_ms() - at < REOPEN_GUARD_MS) {
+            return;
+        }
+        self.update_state(cx, |state| state.popover = Some(popover));
+    }
+
+    pub fn close_popover(&mut self, cx: &mut Context<Self>) {
+        if let Some(showing) = self.showing_popover() {
+            self.last_closed = Some((showing, crate::recovery::now_ms()));
+        }
+        if self.snapshot().is_some_and(|s| s.extension_popup.is_some()) {
+            self.run(Call::ExtensionsClosePopup {}, cx);
+        }
+        self.update_state(cx, |state| state.popover = None);
+    }
+
+    /// Escape in a text field outside an open popover closes the popover
+    /// first. True when it closed one.
+    pub fn escape_popover(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.showing_popover().is_none() {
+            return false;
+        }
+        self.close_popover(cx);
+        true
+    }
+}
