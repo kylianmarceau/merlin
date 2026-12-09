@@ -113,6 +113,23 @@ class AssemblyTest(unittest.TestCase):
         self.assertEqual((self.output / 'Contents/PlugIns/MerlinDockTile.plugin/Contents/MacOS/MerlinDockTile')
                          .read_text(), 'plug-in')
 
+    def test_gpui_shell_needs_no_javascript_bundle(self):
+        import json
+        import shutil
+        shutil.rmtree(self.shell / 'Contents/Frameworks/hermes.framework')
+        (self.shell / 'Contents/Resources/main.jsbundle').unlink()
+        with self.assertRaisesRegex(ValueError, 'main.jsbundle'):
+            assemble(self.engine, self.shell, self.output)
+        assemble(self.engine, self.shell, self.output, shell='gpui')
+        manifest = json.loads((self.output / 'Contents/Resources/merlin-shell-build.json').read_text())
+        self.assertEqual(manifest['architecture'], 'gpui')
+        self.assertEqual((self.output / 'Contents/MacOS/Merlin').read_text(), 'MerlinShell')
+
+    def test_the_react_host_is_not_taken_for_the_gpui_shell(self):
+        with self.assertRaisesRegex(ValueError, 'React host'):
+            assemble(self.engine, self.shell, self.output, shell='gpui')
+        self.assertFalse(self.output.exists())
+
     def test_collision_leaves_no_partial_output(self):
         (self.shell / 'Contents/Resources/app.icns').write_text('wrong icon')
         with self.assertRaisesRegex(ValueError, 'Conflicting resource'):

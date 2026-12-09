@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Assemble already-built Chromium and React Native products; never build them.
+"""Assemble already-built Chromium and shell products; never build them.
+
+The shell is the React Native host (--shell react, the default) or the GPUI
+shell (--shell gpui, scripts/build_gpui_shell.sh).
 
 The Chromium app is the base so its helpers, framework versions, URL handlers,
 icons and permission usage strings survive. Only the browser executable is
@@ -50,6 +53,9 @@ def require_early_allocator(executable, framework):
 
 
 REPO = Path(__file__).resolve().parent.parent
+SHELL_BUILDS = {'react': 'scripts/build_react_shell.sh', 'gpui': 'scripts/build_gpui_shell.sh'}
+SHELL_NAMES = {'react': 'React host', 'gpui': 'GPUI shell'}
+ARCHITECTURES = {'react': 'react-native-macos', 'gpui': 'gpui'}
 LOCKFILES = ('Cargo.lock', 'pnpm-lock.yaml', 'apps/browser/macos/Podfile.lock')
 
 
@@ -86,7 +92,7 @@ def merge_directory(source, destination):
         subprocess.run(['ditto', str(item), str(target)], check=True)
 
 
-def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=False):
+def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=False, shell='react'):
     if destination.exists() or destination.is_symlink():
         raise ValueError(f'Destination already exists: {destination}. Choose a fresh output directory.')
     for source in (engine_app, shell_app):
@@ -100,20 +106,22 @@ def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=F
     executable = shell_app / 'Contents/MacOS' / shell_info['CFBundleExecutable']
     problems = product_problems(engine_app, shell_app)
     fixes = {'engine': 'rebuild it with scripts/build_release.sh',
-             'shell': 'rebuild it with scripts/build_react_shell.sh'}
+             'shell': f'rebuild it with {SHELL_BUILDS[shell]}'}
     stale = [product for product, (_, problem) in problems.items() if problem]
     if stale and not allow_stale:
         product = stale[0]
-        name = 'engine' if product == 'engine' else 'React host'
+        name = 'engine' if product == 'engine' else SHELL_NAMES[shell]
         raise ValueError(f'The {name} does not match this checkout: {problems[product][1]}; {fixes[product]}, '
                          'or pass --allow-stale to assemble it anyway')
     require_symbols(framework, ['_ChromeMain', '_MerlinEngineGetAPI'])
     require_symbols(executable, ['_MerlinShellGetAPI'])
     require_early_allocator(executable, framework)
-    if not (shell_app / 'Contents/Resources/main.jsbundle').is_file():
+    if shell == 'react' and not (shell_app / 'Contents/Resources/main.jsbundle').is_file():
         raise ValueError('React host has no packaged main.jsbundle; use a Release build or FORCE_BUNDLING=1')
-    if not (shell_app / 'Contents/Frameworks/hermes.framework').is_dir():
+    if shell == 'react' and not (shell_app / 'Contents/Frameworks/hermes.framework').is_dir():
         raise ValueError('React host has no Hermes framework')
+    if shell == 'gpui' and (shell_app / 'Contents/Resources/main.jsbundle').exists():
+        raise ValueError('That is the React host; pass --shell react or the GPUI shell')
     # Reject component builds whose dylibs live outside the app bundle.
     gn_args = engine_app.parent / 'args.gn'
     if gn_args.is_file():
@@ -152,7 +160,7 @@ def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=F
         # products match them unless --allow-stale was needed (staleProducts).
         describe = lambda product: {**(problems[product][0] or {}), 'problem': problems[product][1]}
         (stage / 'Contents/Resources/merlin-shell-build.json').write_text(json.dumps({
-            'architecture': 'react-native-macos', 'abi': 1,
+            'architecture': ARCHITECTURES[shell], 'abi': 1,
             'engineApp': str(engine_app), 'shellApp': str(shell_app),
             **source_state(REPO),
             'staleProducts': stale,
@@ -169,6 +177,8 @@ def main():
     parser.add_argument('--engine-app', type=Path, required=True)
     parser.add_argument('--shell-app', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--shell', choices=sorted(SHELL_BUILDS), default='react',
+                        help='which shell --shell-app is (default: react)')
     parser.add_argument('--check-only', action='store_true')
     parser.add_argument('--allow-stale', action='store_true',
                         help='assemble even if either product was built from other sources; '
@@ -176,7 +186,7 @@ def main():
     args = parser.parse_args()
     try:
         assemble(args.engine_app.resolve(), args.shell_app.resolve(), args.output.resolve(), args.check_only,
-                 args.allow_stale)
+                 args.allow_stale, args.shell)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'assemble_react_app: {error}\n')
 
