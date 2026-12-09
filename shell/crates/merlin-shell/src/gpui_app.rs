@@ -43,6 +43,7 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         merlin_ui::icon::install_symbols(crate::platform::draw_symbol, cx);
         merlin_ui::menu::install_menus(crate::platform::show_menu, cx);
         cx.set_global(Windows::default());
+        crate::look::install(cx);
         on_launch(cx);
     });
     let app = handle.to_async();

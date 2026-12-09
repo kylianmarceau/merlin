@@ -10,7 +10,7 @@
 
 use std::rc::{Rc, Weak};
 
-use gpui::{App, ElementId, Global, Window, WindowId};
+use gpui::{App, ElementId, Global, IntoElement, Window, WindowId};
 
 /// Why a popover is asked to close.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,4 +98,25 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     let id = window.window_handle().window_id();
     cx.try_global::<Dismissers>()
         .is_some_and(|d| d.entries.iter().any(|entry| entry.window == id && entry.alive.strong_count() > 0))
+}
+
+/// A window's root: Escape closes the newest pop-over that Escape closes
+/// before anything else hears it (a page included: GPUI is offered keys
+/// ahead of the page), and the window's tooltip is drawn above `content`.
+/// Call [`blur`] when the window goes to the back.
+pub fn window_root(content: impl IntoElement, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    use gpui::{InteractiveElement, ParentElement, Styled, div};
+    let size = window.viewport_size();
+    let tips = crate::tooltip::tooltip_layer((f32::from(size.width), f32::from(size.height)), false, window, cx);
+    div()
+        .size_full()
+        .relative()
+        .capture_key_down(|event, window, cx| {
+            let keys = &event.keystroke;
+            if keys.key == "escape" && !keys.modifiers.modified() && escape(window, cx) {
+                cx.stop_propagation();
+            }
+        })
+        .child(content)
+        .child(tips)
 }

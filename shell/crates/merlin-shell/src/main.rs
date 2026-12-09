@@ -11,6 +11,7 @@
 mod browser_window;
 mod gpui_app;
 mod host;
+mod look;
 mod platform;
 mod trace;
 

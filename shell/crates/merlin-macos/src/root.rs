@@ -185,3 +185,45 @@ impl RootView {
         }
     }
 }
+
+/// Which appearance AppKit draws the shell's own native parts in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    /// The window's, which Chromium sets from macOS's mode.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl RootView {
+    /// Puts the root view in `appearance` (`ShellWindowAppearance.swift`).
+    ///
+    /// The shell draws its own colours, but AppKit still draws native menus
+    /// and input-method windows from the view's appearance. Chromium resets
+    /// the window's appearance whenever its colour mode changes, so this
+    /// sets the view, and `System` clears it to follow the window again.
+    pub fn set_appearance(&self, appearance: Appearance) {
+        let name = match appearance {
+            Appearance::System => None,
+            Appearance::Light => Some("NSAppearanceNameAqua"),
+            Appearance::Dark => Some("NSAppearanceNameDarkAqua"),
+        };
+        // SAFETY: `appearanceNamed:` takes a string and returns an
+        // autoreleased appearance or nil; `setAppearance:` takes one or nil,
+        // on a live view, on the main thread.
+        unsafe {
+            let wanted: *mut AnyObject = match name {
+                Some(name) => {
+                    let name = objc2_foundation::NSString::from_str(name);
+                    msg_send![class!(NSAppearance), appearanceNamed: &*name]
+                }
+                None => std::ptr::null_mut(),
+            };
+            let current: *mut AnyObject = msg_send![&*self.view, appearance];
+            if current != wanted {
+                let () = msg_send![&*self.view, setAppearance: wanted];
+            }
+        }
+    }
+}

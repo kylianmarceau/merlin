@@ -45,7 +45,13 @@ impl BrowserWindow {
         let address = cx.new(|cx| TextField::new("Search or enter address", cx));
         let subscriptions = vec![
             cx.subscribe_in(&address, window, Self::on_address_event),
-            cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if !window.is_window_active() {
+                    merlin_ui::dismiss::blur(window, cx);
+                }
+                cx.notify();
+            }),
+            cx.observe_window_appearance(window, |_, _, cx| crate::look::system_appearance_changed(cx)),
         ];
         let mut this = Self {
             window_id,
@@ -101,6 +107,7 @@ impl BrowserWindow {
         {
             return;
         }
+        crate::look::set_appearance(snapshot.appearance, cx);
         self.snapshot = Some(snapshot);
         self.sync_page(window, cx);
         cx.notify();
@@ -239,7 +246,7 @@ impl Render for BrowserWindow {
             })
             .collect();
 
-        div()
+        let content = div()
             .size_full()
             .flex()
             .flex_row()
@@ -294,6 +301,7 @@ impl Render for BrowserWindow {
                         ),
                     )
                     .child(div().flex_1().w_full().bg(rgb(0xffffff)).when_some(self.page.clone(), |slot, page| slot.child(page))),
-            )
+            );
+        merlin_ui::dismiss::window_root(content, window, cx)
     }
 }

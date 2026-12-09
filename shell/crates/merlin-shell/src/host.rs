@@ -158,3 +158,13 @@ impl ShellHost for Shell {
         }
     }
 }
+
+/// Puts every window's root view in `appearance`, so AppKit draws native
+/// menus and input-method windows to match the shell.
+pub fn set_root_appearance(appearance: merlin_macos::root::Appearance) {
+    ROOTS.with_borrow(|roots| {
+        for root in roots.values() {
+            root.set_appearance(appearance);
+        }
+    });
+}

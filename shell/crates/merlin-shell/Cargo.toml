@@ -23,6 +23,7 @@ merlin-abi.workspace = true
 merlin-macos.workspace = true
 merlin-protocol.workspace = true
 merlin-state.workspace = true
+merlin-theme.workspace = true
 merlin-ui.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true

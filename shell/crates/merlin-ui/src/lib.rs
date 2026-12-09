@@ -20,6 +20,7 @@ pub mod dismiss;
 pub mod editing;
 pub mod feedback;
 pub mod field;
+pub mod gesture;
 pub mod icon;
 pub mod menu;
 pub mod motion;

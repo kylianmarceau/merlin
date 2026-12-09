@@ -2588,6 +2588,7 @@ dependencies = [
  "merlin-macos",
  "merlin-protocol",
  "merlin-state",
+ "merlin-theme",
  "merlin-ui",
  "serde_json",
 ]
@@ -2619,6 +2620,7 @@ version = "0.6.0"
 dependencies = [
  "gpui",
  "image",
+ "merlin-state",
  "merlin-theme",
  "smallvec",
  "unicode-segmentation",
