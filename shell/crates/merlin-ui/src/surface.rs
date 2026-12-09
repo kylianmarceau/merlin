@@ -310,17 +310,21 @@ impl ParentElement for Panel {
 }
 
 impl RenderOnce for Panel {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let r = pt(self.radius.value());
+        // Its own children are placed inside it; a position the caller set
+        // (a card absolutely behind a row) stays.
+        if self.base.style().position.is_none() {
+            self.base = self.base.relative();
+        }
         if self.glass && theme.glass.on {
             return self
                 .base
-                .relative()
                 .child(PopoverSurface::new().radius(self.radius.value()).elevation(self.elevation).glass_floor(self.glass_floor))
                 .children(self.children);
         }
-        let mut panel = self.base.relative().rounded(r).fill(self.fill, &theme).shadow(drop_shadow(self.elevation, &theme));
+        let mut panel = self.base.rounded(r).fill(self.fill, &theme).shadow(drop_shadow(self.elevation, &theme));
         if let Some(border) = self.border {
             panel = panel.edge(border, &theme);
         }
