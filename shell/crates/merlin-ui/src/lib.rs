@@ -17,6 +17,7 @@ macro_rules! debug_fields {
 pub mod button;
 pub mod controls;
 pub mod dismiss;
+pub mod editing;
 pub mod feedback;
 pub mod field;
 pub mod icon;

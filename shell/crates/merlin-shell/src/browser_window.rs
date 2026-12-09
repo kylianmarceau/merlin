@@ -176,7 +176,7 @@ impl BrowserWindow {
                 self.editing = false;
                 self.focus_page(window, cx);
             }
-            FieldEvent::Changed => {}
+            FieldEvent::Changed | FieldEvent::Key(_) | FieldEvent::Focused | FieldEvent::Blurred => {}
         }
         cx.notify();
     }
