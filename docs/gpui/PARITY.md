@@ -33,9 +33,21 @@ paths on `main`.
 | Platform | SF Symbols tinted with a role, cached by name, size, weight, colour and scale | `MerlinSymbolView.swift`, `ui/Icon.tsx` | `merlin-macos/src/symbols.rs`, `merlin-ui/src/icon.rs` | `symbols.rs`, `icon.rs` tests | Ported; gallery comparison pending |
 | Platform | Native pop-up menus: ticks, symbols, submenus, destructive items | `ShellInteraction.swift` (`MenuChoice`) | `merlin-macos/src/menus.rs`, `merlin-ui/src/menu.rs` | `menus.rs` tests | Ported; e2e pending |
 | Primitives | Press, hover and keyboard focus; a press dips the control on the press spring | `ui/interaction.ts`, `ui/Pressable.tsx`, `usePressScale` | `merlin-ui/src/press.rs`, `merlin-ui/src/motion.rs` | `motion.rs` tests | Ported; gallery comparison pending |
-| Primitives | Button, IconButton, RoundButton: variants, sizes, selected fill, focus ring, disabled | `ui/Button.tsx` | `merlin-ui/src/button.rs` | `button.rs` tests | Ported; tooltips and frame reporting pending |
+| Primitives | Button, IconButton, RoundButton: variants, sizes, selected fill, focus ring, disabled | `ui/Button.tsx` | `merlin-ui/src/button.rs` | `button.rs` tests | Ported; gallery comparison pending |
 | Primitives | Divider, dashed rule, key cap | `ui/Divider.tsx`, `ui/KeyCap.tsx` | `merlin-ui/src/rule.rs` | `rule.rs` tests | Ported; gallery comparison pending |
 | Primitives | Toggle, checkbox, segmented control with sliding thumb, pop-up button, slider, picture choice | `ui/Toggle.tsx`, `ui/Checkbox.tsx`, `ui/Segmented.tsx`, `ui/Choice.tsx`, `ui/slider.ts` | `merlin-ui/src/controls.rs` | `controls.rs` tests | Ported; VoiceOver slider steps pending |
+| Primitives | Text field: macOS editing keys and Emacs Control keys, word and line motion, undo of runs of typing, marked text, paste on one line, double and triple click | `ui/Field.tsx` (AppKit's `NSTextField`) | `merlin-ui/src/editing.rs`, `merlin-ui/src/field.rs` | `editing.rs` tests | Ported; input-method layouts by hand pending |
+| Primitives | Panels, glass plates, popover surfaces with arrows, layers | `ui/Panel.tsx`, `ui/Glass.tsx`, `ui/PopoverSurface.tsx`, `ui/layers.ts` | `merlin-ui/src/surface.rs` | review; gallery | Ported |
+| Primitives | Popovers: placement, outside press, Escape, blur | `ui/Popover.tsx`, `OutsidePress` | `merlin-ui/src/popover.rs`, `merlin-ui/src/dismiss.rs` | `popover.rs` tests | Ported |
+| Primitives | Tooltips on the hover gate, with shortcut keys | `ui/Tooltip.tsx`, `lib/hover.ts` | `merlin-ui/src/tooltip.rs`, `merlin-state/src/hover.rs` | `hover.rs` (every `hover.test.ts` case), `tooltip.rs` tests | Ported |
+| Primitives | Menu, popover and list rows; row key actions | `ui/MenuRow.tsx`, `ui/ListRow.tsx`, `ui/rowActions.ts` | `merlin-ui/src/rows.rs` | `rows.rs` tests | Ported |
+| Primitives | Dialogs, sheets, the centred pop-up, settings forms | `ui/Dialog.tsx`, `ui/Sheet.tsx`, `ui/CenteredPopup.tsx`, `ui/Form.tsx` | `merlin-ui/src/overlay.rs` | review; gallery | Ported |
+| Primitives | Notices, badges, progress, spinner, equaliser, empty states, loading bar, shake | `ui/Feedback.tsx`, `ui/LoadingBar.tsx`, `ui/motion.ts` | `merlin-ui/src/feedback.rs`, `merlin-ui/src/motion.rs` | their tests | Ported |
+| Primitives | Theme scopes | `ui/theme.tsx` (`ThemeScope`) | `merlin-ui/src/style.rs` | gallery | Ported |
+| Platform | Window drag and the double-click action; sideways swipes; file drags out | `ShellWindow.swift`, `ShellSwipe.swift`, `FileDrag` | `merlin-ui/src/gesture.rs` (GPUI's own drag and scroll events) | `gesture.rs` tests | Ported |
+| Platform | Root view appearance; Reduce Motion and dark mode followed | `ShellWindowAppearance.swift`, `theme.tsx` | `merlin-macos/src/{root,system}.rs`, `merlin-shell/src/look.rs` | `system.rs` test | Ported |
+| Recovery | Error boundary, Reload Interface, Copy Diagnostics; bridge reload after failures outside drawing, three a minute | `InterfaceBoundary.tsx`, `AppDelegate.mm` | `merlin-shell/src/{recovery,browser_window}.rs`, `merlin-state/src/recovery.rs` | e2e `test_interface` | Done |
+| Rules | House rules: tokens only, layers downwards, unsafe only in platform crates | `conventions.test.ts` | `merlin-ui/tests/conventions.rs` | itself | Done |
 
 ## Deliberate differences
 
@@ -45,3 +57,17 @@ paths on `main`.
 - **Snapshot coalescing** happens before the store, once per run-loop turn
   per window, rather than in React's batched renders; the latest snapshot
   for each window always wins, as before.
+- **Pop-over scale** is about the centre: GPUI has no transform origin, so
+  a pop-over grows from its middle rather than from its arrow.
+- **Row actions** are keys only: AccessKit has no custom actions, so
+  VoiceOver's actions menu on rows is missing until it does.
+- **Spinner** is the progress ring turning, rather than AppKit's
+  `NSProgressIndicator`.
+- **Gradients** with more than two stops and radial ones (the loading bar's
+  glow, the area light) are drawn as quad grids and concentric ellipses.
+- **Recovery after a panic during layout or paint** isn't possible: GPUI's
+  frame has no unwinding point, so only the window's render and the shell's
+  own entry points recover. A panic there ends the browser, as one in
+  Chromium would.
+- **Hidden windows** stop drawing until they are on screen; a test instance
+  (`--merlin-test-shell-api`) keeps drawing them, as React did.

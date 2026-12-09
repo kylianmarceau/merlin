@@ -50,11 +50,25 @@ goes into phase 7's engine-change batch instead.
 - [ ] `merlin-state`: actions, WebKit model, space manager, updates,
   imports and the rest of `lib/`.
 - [x] `merlin-macos`: user defaults, SF Symbols, native pop-up menus.
-- [ ] `merlin-macos`: glass, drag region, outside press, file drag, swipes,
-  appearance, system queries.
+- [x] `merlin-macos`: root view appearance, accessibility display options
+  and their changes, haptics, the release version, panics caught at the
+  input hooks. Glass is GPUI's own (Ardia's liquid glass and visual
+  effect views); the drag region, outside press, file drag and swipes are
+  GPUI events (`merlin-ui/src/gesture.rs`, `dismiss.rs`), with no native
+  views.
 - [x] `merlin-ui`: token styles, icons, press motion, buttons, dividers, key
   caps, toggle, checkbox, segmented control, pop-up button, slider,
   picture choice.
-- [ ] `merlin-ui`: text, panels, glass, popovers, menus, dialogs, sheets,
-  tooltips, list rows, loading bar, feedback, a full text field.
-- [ ] Recovery (D6), test hooks (D7), gallery, conventions test.
+- [x] `merlin-ui`: text, panels, glass, popovers, menus, dialogs, sheets,
+  tooltips, list rows, loading bar, feedback, theme scopes, gestures and a
+  text field with macOS's editing keys, undo and marked text.
+- [ ] `merlin-ui`: Fade (needs an alpha mask GPUI lacks; with the tabs in
+  3.3), WorkspaceTint (with the window frame in 3.1).
+- [ ] Text field on Japanese, Chinese and dead-key layouts, by hand.
+- [x] Recovery (D6) and test hooks (D7): e2e `test_interface` 3/3 on the
+  GPUI build.
+- [x] Gallery (`MERLIN_GPUI_GALLERY=1`) and the Rust conventions test
+  (`merlin-ui/tests/conventions.rs`); `generate_design_tokens.py` writes
+  `merlin-theme/src/design.rs`.
+- [ ] Gate 2's side-by-side screenshots of the gallery and the React
+  components.
