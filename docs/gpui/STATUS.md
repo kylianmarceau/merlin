@@ -25,3 +25,36 @@ root `Cargo.toml` is an engine source (`ENGINE_SOURCES`), so editing it
 would mark the existing engine build stale and stop assembly and the e2e
 runner from using it until the maintainer rebuilds Chromium. The `exclude`
 goes into phase 7's engine-change batch instead.
+
+## Phase 1: spike
+
+- [x] Rust startup and ABI (`merlin-abi`), hosted GPUI window per Chromium
+  window (`merlin-macos`, `merlin-shell`), a tab list and an address field.
+- [x] `scripts/build_gpui_shell.sh` builds the app; `scripts/assemble_react_app.py
+  --shell gpui` assembles it with the engine.
+- [x] Gate 1: pages draw and take input; `test_keys` 15/15, `test_hints` 7/7
+  and `test_tabs` 9/9 (one hint test is flaky on both shells and passed on
+  rerun); launch, idle CPU and tab switching are no worse than the
+  baseline (`baseline.md`, Gate 1).
+
+## Phase 2: foundations
+
+- [x] `merlin-protocol`: calls, requests, validation, request IDs and
+  timeouts; every `protocol.test.ts` case.
+- [x] `merlin-state`: the store, omnibox, surfaces, spaces, favourites,
+  tab drag, tab looks, unread counts, engines, private site preferences
+  and preferences, with their tests.
+- [x] `merlin-theme`: palette, site colours, glass, falcon, tokens, curves
+  and springs, compared with the React values and React Native's own
+  maths.
+- [ ] `merlin-state`: actions, WebKit model, space manager, updates,
+  imports and the rest of `lib/`.
+- [x] `merlin-macos`: user defaults, SF Symbols, native pop-up menus.
+- [ ] `merlin-macos`: glass, drag region, outside press, file drag, swipes,
+  appearance, system queries.
+- [x] `merlin-ui`: token styles, icons, press motion, buttons, dividers, key
+  caps, toggle, checkbox, segmented control, pop-up button, slider,
+  picture choice.
+- [ ] `merlin-ui`: text, panels, glass, popovers, menus, dialogs, sheets,
+  tooltips, list rows, loading bar, feedback, a full text field.
+- [ ] Recovery (D6), test hooks (D7), gallery, conventions test.
