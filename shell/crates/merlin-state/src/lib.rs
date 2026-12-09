@@ -3,6 +3,7 @@
 //! tested without a window. Chromium stays the authority on browser state;
 //! nothing here is kept in its place.
 
+pub mod bookmarks;
 pub mod clear_data;
 pub mod engines;
 pub mod favourite_folders;
@@ -11,6 +12,7 @@ pub mod format;
 pub mod geometry;
 pub mod glass;
 pub mod hover;
+pub mod media_player;
 pub mod omnibox;
 pub mod pinned;
 pub mod prefs;
