@@ -569,6 +569,7 @@ impl BrowserWindow {
                         this.model.update(cx, |model, cx| model.open_new_tab(cx));
                     }
                 })))
+                .child(div().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(&self.model, cx)))
         });
         let shell = tabs_shown;
         let content = div()

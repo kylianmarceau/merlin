@@ -20,6 +20,10 @@ pub struct WindowModel {
     engine: Rc<Engine>,
     /// The popover an outside press last closed, and when (ms).
     pub(crate) last_closed: Option<(PopoverName, u64)>,
+    /// The last download just finished: its ring stays full a moment.
+    pub(crate) downloads_finishing: bool,
+    downloads_running: usize,
+    finishing_timer: Option<gpui::Task<()>>,
     /// Icons asked of Chromium and not yet answered, by key.
     pub(crate) favicon_loads: std::collections::HashSet<String>,
     _subscriptions: Vec<Subscription>,
@@ -44,6 +48,9 @@ impl WindowModel {
                 store: BrowserStore::new(window_id),
                 last_closed: None,
                 favicon_loads: std::collections::HashSet::new(),
+                downloads_finishing: false,
+                downloads_running: 0,
+                finishing_timer: None,
                 _subscriptions: subscriptions,
             }
         })
@@ -133,6 +140,39 @@ impl WindowModel {
             self.run_effect(effect, cx);
         }
         self.load_missing_favicons(cx);
+        self.follow_downloads(cx);
+    }
+
+    /// Holds the downloads ring full for a moment after the last one ends.
+    fn follow_downloads(&mut self, cx: &mut Context<Self>) {
+        let running = self
+            .snapshot()
+            .map_or(0, |s| s.downloads.iter().filter(|d| d.state == merlin_protocol::DownloadState::Progress).count());
+        if self.downloads_running > 0 && running == 0 {
+            self.downloads_finishing = true;
+            self.finishing_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(merlin_theme::motion::duration::RING_HOLD).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.downloads_finishing = false;
+                    cx.notify();
+                });
+            }));
+        }
+        self.downloads_running = running;
+    }
+
+    /// Where a popover's button is; unchanged frames change nothing.
+    pub fn set_anchor(
+        &mut self,
+        name: merlin_state::store::AnchorName,
+        rect: merlin_state::geometry::Rect,
+        cx: &mut Context<Self>,
+    ) {
+        if self.store.state.anchors.get(&name) != Some(&rect) {
+            self.update_state(cx, |state| {
+                state.anchors.insert(name, rect);
+            });
+        }
     }
 
     fn run_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {
