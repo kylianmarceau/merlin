@@ -1,0 +1,689 @@
+//! Browser-owned state, as Chromium sends it (`protocol.ts`, `Snapshot` and
+//! the types it holds). IDs are opaque and scoped to a native session.
+//!
+//! Fields documented "absent from older engines" are optional here too.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::vocabulary::{AppearanceAccent, AppearanceMode, GroupColor, Protection, Security};
+
+/// `Tab`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tab {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolbar_hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_from: Option<String>,
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub loading: bool,
+    pub pinned: bool,
+    /// The address as the field shows it while not editing, formatted by
+    /// Chromium as its omnibox does. Show this, never a reading of `url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_url: Option<String>,
+    /// The leading part of `display_url` that names the site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<Security>,
+    pub audible: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<TabMedia>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<Zoom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmarked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discarded: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake: Option<bool>,
+    /// Changes when the page's icon does; empty when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favicon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crashed: Option<bool>,
+    /// The shell shows its start page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<bool>,
+    /// The site's colour, "#RRGGBB".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// The colour of most of the page's top edge, "#RRGGBB".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<String>,
+    /// Never sent by Chromium: the shell shows the tab in WebKit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<TabEngine>,
+    /// Never sent by Chromium: the name the user gave the tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Never sent by Chromium: the SF Symbol chosen for the tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_in_web_kit: Option<RestoreInWebKit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_initiated: Option<bool>,
+}
+
+/// `Tab.engine`: only WebKit is named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabEngine {
+    Webkit,
+}
+
+/// `Tab.zoom`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Zoom {
+    pub percent: f64,
+    pub default: bool,
+}
+
+/// `Tab.restoreInWebKit`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RestoreInWebKit {
+    pub url: String,
+    pub title: String,
+}
+
+/// `TabMedia`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabMedia {
+    pub playing: bool,
+    pub title: String,
+    pub artist: String,
+    pub can_next: bool,
+    pub can_previous: bool,
+}
+
+/// `Download.state`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadState {
+    Progress,
+    Complete,
+    Cancelled,
+    Interrupted,
+}
+
+/// `Download`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Download {
+    pub id: String,
+    pub name: String,
+    pub received: f64,
+    pub total: f64,
+    pub state: DownloadState,
+    /// progress, paused, done, failed, cancelled, removed or dangerous.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// `TabGroup`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TabGroup {
+    pub id: String,
+    pub title: String,
+    pub color: GroupColor,
+    pub collapsed: bool,
+}
+
+/// `Peek`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Peek {
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    pub can_go_back: bool,
+}
+
+/// `Split.layout`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SplitLayout {
+    SideBySide,
+    Stacked,
+}
+
+/// `Split`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Split {
+    pub tabs: Vec<String>,
+    pub layout: SplitLayout,
+    pub ratio: f64,
+}
+
+/// `Prompt.kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PromptKind {
+    Permission,
+    Confirm,
+    Alert,
+    BeforeUnload,
+    SignIn,
+}
+
+/// `PromptAnchor`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PromptAnchor {
+    Site,
+    Page,
+    Window,
+}
+
+/// A prompt action's emphasis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Emphasis {
+    Normal,
+    Primary,
+    Danger,
+}
+
+/// One of a prompt's buttons.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PromptAction {
+    pub id: String,
+    pub label: String,
+    pub emphasis: Emphasis,
+}
+
+/// `Prompt.input`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptInput {
+    pub label: String,
+    pub default_value: String,
+}
+
+/// `Prompt.secret`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PromptSecret {
+    pub label: String,
+}
+
+/// `Prompt`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompt {
+    pub id: String,
+    pub origin: String,
+    pub title: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_suppress: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<PromptInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<PromptSecret>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<bool>,
+    pub kind: PromptKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<PromptAnchor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<Security>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protection: Option<Protection>,
+    pub actions: Vec<PromptAction>,
+}
+
+/// `ExtensionPopup`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionPopup {
+    pub extension_id: String,
+    pub name: String,
+    pub width: f64,
+    pub height: f64,
+    pub ready: bool,
+}
+
+/// `Suggestion.kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SuggestionKind {
+    Search,
+    Url,
+    Tab,
+}
+
+/// `Suggestion`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub kind: SuggestionKind,
+    pub title: String,
+    pub detail: String,
+    pub url: String,
+    pub completion: String,
+    pub default: bool,
+}
+
+/// `Favicon`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Favicon {
+    pub key: String,
+    pub url: String,
+}
+
+/// `WelcomeProgress` (every field optional, as `Partial<…>`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WelcomeProgress {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorites: Option<Vec<String>>,
+}
+
+/// `Appearance`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Appearance {
+    pub mode: AppearanceMode,
+    pub accent: AppearanceAccent,
+    pub reduce_motion: bool,
+}
+
+/// A command menu row.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PaletteRow {
+    pub title: String,
+    pub detail: String,
+    pub keys: String,
+    pub indent: f64,
+    pub active: bool,
+}
+
+/// `CommandPalette`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommandPalette {
+    pub visible: bool,
+    pub prompt: String,
+    pub placeholder: String,
+    pub text: String,
+    pub selected: f64,
+    pub error: String,
+    pub status: String,
+    pub rows: Vec<PaletteRow>,
+}
+
+/// `Hint`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hint {
+    pub label: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// `WhichKey`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WhichKey {
+    pub keys: String,
+    pub description: String,
+}
+
+/// `TabSwitcher`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TabSwitcher {
+    pub tabs: Vec<String>,
+    pub selected: f64,
+    pub recent: bool,
+}
+
+/// `FindState`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FindState {
+    pub visible: bool,
+    pub text: String,
+    pub matches: f64,
+    pub ordinal: f64,
+    pub focus: f64,
+}
+
+/// `Snapshot.kind`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowKind {
+    #[default]
+    Normal,
+    Popup,
+}
+
+/// `Snapshot.modal.tabLayout`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabLayout {
+    #[default]
+    Sidebar,
+    Top,
+}
+
+/// `Snapshot.modal`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Modal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modal_browsing: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browserctl: Option<bool>,
+    pub mode: String,
+    pub pending: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_is_error: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_layout: Option<TabLayout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub which_key: Option<Vec<WhichKey>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<CommandPalette>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hints: Option<Vec<Hint>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint_prefix: Option<String>,
+}
+
+/// `Snapshot.welcome`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Welcome {
+    #[serde(rename = "")]
+    None,
+    Intro,
+    Setup,
+    Appearance,
+    Workspace,
+    Practice,
+    Ready,
+}
+
+/// `Snapshot`: a window's whole state.
+///
+/// Tabs and downloads are `Arc`s so the store can keep unchanged ones as the
+/// same objects between snapshots, and a page load re-renders one row.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub session: String,
+    pub window_id: String,
+    pub revision: f64,
+    pub private: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_data: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<WindowKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome: Option<Welcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome_progress: Option<WelcomeProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcome_tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolbar_hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_popup: Option<ExtensionPopup>,
+    pub tabs: Vec<Arc<Tab>>,
+    pub active_tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<TabGroup>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peek: Option<Peek>,
+    pub downloads: Vec<Arc<Download>>,
+    pub prompt: Option<Prompt>,
+    pub appearance: Appearance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub find: Option<FindState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<Split>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switcher: Option<TabSwitcher>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fullscreen: Option<bool>,
+    pub modal: Modal,
+}
+
+impl Snapshot {
+    /// The active tab, if there is one.
+    pub fn active_tab(&self) -> Option<&Arc<Tab>> {
+        let id = self.active_tab_id.as_deref()?;
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    /// The split view, if the window shows one.
+    pub fn split(&self) -> Option<&Split> {
+        self.split.as_ref()
+    }
+
+    /// The peeked page, if one floats over the window.
+    pub fn peek(&self) -> Option<&Peek> {
+        self.peek.as_ref()
+    }
+
+    /// The open extension popup.
+    pub fn extension_popup(&self) -> Option<&ExtensionPopup> {
+        self.extension_popup.as_ref()
+    }
+
+    /// Ctrl-Tab's switcher, while Control is held.
+    pub fn switcher(&self) -> Option<&TabSwitcher> {
+        self.switcher.as_ref()
+    }
+
+    /// Whether a page opened this window as a pop-up.
+    pub fn is_popup(&self) -> bool {
+        self.kind == Some(WindowKind::Popup)
+    }
+}
+
+/// `NavigationHistory`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NavigationHistory {
+    pub current: f64,
+    pub entries: Vec<NavigationEntry>,
+}
+
+/// One entry of `NavigationHistory`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NavigationEntry {
+    pub index: f64,
+    pub title: String,
+    pub url: String,
+}
+
+/// `ExtensionInfo`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub enabled: bool,
+    pub can_toggle: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_action: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_title: Option<String>,
+}
+
+/// `Adblock`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Adblock {
+    pub available: bool,
+    pub enabled: bool,
+    pub automatic: bool,
+    pub private: bool,
+    pub status: String,
+    pub update_status: String,
+    pub last_update: f64,
+    pub groups: Vec<String>,
+    pub exceptions: Vec<String>,
+}
+
+/// One key binding, as Settings lists them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Binding {
+    pub keys: String,
+    pub command: String,
+    pub desc: String,
+}
+
+/// A search engine choice.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchEngine {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_key: Option<String>,
+}
+
+/// About Merlin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct About {
+    pub version: String,
+    pub os: String,
+}
+
+/// `Preferences`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preferences {
+    pub theme: f64,
+    /// "side" or "top".
+    pub tabs: String,
+    /// "recent" or "order".
+    pub ctrl_tab: String,
+    pub bindings: Vec<Binding>,
+    pub hint_chars: String,
+    pub engines: Vec<SearchEngine>,
+    pub engine: String,
+    pub engine_managed: bool,
+    /// "last" or "start".
+    pub startup: String,
+    pub zoom: f64,
+    pub zoom_choices: Vec<f64>,
+    pub download_dir: String,
+    pub ask_where: bool,
+    pub memory_saver: bool,
+    pub energy_saver: bool,
+    pub save_passwords: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_pip: Option<bool>,
+    pub extensions: Vec<ExtensionInfo>,
+    pub adblock: Adblock,
+    pub about: About,
+}
+
+/// `ConfigFile`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConfigFile {
+    pub found: bool,
+    pub text: String,
+    pub error: String,
+    pub path: String,
+    pub revision: String,
+}
+
+/// `ConfigSave`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConfigSave {
+    pub error: String,
+    pub revision: String,
+}
+
+/// `Workspace`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub name: String,
+    pub modified: f64,
+}
+
+/// `HistoryItem`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HistoryItem {
+    pub url: String,
+    pub title: String,
+    pub domain: String,
+    pub time: f64,
+}
+
+/// `HistoryPage`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HistoryPage {
+    pub items: Vec<HistoryItem>,
+    pub done: bool,
+}
+
+/// `BookmarkItem`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BookmarkItem {
+    pub id: String,
+    pub title: String,
+    pub folder: bool,
+    pub editable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<String>,
+}
+
+/// A folder in a bookmark view's path.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BookmarkCrumb {
+    pub id: String,
+    pub title: String,
+}
+
+/// `BookmarkView`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkView {
+    pub path: Vec<BookmarkCrumb>,
+    pub items: Vec<BookmarkItem>,
+    pub folder_id: String,
+}
+
+/// Saved spaces by name, as `spaces.activate` sends them.
+pub type SavedSpaces = BTreeMap<String, String>;
