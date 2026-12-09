@@ -3534,10 +3534,24 @@ dependencies = [
 [[package]]
 name = "merlin-abi"
 version = "0.6.0"
+dependencies = [
+ "libc",
+ "log",
+]
 
 [[package]]
 name = "merlin-macos"
 version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "gpui_platform",
+ "log",
+ "merlin-abi",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
 
 [[package]]
 name = "merlin-protocol"
@@ -3551,8 +3565,15 @@ dependencies = [
 name = "merlin-shell"
 version = "0.6.0"
 dependencies = [
+ "anyhow",
+ "gpui",
  "gpui_platform",
+ "log",
+ "merlin-abi",
+ "merlin-macos",
+ "merlin-protocol",
  "merlin-ui",
+ "serde_json",
 ]
 
 [[package]]
@@ -3568,6 +3589,7 @@ name = "merlin-ui"
 version = "0.6.0"
 dependencies = [
  "gpui",
+ "unicode-segmentation",
 ]
 
 [[package]]

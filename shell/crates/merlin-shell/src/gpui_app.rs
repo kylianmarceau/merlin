@@ -1,0 +1,125 @@
+//! GPUI, attached to Chromium's run loop.
+//!
+//! Chromium owns `NSApplication` and the UI run loop; GPUI is started with
+//! the first window's interface and never runs a loop of its own. Chromium
+//! calls into the shell (`create_root`, engine events) from its own stack,
+//! which can be inside GPUI's own event handling when a GPUI click made the
+//! call that led there. GPUI's app state can't be entered twice, so every
+//! such call is deferred to the next turn of the run loop with [`later`].
+
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+
+use gpui::{AnyWindowHandle, App, ApplicationHandle, AsyncApp, ForegroundExecutor, Global, WeakEntity};
+use merlin_protocol::EngineEvent;
+
+use crate::browser_window::BrowserWindow;
+
+struct Gpui {
+    _handle: ApplicationHandle,
+    app: AsyncApp,
+    executor: ForegroundExecutor,
+}
+
+thread_local! {
+    static GPUI: OnceCell<Gpui> = const { OnceCell::new() };
+    static EVENTS: RefCell<EventQueue> = RefCell::new(EventQueue::default());
+}
+
+/// Whether GPUI has started.
+pub fn booted() -> bool {
+    GPUI.with(|gpui| gpui.get().is_some())
+}
+
+/// Starts GPUI, attached to the running `NSApplication`, and runs
+/// `on_launch` in it at once. Does nothing once started.
+pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
+    if booted() {
+        return;
+    }
+    crate::trace::mark("gpui-start");
+    let handle = gpui_platform::attached_macos_application().run_embedded(|cx| {
+        merlin_ui::field::bind_keys(cx);
+        cx.set_global(Windows::default());
+        on_launch(cx);
+    });
+    let app = handle.to_async();
+    let executor = app.foreground_executor().clone();
+    GPUI.with(|gpui| {
+        let _ = gpui.set(Gpui {
+            _handle: handle,
+            app,
+            executor,
+        });
+    });
+    crate::trace::mark("gpui-started");
+}
+
+/// Runs `work` in GPUI on the next turn of the run loop.
+pub fn later(work: impl FnOnce(&mut App) + 'static) {
+    GPUI.with(|gpui| {
+        let Some(gpui) = gpui.get() else {
+            log::error!("GPUI work was dropped: GPUI hasn't started");
+            return;
+        };
+        let app = gpui.app.clone();
+        gpui.executor
+            .spawn(async move { app.update(work) })
+            .detach();
+    });
+}
+
+/// The browser windows GPUI shows, by Chromium's window ID.
+#[derive(Default)]
+pub struct Windows(pub HashMap<String, (AnyWindowHandle, WeakEntity<BrowserWindow>)>);
+
+impl Global for Windows {}
+
+/// Engine events waiting for the next turn, with each window's snapshots
+/// coalesced to the latest (at most one a frame reaches the interface).
+#[derive(Default)]
+struct EventQueue {
+    events: Vec<EngineEvent>,
+    scheduled: bool,
+}
+
+/// Takes an engine event's JSON from Chromium's callback.
+pub fn receive(json: &str) {
+    let event = match serde_json::from_str::<EngineEvent>(json) {
+        Ok(event) => event,
+        Err(error) => {
+            log::warn!("an engine event didn't parse: {error}");
+            return;
+        }
+    };
+    let schedule = EVENTS.with_borrow_mut(|queue| {
+        if let EngineEvent::Snapshot { snapshot } = &event {
+            queue.events.retain(|queued| {
+                !matches!(queued, EngineEvent::Snapshot { snapshot: old } if old.window_id == snapshot.window_id)
+            });
+        }
+        queue.events.push(event);
+        !std::mem::replace(&mut queue.scheduled, true)
+    });
+    if schedule {
+        later(deliver);
+    }
+}
+
+fn deliver(cx: &mut App) {
+    let events = EVENTS.with_borrow_mut(|queue| {
+        queue.scheduled = false;
+        std::mem::take(&mut queue.events)
+    });
+    for event in events {
+        let Some((handle, view)) = cx.global::<Windows>().0.get(event.window_id()).cloned() else {
+            continue;
+        };
+        let Some(view) = view.upgrade() else {
+            continue;
+        };
+        let _ = handle.update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.handle_event(event, window, cx));
+        });
+    }
+}

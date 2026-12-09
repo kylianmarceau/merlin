@@ -1,0 +1,3 @@
+# The GPUI shell supports the macOS versions the React Native shell did.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "14.0"

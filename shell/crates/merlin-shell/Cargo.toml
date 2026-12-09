@@ -1,9 +1,11 @@
 [package]
 name = "merlin-shell"
+description = "The Merlin executable: Chromium's startup, the shell interface it calls, and GPUI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+build = "build.rs"
 
 [[bin]]
 name = "Merlin"
@@ -13,5 +15,12 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+merlin-abi.workspace = true
+merlin-macos.workspace = true
+merlin-protocol.workspace = true
 merlin-ui.workspace = true
+gpui.workspace = true
 gpui_platform.workspace = true
+log.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

@@ -1,0 +1,169 @@
+//! What Chromium calls (`MerlinShellAPI`): a GPUI interface per window.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+use gpui::{App, AppContext as _, WindowBackgroundAppearance, WindowOptions};
+use merlin_abi::{OwnedRoot, ShellHost, WebKitDataReply};
+use merlin_macos::root::{HostWindow, RootView};
+
+use crate::browser_window::BrowserWindow;
+use crate::gpui_app::{self, Windows};
+
+/// The shell: one root view per browser window.
+pub struct Shell {
+    state: Rc<State>,
+}
+
+thread_local! {
+    /// Each window's root view, by Chromium's window ID.
+    static ROOTS: RefCell<HashMap<String, RootView>> = RefCell::new(HashMap::new());
+}
+
+/// Tells Chromium that `window_id`'s interface has drawn, so it shows it.
+pub fn content_appeared(window_id: &str) {
+    ROOTS.with_borrow(|roots| {
+        if let Some(root) = roots.get(window_id) {
+            root.announce_content_appeared();
+        }
+    });
+}
+
+#[derive(Default)]
+struct State {
+    /// Chromium's event stream, opened with GPUI.
+    subscription: RefCell<Option<merlin_abi::Subscription>>,
+}
+
+impl Shell {
+    pub fn new() -> Self {
+        Self {
+            state: Rc::new(State::default()),
+        }
+    }
+}
+
+impl State {
+    /// The root view of `window_id` is in `window`: show the interface there.
+    fn window_ready(self: &Rc<Self>, window_id: &str, host: HostWindow) {
+        let Some(view) = ROOTS.with_borrow(|roots| roots.get(window_id).map(RootView::raw)) else {
+            return;
+        };
+        let window_id = window_id.to_owned();
+        let open = move |cx: &mut App| open_window(window_id, host, view, cx);
+        if gpui_app::booted() {
+            gpui_app::later(open);
+        } else {
+            // Subscribe before the first window reads its snapshot, so no
+            // change between the two is lost.
+            if let Some(engine) = merlin_abi::engine() {
+                *self.subscription.borrow_mut() = Some(engine.subscribe(gpui_app::receive));
+            }
+            gpui_app::boot(open);
+        }
+    }
+}
+
+fn open_window(window_id: String, host: HostWindow, view: merlin_abi::RawView, cx: &mut App) {
+    if cx.global::<Windows>().0.contains_key(&window_id) {
+        return;
+    }
+    let options = WindowOptions {
+        host_window: Some(host.gpui_handle(view)),
+        window_background: WindowBackgroundAppearance::Transparent,
+        focus: false,
+        show: false,
+        ..Default::default()
+    };
+    let id = window_id.clone();
+    let opened = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| BrowserWindow::new(id, window, cx))
+    });
+    match opened {
+        Ok(handle) => {
+            merlin_macos::input::route_through_gpui(host);
+            let entity = handle.entity(cx).map(|entity| entity.downgrade());
+            if let Ok(entity) = entity {
+                cx.global_mut::<Windows>()
+                    .0
+                    .insert(window_id, (handle.into(), entity));
+            }
+        }
+        Err(error) => log::error!("couldn't open the interface of window {window_id}: {error:#}"),
+    }
+}
+
+impl ShellHost for Shell {
+    fn create_root(&self, window_id: &str) -> Option<OwnedRoot> {
+        crate::trace::mark("root-start");
+        let state: Weak<State> = Rc::downgrade(&self.state);
+        let id = window_id.to_owned();
+        let root = RootView::new(move |window| {
+            if let (Some(window), Some(state)) = (window, state.upgrade()) {
+                state.window_ready(&id, window);
+            }
+        });
+        let retained = root.retained_for_chromium();
+        if let Some(old) = ROOTS.with_borrow_mut(|roots| roots.insert(window_id.to_owned(), root)) {
+            old.forget_callback();
+        }
+        crate::trace::mark("root-created");
+        Some(retained)
+    }
+
+    fn release_root(&self, root: OwnedRoot) {
+        let released = root.view();
+        let window_id = ROOTS.with_borrow_mut(|roots| {
+            let id = roots
+                .iter()
+                .find(|(_, view)| view.raw() == released)
+                .map(|(id, _)| id.clone());
+            if let Some(view) = id.as_ref().and_then(|id| roots.remove(id)) {
+                view.forget_callback();
+            }
+            id
+        });
+        merlin_macos::root::release_root(root);
+        if let Some(window_id) = window_id.filter(|_| gpui_app::booted()) {
+            gpui_app::later(move |cx| {
+                let Some((handle, _)) = cx.global_mut::<Windows>().0.remove(&window_id) else {
+                    return;
+                };
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+    }
+
+    fn shutdown(&self) {
+        self.state.subscription.borrow_mut().take();
+    }
+
+    fn prewarm(&self) {
+        // Off, as in the React host unless MERLIN_PREWARM=1: starting early
+        // delayed the first page without showing the window sooner. GPUI
+        // starts with the first window.
+    }
+
+    fn clear_webkit_data(&self, _json: &str, done: WebKitDataReply) {
+        // No WebKit pages yet (phase 3.8), so no WebKit data to clear, as a
+        // React host built without the WebKit module answered.
+        done.finish(None);
+    }
+
+    fn reload(&self, reason: &str) {
+        log::info!("reloading Merlin's interface: {reason}");
+        if gpui_app::booted() {
+            gpui_app::later(|cx| {
+                let windows: Vec<_> = cx.global::<Windows>().0.values().cloned().collect();
+                for (handle, view) in windows {
+                    if let Some(view) = view.upgrade() {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            view.update(cx, |view, cx| view.rebuild(window, cx));
+                        });
+                    }
+                }
+            });
+        }
+    }
+}
