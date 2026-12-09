@@ -48,6 +48,9 @@ pub mod duration {
     pub const SEARCH: Duration = ms(180);
     /// How long old suggestions wait for the next query's before greying out.
     pub const STALE_ROWS: Duration = ms(250);
+    /// How long the text caret stays on, then off, as it blinks; AppKit's
+    /// for the React shell's fields.
+    pub const CARET_BLINK: Duration = ms(530);
     /// Native prompts ignore answers for their first half second.
     pub const PROMPT_ARM: Duration = ms(550);
     /// The address glow waits for a lasting load, then sweeps out when it ends.

@@ -10,7 +10,7 @@ use gpui::{
 };
 use merlin_theme::chrome::LEGIBLE_GLASS;
 use merlin_theme::motion::{APPEAR_FROM, curve, duration, presence, spring};
-use merlin_theme::tokens::{geometry, opacity, space};
+use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
 use smallvec::SmallVec;
 
@@ -407,7 +407,7 @@ fn icon_tab(
                 Some(if selected { Role::AccentSoftText } else { Role::TextSecondary }),
                 &theme,
             )
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(FontWeight(font::weight::MEDIUM))
             .truncate(),
         )
         .on_click(move |_, window, cx| choose(chosen.clone(), window, cx));
@@ -449,11 +449,12 @@ fn segment_tab(
                         Some(if selected { Role::TextPrimary } else { Role::TextSecondary }),
                         &theme,
                     )
-                    .font_weight(FontWeight::MEDIUM),
+                    .font_weight(FontWeight(font::weight::MEDIUM)),
                 )
                 .children(section.badge.clone().map(|badge| {
                     div().px(pt(space::XS + space::HAIR)).rounded_full().fill(Role::Accent, &theme).child(
-                        text(badge, TextVariant::Caption, Some(Role::TextOnAccent), &theme).font_weight(FontWeight::SEMIBOLD),
+                        text(badge, TextVariant::Caption, Some(Role::TextOnAccent), &theme)
+                            .font_weight(FontWeight(font::weight::SEMIBOLD)),
                     )
                 })),
         );
@@ -808,9 +809,11 @@ impl RenderOnce for PopupRow {
             .children(self.leading)
             .child(div().flex_1().min_w_0().child(text(self.title, TextVariant::Body, Some(tone), &theme).truncate()))
             .children(self.detail.map(|detail| {
-                div()
-                    .max_w(gpui::relative(0.4))
-                    .child(text(detail, TextVariant::Label, Some(detail_tone), &theme).font_weight(FontWeight::NORMAL).truncate())
+                div().max_w(gpui::relative(0.4)).child(
+                    text(detail, TextVariant::Label, Some(detail_tone), &theme)
+                        .font_weight(FontWeight(font::weight::REGULAR))
+                        .truncate(),
+                )
             }))
             .children(self.keys.map(KeyCap));
         let row = interaction.wire(row, !self.disabled);
@@ -824,8 +827,8 @@ fn hint(keys: &'static str, label: SharedString, theme: &Theme) -> impl IntoElem
         .flex_row()
         .items_center()
         .gap(pt(space::XS + space::HAIR))
-        .child(text(keys, TextVariant::Label, Some(Role::GroupLabel), theme).font_weight(FontWeight::SEMIBOLD))
-        .child(text(label, TextVariant::Label, Some(Role::TextSecondary), theme).font_weight(FontWeight::NORMAL))
+        .child(text(keys, TextVariant::Label, Some(Role::GroupLabel), theme).font_weight(FontWeight(font::weight::SEMIBOLD)))
+        .child(text(label, TextVariant::Label, Some(Role::TextSecondary), theme).font_weight(FontWeight(font::weight::REGULAR)))
 }
 
 /// The pop-up's footer: the keys that work in it.
@@ -876,9 +879,9 @@ pub fn form_group(
             .pad_x(Space::Md)
             .children(title.is_some().then_some(glow))
             .children(title.map(|t| text(t, TextVariant::BodyStrong, Some(Role::GroupLabel), &theme)))
-            .children(
-                detail.map(|d| text(d, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight::NORMAL)),
-            )
+            .children(detail.map(|d| {
+                text(d, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight(font::weight::REGULAR))
+            }))
     });
     div().flex().flex_col().gap_t(Space::Sm).mb(pt(space::XXL)).children(heading).child(card)
 }
@@ -956,7 +959,7 @@ impl RenderOnce for FormRow {
         let theme = theme(cx);
         let stacked = self.stacked;
         let glow = lit_glow((self.id, "lit").into(), self.lit, window, cx);
-        let weight = if self.leading.is_some() { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+        let weight = if self.leading.is_some() { FontWeight(font::weight::SEMIBOLD) } else { FontWeight(font::weight::REGULAR) };
         let words = div()
             .when(!stacked, |w| w.flex_grow(1.0).flex_basis(pt(geometry::SLIDER)))
             .min_w_0()
@@ -964,10 +967,9 @@ impl RenderOnce for FormRow {
             .flex_col()
             .gap_t(Space::Hair)
             .child(text(self.title, TextVariant::Body, None, &theme).font_weight(weight))
-            .children(
-                self.detail
-                    .map(|d| text(d, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight::NORMAL)),
-            );
+            .children(self.detail.map(|d| {
+                text(d, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight(font::weight::REGULAR))
+            }));
         div()
             .relative()
             .flex()

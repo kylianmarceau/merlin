@@ -124,6 +124,8 @@ pub mod geometry {
     pub const PROGRESS: f32 = 4.0;
     pub const FOCUS_RING: f32 = 2.0;
     pub const HAIRLINE: f32 = 1.0;
+    /// The text caret's width. AppKit drew it for the React shell's fields.
+    pub const CARET: f32 = 1.5;
     pub const SPLIT_GAP: f32 = 6.0;
     pub const DOT: f32 = 7.0;
     pub const POPOVER: f32 = 300.0;

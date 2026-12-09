@@ -5,7 +5,6 @@
 //! as GPUI's input example (Apache-2.0).
 
 use std::ops::Range;
-use std::time::Duration;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
@@ -14,6 +13,7 @@ use gpui::{
     Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use merlin_theme::Role;
+use merlin_theme::motion::duration;
 use merlin_theme::tokens::{font, geometry, opacity};
 
 use crate::editing::{Motion, TextBuffer};
@@ -140,11 +140,6 @@ pub enum FieldEvent {
     Blurred,
 }
 
-/// How long the caret stays on, and off, as it blinks.
-const BLINK: Duration = Duration::from_millis(530);
-/// The caret's width.
-const CARET: f32 = 1.5;
-
 /// A single-line text field.
 pub struct TextField {
     focus_handle: FocusHandle,
@@ -261,7 +256,7 @@ impl TextField {
         let this = cx.entity().downgrade();
         self.blink = Some(window.spawn(cx, async move |cx| {
             loop {
-                cx.background_executor().timer(BLINK).await;
+                cx.background_executor().timer(duration::CARET_BLINK).await;
                 let alive = this.update(cx, |field, cx| {
                     field.caret_on = !field.caret_on;
                     cx.notify();
@@ -602,7 +597,7 @@ impl Element for TextElement {
                 TextRun { len: marked.start, ..run.clone() },
                 TextRun {
                     len: marked.end - marked.start,
-                    underline: Some(UnderlineStyle { color: Some(ink), thickness: px(1.0), wavy: false }),
+                    underline: Some(UnderlineStyle { color: Some(ink), thickness: pt(geometry::HAIRLINE), wavy: false }),
                     ..run.clone()
                 },
                 TextRun { len: display.len() - marked.end, ..run },
@@ -618,7 +613,7 @@ impl Element for TextElement {
         // Scroll so the caret stays inside the field.
         let caret_x = if input.buffer.text().is_empty() { px(0.0) } else { line.x_for_index(cursor) };
         let width = bounds.size.width;
-        let room = (width - pt(CARET)).max(px(0.0));
+        let room = (width - pt(geometry::CARET)).max(px(0.0));
         if caret_x - scroll_x > room {
             scroll_x = caret_x - room;
         } else if caret_x < scroll_x {
@@ -629,7 +624,7 @@ impl Element for TextElement {
 
         let (selection, cursor) = if selection.is_empty() || input.buffer.text().is_empty() {
             let caret = fill(
-                Bounds::new(point(origin_x + caret_x, bounds.top()), size(pt(CARET), bounds.size.height)),
+                Bounds::new(point(origin_x + caret_x, bounds.top()), size(pt(geometry::CARET), bounds.size.height)),
                 color(theme.colors.get(Role::TextPrimary)),
             );
             (None, Some(caret))
@@ -826,6 +821,6 @@ mod tests {
 
     #[test]
     fn the_caret_blinks_at_the_system_rate() {
-        assert_eq!(BLINK.as_millis(), 530);
+        assert_eq!(duration::CARET_BLINK.as_millis(), 530);
     }
 }

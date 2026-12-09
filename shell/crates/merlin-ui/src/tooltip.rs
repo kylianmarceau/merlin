@@ -181,7 +181,8 @@ fn line_width(content: &SharedString, size: f32, weight: FontWeight, window: &Wi
     let run = TextRun {
         len: content.len(),
         font: style.font(),
-        color: gpui::black(),
+        // Measuring only: the colour is never drawn.
+        color: gpui::Hsla::default(),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -223,12 +224,12 @@ pub fn tooltip_layer(bounds: (f32, f32), suppress: bool, window: &mut Window, cx
     let pad_y = space::XS + space::HAIR;
     let cap = geometry::KEYCAP;
     let label = font::size::LABEL;
-    let mut width = line_width(&spec.text, label, FontWeight::NORMAL, window);
+    let mut width = line_width(&spec.text, label, FontWeight(font::weight::REGULAR), window);
     if !spec.keys.is_empty() {
         width += space::SM + spec.keys.len() as f32 * (cap + space::HAIR);
     }
     if let Some(detail) = &spec.detail {
-        width = width.max(line_width(detail, font::size::CAPTION, FontWeight::NORMAL, window));
+        width = width.max(line_width(detail, font::size::CAPTION, FontWeight(font::weight::REGULAR), window));
     }
     let width = (width + pad_x * 2.0 + 1.0).min(geometry::TOOLTIP);
     let height = pad_y * 2.0
@@ -242,7 +243,7 @@ pub fn tooltip_layer(bounds: (f32, f32), suppress: bool, window: &mut Window, cx
         .flex_row()
         .items_center()
         .gap_t(Space::Sm)
-        .child(text(spec.text.clone(), TextVariant::Label, None, &theme).font_weight(FontWeight::NORMAL))
+        .child(text(spec.text.clone(), TextVariant::Label, None, &theme).font_weight(FontWeight(font::weight::REGULAR)))
         .when(!spec.keys.is_empty(), |line| {
             line.child(div().flex().flex_row().gap_t(Space::Hair).children(spec.keys.iter().cloned().map(KeyCap)))
         });

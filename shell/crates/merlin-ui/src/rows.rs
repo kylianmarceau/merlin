@@ -6,10 +6,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, KeyDownEvent, Keystroke, Role as AxRole, SharedString, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, KeyDownEvent, Keystroke, Role as AxRole, SharedString, Window, div,
+    prelude::*,
 };
 use merlin_theme::chrome::{CONTROL_GLASS_STRENGTH, GlassState};
-use merlin_theme::tokens::{geometry, opacity, space};
+use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
 use smallvec::SmallVec;
 
@@ -160,7 +161,10 @@ impl RenderOnce for MenuRow {
             })
             .child(words)
             .when_some(self.shortcut.clone(), |row, keys| {
-                row.child(text(keys, TextVariant::Label, Some(Role::TextTertiary), &theme).font_weight(gpui::FontWeight::NORMAL))
+                row.child(
+                    text(keys, TextVariant::Label, Some(Role::TextTertiary), &theme)
+                        .font_weight(FontWeight(font::weight::REGULAR)),
+                )
             })
             .children(self.trailing);
         let mut row = div()
@@ -592,7 +596,7 @@ impl RenderOnce for ListRow {
         let show_trailing = hovered || self.selected || focus_within;
         let mut title = text(self.title.clone(), TextVariant::Body, Some(self.tone), &theme).truncate();
         if self.selected {
-            title = title.font_weight(gpui::FontWeight::MEDIUM);
+            title = title.font_weight(FontWeight(font::weight::MEDIUM));
         }
         let mut words = div().flex_1().min_w_0().child(title);
         if let Some(detail) = self.detail {
