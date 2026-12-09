@@ -486,6 +486,8 @@ impl BrowserWindow {
             active_tab.as_ref().map(|tab| tab.display_url.clone().unwrap_or_else(|| tab.url.clone())).unwrap_or_default().into();
         let edit = cx.listener(|this, _, window, cx| this.edit_address(window, cx));
 
+        // In the toolbar the field takes the site's colours, as the toolbar does.
+        let field_theme = if side && !address_in_toolbar { (*theme).clone() } else { theme.with_roles(&chrome.roles) };
         let address = div()
             .id("address")
             .flex_1()
@@ -494,12 +496,12 @@ impl BrowserWindow {
             .flex()
             .items_center()
             .radius(Radius::Field)
-            .fill(Role::FillField, &theme)
+            .fill(Role::FillField, &field_theme)
             .map(|field| {
                 if self.editing {
                     field.child(self.address.clone())
                 } else {
-                    field.child(text(shown_url, TextVariant::Body, None, &theme)).on_mouse_down(MouseButton::Left, edit)
+                    field.child(text(shown_url, TextVariant::Body, None, &field_theme)).on_mouse_down(MouseButton::Left, edit)
                 }
             })
             .into_any_element();
