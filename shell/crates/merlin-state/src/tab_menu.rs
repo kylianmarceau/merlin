@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use merlin_protocol::vocabulary::GroupColor;
 use merlin_protocol::{Tab, TabEngine, TabGroup};
 
 use crate::engines::can_use_webkit;
@@ -13,19 +14,44 @@ use crate::webkit_model::can_sleep_tab;
 /// One entry of a menu, before the shell draws it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
-    Action { id: String, title: String, symbol: Option<String>, enabled: bool, checked: bool },
+    Action { id: String, title: String, symbol: Option<String>, enabled: bool, checked: bool, destructive: bool },
     Submenu { title: String, symbol: Option<String>, enabled: bool, children: Vec<Entry> },
     Separator,
 }
 
 impl Entry {
     fn action(id: impl Into<String>, title: impl Into<String>, symbol: &str) -> Self {
-        Self::Action { id: id.into(), title: title.into(), symbol: Some(symbol.to_owned()), enabled: true, checked: false }
+        Self::plain(id, title).symbol(symbol)
+    }
+
+    /// An item with no symbol.
+    fn plain(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self::Action { id: id.into(), title: title.into(), symbol: None, enabled: true, checked: false, destructive: false }
+    }
+
+    fn symbol(self, symbol: &str) -> Self {
+        match self {
+            Self::Action { id, title, enabled, checked, destructive, .. } => {
+                Self::Action { id, title, symbol: Some(symbol.to_owned()), enabled, checked, destructive }
+            }
+            other => other,
+        }
+    }
+
+    fn destructive(self) -> Self {
+        match self {
+            Self::Action { id, title, symbol, enabled, checked, .. } => {
+                Self::Action { id, title, symbol, enabled, checked, destructive: true }
+            }
+            other => other,
+        }
     }
 
     fn enabled(self, on: bool) -> Self {
         match self {
-            Self::Action { id, title, symbol, checked, .. } => Self::Action { id, title, symbol, enabled: on, checked },
+            Self::Action { id, title, symbol, checked, destructive, .. } => {
+                Self::Action { id, title, symbol, enabled: on, checked, destructive }
+            }
             Self::Submenu { title, symbol, children, .. } => Self::Submenu { title, symbol, enabled: on, children },
             Self::Separator => Self::Separator,
         }
@@ -33,7 +59,9 @@ impl Entry {
 
     fn checked(self, on: bool) -> Self {
         match self {
-            Self::Action { id, title, symbol, enabled, .. } => Self::Action { id, title, symbol, enabled, checked: on },
+            Self::Action { id, title, symbol, enabled, destructive, .. } => {
+                Self::Action { id, title, symbol, enabled, checked: on, destructive }
+            }
             other => other,
         }
     }
@@ -174,10 +202,8 @@ pub fn tab_menu(facts: &TabMenuFacts<'_>, tab_id: &str) -> Option<Vec<Entry>> {
     if let Some(awake) = tab.keep_awake
         && tab.shared_from.is_none()
     {
-        let sleep =
-            Entry::Action { id: "sleep".into(), title: "Sleep This Tab".into(), symbol: None, enabled: true, checked: false };
-        let keep =
-            Entry::Action { id: "awake".into(), title: "Keep Tab Awake".into(), symbol: None, enabled: true, checked: false };
+        let sleep = Entry::plain("sleep", "Sleep This Tab");
+        let keep = Entry::plain("awake", "Keep Tab Awake");
         items.push(sleep.enabled(can_sleep_tab(tab, facts.active_id)));
         items.push(keep.checked(awake).enabled(tab.discarded != Some(true)));
     }
@@ -236,12 +262,12 @@ pub fn tab_menu(facts: &TabMenuFacts<'_>, tab_id: &str) -> Option<Vec<Entry>> {
         let children = facts
             .other_spaces
             .iter()
-            .map(|s| Entry::Action {
-                id: format!("space:{}", s.id),
-                title: s.name.clone(),
-                symbol: s.symbol.clone(),
-                enabled: true,
-                checked: false,
+            .map(|s| {
+                let item = Entry::plain(format!("space:{}", s.id), s.name.clone());
+                match &s.symbol {
+                    Some(symbol) => item.symbol(symbol),
+                    None => item,
+                }
             })
             .collect();
         items.push(Entry::Submenu {
@@ -255,16 +281,8 @@ pub fn tab_menu(facts: &TabMenuFacts<'_>, tab_id: &str) -> Option<Vec<Entry>> {
     // Chromium keeps pinned tabs out of groups.
     items.push(Entry::action("group-new", "Add to New Group…", "rectangle.stack.badge.plus").enabled(!tab.pinned));
     if !groups.is_empty() {
-        let children = groups
-            .iter()
-            .map(|g| Entry::Action {
-                id: format!("group:{}", g.id),
-                title: crate::tab_groups::group_title(g).to_owned(),
-                symbol: None,
-                enabled: true,
-                checked: false,
-            })
-            .collect();
+        let children =
+            groups.iter().map(|g| Entry::plain(format!("group:{}", g.id), crate::tab_groups::group_title(g))).collect();
         items.push(Entry::Submenu {
             title: "Add to Group".into(),
             symbol: Some("rectangle.stack".into()),
@@ -327,10 +345,57 @@ pub fn tab_choice(facts: &TabMenuFacts<'_>, tab_id: &str, id: &str) -> Option<Ta
     })
 }
 
+/// What a group's menu item does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GroupChoice {
+    Rename,
+    Colour(GroupColor),
+    Collapse(bool),
+    Ungroup,
+    Close,
+}
+
+/// A colour's name in the menu.
+pub fn colour_title(color: GroupColor) -> String {
+    let name = color.as_str();
+    name[..1].to_uppercase() + &name[1..]
+}
+
+/// A tab group's right-click menu (`groupMenu`). A group holding every tab
+/// in the window can't fold away, which would leave nothing to show.
+pub fn group_menu(tabs: &[Arc<Tab>], group: &TabGroup) -> Vec<Entry> {
+    let holds_every_tab = tabs.iter().all(|t| t.group.as_ref() == Some(&group.id));
+    let colours = GroupColor::ALL
+        .iter()
+        .map(|c| Entry::plain(format!("tint:{}", c.as_str()), colour_title(*c)).checked(group.color == *c))
+        .collect();
+    vec![
+        Entry::plain("rename", "Rename Group…"),
+        Entry::Submenu { title: "Colour".into(), symbol: None, enabled: true, children: colours },
+        Entry::plain("collapse", if group.collapsed { "Expand Group" } else { "Collapse Group" })
+            .enabled(group.collapsed || !holds_every_tab),
+        Entry::Separator,
+        Entry::plain("ungroup", "Ungroup"),
+        Entry::plain("close", "Close Group").destructive(),
+    ]
+}
+
+/// What choosing `id` from a group's menu does.
+pub fn group_choice(group: &TabGroup, id: &str) -> Option<GroupChoice> {
+    Some(match id {
+        "rename" => GroupChoice::Rename,
+        "collapse" => GroupChoice::Collapse(!group.collapsed),
+        "ungroup" => GroupChoice::Ungroup,
+        "close" => GroupChoice::Close,
+        _ => {
+            let name = id.strip_prefix("tint:")?;
+            GroupChoice::Colour(*GroupColor::ALL.iter().find(|c| c.as_str() == name)?)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use merlin_protocol::vocabulary::GroupColor;
-
     use super::*;
 
     fn tab(id: &str, url: &str) -> Arc<Tab> {
@@ -405,5 +470,25 @@ mod tests {
         let items = ids(&tab_menu(&facts, "1").expect("a menu")).join(" ");
         assert!(items.contains("sleep- awake mute"), "a playing tab cannot sleep: {items}");
         assert!(items.contains("[Add to Group] ungroup"), "{items}");
+    }
+    #[test]
+    fn a_group_menu_offers_its_colours_and_folds_unless_it_holds_every_tab() {
+        let tabs = [
+            Arc::new(Tab { id: "1".into(), group: Some("g".into()), ..Default::default() }),
+            Arc::new(Tab { id: "2".into(), ..Default::default() }),
+        ];
+        let group = TabGroup { id: "g".into(), title: String::new(), color: GroupColor::Cyan, collapsed: false };
+        let items = group_menu(&tabs, &group);
+        assert_eq!(ids(&items).join(" "), "rename [Colour] collapse | ungroup close");
+        let Entry::Submenu { children, .. } = &items[1] else { panic!("the colours") };
+        assert!(
+            children
+                .iter()
+                .any(|c| matches!(c, Entry::Action { id, checked: true, title, .. } if id == "tint:cyan" && title == "Cyan"))
+        );
+        assert!(ids(&group_menu(&tabs[..1], &group)).contains(&"collapse-".to_owned()));
+        assert_eq!(group_choice(&group, "tint:orange"), Some(GroupChoice::Colour(GroupColor::Orange)));
+        assert_eq!(group_choice(&group, "collapse"), Some(GroupChoice::Collapse(true)));
+        assert_eq!(group_choice(&group, "tint:mauve"), None);
     }
 }

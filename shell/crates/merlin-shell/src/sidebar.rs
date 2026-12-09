@@ -13,6 +13,7 @@ use merlin_protocol::{Tab, TabGroup};
 use merlin_state::format::tab_title;
 use merlin_state::prefs::TabGlow;
 use merlin_state::splits::tab_units;
+use merlin_state::store::CardSide;
 use merlin_state::tab_groups::{group_open, group_title, tab_blocks};
 use merlin_theme::Role;
 use merlin_theme::tokens::geometry;
@@ -26,6 +27,7 @@ use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, the
 use merlin_ui::surface::{Elevation, Panel};
 use merlin_ui::tooltip::TooltipSpec;
 
+use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
 
 fn glow(glow: TabGlow) -> Elevation {
@@ -146,7 +148,7 @@ pub fn tab_row(model: &Entity<WindowModel>, tab: &Arc<Tab>, active: bool, window
     let row = context_menu(interaction.wire(row, true), move |_, cx| {
         menu_model.update(cx, |model, cx| model.tab_menu(menu_tab.clone(), cx));
     });
-    row.into_any_element()
+    with_hover_card(row.into_any_element(), model, &tab.id, CardSide::Right, window, cx)
 }
 
 /// A group's colour as a role.
@@ -260,7 +262,10 @@ fn sidebar_group(
                 model.toggle_group(group_id.clone(), cx);
             });
         });
-    let header = interaction.wire(header, true);
+    let (menu_model, menu_group) = (model.clone(), group.id.clone());
+    let header = context_menu(interaction.wire(header, true), move |_, cx| {
+        menu_model.update(cx, |model, cx| model.group_menu(menu_group.clone(), cx));
+    });
     div()
         .flex()
         .flex_col()

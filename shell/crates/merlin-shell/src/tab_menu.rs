@@ -7,7 +7,7 @@ use merlin_protocol::Call;
 use merlin_protocol::vocabulary::SplitSide;
 use merlin_state::favourite_folders::{favourite_folder_key, leave_folder};
 use merlin_state::tab_looks::{TabLook, with_look};
-use merlin_state::tab_menu::{Entry, TabChoice, TabMenuFacts, tab_choice, tab_menu};
+use merlin_state::tab_menu::{Entry, GroupChoice, TabChoice, TabMenuFacts, group_choice, group_menu, tab_choice, tab_menu};
 use merlin_ui::menu::{MenuItem, show_menu};
 
 use crate::model::WindowModel;
@@ -15,12 +15,12 @@ use crate::prefs;
 
 fn menu_item(entry: Entry) -> MenuItem {
     match entry {
-        Entry::Action { id, title, symbol, enabled, checked } => MenuItem::Action {
+        Entry::Action { id, title, symbol, enabled, checked, destructive } => MenuItem::Action {
             id: id.into(),
             title: title.into(),
             enabled,
             checked,
-            destructive: false,
+            destructive,
             symbol: symbol.map(SharedString::from),
         },
         Entry::Submenu { title, symbol, enabled, children } => MenuItem::Submenu {
@@ -79,6 +79,46 @@ impl WindowModel {
                         return;
                     };
                     model.apply_tab_choice(tab_id.clone(), choice, cx);
+                });
+            },
+            cx,
+        );
+    }
+
+    /// Opens a tab group's menu at the pointer and does what is chosen.
+    pub fn group_menu(&mut self, group_id: String, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.snapshot() else { return };
+        let Some(group) = snapshot.groups.as_ref().and_then(|g| g.iter().find(|g| g.id == group_id)) else { return };
+        let items = group_menu(&snapshot.tabs, group);
+        let this = cx.weak_entity();
+        show_menu(
+            items.into_iter().map(menu_item).collect(),
+            move |choice, cx| {
+                let Some(choice) = choice else { return };
+                let _ = this.update(cx, |model, cx| {
+                    let Some(group) =
+                        model.snapshot().and_then(|s| s.groups.as_ref()?.iter().find(|g| g.id == group_id).cloned())
+                    else {
+                        return;
+                    };
+                    let group_id = group.id.clone();
+                    match group_choice(&group, &choice) {
+                        Some(GroupChoice::Colour(color)) => {
+                            model.run(Call::GroupsUpdate { group_id, title: None, color: Some(color), collapsed: None }, cx);
+                        }
+                        Some(GroupChoice::Collapse(collapsed)) => {
+                            model.run(Call::GroupsUpdate { group_id, title: None, color: None, collapsed: Some(collapsed) }, cx);
+                        }
+                        Some(GroupChoice::Ungroup) => {
+                            model.run(Call::GroupsUngroup { group_id }, cx);
+                        }
+                        Some(GroupChoice::Close) => {
+                            model.run(Call::GroupsClose { group_id }, cx);
+                        }
+                        // The naming dialog arrives with phase 3.3's fields.
+                        Some(GroupChoice::Rename) => log::info!("renaming group {group_id} is not in the GPUI shell yet"),
+                        None => {}
+                    }
                 });
             },
             cx,
