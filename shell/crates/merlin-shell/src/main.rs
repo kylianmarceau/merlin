@@ -16,6 +16,7 @@ mod favourites;
 mod footer;
 mod gpui_app;
 mod host;
+mod hover_card;
 mod look;
 mod model;
 mod page_area;

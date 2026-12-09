@@ -16,6 +16,7 @@ use merlin_state::favourite_folders::{GridItem, favourite_folder_key, grid_items
 use merlin_state::favourite_grid::{columns_for, tile_width};
 use merlin_state::pinned::away_from_home;
 use merlin_state::prefs::TabGlow;
+use merlin_state::store::CardSide;
 use merlin_state::unread::{Unread, unread_in, unread_label};
 use merlin_theme::chrome::{pinned_tile_ring, pinned_tile_tint};
 use merlin_theme::tokens::geometry;
@@ -26,6 +27,7 @@ use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
 
+use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
 
 /// The gap between favourite tiles.
@@ -204,7 +206,7 @@ fn favourite_tile(
     let tile = context_menu(interaction.wire(tile, true), move |_, cx| {
         menu_model.update(cx, |model, cx| model.tab_menu(menu_tab.clone(), cx));
     });
-    tile.into_any_element()
+    with_hover_card(tile.into_any_element(), model, &tab.id, CardSide::Below, window, cx)
 }
 
 #[allow(clippy::too_many_arguments, reason = "a tile's facts, each read once")]

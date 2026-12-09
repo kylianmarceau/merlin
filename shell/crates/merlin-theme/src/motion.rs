@@ -30,6 +30,9 @@ pub mod duration {
     /// one shows, the next appears at once within `HOVER_WARM`.
     pub const HOVER_CARD: Duration = ms(500);
     pub const HOVER_WARM: Duration = ms(300);
+    /// A hover card stays this long after the pointer leaves its tab, so
+    /// the pointer can cross to it.
+    pub const HOVER_CARD_CLOSE: Duration = ms(200);
     /// A press this long on Back or Forward shows the history.
     pub const HOLD_MENU: Duration = ms(450);
     /// How long a command result or error shows in the status line.

@@ -594,7 +594,8 @@ impl BrowserWindow {
             .fill(if shell { Role::SidebarFallback } else { Role::ContentBackground }, &theme)
             .when(shell, |root| root.child(merlin_ui::gesture::drag_region("shell-drag").absolute().inset_0()))
             .children(sidebar)
-            .child(card);
+            .child(card)
+            .children(crate::hover_card::hover_card_overlay(&self.model, window, cx));
         content.into_any_element()
     }
 }

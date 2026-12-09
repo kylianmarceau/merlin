@@ -26,6 +26,9 @@ pub struct WindowModel {
     finishing_timer: Option<gpui::Task<()>>,
     /// Icons asked of Chromium and not yet answered, by key.
     pub(crate) favicon_loads: std::collections::HashSet<String>,
+    /// When tabs' hover cards open and close.
+    pub(crate) cards: crate::hover_card::CardGate,
+    pub(crate) card_timer: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -51,6 +54,8 @@ impl WindowModel {
                 downloads_finishing: false,
                 downloads_running: 0,
                 finishing_timer: None,
+                cards: crate::hover_card::card_gate(),
+                card_timer: None,
                 _subscriptions: subscriptions,
             }
         })
@@ -148,6 +153,7 @@ impl WindowModel {
         }
         self.load_missing_favicons(cx);
         self.follow_downloads(cx);
+        self.drop_lost_card(cx);
     }
 
     /// Holds the downloads ring full for a moment after the last one ends.

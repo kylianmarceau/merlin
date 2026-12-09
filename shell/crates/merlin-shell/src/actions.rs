@@ -63,6 +63,20 @@ impl WindowModel {
     }
 
     /// Folds a group's tabs away, or shows them again.
+    pub fn pin_tab(&mut self, tab_id: String, pinned: bool, cx: &mut Context<Self>) -> bool {
+        self.run(Call::TabsPin { tab_id, pinned }, cx)
+    }
+
+    /// The star: saves the tab's page into the Bookmarks Bar folder, or
+    /// removes it when it is already bookmarked.
+    pub fn bookmark_tab(&mut self, tab_id: String, cx: &mut Context<Self>) -> bool {
+        self.run(Call::TabsBookmark { tab_id, bookmarked: None }, cx)
+    }
+
+    pub fn split_tab(&mut self, tab_id: String, cx: &mut Context<Self>) -> bool {
+        self.run(Call::TabsSplit { tab_id, side: merlin_protocol::vocabulary::SplitSide::Right, beside: None }, cx)
+    }
+
     pub fn toggle_group(&mut self, group_id: String, cx: &mut Context<Self>) -> bool {
         let Some(collapsed) =
             self.snapshot().and_then(|s| s.groups.as_ref()?.iter().find(|g| g.id == group_id).map(|g| g.collapsed))
