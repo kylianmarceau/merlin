@@ -8,6 +8,7 @@ pub mod favourite_folders;
 pub mod favourite_grid;
 pub mod geometry;
 pub mod glass;
+pub mod hover;
 pub mod omnibox;
 pub mod pinned;
 pub mod prefs;
