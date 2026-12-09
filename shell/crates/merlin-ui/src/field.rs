@@ -78,6 +78,16 @@ pub struct TextField {
     is_selecting: bool,
 }
 
+impl std::fmt::Debug for TextField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextField")
+            .field("content", &self.content)
+            .field("selected_range", &self.selected_range)
+            .field("marked_range", &self.marked_range)
+            .finish_non_exhaustive()
+    }
+}
+
 impl TextField {
     /// An empty field with `placeholder`.
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
@@ -338,7 +348,8 @@ impl TextField {
             .unwrap_or(self.content.len())
     }
 
-    fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Empties the field.
+    pub fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.content = "".into();
         self.selected_range = 0..0;
         self.selection_reversed = false;

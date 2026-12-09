@@ -1,0 +1,591 @@
+//! Every timing, curve and spring the shell animates with (`motion.ts`).
+//! Curves and springs reproduce React Native's `Easing.bezier` and
+//! `Animated.spring` exactly, so the GPUI shell moves as the React one did;
+//! `tests/motion.rs` compares them with curves taken from React Native's own
+//! code. With Reduce Motion everything lands at once.
+
+use std::time::Duration;
+
+const fn ms(v: u64) -> Duration {
+    Duration::from_millis(v)
+}
+
+/// Durations.
+pub mod duration {
+    use super::ms;
+    use std::time::Duration;
+
+    pub const INSTANT: Duration = ms(0);
+    pub const FAST: Duration = ms(100);
+    pub const BASE: Duration = ms(150);
+    pub const SLOW: Duration = ms(220);
+    pub const SETUP: Duration = ms(320);
+    pub const CHAPTER_SCROLL: Duration = ms(1200);
+    /// How long a hover must rest before a tooltip-like hint appears.
+    pub const HOVER_INTENT: Duration = ms(350);
+    /// Rows wash in on hover almost at once and fade out more slowly, as in Dia.
+    pub const HOVER_IN: Duration = ms(50);
+    pub const HOVER_OUT: Duration = ms(200);
+    /// A tooltip or hover card waits this long under a still pointer; once
+    /// one shows, the next appears at once within `HOVER_WARM`.
+    pub const HOVER_CARD: Duration = ms(500);
+    pub const HOVER_WARM: Duration = ms(300);
+    /// A press this long on Back or Forward shows the history.
+    pub const HOLD_MENU: Duration = ms(450);
+    /// How long a command result or error shows in the status line.
+    pub const STATUS_MESSAGE: Duration = ms(5000);
+    /// How long a settings row a search led to glows.
+    pub const HIGHLIGHT: Duration = ms(1600);
+    /// The joined tab sliding to the newly active tab.
+    pub const SLIDE: Duration = ms(340);
+    /// How long a dropped tab keeps its new place while the browser confirms it.
+    pub const DROP_SETTLE: Duration = ms(1500);
+    /// A dragged row resting on another this long groups them, as in Ardia.
+    pub const CONTACT: Duration = ms(450);
+    /// A pop-up field takes the focus back if the page took it as it opened.
+    pub const REFOCUS: Duration = ms(50);
+    /// Debounce for search fields that ask the browser.
+    pub const SEARCH: Duration = ms(180);
+    /// How long old suggestions wait for the next query's before greying out.
+    pub const STALE_ROWS: Duration = ms(250);
+    /// Native prompts ignore answers for their first half second.
+    pub const PROMPT_ARM: Duration = ms(550);
+    /// The address glow waits for a lasting load, then sweeps out when it ends.
+    pub const LOAD_DELAY: Duration = ms(150);
+    pub const LOAD_SHOW: Duration = ms(200);
+    pub const LOAD_START: Duration = ms(250);
+    pub const LOAD_CREEP: Duration = ms(9000);
+    pub const LOAD_FINISH: Duration = ms(300);
+    pub const LOAD_HOLD: Duration = ms(200);
+    pub const LOAD_FADE: Duration = ms(250);
+    /// A background tab's icon breathing while its page loads.
+    pub const BREATHE: Duration = ms(700);
+    /// A new download's icon rising, flying to the downloads button, and the button's nudge.
+    pub const FLY_RISE: Duration = ms(260);
+    pub const FLY_TRAVEL: Duration = ms(620);
+    pub const FLY_LAND: Duration = ms(360);
+    /// The downloads ring stays full this long after the last file arrives.
+    pub const RING_HOLD: Duration = ms(900);
+    /// A dragged tab's drop zones sliding in, and growing once they have.
+    pub const DROP_ZONE: Duration = ms(110);
+    /// Refused input shaking, or flashing red with reduced motion.
+    pub const SHAKE: Duration = ms(350);
+    /// The address's suggestions unfolding out of the field.
+    pub const GROW: Duration = ms(130);
+    /// The new tab page's area light breathing (each way).
+    pub const AREA_LIGHT: Duration = ms(3200);
+    /// The new tab page's two colour fields easing into place.
+    pub const START_DRIFT: [Duration; 2] = [ms(12000), ms(14500)];
+    /// A playing tab's equaliser bars, unequal so they never move together.
+    pub const EQUALISER: [Duration; 3] = [ms(380), ms(520), ms(440)];
+}
+
+/// How far refused input swings each way at first, in points.
+pub const SHAKE_REACH: f64 = 6.0;
+/// Each swing of a shake, as shares of the reach.
+pub const SHAKE_SWINGS: [f64; 7] = [1.0, -1.0, 2.0 / 3.0, -2.0 / 3.0, 1.0 / 3.0, -1.0 / 3.0, 0.0];
+/// How strongly refused input flashes red with reduced motion.
+pub const FLASH_OPACITY: f64 = 0.22;
+/// Past a limit a dragged edge gives less and less, never more than about this far.
+pub const RUBBER_REACH: f64 = 120.0;
+/// How close a dragged sidebar edge comes to its default width before it snaps there.
+pub const SNAP_DISTANCE: f64 = 4.0;
+/// How large a popping glyph starts before it springs back.
+pub const POP_FROM: f64 = 1.35;
+/// Window surfaces scale up from this.
+pub const APPEAR_FROM: f64 = 0.92;
+/// The new tab page's search card settles from this.
+pub const SETTLE_FROM: f64 = 0.99;
+/// The equaliser's bars at rest, and their lowest.
+pub const EQUALISER_REST: [f64; 3] = [0.55, 0.9, 0.7];
+pub const EQUALISER_LOW: f64 = 0.3;
+/// A breathing icon's lowest opacity; the area light's.
+pub const BREATHE_LOW: f64 = 0.4;
+pub const AREA_LIGHT_LOW: f64 = 0.55;
+
+/// How far a pressed control dips.
+pub mod press_scale {
+    pub const ICON: f64 = 0.96;
+    pub const CONTROL: f64 = 0.985;
+    pub const TILE: f64 = 0.94;
+}
+
+/// A tab's hover card fading in and growing from 92%.
+pub mod hover_card {
+    pub const FADE: std::time::Duration = super::ms(100);
+    pub const SCALE_FROM: f64 = 0.92;
+    pub const CURVE: super::Curve = super::Curve::Bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+/// A new download's flight: how high it lifts, and how large it is as it lifts and lands.
+pub mod flight {
+    pub const LIFT: f64 = 28.0;
+    pub const START_SCALE: f64 = 0.5;
+    pub const LAND_SCALE: f64 = 0.32;
+}
+
+/// A dragged edge past its limits, as a scroll view's rubber band (Apple's
+/// 0.55 constant).
+pub fn rubber_band(value: f64, min: f64, max: f64, reach: f64) -> f64 {
+    let pull = |distance: f64| (1.0 - 1.0 / ((distance * 0.55) / reach + 1.0)) * reach;
+    if value < min {
+        min - pull(min - value)
+    } else if value > max {
+        max + pull(value - max)
+    } else {
+        value
+    }
+}
+
+/// An easing curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Curve {
+    Linear,
+    /// `Easing.bezier(x1, y1, x2, y2)`.
+    Bezier(f64, f64, f64, f64),
+    /// Smootherstep, for long scrolls.
+    Chapter,
+    /// `Easing.out(Easing.exp)`.
+    ExpoOut,
+    /// `Easing.out(Easing.cubic)`.
+    CubicOut,
+    /// `Easing.in(Easing.quad)`.
+    QuadIn,
+    /// `Easing.inOut(Easing.sin)`.
+    SinInOut,
+}
+
+/// The named curves.
+pub mod curve {
+    use super::Curve;
+
+    pub const CHAPTER: Curve = Curve::Chapter;
+    /// Things arriving: quick start, soft landing.
+    pub const ENTER: Curve = Curve::Bezier(0.16, 1.0, 0.3, 1.0);
+    /// Things leaving: gentle start, quick finish.
+    pub const EXIT: Curve = Curve::Bezier(0.4, 0.0, 1.0, 1.0);
+    /// Things moving within the layout.
+    pub const MOVE: Curve = Curve::Bezier(0.25, 0.1, 0.25, 1.0);
+    /// The joined tab: a fast start that settles softly onto the tab.
+    pub const SLIDE: Curve = Curve::Bezier(0.2, 0.9, 0.25, 1.0);
+    pub const LINEAR: Curve = Curve::Linear;
+    /// Dia's exponential ease-out.
+    pub const EXPO_OUT: Curve = Curve::ExpoOut;
+}
+
+impl Curve {
+    /// Progress at `t`, 0 to 1.
+    pub fn ease(self, t: f64) -> f64 {
+        match self {
+            Self::Linear => t,
+            Self::Bezier(x1, y1, x2, y2) => bezier(x1, y1, x2, y2, t),
+            Self::Chapter => t * t * t * (t * (t * 6.0 - 15.0) + 10.0),
+            Self::ExpoOut => 1.0 - 2f64.powf(10.0 * ((1.0 - t) - 1.0)),
+            Self::CubicOut => 1.0 - (1.0 - t).powi(3),
+            Self::QuadIn => t * t,
+            Self::SinInOut => {
+                let sin = |x: f64| 1.0 - (x * std::f64::consts::PI / 2.0).cos();
+                if t < 0.5 { sin(t * 2.0) / 2.0 } else { 1.0 - sin((1.0 - t) * 2.0) / 2.0 }
+            }
+        }
+    }
+}
+
+// React Native's bezier.js (from bezier-easing), step for step.
+const NEWTON_ITERATIONS: usize = 4;
+const NEWTON_MIN_SLOPE: f64 = 0.001;
+const SUBDIVISION_PRECISION: f64 = 0.0000001;
+const SUBDIVISION_MAX_ITERATIONS: usize = 10;
+const SPLINE_TABLE_SIZE: usize = 11;
+const SAMPLE_STEP: f64 = 1.0 / (SPLINE_TABLE_SIZE as f64 - 1.0);
+
+fn calc_bezier(t: f64, a1: f64, a2: f64) -> f64 {
+    (((1.0 - 3.0 * a2 + 3.0 * a1) * t + (3.0 * a2 - 6.0 * a1)) * t + 3.0 * a1) * t
+}
+
+fn slope(t: f64, a1: f64, a2: f64) -> f64 {
+    3.0 * (1.0 - 3.0 * a2 + 3.0 * a1) * t * t + 2.0 * (3.0 * a2 - 6.0 * a1) * t + 3.0 * a1
+}
+
+fn bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    if x1 == y1 && x2 == y2 {
+        return x;
+    }
+    if x == 0.0 {
+        return 0.0;
+    }
+    if x == 1.0 {
+        return 1.0;
+    }
+    // React Native keeps the table in a Float32Array.
+    let samples: [f64; SPLINE_TABLE_SIZE] = std::array::from_fn(|i| calc_bezier(i as f64 * SAMPLE_STEP, x1, x2) as f32 as f64);
+    let mut start = 0.0;
+    let mut current = 1;
+    while current != SPLINE_TABLE_SIZE - 1 && samples[current] <= x {
+        start += SAMPLE_STEP;
+        current += 1;
+    }
+    current -= 1;
+    let dist = (x - samples[current]) / (samples[current + 1] - samples[current]);
+    let guess = start + dist * SAMPLE_STEP;
+    let initial = slope(guess, x1, x2);
+    let t = if initial >= NEWTON_MIN_SLOPE {
+        let mut t = guess;
+        for _ in 0..NEWTON_ITERATIONS {
+            let s = slope(t, x1, x2);
+            if s == 0.0 {
+                break;
+            }
+            t -= (calc_bezier(t, x1, x2) - x) / s;
+        }
+        t
+    } else if initial == 0.0 {
+        guess
+    } else {
+        let (mut a, mut b) = (start, start + SAMPLE_STEP);
+        let mut i = 0;
+        loop {
+            let t = a + (b - a) / 2.0;
+            let current_x = calc_bezier(t, x1, x2) - x;
+            if current_x > 0.0 {
+                b = t;
+            } else {
+                a = t;
+            }
+            i += 1;
+            if current_x.abs() <= SUBDIVISION_PRECISION || i >= SUBDIVISION_MAX_ITERATIONS {
+                break t;
+            }
+        }
+    };
+    calc_bezier(t, y1, y2)
+}
+
+/// A spring, as `Animated.spring` takes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spring {
+    pub stiffness: f64,
+    pub damping: f64,
+    pub mass: f64,
+}
+
+impl Spring {
+    /// From its response (seconds per swing) and damping ratio, as Core
+    /// Animation and SwiftUI describe springs.
+    pub fn response(response: f64, ratio: f64) -> Self {
+        let omega = 2.0 * std::f64::consts::PI / response;
+        Self { stiffness: omega * omega, damping: 2.0 * ratio * omega, mass: 1.0 }
+    }
+
+    /// Position and velocity `t` seconds after leaving `from` for `to` at
+    /// `velocity` units a second: React Native's closed form. Overdamped
+    /// springs use the critically damped form, as React Native does.
+    pub fn sample(&self, from: f64, to: f64, velocity: f64, t: f64) -> (f64, f64) {
+        let (c, m, k) = (self.damping, self.mass, self.stiffness);
+        let v0 = -velocity;
+        let zeta = c / (2.0 * (k * m).sqrt());
+        let omega0 = (k / m).sqrt();
+        let omega1 = omega0 * (1.0 - zeta * zeta).sqrt();
+        let x0 = to - from;
+        if zeta < 1.0 {
+            let envelope = (-zeta * omega0 * t).exp();
+            let (sin, cos) = (omega1 * t).sin_cos();
+            let position = to - envelope * (((v0 + zeta * omega0 * x0) / omega1) * sin + x0 * cos);
+            let velocity = zeta * omega0 * envelope * ((sin * (v0 + zeta * omega0 * x0)) / omega1 + x0 * cos)
+                - envelope * (cos * (v0 + zeta * omega0 * x0) - omega1 * x0 * sin);
+            (position, velocity)
+        } else {
+            let envelope = (-omega0 * t).exp();
+            let position = to - envelope * (x0 + (v0 + omega0 * x0) * t);
+            let velocity = envelope * (v0 * (t * omega0 - 1.0) + t * x0 * (omega0 * omega0));
+            (position, velocity)
+        }
+    }
+}
+
+/// The named springs.
+pub mod spring {
+    use super::Spring;
+
+    pub const SNAPPY: Spring = Spring { stiffness: 520.0, damping: 40.0, mass: 1.0 };
+    pub const GENTLE: Spring = Spring { stiffness: 260.0, damping: 28.0, mass: 1.0 };
+    /// The sidebar hiding, showing and peeking: Dia's response 0.215 s, damping 0.79.
+    pub const SIDEBAR: Spring = Spring { stiffness: 854.0, damping: 46.0, mass: 1.0 };
+    /// A hover card growing in (0.25 s, 0.75) and shrinking away (0.2 s, 0.6).
+    pub fn hover_card_in() -> Spring {
+        Spring::response(0.25, 0.75)
+    }
+    pub fn hover_card_out() -> Spring {
+        Spring::response(0.2, 0.6)
+    }
+    /// A control dipping under a press and coming back, never past its rest.
+    pub fn press() -> Spring {
+        Spring::response(0.2, 0.9)
+    }
+    /// A window surface scaling up from 92%.
+    pub fn appear() -> Spring {
+        Spring::response(0.3, 0.82)
+    }
+    /// The joined tab sliding to the newly active tab; a redirected slide keeps its speed.
+    pub fn slide() -> Spring {
+        Spring::response(0.34, 0.9)
+    }
+    /// A space sliding in, as Arc's do.
+    pub fn space() -> Spring {
+        Spring::response(0.3, 0.88)
+    }
+    /// A glyph popping as it takes effect.
+    pub fn pop() -> Spring {
+        Spring::response(0.32, 0.45)
+    }
+    /// The new tab page's search card settling as the page opens.
+    pub fn settle() -> Spring {
+        Spring::response(0.7, 0.85)
+    }
+}
+
+/// A running spring, stepped once a frame as React Native steps one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpringAnimation {
+    pub spring: Spring,
+    pub from: f64,
+    pub to: f64,
+    pub initial_velocity: f64,
+    pub rest_displacement: f64,
+    pub rest_speed: f64,
+    elapsed: f64,
+    pub value: f64,
+    pub velocity: f64,
+    pub done: bool,
+}
+
+/// React Native advances at most this far in one frame after a stall.
+const MAX_STEP: Duration = Duration::from_millis(64);
+
+impl SpringAnimation {
+    pub fn new(spring: Spring, from: f64, to: f64, velocity: f64) -> Self {
+        Self {
+            spring,
+            from,
+            to,
+            initial_velocity: velocity,
+            rest_displacement: 0.001,
+            rest_speed: 0.001,
+            elapsed: 0.0,
+            value: from,
+            velocity,
+            done: from == to && velocity == 0.0,
+        }
+    }
+
+    /// With React Native's rest thresholds changed.
+    pub fn resting_within(self, displacement: f64, speed: f64) -> Self {
+        Self { rest_displacement: displacement, rest_speed: speed, ..self }
+    }
+
+    /// Advances by `delta` (at most 64 ms) and returns the new value. At
+    /// rest it lands exactly on `to`.
+    pub fn step(&mut self, delta: Duration) -> f64 {
+        if self.done {
+            return self.value;
+        }
+        self.elapsed += delta.min(MAX_STEP).as_secs_f64();
+        let (position, velocity) = self.spring.sample(self.from, self.to, self.initial_velocity, self.elapsed);
+        self.value = position;
+        self.velocity = velocity;
+        let still = velocity.abs() <= self.rest_speed;
+        let there = self.spring.stiffness == 0.0 || (self.to - position).abs() <= self.rest_displacement;
+        if still && there {
+            self.value = self.to;
+            self.velocity = 0.0;
+            self.done = true;
+        }
+        self.value
+    }
+
+    /// Sends it towards `to` from where it is, keeping its speed, as a
+    /// redirected React Native spring does.
+    pub fn retarget(&mut self, to: f64) {
+        *self = Self { to, ..Self::new(self.spring, self.value, to, self.velocity) }
+            .resting_within(self.rest_displacement, self.rest_speed);
+    }
+}
+
+/// How an overlay moves between hidden (0) and shown (1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Presence {
+    pub enter: Duration,
+    pub exit: Duration,
+    pub scale_from: f64,
+    pub shift_from: f64,
+    /// Arrives on the `appear` spring rather than the enter curve.
+    pub spring_in: bool,
+}
+
+/// Overlays in the middle of the window arrive from 92% on the `appear`
+/// spring; popovers grow out of their arrow from 94%.
+pub mod presence {
+    use super::{duration, Presence, APPEAR_FROM};
+
+    pub const POPOVER: Presence = Presence { enter: duration::BASE, exit: duration::FAST, scale_from: 0.94, shift_from: -4.0, spring_in: false };
+    pub const MENU: Presence = Presence { enter: duration::FAST, exit: duration::FAST, scale_from: 0.98, shift_from: -2.0, spring_in: false };
+    pub const DIALOG: Presence = Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 4.0, spring_in: true };
+    pub const SHEET: Presence = Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 6.0, spring_in: true };
+    pub const MEDIA_PLAYER: Presence =
+        Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 8.0, spring_in: true };
+    pub const FADE: Presence = Presence { enter: duration::BASE, exit: duration::FAST, scale_from: 1.0, shift_from: 0.0, spring_in: false };
+    pub const DROP_ZONE: Presence =
+        Presence { enter: duration::DROP_ZONE, exit: duration::DROP_ZONE, scale_from: 1.0, shift_from: 0.0, spring_in: false };
+}
+
+impl Presence {
+    /// Opacity, vertical shift and scale at `progress` (0 hidden, 1 shown).
+    /// A spring passes 1 on its way in; the scale may, the opacity can't.
+    pub fn style(&self, progress: f64, upward: bool) -> (f64, f64, f64) {
+        let shift = if upward { -self.shift_from } else { self.shift_from };
+        (progress.clamp(0.0, 1.0), shift + (0.0 - shift) * progress, self.scale_from + (1.0 - self.scale_from) * progress)
+    }
+}
+
+/// Reduce Motion: durations collapse to nothing.
+pub const fn timed(length: Duration, reduce: bool) -> Duration {
+    if reduce { duration::INSTANT } else { length }
+}
+
+/// How long each Setup preview scene runs before it starts again.
+pub mod setup_scene {
+    use super::ms;
+    use std::time::Duration;
+
+    pub const TABS: Duration = ms(2800);
+    pub const COMMAND_BAR: Duration = ms(3000);
+    pub const NEW_TAB: Duration = ms(3000);
+    pub const NEW_TAB_POSITION: Duration = ms(2800);
+    pub const TIDY: Duration = ms(3600);
+    pub const QUIT: Duration = ms(3400);
+    pub const WINDOWS: Duration = ms(3800);
+    pub const APPEARANCE: Duration = ms(3000);
+    pub const SITE_COLOR: Duration = ms(2800);
+    pub const LINKS: Duration = ms(4000);
+    pub const REST: Duration = ms(4000);
+    /// The glass scene's sun crossing the window, each way.
+    pub const DRIFT: Duration = ms(9000);
+}
+
+/// The Setup preview window's own moves.
+pub mod setup_motion {
+    use super::ms;
+    use std::time::Duration;
+
+    pub const MOVE: Duration = ms(400);
+    pub const FADE: Duration = ms(400);
+    pub const FOCUS: Duration = ms(250);
+    pub const SWAP: Duration = ms(400);
+    pub const SETTLE: Duration = ms(600);
+    /// A scene's usual fade or move.
+    pub const STEP: Duration = ms(240);
+}
+
+/// A stop in a scene: (milliseconds, value).
+pub type Stop = (f64, f64);
+
+const KEYFRAME_SAMPLES: usize = 8;
+
+/// Keyframes for a value along a looping scene of `total` ms, eased between
+/// stops (cubic out by default), as `track` builds them: (shares of the
+/// scene, values).
+pub fn track(total: f64, stops: &[Stop], ease: Option<Curve>) -> (Vec<f64>, Vec<f64>) {
+    let ease = ease.unwrap_or(Curve::CubicOut);
+    let mut input: Vec<f64> = Vec::new();
+    let mut output: Vec<f64> = Vec::new();
+    let push = |ms: f64, value: f64, input: &mut Vec<f64>, output: &mut Vec<f64>| {
+        let last = input.last().map_or(f64::NEG_INFINITY, |l| l * total);
+        input.push(ms.max(last + 0.5) / total);
+        output.push(value);
+    };
+    for (i, (ms, value)) in stops.iter().copied().enumerate() {
+        if i == 0 {
+            push(ms, value, &mut input, &mut output);
+            continue;
+        }
+        let (from, start) = stops[i - 1];
+        if value == start {
+            push(ms, value, &mut input, &mut output);
+            continue;
+        }
+        for k in 1..=KEYFRAME_SAMPLES {
+            let share = k as f64 / KEYFRAME_SAMPLES as f64;
+            push(from + (ms - from) * share, start + (value - start) * ease.ease(share), &mut input, &mut output);
+        }
+    }
+    if input.len() == 1 {
+        let (at, value) = (input[0] * total + 1.0, output[0]);
+        push(at, value, &mut input, &mut output);
+    }
+    (input, output)
+}
+
+/// The value of keyframes at `share` of the scene, clamped at both ends.
+pub fn interpolate(input: &[f64], output: &[f64], share: f64) -> f64 {
+    let Some(first) = input.first() else { return 0.0 };
+    if share <= *first {
+        return output[0];
+    }
+    for i in 1..input.len() {
+        if share <= input[i] {
+            let t = (share - input[i - 1]) / (input[i] - input[i - 1]);
+            return output[i - 1] + (output[i] - output[i - 1]) * t;
+        }
+    }
+    output[output.len() - 1]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rubber_band_follows_inside_its_limits_and_gives_less_past_them() {
+        assert_eq!(rubber_band(50.0, 0.0, 100.0, RUBBER_REACH), 50.0);
+        let past = rubber_band(200.0, 0.0, 100.0, RUBBER_REACH);
+        assert!(past > 100.0 && past < 100.0 + RUBBER_REACH);
+        assert!(rubber_band(-1000.0, 0.0, 100.0, RUBBER_REACH) > -RUBBER_REACH);
+    }
+
+    #[test]
+    fn a_spring_lands_exactly_on_its_target_and_a_redirect_keeps_its_speed() {
+        let mut run = SpringAnimation::new(spring::SNAPPY, 0.0, 1.0, 0.0);
+        let frame = Duration::from_micros(16_667);
+        let mut frames = 0;
+        while !run.done && frames < 600 {
+            run.step(frame);
+            frames += 1;
+        }
+        assert!(run.done);
+        assert_eq!(run.value, 1.0);
+        let mut moving = SpringAnimation::new(spring::slide(), 0.0, 100.0, 0.0);
+        moving.step(frame);
+        moving.step(frame);
+        let speed = moving.velocity;
+        moving.retarget(-50.0);
+        assert_eq!(moving.initial_velocity, speed);
+        assert!(!moving.done);
+    }
+
+    #[test]
+    fn presences_fade_shift_and_scale_in() {
+        assert_eq!(presence::POPOVER.style(0.0, false), (0.0, -4.0, 0.94));
+        assert_eq!(presence::POPOVER.style(1.0, true), (1.0, 0.0, 1.0));
+        assert_eq!(presence::DIALOG.style(1.1, false).0, 1.0);
+    }
+
+    #[test]
+    fn scene_tracks_ease_between_stops_and_hold_a_lone_stop() {
+        let (input, output) = track(1000.0, &[(0.0, 0.0), (240.0, 1.0)], None);
+        assert_eq!(input.len(), 9);
+        assert_eq!(output[8], 1.0);
+        assert!((interpolate(&input, &output, 0.24) - 1.0).abs() < 1e-12);
+        let (lone, _) = track(1000.0, &[(500.0, 1.0)], None);
+        assert_eq!(lone, [0.5, 0.501]);
+    }
+}
