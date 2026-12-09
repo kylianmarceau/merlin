@@ -257,7 +257,66 @@ static void MoveTestPointer(NSPoint screen, NSInteger window) {
   SEL dirty = NSSelectorFromString(@"ardia_markHoverDirty");
   if ([view respondsToSelector:dirty]) ((void (*)(id, SEL))objc_msgSend)(view, dirty);
 }
-static NSView* ShellRoot(NSWindow* window) { return FindTestView(window.contentView, @"RCTRootView"); }
+// The React shell's root view, or the view the GPUI shell draws everything
+// in. GPUI's controls aren't views: they are read and hit through the
+// accessibility tree, as VoiceOver reads them.
+static NSView* ShellRoot(NSWindow* window) {
+  return FindTestView(window.contentView, @"RCTRootView") ?: FindTestView(window.contentView, @"GPUIView");
+}
+
+static BOOL IsGpuiRoot(NSView* view) { return [NSStringFromClass(view.class) isEqualToString:@"GPUIView"]; }
+
+static NSArray* AxChildren(id element) {
+  id children = [element accessibilityChildren];
+  return [children isKindOfClass:NSArray.class] ? children : @[];
+}
+
+// An accessibility element's name: AccessKit gives a node's label as its title.
+static NSString* AxName(id element) {
+  id name = [element respondsToSelector:@selector(accessibilityTitle)] ? [element accessibilityTitle] : nil;
+  if (![name isKindOfClass:NSString.class] || ![name length]) name = [element accessibilityLabel];
+  return [name isKindOfClass:NSString.class] && [name length] ? name : nil;
+}
+
+static BOOL AxIsText(id element) { return [[element accessibilityRole] isEqual:NSAccessibilityStaticTextRole]; }
+
+static id AxFind(id element, NSString* label, int depth) {
+  if (depth > 64) return nil;
+  for (id child in AxChildren(element)) {
+    if (!AxIsText(child) && [AxName(child) isEqualToString:label]) return child;
+    id match = AxFind(child, label, depth + 1);
+    if (match) return match;
+  }
+  return nil;
+}
+
+static void AxTexts(id element, NSMutableArray<NSString*>* out, int depth) {
+  if (depth > 64) return;
+  for (id child in AxChildren(element)) {
+    if (AxIsText(child)) {
+      id words = [child accessibilityValue];
+      if (![words isKindOfClass:NSString.class] || ![words length]) words = AxName(child);
+      if (words) [out addObject:words];
+    }
+    AxTexts(child, out, depth + 1);
+  }
+}
+
+// An element's frame in the window's content, from its top-left corner.
+static NSRect AxFrame(id element, NSWindow* window) {
+  NSView* content = window.contentView;
+  NSRect frame = [content convertRect:[window convertRectFromScreen:[element accessibilityFrame]] fromView:nil];
+  return NSMakeRect(NSMinX(frame), NSHeight(content.bounds) - NSMaxY(frame), NSWidth(frame), NSHeight(frame));
+}
+
+// GPUI follows the pointer through the events it is sent, not by asking
+// where the mouse is: move it with one.
+static void PostPointerMove(NSWindow* window, NSPoint inWindow) {
+  [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:inWindow modifierFlags:0
+                                     timestamp:NSProcessInfo.processInfo.systemUptime
+                                  windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0]
+           atStart:NO];
+}
 
 static NSWindow* ShellWindow(void) {
   for (NSWindow* window in NSApp.windows) {
@@ -293,7 +352,53 @@ static void WatchPointer(NSString* path) {
     };
     NSString* rest = words.count > 1 ? [action substringFromIndex:verb.length + 1] : @"";
     NSString* result = @"ok";
-    if ([verb isEqualToString:@"probe"]) {
+    BOOL gpui = IsGpuiRoot(root);
+    if (gpui && [verb isEqualToString:@"probe"]) {
+      // The empty strip and shell are the window's title bar, named for the
+      // drag region React gave them.
+      id hit = [root accessibilityHitTest:[window convertPointToScreen:at()]];
+      result = [@"none:" stringByAppendingString:hit ? [hit accessibilityRole] ?: @"element" : @"nothing"];
+      for (id element = hit; element; element = [element accessibilityParent]) {
+        if ([[element accessibilityIdentifier] isEqual:@"MerlinWindowDragRegion"]) {
+          result = @"drag";
+          break;
+        }
+        if (!AxIsText(element) && AxName(element)) {
+          result = [@"label:" stringByAppendingString:AxName(element)];
+          break;
+        }
+        if (element == root) break;
+      }
+    } else if (gpui && [verb isEqualToString:@"find"]) {
+      id element = AxFind(root, rest, 0);
+      if (!element) {
+        result = @"none";
+      } else {
+        NSRect frame = AxFrame(element, window);
+        result = [NSString stringWithFormat:@"%g %g %g %g", NSMinX(frame), NSMinY(frame), NSWidth(frame), NSHeight(frame)];
+      }
+    } else if (gpui && [verb isEqualToString:@"hover"]) {
+      NSRange space = [rest rangeOfString:@" " options:NSBackwardsSearch];
+      NSString* label = [rest substringToIndex:space.location];
+      double ms = [rest substringFromIndex:space.location + 1].doubleValue;
+      id element = AxFind(root, label, 0);
+      if (!element) {
+        result = @"none";
+      } else {
+        NSRect screen = [element accessibilityFrame];
+        NSPoint middle = NSMakePoint(NSMidX(screen), NSMidY(screen));
+        MoveTestPointer(middle, window.windowNumber);
+        PostPointerMove(window, [window convertPointFromScreen:middle]);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(ms * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+          MoveTestPointer(NSMakePoint(-100000, -100000), 0);
+          PostPointerMove(window, NSMakePoint(-100000, -100000));
+        });
+      }
+    } else if (gpui && [verb isEqualToString:@"texts"]) {
+      NSMutableArray<NSString*>* texts = [NSMutableArray array];
+      AxTexts(root, texts, 0);
+      result = [texts componentsJoinedByString:@"\n"];
+    } else if ([verb isEqualToString:@"probe"]) {
       NSView* hit = [content.superview hitTest:at()];
       result = [@"none:" stringByAppendingString:hit ? NSStringFromClass(hit.class) : @"nothing"];
       if ([NSStringFromClass(hit.class) hasSuffix:@"MerlinWindowDragRegion"]) {
