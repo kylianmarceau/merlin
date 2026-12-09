@@ -11,6 +11,7 @@
 mod browser_window;
 mod gpui_app;
 mod host;
+mod platform;
 mod trace;
 
 merlin_abi::shell_main!(host::Shell::new());

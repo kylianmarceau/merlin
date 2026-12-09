@@ -40,6 +40,8 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
     crate::trace::mark("gpui-start");
     let handle = gpui_platform::attached_macos_application().run_embedded(|cx| {
         merlin_ui::field::bind_keys(cx);
+        merlin_ui::icon::install_symbols(crate::platform::draw_symbol, cx);
+        merlin_ui::menu::install_menus(crate::platform::show_menu, cx);
         cx.set_global(Windows::default());
         on_launch(cx);
     });

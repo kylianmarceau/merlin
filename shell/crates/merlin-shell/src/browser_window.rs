@@ -240,7 +240,7 @@ impl Render for BrowserWindow {
         let snapshot = self.snapshot.as_ref();
         let active = snapshot.and_then(|s| s.active_tab_id.clone());
         let tabs: Vec<_> = snapshot
-            .map(|s| s.tabs.iter().cloned().collect())
+            .map(|s| s.tabs.to_vec())
             .unwrap_or_default();
         let shown_url: SharedString = self
             .active_tab()

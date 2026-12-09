@@ -1,0 +1,482 @@
+//! Buttons (`Button.tsx`): a labelled pill, a square icon button and the
+//! small round action button of popover rows.
+
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, AnyElement, App, ClickEvent, ElementId, FontWeight, Role as AxRole, SharedString,
+    Window,
+};
+use merlin_theme::motion::{press_scale, spring};
+use merlin_theme::tokens::{font, geometry, opacity, space};
+use merlin_theme::Role;
+
+use crate::icon::{icon, IconSize, IconWeight};
+use crate::motion::use_spring;
+use crate::press::Interaction;
+use crate::style::{color, pt, text, theme, Radius, TextVariant, Tokens};
+
+type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// A button's colours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonVariant {
+    /// A dark ink pill.
+    Primary,
+    /// A soft wash of the same ink.
+    #[default]
+    Secondary,
+    Outline,
+    Ghost,
+    /// Nothing at rest, a clear soft plate under the pointer: actions on a card.
+    Plate,
+    Danger,
+    DangerGhost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Look {
+    fill: Role,
+    hover: Role,
+    pressed: Role,
+    text: Role,
+    icon: Role,
+}
+
+impl ButtonVariant {
+    fn look(self) -> Look {
+        use Role::*;
+        let look = |fill, hover, pressed, text, icon| Look { fill, hover, pressed, text, icon };
+        match self {
+            Self::Primary => look(ButtonPrimary, ButtonPrimaryHover, ButtonPrimaryPressed, TextOnPrimary, TextOnPrimary),
+            Self::Secondary => look(FillControl, FillControlHover, FillControlPressed, TextPrimary, IconPrimary),
+            Self::Outline => look(FillTransparent, FillHover, FillPressed, TextSecondary, IconSecondary),
+            Self::Ghost => look(FillTransparent, FillHover, FillPressed, TextPrimary, IconPrimary),
+            Self::Plate => look(FillTransparent, FillControl, FillControlHover, TextPrimary, IconPrimary),
+            Self::Danger => look(Danger, DangerHover, DangerHover, TextOnAccent, TextOnAccent),
+            Self::DangerGhost => look(FillTransparent, DangerSoft, DangerSoft, TextDanger, TextDanger),
+        }
+    }
+}
+
+/// The fill a control shows: selected, then held down, then at rest; the
+/// hover fill is applied separately, as a hover style.
+fn fill(look: Look, selected: Option<Role>, pressed: bool) -> Role {
+    selected.unwrap_or(if pressed { look.pressed } else { look.fill })
+}
+
+/// A labelled button's height.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonSize {
+    Small,
+    #[default]
+    Regular,
+    Large,
+}
+
+/// A labelled pill button. Use [`IconButton`] or [`RoundButton`] when only
+/// the icon shows.
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    label: SharedString,
+    variant: ButtonVariant,
+    icon: Option<SharedString>,
+    trailing_icon: Option<SharedString>,
+    size: ButtonSize,
+    selected: bool,
+    stretch: bool,
+    disabled: bool,
+    on_click: Option<OnClick>,
+}
+
+debug_fields!(Button { id, label, variant, size, selected, disabled });
+
+impl Button {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            variant: ButtonVariant::default(),
+            icon: None,
+            trailing_icon: None,
+            size: ButtonSize::default(),
+            selected: false,
+            stretch: false,
+            disabled: false,
+            on_click: None,
+        }
+    }
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+    pub fn icon(mut self, symbol: impl Into<SharedString>) -> Self {
+        self.icon = Some(symbol.into());
+        self
+    }
+    pub fn trailing_icon(mut self, symbol: impl Into<SharedString>) -> Self {
+        self.trailing_icon = Some(symbol.into());
+        self
+    }
+    pub fn size(mut self, size: ButtonSize) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    pub fn stretch(mut self, stretch: bool) -> Self {
+        self.stretch = stretch;
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let look = self.variant.look();
+        let interaction = Interaction::of(&self.id, window, cx);
+        let pressed = interaction.pressed(cx);
+        let scale = use_spring(
+            (self.id.clone(), "scale"),
+            spring::press(),
+            if pressed { press_scale::CONTROL } else { 1.0 },
+            theme.reduce_motion,
+            window,
+            cx,
+        );
+        let height = match self.size {
+            ButtonSize::Large => geometry::CONTROL_LARGE,
+            ButtonSize::Small => geometry::CONTROL - space::HAIR,
+            ButtonSize::Regular => geometry::BUTTON,
+        };
+        let padding = match self.size {
+            ButtonSize::Small => space::MD,
+            _ => space::MD + space::HAIR,
+        };
+        let gap = pt(space::XS + space::HAIR);
+        let selected = self.selected.then_some(Role::FillSelected);
+        let focused = interaction.focus.is_focused(window);
+        let label_variant = if self.size == ButtonSize::Small { TextVariant::Label } else { TextVariant::Body };
+
+        let mut contents = div().flex().flex_row().items_center().gap(gap).scale(scale as f32);
+        if let Some(symbol) = &self.icon {
+            contents = contents.child(icon(symbol.clone(), look.icon, IconSize::Small, IconWeight::Medium, &theme, window, cx));
+        }
+        contents = contents.child(
+            text(self.label.clone(), label_variant, Some(look.text), &theme)
+                .font_weight(FontWeight(font::weight::MEDIUM))
+                .truncate(),
+        );
+        if let Some(symbol) = &self.trailing_icon {
+            contents = contents.child(icon(symbol.clone(), look.icon, IconSize::Small, IconWeight::Medium, &theme, window, cx));
+        }
+
+        let button = div()
+            .id(self.id.clone())
+            .role(AxRole::Button)
+            .aria_label(self.label.clone())
+            .aria_disabled(self.disabled)
+            .aria_selected(self.selected)
+            .min_h(pt(height))
+            .px(pt(padding))
+            .radius(Radius::Pill)
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(gap)
+            .when(!self.stretch, |b| b.self_start())
+            .when(self.stretch, |b| b.self_stretch())
+            .bg(color(theme.colors.get(fill(look, selected, pressed))))
+            .border(pt(if focused { geometry::FOCUS_RING } else { geometry::HAIRLINE }))
+            .border_color(color(theme.colors.get(if focused {
+                Role::FocusRing
+            } else if self.variant == ButtonVariant::Outline {
+                Role::BorderDefault
+            } else {
+                Role::FillTransparent
+            })))
+            .when(self.disabled, |b| b.opacity(opacity::DISABLED))
+            .when(!self.disabled && selected.is_none() && !pressed, |b| {
+                let hover = color(theme.colors.get(look.hover));
+                b.hover(move |s| s.bg(hover))
+            })
+            .child(contents);
+        let button = interaction.wire(button, !self.disabled);
+        match (self.on_click, self.disabled) {
+            (Some(handler), false) => button.on_click(move |event, window, cx| handler(event, window, cx)),
+            _ => button,
+        }
+    }
+}
+
+/// A square icon button's size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IconButtonSize {
+    /// The 22 pt square every × and row button shares.
+    Small,
+    /// A hover card's action.
+    Card,
+    Compact,
+    #[default]
+    Regular,
+}
+
+impl IconButtonSize {
+    const fn side(self) -> f32 {
+        match self {
+            Self::Small => geometry::ICON_BUTTON,
+            Self::Card => geometry::CARD_BUTTON,
+            Self::Compact => geometry::CONTROL_COMPACT,
+            Self::Regular => geometry::CONTROL,
+        }
+    }
+    const fn icon(self) -> IconSize {
+        match self {
+            Self::Small => IconSize::Small,
+            Self::Card => IconSize::Medium,
+            _ => IconSize::Regular,
+        }
+    }
+}
+
+/// A square icon button; its label is read by VoiceOver.
+#[derive(IntoElement)]
+pub struct IconButton {
+    id: ElementId,
+    label: SharedString,
+    symbol: SharedString,
+    variant: ButtonVariant,
+    size: IconButtonSize,
+    selected: bool,
+    selected_fill: Role,
+    tone: Option<Role>,
+    disabled: bool,
+    art: Option<AnyElement>,
+    on_click: Option<OnClick>,
+}
+
+debug_fields!(IconButton { id, label, symbol, variant, size, selected, disabled });
+
+impl IconButton {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, symbol: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            symbol: symbol.into(),
+            variant: ButtonVariant::Ghost,
+            size: IconButtonSize::default(),
+            selected: false,
+            selected_fill: Role::FillSelected,
+            tone: None,
+            disabled: false,
+            art: None,
+            on_click: None,
+        }
+    }
+    /// Ghost (the default), plate, secondary or primary.
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+    pub fn size(mut self, size: IconButtonSize) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    /// The fill while selected; on the tinted shell this is a white wash.
+    pub fn selected_fill(mut self, role: Role) -> Self {
+        self.selected_fill = role;
+        self
+    }
+    pub fn tone(mut self, role: Role) -> Self {
+        self.tone = Some(role);
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    /// Drawn in place of the symbol (a playing tab's equaliser).
+    pub fn art(mut self, art: impl IntoElement) -> Self {
+        self.art = Some(art.into_any_element());
+        self
+    }
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for IconButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let look = self.variant.look();
+        let interaction = Interaction::of(&self.id, window, cx);
+        let pressed = interaction.pressed(cx);
+        let scale = use_spring(
+            (self.id.clone(), "scale"),
+            spring::press(),
+            if pressed { press_scale::ICON } else { 1.0 },
+            theme.reduce_motion,
+            window,
+            cx,
+        );
+        let focused = interaction.focus.is_focused(window);
+        let selected = self.selected.then_some(self.selected_fill);
+        let tone = self.tone.unwrap_or(if self.disabled { Role::IconDisabled } else { look.icon });
+        let glyph: AnyElement = match self.art {
+            Some(art) => art,
+            None => icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, &theme, window, cx)
+                .into_any_element(),
+        };
+        let side = pt(self.size.side());
+        let button = div()
+            .id(self.id.clone())
+            .role(AxRole::Button)
+            .aria_label(self.label.clone())
+            .aria_disabled(self.disabled)
+            .aria_selected(self.selected)
+            .flex_none()
+            .size(side)
+            .radius(Radius::Control)
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(color(theme.colors.get(fill(look, selected, pressed))))
+            .border(pt(geometry::FOCUS_RING))
+            .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
+            .when(self.disabled, |b| b.opacity(opacity::DISABLED))
+            .when(!self.disabled && selected.is_none() && !pressed, |b| {
+                let hover = color(theme.colors.get(look.hover));
+                b.hover(move |s| s.bg(hover))
+            })
+            .child(div().scale(scale as f32).child(glyph));
+        let button = interaction.wire(button, !self.disabled);
+        match (self.on_click, self.disabled) {
+            (Some(handler), false) => button.on_click(move |event, window, cx| handler(event, window, cx)),
+            _ => button,
+        }
+    }
+}
+
+/// The small round action button of popover rows: dark for the row's main
+/// action (pause, cancel, close), soft for the rest.
+#[derive(IntoElement)]
+pub struct RoundButton {
+    id: ElementId,
+    label: SharedString,
+    symbol: SharedString,
+    soft: bool,
+    disabled: bool,
+    on_click: Option<OnClick>,
+}
+
+debug_fields!(RoundButton { id, label, symbol, soft, disabled });
+
+impl RoundButton {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, symbol: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), label: label.into(), symbol: symbol.into(), soft: false, disabled: false, on_click: None }
+    }
+    pub fn soft(mut self, soft: bool) -> Self {
+        self.soft = soft;
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for RoundButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let interaction = Interaction::of(&self.id, window, cx);
+        let pressed = interaction.pressed(cx);
+        let scale = use_spring(
+            (self.id.clone(), "scale"),
+            spring::press(),
+            if pressed { press_scale::TILE } else { 1.0 },
+            theme.reduce_motion,
+            window,
+            cx,
+        );
+        let focused = interaction.focus.is_focused(window);
+        let side = pt(geometry::ROUND);
+        let (rest, glyph) = if self.soft {
+            (Role::RoundSoft, Role::RoundSoftGlyph)
+        } else {
+            (Role::RoundFill, Role::RoundGlyph)
+        };
+        let button = div()
+            .id(self.id.clone())
+            .role(AxRole::Button)
+            .aria_label(self.label.clone())
+            .aria_disabled(self.disabled)
+            .flex_none()
+            .size(side)
+            .radius(Radius::Pill)
+            .flex()
+            .items_center()
+            .justify_center()
+            .scale(scale as f32)
+            .bg(color(theme.colors.get(rest)))
+            .when(self.soft && !self.disabled, |b| {
+                let hover = color(theme.colors.get(Role::FillControlHover));
+                b.hover(move |s| s.bg(hover))
+            })
+            .when(focused, |b| b.border(pt(geometry::HAIRLINE)).border_color(color(theme.colors.get(Role::FocusRing))))
+            .opacity(if self.disabled {
+                opacity::DISABLED
+            } else if pressed {
+                opacity::PRESSED
+            } else {
+                1.0
+            })
+            .child(icon(self.symbol.clone(), glyph, IconSize::Tiny, IconWeight::Bold, &theme, window, cx));
+        let button = interaction.wire(button, !self.disabled);
+        match (self.on_click, self.disabled) {
+            (Some(handler), false) => button.on_click(move |event, window, cx| handler(event, window, cx)),
+            _ => button,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_selected_button_keeps_its_fill_when_pressed() {
+        let look = ButtonVariant::Ghost.look();
+        assert_eq!(fill(look, Some(Role::FillSelected), true), Role::FillSelected);
+        assert_eq!(fill(look, None, true), Role::FillPressed);
+        assert_eq!(fill(look, None, false), Role::FillTransparent);
+    }
+
+    #[test]
+    fn variants_match_the_react_looks() {
+        let primary = ButtonVariant::Primary.look();
+        assert_eq!((primary.fill, primary.text), (Role::ButtonPrimary, Role::TextOnPrimary));
+        let plate = ButtonVariant::Plate.look();
+        assert_eq!((plate.fill, plate.hover, plate.pressed), (Role::FillTransparent, Role::FillControl, Role::FillControlHover));
+    }
+}

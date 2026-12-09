@@ -1,0 +1,718 @@
+//! Choice controls: `Toggle.tsx`, `Checkbox.tsx`, `Segmented.tsx`, and the
+//! slider and picture choice of `Choice.tsx`.
+
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Bounds, ElementId, Entity, FontWeight, KeyDownEvent, Pixels,
+    Render, Role as AxRole, SharedString, Toggled, Window,
+};
+use merlin_theme::motion::spring;
+use merlin_theme::tokens::{font, geometry, opacity, settings_geometry, space};
+use merlin_theme::Role;
+
+use crate::icon::{icon, IconSize, IconWeight};
+use crate::menu::{show_menu, MenuItem};
+use crate::motion::use_spring;
+use crate::press::Interaction;
+use crate::style::{color, pt, text, theme, Radius, Space, TextVariant, Tokens};
+
+type OnChange<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// An on/off switch; its label is read as part of the control.
+#[derive(IntoElement)]
+pub struct Toggle {
+    id: ElementId,
+    label: SharedString,
+    value: bool,
+    disabled: bool,
+    /// The Settings window's wider capsule.
+    capsule: bool,
+    on_change: Option<OnChange<bool>>,
+}
+
+debug_fields!(Toggle { id, label, value, disabled, capsule });
+
+impl Toggle {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, value: bool) -> Self {
+        Self { id: id.into(), label: label.into(), value, disabled: false, capsule: false, on_change: None }
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn capsule(mut self, capsule: bool) -> Self {
+        self.capsule = capsule;
+        self
+    }
+    pub fn on_change(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Toggle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let interaction = Interaction::of(&self.id, window, cx);
+        let position = use_spring(
+            (self.id.clone(), "thumb"),
+            spring::SNAPPY,
+            if self.value { 1.0 } else { 0.0 },
+            theme.reduce_motion,
+            window,
+            cx,
+        );
+        let (width, thumb_width, thumb_height) = if self.capsule {
+            (settings_geometry::SWITCH_WIDTH, settings_geometry::THUMB_WIDTH, settings_geometry::THUMB_HEIGHT)
+        } else {
+            (geometry::TOGGLE_WIDTH, geometry::TOGGLE_THUMB, geometry::TOGGLE_THUMB)
+        };
+        let travel = width - thumb_width - space::HAIR * 2.0;
+        let value = self.value;
+        let toggle = div()
+            .id(self.id.clone())
+            .role(AxRole::Switch)
+            .aria_label(self.label.clone())
+            .aria_toggled(if value { Toggled::True } else { Toggled::False })
+            .aria_disabled(self.disabled)
+            .flex_none()
+            .w(pt(width))
+            .h(pt(geometry::TOGGLE_HEIGHT))
+            .radius(Radius::Pill)
+            .pad(Space::Hair)
+            .flex()
+            .items_center()
+            .fill(if value { Role::Accent } else { Role::FillTrack }, &theme)
+            .when(self.disabled, |t| t.opacity(opacity::DISABLED))
+            .child(
+                div()
+                    .w(pt(thumb_width))
+                    .h(pt(thumb_height))
+                    .radius(Radius::Pill)
+                    .fill(Role::FillThumb, &theme)
+                    .ml(pt(travel * position as f32)),
+            );
+        let toggle = interaction.wire(toggle, !self.disabled);
+        match (self.on_change, self.disabled) {
+            (Some(change), false) => toggle.on_click(move |_, window, cx| change(!value, window, cx)),
+            _ => toggle,
+        }
+    }
+}
+
+/// A checkbox with its label; the whole row toggles it.
+#[derive(IntoElement)]
+pub struct Checkbox {
+    id: ElementId,
+    label: SharedString,
+    value: bool,
+    disabled: bool,
+    on_change: Option<OnChange<bool>>,
+}
+
+debug_fields!(Checkbox { id, label, value, disabled });
+
+impl Checkbox {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, value: bool) -> Self {
+        Self { id: id.into(), label: label.into(), value, disabled: false, on_change: None }
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_change(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Checkbox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let interaction = Interaction::of(&self.id, window, cx);
+        let value = self.value;
+        let side = pt(geometry::ICON_SMALL + space::XS);
+        let tick = value.then(|| icon("checkmark", Role::TextOnAccent, IconSize::Small, IconWeight::Bold, &theme, window, cx));
+        let row = div()
+            .id(self.id.clone())
+            .role(AxRole::CheckBox)
+            .aria_label(self.label.clone())
+            .aria_toggled(if value { Toggled::True } else { Toggled::False })
+            .aria_disabled(self.disabled)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_t(Space::Sm)
+            .when(self.disabled, |r| r.opacity(opacity::DISABLED))
+            .child(
+                div()
+                    .flex_none()
+                    .size(side)
+                    .radius(Radius::Xs)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border(pt(geometry::HAIRLINE))
+                    .border_color(color(theme.colors.get(if value { Role::Accent } else { Role::BorderStrong })))
+                    .fill(if value { Role::Accent } else { Role::FillTransparent }, &theme)
+                    .children(tick),
+            )
+            .child(text(self.label.clone(), TextVariant::Body, None, &theme));
+        let row = interaction.wire(row, !self.disabled);
+        match (self.on_change, self.disabled) {
+            (Some(change), false) => row.on_click(move |_, window, cx| change(!value, window, cx)),
+            _ => row,
+        }
+    }
+}
+
+/// One option of a [`Segmented`] control.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segment<T> {
+    pub value: T,
+    pub label: SharedString,
+    pub icon: Option<SharedString>,
+}
+
+impl<T> Segment<T> {
+    pub fn new(value: T, label: impl Into<SharedString>) -> Self {
+        Self { value, label: label.into(), icon: None }
+    }
+    pub fn icon(mut self, symbol: impl Into<SharedString>) -> Self {
+        self.icon = Some(symbol.into());
+        self
+    }
+}
+
+/// The frames of a segmented control's segments, measured as it is drawn,
+/// relative to the control.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct SegmentFrames(Vec<Bounds<Pixels>>);
+
+/// One choice from a short list, shown inline. The chosen segment's thumb
+/// slides to a new choice on the snappy spring, as Ardia's and AppKit's do;
+/// with reduced motion it moves at once.
+#[derive(IntoElement)]
+pub struct Segmented<T: Clone + PartialEq + 'static> {
+    id: ElementId,
+    label: SharedString,
+    value: T,
+    options: Vec<Segment<T>>,
+    disabled: bool,
+    on_change: Option<OnChange<T>>,
+}
+
+impl<T: Clone + PartialEq + std::fmt::Debug + 'static> std::fmt::Debug for Segmented<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Segmented")
+            .field("id", &self.id)
+            .field("value", &self.value)
+            .field("options", &self.options)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> Segmented<T> {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, value: T, options: Vec<Segment<T>>) -> Self {
+        Self { id: id.into(), label: label.into(), value, options, disabled: false, on_change: None }
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_change(mut self, handler: impl Fn(T, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let frames: Entity<SegmentFrames> =
+            window.use_keyed_state((self.id.clone(), "frames"), cx, |_, _| SegmentFrames::default());
+        let chosen_index = self.options.iter().position(|o| o.value == self.value);
+        let chosen = chosen_index.and_then(|i| frames.read(cx).0.get(i).copied());
+        let reduce = theme.reduce_motion;
+        let thumb = chosen.map(|frame| {
+            let mut spring_to = |key: &'static str, to: Pixels| {
+                use_spring((self.id.clone(), key), spring::SNAPPY, f64::from(f32::from(to)), reduce, window, cx) as f32
+            };
+            let x = spring_to("x", frame.origin.x);
+            let y = spring_to("y", frame.origin.y);
+            let w = spring_to("w", frame.size.width);
+            let h = spring_to("h", frame.size.height);
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(h))
+                .radius(Radius::Pill)
+                .fill(Role::FillSelectedStrong, &theme)
+        });
+        let measured = chosen.is_some();
+        let mut segments: Vec<AnyElement> = Vec::with_capacity(self.options.len());
+        for (index, option) in self.options.iter().enumerate() {
+            let selected = Some(index) == chosen_index;
+            let segment_id = ElementId::from(index);
+            let mut segment = div()
+                .id(segment_id)
+                .role(AxRole::RadioButton)
+                .aria_label(option.label.clone())
+                .aria_selected(selected)
+                .aria_disabled(self.disabled)
+                .px(pt(space::MD))
+                .min_h(pt(geometry::CONTROL - space::XS))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap_t(Space::Xs)
+                .radius(Radius::Pill)
+                // Until it has been measured, the chosen segment draws its own fill.
+                .fill(if selected && !measured { Role::FillSelectedStrong } else { Role::FillTransparent }, &theme);
+            if let Some(symbol) = &option.icon {
+                segment = segment.child(icon(symbol.clone(), Role::TextPrimary, IconSize::Small, IconWeight::Regular, &theme, window, cx));
+            }
+            segment = segment.child(
+                text(option.label.clone(), TextVariant::Body, None, &theme).font_weight(FontWeight(if selected {
+                    font::weight::SEMIBOLD
+                } else {
+                    font::weight::MEDIUM
+                })),
+            );
+            if let (Some(change), false) = (&self.on_change, self.disabled) {
+                let change = change.clone();
+                let value = option.value.clone();
+                segment = segment.on_click(move |_, window, cx| change(value.clone(), window, cx));
+            }
+            segments.push(segment.into_any_element());
+        }
+        let count = self.options.len();
+        div()
+            .id(self.id.clone())
+            .role(AxRole::RadioGroup)
+            .aria_label(self.label.clone())
+            .relative()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_t(Space::Hair)
+            .pad(Space::Hair)
+            .radius(Radius::Pill)
+            .fill(Role::FillControl, &theme)
+            .max_w_full()
+            .self_center()
+            .when(self.disabled, |s| s.opacity(opacity::DISABLED))
+            .children(thumb)
+            .child(
+                // The segments in a row of their own, so their frames can be
+                // measured; an anchor at the row's corner gives the origin.
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_t(Space::Hair)
+                    .child(div().absolute().top_0().left_0().size_0())
+                    .children(segments)
+                    .on_children_prepainted(move |bounds, _, cx| {
+                        let Some((anchor, segments)) = bounds.split_first() else { return };
+                        let origin = anchor.origin;
+                        let measured: Vec<_> = segments
+                            .iter()
+                            .take(count)
+                            .map(|b| Bounds { origin: b.origin - origin, size: b.size })
+                            .collect();
+                        frames.update(cx, |frames, cx| {
+                            if frames.0 != measured {
+                                frames.0 = measured;
+                                cx.notify();
+                            }
+                        });
+                    }),
+            )
+    }
+}
+
+/// A pop-up button: the chosen value with ⌃⌄, opening a native menu of
+/// the choices with the current one ticked, as Ardia's settings rows have.
+#[derive(IntoElement)]
+pub struct PopUp {
+    id: ElementId,
+    label: SharedString,
+    value: SharedString,
+    options: Vec<(SharedString, SharedString)>,
+    disabled: bool,
+    on_change: Option<OnChange<SharedString>>,
+}
+
+debug_fields!(PopUp { id, label, value, options, disabled });
+
+impl PopUp {
+    /// `options` are (value, title) pairs.
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        value: impl Into<SharedString>,
+        options: Vec<(SharedString, SharedString)>,
+    ) -> Self {
+        Self { id: id.into(), label: label.into(), value: value.into(), options, disabled: false, on_change: None }
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_change(mut self, handler: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for PopUp {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let interaction = Interaction::of(&self.id, window, cx);
+        let focused = interaction.focus.is_focused(window);
+        let current = self
+            .options
+            .iter()
+            .find(|(value, _)| *value == self.value)
+            .map(|(_, title)| title.clone())
+            .unwrap_or_default();
+        let plate_rest = color(theme.colors.get(Role::FillControl));
+        let plate_hover = color(theme.colors.get(Role::FillControlHover));
+        let button = div()
+            .id(self.id.clone())
+            .group("popup")
+            .role(AxRole::ComboBox)
+            .aria_label(SharedString::from(format!("{}: {current}", self.label)))
+            .aria_disabled(self.disabled)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_t(Space::Sm)
+            .max_w_full()
+            .min_h(pt(geometry::CONTROL))
+            .pad_left(Space::Xs)
+            .radius(Radius::Pill)
+            .border(pt(geometry::HAIRLINE))
+            .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
+            .when(self.disabled, |b| b.opacity(opacity::DISABLED))
+            .child(
+                text(current, TextVariant::Body, None, &theme)
+                    .font_weight(FontWeight(font::weight::MEDIUM))
+                    .truncate()
+                    .flex_shrink_1(),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .size(pt(geometry::ICON_LARGE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .radius(Radius::Pill)
+                    .bg(plate_rest)
+                    .group_hover("popup", move |s| s.bg(plate_hover))
+                    .child(icon("chevron.up.chevron.down", Role::IconPrimary, IconSize::Chevron, IconWeight::Semibold, &theme, window, cx)),
+            );
+        let button = interaction.wire(button, !self.disabled);
+        let (Some(change), false) = (self.on_change, self.disabled) else {
+            return button;
+        };
+        let value = self.value.clone();
+        let options = self.options.clone();
+        let handle = window.window_handle();
+        button.on_click(move |_, _, cx| {
+            let items = options
+                .iter()
+                .map(|(id, title)| MenuItem::action(id.clone(), title.clone()).checked(*id == value))
+                .collect();
+            let change = change.clone();
+            let value = value.clone();
+            show_menu(
+                items,
+                move |chosen, cx| {
+                    if let Some(chosen) = chosen.filter(|chosen| *chosen != value) {
+                        let _ = handle.update(cx, |_, window, cx| change(chosen, window, cx));
+                    }
+                },
+                cx,
+            );
+        })
+    }
+}
+
+/// How far one arrow key or VoiceOver step moves a 0 to 1 slider.
+pub const SLIDER_STEP: f64 = 0.1;
+
+/// The value one step up or down from `value`, on the tenths (`slider.ts`);
+/// `None` when nothing should change.
+pub fn stepped_value(value: f64, up: bool, disabled: bool) -> Option<f64> {
+    if disabled {
+        return None;
+    }
+    let delta = if up { SLIDER_STEP } else { -SLIDER_STEP };
+    let next = (((value + delta) * 10.0).round() / 10.0).clamp(0.0, 1.0);
+    (next != value).then_some(next)
+}
+
+/// Where along a slider of `width` a point `x` from its left edge puts it.
+pub fn slider_value_at(x: f32, width: f32) -> f64 {
+    let thumb = geometry::SLIDER_THUMB;
+    f64::from((x - thumb / 2.0) / (width - thumb).max(1.0)).clamp(0.0, 1.0)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct SliderDrag(ElementId);
+
+/// What a slider shows under the pointer while dragged: nothing.
+struct NoDragImage;
+
+impl Render for NoDragImage {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// A 0 to 1 slider. It reports while dragged; `label` and `value_text` are
+/// read by VoiceOver, and the arrow keys move it by a tenth.
+#[derive(IntoElement)]
+pub struct Slider {
+    id: ElementId,
+    label: SharedString,
+    value: f64,
+    value_text: SharedString,
+    disabled: bool,
+    on_change: Option<OnChange<f64>>,
+}
+
+debug_fields!(Slider { id, label, value, value_text, disabled });
+
+impl Slider {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, value: f64, value_text: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), label: label.into(), value, value_text: value_text.into(), disabled: false, on_change: None }
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_change(mut self, handler: impl Fn(f64, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Slider {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let interaction = Interaction::of(&self.id, window, cx);
+        let width = geometry::SLIDER;
+        let thumb = geometry::SLIDER_THUMB;
+        let travel = (width - thumb).max(1.0);
+        let value = self.value.clamp(0.0, 1.0) as f32;
+        // Where the slider was drawn, for a press on its track.
+        let frame: Entity<Option<Bounds<Pixels>>> = window.use_keyed_state((self.id.clone(), "frame"), cx, |_, _| None);
+        let record = frame.clone();
+        let slider = div()
+            .id(self.id.clone())
+            .role(AxRole::Slider)
+            .aria_label(self.label.clone())
+            .aria_value(self.value_text.clone())
+            .aria_numeric_value(self.value)
+            .aria_numeric_value_step(SLIDER_STEP)
+            .aria_min_numeric_value(0.0)
+            .aria_max_numeric_value(1.0)
+            .aria_disabled(self.disabled)
+            .relative()
+            .flex_none()
+            .w(pt(width))
+            .h(pt(thumb))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .when(self.disabled, |s| s.opacity(opacity::DISABLED))
+            .child(
+                div()
+                    .h(pt(geometry::SLIDER_TRACK))
+                    .radius(Radius::Pill)
+                    .fill(Role::FillTrack, &theme)
+                    .child(
+                        div()
+                            .w(pt(thumb / 2.0 + travel * value))
+                            .h(pt(geometry::SLIDER_TRACK))
+                            .radius(Radius::Pill)
+                            .fill(Role::Accent, &theme),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(pt(travel * value))
+                    .size(pt(thumb))
+                    .radius(Radius::Pill)
+                    .fill(Role::FillThumb, &theme)
+                    .border(pt(geometry::HAIRLINE))
+                    .border_color(color(theme.colors.get(Role::BorderStrong))),
+            )
+            .child(
+                gpui::canvas(
+                    move |bounds, _, cx| {
+                        record.update(cx, |frame, _| *frame = Some(bounds));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
+        let slider = interaction.wire(slider, !self.disabled);
+        let (Some(change), false) = (self.on_change, self.disabled) else {
+            return slider;
+        };
+        let id = self.id.clone();
+        let current = self.value;
+        let on_key = change.clone();
+        let on_drag = change.clone();
+        slider
+            .on_mouse_down(gpui::MouseButton::Left, {
+                // A press on the track jumps there; a drag then moves from it.
+                move |event, window, cx| {
+                    let Some(bounds) = *frame.read(cx) else { return };
+                    let x = f32::from(event.position.x - bounds.origin.x);
+                    change(slider_value_at(x, f32::from(bounds.size.width)), window, cx);
+                }
+            })
+            .on_drag(SliderDrag(id.clone()), |_, _, _, cx| cx.new(|_| NoDragImage))
+            .on_drag_move::<SliderDrag>(move |event, window, cx| {
+                if event.drag(cx).0 != id {
+                    return;
+                }
+                let x = f32::from(event.event.position.x - event.bounds.origin.x);
+                on_drag(slider_value_at(x, f32::from(event.bounds.size.width)), window, cx);
+            })
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let up = match event.keystroke.key.as_str() {
+                    "right" => true,
+                    "left" => false,
+                    _ => return,
+                };
+                if let Some(next) = stepped_value(current, up, false) {
+                    on_key(next, window, cx);
+                    cx.stop_propagation();
+                }
+            })
+    }
+}
+
+/// A choice shown as a picture with its name under it (a window style, an
+/// address bar placement, an app icon). The chosen one has an accent ring.
+#[derive(IntoElement)]
+pub struct PictureChoice {
+    id: ElementId,
+    title: SharedString,
+    selected: bool,
+    icon_size: bool,
+    picture: Option<AnyElement>,
+    on_click: Option<OnPress>,
+}
+
+debug_fields!(PictureChoice { id, title, selected, icon_size });
+
+impl PictureChoice {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, selected: bool) -> Self {
+        Self { id: id.into(), title: title.into(), selected, icon_size: false, picture: None, on_click: None }
+    }
+    /// An app icon's square rather than a card.
+    pub fn icon_size(mut self) -> Self {
+        self.icon_size = true;
+        self
+    }
+    pub fn picture(mut self, picture: impl IntoElement) -> Self {
+        self.picture = Some(picture.into_any_element());
+        self
+    }
+    pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for PictureChoice {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let (outer, frame_w, frame_h, corner) = if self.icon_size {
+            (
+                geometry::APP_ICON + space::LG,
+                geometry::APP_ICON + space::SM,
+                geometry::APP_ICON + space::SM,
+                merlin_theme::tokens::radius::CARD + space::HAIR,
+            )
+        } else {
+            (geometry::PICTURE_CHOICE, geometry::PICTURE_CHOICE, geometry::PICTURE_CHOICE_HEIGHT, merlin_theme::tokens::radius::CARD)
+        };
+        let selected = self.selected;
+        let rest_border = color(theme.colors.get(if selected { Role::Accent } else { Role::BorderDefault }));
+        let hover_border = color(theme.colors.get(Role::BorderStrong));
+        let choice = div()
+            .id(self.id.clone())
+            .role(AxRole::RadioButton)
+            .aria_label(self.title.clone())
+            .aria_selected(selected)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_t(Space::Sm)
+            .w(pt(outer))
+            .child(
+                div()
+                    .id((self.id.clone(), "picture"))
+                    .w(pt(frame_w))
+                    .h(pt(frame_h))
+                    .rounded(pt(corner))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .border(pt(if selected { geometry::FOCUS_RING } else { geometry::HAIRLINE }))
+                    .border_color(rest_border)
+                    .when(!selected, |p| p.hover(move |s| s.border_color(hover_border)))
+                    .children(self.picture),
+            )
+            .child(
+                text(self.title.clone(), TextVariant::Label, Some(if selected { Role::TextPrimary } else { Role::TextSecondary }), &theme)
+                    .text_center()
+                    .truncate(),
+            );
+        match self.on_click {
+            Some(click) => choice.on_click(move |_, window, cx| click(window, cx)),
+            None => choice,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_on_the_tenths_within_the_range() {
+        assert_eq!(stepped_value(0.5, true, false), Some(0.6));
+        assert_eq!(stepped_value(0.55, false, false), Some(0.5));
+        assert_eq!(stepped_value(1.0, true, false), None);
+        assert_eq!(stepped_value(0.0, false, false), None);
+        assert_eq!(stepped_value(0.5, true, true), None);
+    }
+
+    #[test]
+    fn a_press_on_the_track_lands_under_the_thumbs_centre() {
+        let thumb = geometry::SLIDER_THUMB;
+        assert_eq!(slider_value_at(thumb / 2.0, geometry::SLIDER), 0.0);
+        assert_eq!(slider_value_at(geometry::SLIDER - thumb / 2.0, geometry::SLIDER), 1.0);
+        assert_eq!(slider_value_at(-40.0, geometry::SLIDER), 0.0);
+    }
+}

@@ -3,9 +3,15 @@
 //! - [`root`]: the view Chromium puts in each window, which GPUI draws into.
 //! - [`page`]: the views pages are shown in, beneath GPUI's content.
 //! - [`input`]: routes a Chromium window's input through GPUI.
+//! - [`defaults`]: the shell's preferences in user defaults.
+//! - [`symbols`]: SF Symbols, drawn for GPUI.
+//! - [`menus`]: native pop-up menus.
 //!
 //! Everything here runs on the main thread, Chromium's UI thread.
 
+pub mod defaults;
 pub mod input;
+pub mod menus;
 pub mod page;
 pub mod root;
+pub mod symbols;

@@ -1,4 +1,25 @@
 //! Merlin's interface, drawn by GPUI.
 
+/// `Debug` for an element whose handlers can't be printed: its name and
+/// the listed fields.
+macro_rules! debug_fields {
+    ($ty:ident { $($field:ident),* $(,)? }) => {
+        impl std::fmt::Debug for $ty {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($ty))
+                    $(.field(stringify!($field), &self.$field))*
+                    .finish_non_exhaustive()
+            }
+        }
+    };
+}
+
+pub mod button;
+pub mod controls;
 pub mod field;
+pub mod icon;
+pub mod menu;
+pub mod motion;
+pub mod press;
+pub mod rule;
 pub mod style;
