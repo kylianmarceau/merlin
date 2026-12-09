@@ -16,3 +16,6 @@ merlin-theme.workspace = true
 unicode-segmentation = "1.10"
 image = { version = "0.25", default-features = false }
 smallvec = "1.6"
+
+[dev-dependencies]
+regex.workspace = true
