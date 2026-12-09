@@ -1,5 +1,6 @@
 [package]
 name = "merlin-ui"
+description = "Merlin's interface as GPUI components: primitives, then features"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,3 +11,4 @@ workspace = true
 
 [dependencies]
 gpui.workspace = true
+unicode-segmentation = "1.10"
