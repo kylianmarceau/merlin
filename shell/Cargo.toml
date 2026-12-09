@@ -1,5 +1,5 @@
 # Merlin's GPUI shell: the browser interface, drawn by GPUI inside the windows
-# Chromium creates (docs/GPUI_PORT_PLAN.md). Its own workspace, apart from the
+# Chromium creates (docs/gpui/README.md). Its own workspace, apart from the
 # root one: the root workspace's manifest and lockfile count as engine sources
 # (scripts/lib/source_state.py), and a shell change must never look like an
 # engine change. The vendored GPUI is a path dependency, not a member, so
