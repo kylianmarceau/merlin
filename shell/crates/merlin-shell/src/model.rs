@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Entity, Subscription};
 use merlin_protocol::{Answer, Call, EngineEvent, Snapshot, Tab};
-use merlin_state::store::{BrowserState, BrowserStore, Effect, PopoverName};
+use merlin_state::space_manager::{SpaceEffect, SpaceFacts, SpaceManager};
+use merlin_state::store::{BrowserState, BrowserStore, Effect, PopoverName, SpaceMove};
 
 use crate::engine::Engine;
 use crate::prefs::{self, Prefs};
@@ -29,6 +30,8 @@ pub struct WindowModel {
     /// When tabs' hover cards open and close.
     pub(crate) cards: crate::hover_card::CardGate,
     pub(crate) card_timer: Option<gpui::Task<()>>,
+    /// Which space shows, and the tabs that join it.
+    spaces: SpaceManager,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -45,6 +48,7 @@ impl WindowModel {
                 // The spaces or the tabs' looks may have changed what shows.
                 this.store.refresh_overlay(&prefs::get(cx));
                 cx.notify();
+                this.sync_spaces(cx);
             })];
             Self {
                 engine: Engine::new(window_id.clone()),
@@ -56,6 +60,7 @@ impl WindowModel {
                 finishing_timer: None,
                 cards: crate::hover_card::card_gate(),
                 card_timer: None,
+                spaces: SpaceManager::default(),
                 _subscriptions: subscriptions,
             }
         })
@@ -122,6 +127,7 @@ impl WindowModel {
             Ok(Answer::Snapshot(snapshot)) => {
                 let accepted = self.store.accept_snapshot(*snapshot, &prefs::get(cx));
                 cx.notify();
+                self.sync_spaces(cx);
                 accepted
             }
             Ok(_) => false,
@@ -151,6 +157,7 @@ impl WindowModel {
         for effect in effects {
             self.run_effect(effect, cx);
         }
+        self.sync_spaces(cx);
         self.load_missing_favicons(cx);
         self.follow_downloads(cx);
         self.drop_lost_card(cx);
@@ -200,9 +207,92 @@ impl WindowModel {
                 }
             }
             Effect::SpaceCommand { verb, arg, space_id } => {
-                log::info!("space command {verb} {arg} {space_id}: spaces arrive with the sidebar (phase 3.2)");
+                self.with_spaces(cx, |manager, facts| manager.command(facts, &verb, &arg, &space_id));
             }
             Effect::PanicInTimer => crate::gpui_app::later(|_| panic!("test.shell: an uncaught error from a timer")),
+        }
+    }
+
+    /// Brings the space showing in line with Chromium's tabs and the spaces.
+    pub(crate) fn sync_spaces(&mut self, cx: &mut Context<Self>) {
+        self.with_spaces(cx, |manager, facts| manager.sync(facts));
+    }
+
+    /// Takes a step of the space manager with the window's facts, and
+    /// carries out what it returns.
+    pub(crate) fn with_spaces(
+        &mut self,
+        cx: &mut Context<Self>,
+        step: impl FnOnce(&mut SpaceManager, &SpaceFacts<'_>) -> Vec<SpaceEffect>,
+    ) {
+        let mut step = Some(step);
+        self.step_spaces(true, cx, &mut |manager, facts| step.take().map_or_else(Vec::new, |step| step(manager, facts)));
+    }
+
+    fn step_spaces(
+        &mut self,
+        first: bool,
+        cx: &mut Context<Self>,
+        step: &mut dyn FnMut(&mut SpaceManager, &SpaceFacts<'_>) -> Vec<SpaceEffect>,
+    ) {
+        let prefs = prefs::get(cx);
+        let snapshot = self.store.state.engine_snapshot.clone();
+        let active = self.store.state.active_space.clone();
+        let last = self.store.state.last_selected.clone();
+        let facts = SpaceFacts {
+            snapshot: snapshot.as_deref(),
+            spaces: &prefs.spaces,
+            closed: &prefs.closed_spaces,
+            loaded: prefs.spaces_loaded,
+            active: active.as_deref(),
+            last_selected: &last,
+            now: crate::recovery::now_ms(),
+        };
+        let effects = step(&mut self.spaces, &facts);
+        let mut shown = false;
+        for effect in effects {
+            match effect {
+                // Every window hears of it and takes another step.
+                SpaceEffect::Save { spaces, closed } => prefs::set_spaces(cx, spaces, closed),
+                SpaceEffect::Call(call) => {
+                    let told = matches!(call, Call::SpacesActivate { .. });
+                    if !self.run(call, cx) && told {
+                        self.spaces.forget_told();
+                    }
+                }
+                SpaceEffect::Ask(request) => {
+                    let answer = self.engine.request(&request, cx);
+                    cx.spawn(async move |this, cx| {
+                        if let Err(error) = answer.await {
+                            let _ = this.update(cx, |this, cx| this.fail(error.0, cx));
+                        }
+                    })
+                    .detach();
+                }
+                SpaceEffect::Show { id, direction } => {
+                    let serial = self.store.state.space_move.map_or(1, |m| m.serial + 1);
+                    self.store.state.active_space = Some(id);
+                    if let Some(direction) = direction {
+                        self.store.state.space_move = Some(SpaceMove { direction, serial });
+                    }
+                    self.refresh_overlay(&prefs::get(cx), cx);
+                    shown = true;
+                }
+                SpaceEffect::SetActive(id) => {
+                    if self.store.state.active_space != id {
+                        self.store.state.active_space = id;
+                        self.refresh_overlay(&prefs::get(cx), cx);
+                    }
+                }
+                SpaceEffect::Remember { space, tab } => {
+                    self.store.state.last_selected.insert(space, tab);
+                }
+                SpaceEffect::Fail(message) => self.fail(message, cx),
+            }
+        }
+        // What the window shows changed: look again, once.
+        if shown && first {
+            self.step_spaces(false, cx, &mut |manager, facts| manager.sync(facts));
         }
     }
 

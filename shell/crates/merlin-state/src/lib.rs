@@ -21,6 +21,7 @@ pub mod private_site_prefs;
 pub mod prompts;
 pub mod recovery;
 pub mod security;
+pub mod space_manager;
 pub mod spaces;
 pub mod splits;
 pub mod store;
