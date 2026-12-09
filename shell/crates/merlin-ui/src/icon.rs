@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{img, prelude::*, App, Global, ImageSource, ObjectFit, RenderImage, SharedString, Window};
+use gpui::{App, Global, ImageSource, ObjectFit, RenderImage, SharedString, Window, img, prelude::*};
 use image::{Frame, RgbaImage};
 use merlin_theme::tokens::geometry;
 use merlin_theme::{Rgba, Role, Theme};

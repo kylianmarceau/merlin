@@ -3,18 +3,15 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    div, prelude::*, AnyElement, App, ClickEvent, ElementId, FontWeight, Role as AxRole, SharedString,
-    Window,
-};
+use gpui::{AnyElement, App, ClickEvent, ElementId, FontWeight, Role as AxRole, SharedString, Window, div, prelude::*};
+use merlin_theme::Role;
 use merlin_theme::motion::{press_scale, spring};
 use merlin_theme::tokens::{font, geometry, opacity, space};
-use merlin_theme::Role;
 
-use crate::icon::{icon, IconSize, IconWeight};
+use crate::icon::{IconSize, IconWeight, icon};
 use crate::motion::use_spring;
 use crate::press::Interaction;
-use crate::style::{color, pt, text, theme, Radius, TextVariant, Tokens};
+use crate::style::{Radius, TextVariant, Tokens, color, pt, text, theme};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -341,8 +338,7 @@ impl RenderOnce for IconButton {
         let tone = self.tone.unwrap_or(if self.disabled { Role::IconDisabled } else { look.icon });
         let glyph: AnyElement = match self.art {
             Some(art) => art,
-            None => icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, &theme, window, cx)
-                .into_any_element(),
+            None => icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, &theme, window, cx).into_any_element(),
         };
         let side = pt(self.size.side());
         let button = div()
@@ -421,11 +417,7 @@ impl RenderOnce for RoundButton {
         );
         let focused = interaction.focus.is_focused(window);
         let side = pt(geometry::ROUND);
-        let (rest, glyph) = if self.soft {
-            (Role::RoundSoft, Role::RoundSoftGlyph)
-        } else {
-            (Role::RoundFill, Role::RoundGlyph)
-        };
+        let (rest, glyph) = if self.soft { (Role::RoundSoft, Role::RoundSoftGlyph) } else { (Role::RoundFill, Role::RoundGlyph) };
         let button = div()
             .id(self.id.clone())
             .role(AxRole::Button)

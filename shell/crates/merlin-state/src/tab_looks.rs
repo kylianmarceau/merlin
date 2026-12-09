@@ -70,7 +70,8 @@ mod tests {
     use crate::testing::snapshot_with;
 
     fn snapshot() -> Arc<Snapshot> {
-        let tab = |id: &str| Tab { id: id.into(), title: format!("Page {id}"), url: format!("https://{id}.test/"), ..Tab::default() };
+        let tab =
+            |id: &str| Tab { id: id.into(), title: format!("Page {id}"), url: format!("https://{id}.test/"), ..Tab::default() };
         snapshot_with(vec![tab("a"), tab("b")], None)
     }
 

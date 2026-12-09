@@ -24,10 +24,7 @@ pub(crate) fn install(api: &'static MerlinEngineApi) {
 
 /// The engine, on Chromium's UI thread. `None` before startup, and in tests.
 pub fn engine() -> Option<Engine> {
-    ENGINE.with(Cell::get).map(|api| Engine {
-        api,
-        _main_thread: PhantomData,
-    })
+    ENGINE.with(Cell::get).map(|api| Engine { api, _main_thread: PhantomData })
 }
 
 /// Chromium's engine interface. Copy it freely; it only works on the UI thread.
@@ -79,11 +76,7 @@ impl Engine {
         // valid until `unsubscribe`, which `Subscription::drop` calls before
         // freeing it.
         let id = unsafe { (self.api.subscribe)(deliver, context.cast()) };
-        Subscription {
-            engine: *self,
-            id,
-            context,
-        }
+        Subscription { engine: *self, id, context }
     }
 
     /// Puts `tab`'s page view inside `parent`, which must be in the window.
@@ -92,8 +85,7 @@ impl Engine {
         let (window, tab) = (c_string(window).ok()?, c_string(tab).ok()?);
         // SAFETY: The strings are valid for the call and `parent` is a live
         // `NSView` (the `RawView` contract).
-        let page =
-            unsafe { (self.api.attach_page)(window.as_ptr(), tab.as_ptr(), parent.as_ptr()) };
+        let page = unsafe { (self.api.attach_page)(window.as_ptr(), tab.as_ptr(), parent.as_ptr()) };
         NonNull::new(page).map(RawView::from_non_null)
     }
 

@@ -4,8 +4,8 @@
 
 use merlin_protocol::vocabulary::AppearanceAccent as Accent;
 
-use crate::color::{c, contrast_ratio, thousandths, Rgba};
-use crate::palette::{dark_ink, ink, scale, with_alpha, Mode, Role};
+use crate::color::{Rgba, c, contrast_ratio, thousandths};
+use crate::palette::{Mode, Role, dark_ink, ink, scale, with_alpha};
 
 fn white() -> Rgba {
     ink(0)
@@ -101,7 +101,8 @@ pub fn start_falcon(mode: Mode, accent: Accent, space_color: Option<&str>) -> St
     let (mut paint, mut ring) = (a.base, a.ring);
     if let Some(space) = space_color.and_then(Rgba::parse_opaque_hex) {
         // A custom colour can be as dark as the page: lift it until the falcon reads.
-        paint = readable(space, if dark { dark_ink(850) } else { ink(25) }, if dark { white() } else { black() }, FALCON_CONTRAST);
+        paint =
+            readable(space, if dark { dark_ink(850) } else { ink(25) }, if dark { white() } else { black() }, FALCON_CONTRAST);
         ring = paint.mix(if dark { black() } else { white() }, if dark { 0.3 } else { 0.35 });
     }
     StartFalcon {
@@ -162,11 +163,7 @@ pub fn site_chrome(mode: Mode, site: Option<&str>, style: ToolbarColor, follow_s
     let plain = if light { ink(0) } else { dark_ink(900) };
     let tint = |colour: Rgba| {
         follow_shell.then(|| {
-            if light {
-                with_alpha(colour.mix(white(), 0.72), 0.86)
-            } else {
-                with_alpha(colour.mix(dark_ink(950), 0.8), 0.88)
-            }
+            if light { with_alpha(colour.mix(white(), 0.72), 0.86) } else { with_alpha(colour.mix(dark_ink(950), 0.8), 0.88) }
         })
     };
     let plain_chrome = SiteChrome { bar: plain, shell: None, roles: Vec::new(), seamless: false };
@@ -221,16 +218,10 @@ pub fn site_chrome(mode: Mode, site: Option<&str>, style: ToolbarColor, follow_s
     }
     let bar = if light { site.mix(white, 0.86) } else { site.mix(dark_ink(900), 0.8) };
     let toward = if light { black } else { white };
-    let text = if light {
-        readable(site.mix(black, 0.5), bar, black, 4.5)
-    } else {
-        readable(site.mix(white, 0.75), bar, white, 7.0)
-    };
-    let icon = if light {
-        readable(site.mix(black, 0.4), bar, black, 3.0)
-    } else {
-        readable(site.mix(white, 0.6), bar, white, 3.0)
-    };
+    let text =
+        if light { readable(site.mix(black, 0.5), bar, black, 4.5) } else { readable(site.mix(white, 0.75), bar, white, 7.0) };
+    let icon =
+        if light { readable(site.mix(black, 0.4), bar, black, 3.0) } else { readable(site.mix(white, 0.6), bar, white, 3.0) };
     let muted = readable(text.mix(bar, 0.35), bar, toward, 4.5);
     let wash = if light { text } else { white };
     use Role::*;

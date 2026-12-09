@@ -1,10 +1,10 @@
 //! Dividers (`Divider.tsx`) and key caps (`KeyCap.tsx`).
 
-use gpui::{div, prelude::*, App, SharedString, Window};
-use merlin_theme::tokens::{font, geometry};
+use gpui::{App, SharedString, Window, div, prelude::*};
 use merlin_theme::Role;
+use merlin_theme::tokens::{font, geometry};
 
-use crate::style::{color, pt, text, theme, Radius, Space, TextVariant, Tokens};
+use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
 
 /// A hairline across (or, `vertical`, down) its container.
 #[derive(IntoElement, Clone, Copy, Debug)]

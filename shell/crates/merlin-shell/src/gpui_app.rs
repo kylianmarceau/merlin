@@ -48,11 +48,7 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
     let app = handle.to_async();
     let executor = app.foreground_executor().clone();
     GPUI.with(|gpui| {
-        let _ = gpui.set(Gpui {
-            _handle: handle,
-            app,
-            executor,
-        });
+        let _ = gpui.set(Gpui { _handle: handle, app, executor });
     });
     crate::trace::mark("gpui-started");
 }
@@ -65,9 +61,7 @@ pub fn later(work: impl FnOnce(&mut App) + 'static) {
             return;
         };
         let app = gpui.app.clone();
-        gpui.executor
-            .spawn(async move { app.update(work) })
-            .detach();
+        gpui.executor.spawn(async move { app.update(work) }).detach();
     });
 }
 
@@ -96,9 +90,9 @@ pub fn receive(json: &str) {
     };
     let schedule = EVENTS.with_borrow_mut(|queue| {
         if let EngineEvent::Snapshot { snapshot } = &event {
-            queue.events.retain(|queued| {
-                !matches!(queued, EngineEvent::Snapshot { snapshot: old } if old.window_id == snapshot.window_id)
-            });
+            queue.events.retain(
+                |queued| !matches!(queued, EngineEvent::Snapshot { snapshot: old } if old.window_id == snapshot.window_id),
+            );
         }
         queue.events.push(event);
         !std::mem::replace(&mut queue.scheduled, true)

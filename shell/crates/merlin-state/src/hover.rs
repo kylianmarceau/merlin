@@ -43,16 +43,7 @@ pub struct HoverGate<O, P> {
 
 impl<O: Clone + PartialEq, P: Clone> HoverGate<O, P> {
     pub fn new(timing: HoverTiming) -> Self {
-        Self {
-            timing,
-            shown: None,
-            pointer: None,
-            on_popup: false,
-            quiet: None,
-            waiting: None,
-            closing: None,
-            warm_until: 0,
-        }
+        Self { timing, shown: None, pointer: None, on_popup: false, quiet: None, waiting: None, closing: None, warm_until: 0 }
     }
 
     /// The pop-up showing now and its owner.
@@ -82,8 +73,7 @@ impl<O: Clone + PartialEq, P: Clone> HoverGate<O, P> {
                     let Some(Waiting { owner, place, .. }) = self.waiting.take() else {
                         return;
                     };
-                    if self.pointer.as_ref() == Some(&owner) && self.quiet.as_ref() != Some(&owner)
-                    {
+                    if self.pointer.as_ref() == Some(&owner) && self.quiet.as_ref() != Some(&owner) {
                         self.reveal(owner, place);
                     }
                 }
@@ -121,8 +111,7 @@ impl<O: Clone + PartialEq, P: Clone> HoverGate<O, P> {
     /// A pop-up whose owner no longer has the pointer, and which the
     /// pointer isn't on either.
     fn stale(&self) -> bool {
-        self.shown_owner()
-            .is_some_and(|owner| self.pointer.as_ref() != Some(owner) && !self.on_popup)
+        self.shown_owner().is_some_and(|owner| self.pointer.as_ref() != Some(owner) && !self.on_popup)
     }
 
     fn close_soon(&mut self, now: u64) {
@@ -163,11 +152,7 @@ impl<O: Clone + PartialEq, P: Clone> HoverGate<O, P> {
             self.reveal(owner, place);
             return;
         }
-        self.waiting = Some(Waiting {
-            owner,
-            place,
-            at: now + self.timing.open,
-        });
+        self.waiting = Some(Waiting { owner, place, at: now + self.timing.open });
     }
 
     /// The pointer left `owner`. Its pop-up closes (after `close`, so it
@@ -245,14 +230,7 @@ mod tests {
 
     impl Lab {
         fn new(close: u64) -> Self {
-            Self {
-                gate: HoverGate::new(HoverTiming {
-                    open: 500,
-                    warm: 300,
-                    close,
-                }),
-                now: 0,
-            }
+            Self { gate: HoverGate::new(HoverTiming { open: 500, warm: 300, close }), now: 0 }
         }
         fn advance(&mut self, ms: u64) {
             self.now += ms;
@@ -311,11 +289,7 @@ mod tests {
         lab.leave("a");
         assert_eq!(lab.showing(), None, "a goes");
         lab.place("b", "b");
-        assert_eq!(
-            lab.showing(),
-            Some(("b", "b")),
-            "b opens at once, the tooltips being warm"
-        );
+        assert_eq!(lab.showing(), Some(("b", "b")), "b opens at once, the tooltips being warm");
     }
 
     #[test]
@@ -409,11 +383,7 @@ mod tests {
         assert_eq!(lab.showing(), None);
         lab.place("a", "a");
         lab.advance(10_000);
-        assert_eq!(
-            lab.showing(),
-            None,
-            "the owner under the pointer stays quiet until entered again"
-        );
+        assert_eq!(lab.showing(), None, "the owner under the pointer stays quiet until entered again");
         lab.leave("a");
         lab.enter("b");
         lab.place("b", "b");

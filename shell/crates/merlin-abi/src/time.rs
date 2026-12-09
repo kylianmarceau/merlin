@@ -4,11 +4,7 @@
 /// `MERLIN_STARTUP_TRACE` reports them. `None` if the kernel won't say.
 pub fn ms_since_process_start() -> Option<f64> {
     let start = process_start_ms()?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs_f64()
-        * 1000.0;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64() * 1000.0;
     Some(now - start)
 }
 
@@ -20,15 +16,7 @@ fn process_start_ms() -> Option<f64> {
         let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
         // SAFETY: getpid has no preconditions; `info` is a buffer of `size`
         // bytes for PROC_PIDTBSDINFO's answer about this process.
-        let written = unsafe {
-            libc::proc_pidinfo(
-                libc::getpid(),
-                libc::PROC_PIDTBSDINFO,
-                0,
-                (&raw mut info).cast(),
-                size,
-            )
-        };
+        let written = unsafe { libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
         if written != size {
             return None;
         }

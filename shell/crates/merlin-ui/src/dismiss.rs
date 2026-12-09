@@ -49,13 +49,7 @@ impl Global for Dismissers {}
 
 /// Registers the popover under `id` for this frame. `escape` lets Escape
 /// close it; the address field's own suggestions leave Escape to the field.
-pub fn register(
-    id: impl Into<ElementId>,
-    escape: bool,
-    close: OnClose,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub fn register(id: impl Into<ElementId>, escape: bool, close: OnClose, window: &mut Window, cx: &mut App) {
     let next = cx.default_global::<Dismissers>().next;
     let token = window.use_keyed_state(id, cx, |_, _| Rc::new(Token { order: next }));
     let token = token.read(cx).clone();
@@ -64,16 +58,8 @@ pub fn register(
     if token.order == dismissers.next {
         dismissers.next += 1;
     }
-    dismissers
-        .entries
-        .retain(|entry| entry.alive.strong_count() > 0 && entry.order != token.order);
-    dismissers.entries.push(Entry {
-        window: window_id,
-        order: token.order,
-        escape,
-        alive: Rc::downgrade(&token),
-        close,
-    });
+    dismissers.entries.retain(|entry| entry.alive.strong_count() > 0 && entry.order != token.order);
+    dismissers.entries.push(Entry { window: window_id, order: token.order, escape, alive: Rc::downgrade(&token), close });
     dismissers.entries.sort_by_key(|entry| entry.order);
 }
 
@@ -102,10 +88,7 @@ pub fn escape(window: &mut Window, cx: &mut App) -> bool {
 
 /// `window` went to the back: every popover in it closes.
 pub fn blur(window: &mut Window, cx: &mut App) {
-    for (_, _, close) in live(window.window_handle().window_id(), cx)
-        .into_iter()
-        .rev()
-    {
+    for (_, _, close) in live(window.window_handle().window_id(), cx).into_iter().rev() {
         close(CloseReason::Blur, window, cx);
     }
 }
@@ -113,9 +96,6 @@ pub fn blur(window: &mut Window, cx: &mut App) {
 /// Whether any popover is open in `window`.
 pub fn any_open(window: &Window, cx: &App) -> bool {
     let id = window.window_handle().window_id();
-    cx.try_global::<Dismissers>().is_some_and(|d| {
-        d.entries
-            .iter()
-            .any(|entry| entry.window == id && entry.alive.strong_count() > 0)
-    })
+    cx.try_global::<Dismissers>()
+        .is_some_and(|d| d.entries.iter().any(|entry| entry.window == id && entry.alive.strong_count() > 0))
 }

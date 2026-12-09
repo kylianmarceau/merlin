@@ -35,7 +35,13 @@ pub fn current_suggestions(omnibox: Option<&Omnibox>) -> &[Suggestion] {
 }
 
 /// A new query; the field's last rows stay, greyed, until its own arrive.
-pub fn start_query(current: Option<&Omnibox>, query_id: &str, text: &str, owner: SearchOwner, address_dark: Option<bool>) -> Omnibox {
+pub fn start_query(
+    current: Option<&Omnibox>,
+    query_id: &str,
+    text: &str,
+    owner: SearchOwner,
+    address_dark: Option<bool>,
+) -> Omnibox {
     let kept = current.filter(|c| c.owner == owner);
     Omnibox {
         query_id: query_id.into(),
@@ -89,7 +95,14 @@ mod tests {
     use merlin_protocol::SuggestionKind;
 
     fn row(url: &str) -> Suggestion {
-        Suggestion { kind: SuggestionKind::Url, title: url.into(), detail: String::new(), url: url.into(), completion: String::new(), default: false }
+        Suggestion {
+            kind: SuggestionKind::Url,
+            title: url.into(),
+            detail: String::new(),
+            url: url.into(),
+            completion: String::new(),
+            default: false,
+        }
     }
     fn youtube() -> Suggestion {
         Suggestion { default: true, completion: "tube.com".into(), ..row("https://youtube.com/") }
@@ -128,11 +141,17 @@ mod tests {
 
     #[test]
     fn replies_out_of_order_a_late_answer_to_an_older_query_never_takes_over() {
-        let o = typed(vec![Step::Text("q1", "you"), Step::Text("q2", "your"), Step::Rows("q2", vec![your_dictionary()]),
-            Step::Rows("q1", vec![youtube(), search()])]);
+        let o = typed(vec![
+            Step::Text("q1", "you"),
+            Step::Text("q2", "your"),
+            Step::Rows("q2", vec![your_dictionary()]),
+            Step::Rows("q1", vec![youtube(), search()]),
+        ]);
         assert_eq!(current_suggestions(o.as_ref()), [your_dictionary()]);
-        assert_eq!(suggestion_choice(o.as_ref(), 0),
-            Some(SuggestionChoice { query_id: "q2".into(), index: 0, url: "https://yourdictionary.com/".into() }));
+        assert_eq!(
+            suggestion_choice(o.as_ref(), 0),
+            Some(SuggestionChoice { query_id: "q2".into(), index: 0, url: "https://yourdictionary.com/".into() })
+        );
     }
 
     #[test]
@@ -140,15 +159,25 @@ mod tests {
         let o = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube(), search()])]);
         let moved = move_selection(o.as_ref(), 1);
         assert_eq!(moved.as_ref().unwrap().selected, 1);
-        assert_eq!(suggestion_choice(moved.as_ref(), 1), Some(SuggestionChoice { query_id: "q1".into(), index: 1, url: search().url }));
+        assert_eq!(
+            suggestion_choice(moved.as_ref(), 1),
+            Some(SuggestionChoice { query_id: "q1".into(), index: 1, url: search().url })
+        );
         assert_eq!(suggestion_choice(moved.as_ref(), 2), None);
     }
 
     #[test]
     fn once_the_new_rows_arrive_they_can_be_chosen_again_and_only_they() {
-        let o = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube(), search()]), Step::Text("q2", "your"),
-            Step::Rows("q2", vec![your_dictionary()])]);
-        assert_eq!(suggestion_choice(o.as_ref(), 0), Some(SuggestionChoice { query_id: "q2".into(), index: 0, url: your_dictionary().url }));
+        let o = typed(vec![
+            Step::Text("q1", "you"),
+            Step::Rows("q1", vec![youtube(), search()]),
+            Step::Text("q2", "your"),
+            Step::Rows("q2", vec![your_dictionary()]),
+        ]);
+        assert_eq!(
+            suggestion_choice(o.as_ref(), 0),
+            Some(SuggestionChoice { query_id: "q2".into(), index: 0, url: your_dictionary().url })
+        );
         assert_eq!(suggestion_choice(o.as_ref(), 1), None);
     }
 

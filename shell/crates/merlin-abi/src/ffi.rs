@@ -15,21 +15,12 @@ pub type EventCallback = unsafe extern "C" fn(json: *const c_char, context: *mut
 pub struct MerlinEngineApi {
     pub abi_version: u32,
     pub struct_size: u32,
-    pub call: unsafe extern "C" fn(
-        window: *const c_char,
-        method: *const c_char,
-        json: *const c_char,
-    ) -> *mut c_char,
+    pub call: unsafe extern "C" fn(window: *const c_char, method: *const c_char, json: *const c_char) -> *mut c_char,
     pub release_string: unsafe extern "C" fn(json: *mut c_char),
     pub subscribe: unsafe extern "C" fn(callback: EventCallback, context: *mut c_void) -> u64,
     pub unsubscribe: unsafe extern "C" fn(subscription: u64),
-    pub attach_page: unsafe extern "C" fn(
-        window: *const c_char,
-        tab: *const c_char,
-        parent_nsview: *mut c_void,
-    ) -> *mut c_void,
-    pub detach_page:
-        unsafe extern "C" fn(window: *const c_char, tab: *const c_char, parent_nsview: *mut c_void),
+    pub attach_page: unsafe extern "C" fn(window: *const c_char, tab: *const c_char, parent_nsview: *mut c_void) -> *mut c_void,
+    pub detach_page: unsafe extern "C" fn(window: *const c_char, tab: *const c_char, parent_nsview: *mut c_void),
 }
 
 /// `MerlinEngineGetAPIFn`.
@@ -48,8 +39,7 @@ pub struct MerlinShellApi {
     pub release_root: extern "C" fn(root_nsview: *mut c_void),
     pub shutdown: extern "C" fn(),
     pub prewarm: extern "C" fn(),
-    pub clear_webkit_data:
-        extern "C" fn(json: *const c_char, done: Option<WebKitDataDone>, context: *mut c_void),
+    pub clear_webkit_data: extern "C" fn(json: *const c_char, done: Option<WebKitDataDone>, context: *mut c_void),
     pub reload: extern "C" fn(reason: *const c_char),
 }
 

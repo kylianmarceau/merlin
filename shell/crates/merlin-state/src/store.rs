@@ -15,12 +15,12 @@ use merlin_protocol::{Call, Download, EngineEvent, Snapshot, Tab};
 
 use crate::favourite_grid::GridZone;
 use crate::geometry::{Panes, Rect};
-use crate::omnibox::{accept_results, Omnibox};
+use crate::omnibox::{Omnibox, accept_results};
 use crate::pinned::PinnedHome;
 use crate::prefs::{CommandBarPlace, ShellPrefs};
 use crate::spaces::{own_spaces, space_view};
-use crate::tab_drag::{remember_active, TabDrag};
-use crate::tab_looks::{dress_snapshot, TabLooks};
+use crate::tab_drag::{TabDrag, remember_active};
+use crate::tab_looks::{TabLooks, dress_snapshot};
 use crate::workspace_theme::WorkspaceTheme;
 
 /// A sheet or dialog over the window. `Location` is ⌘L's centred field.
@@ -72,13 +72,26 @@ pub struct HoverCard {
 /// Naming a tab group, a tab, a folder or a space.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GroupDialog {
-    New { tab_id: String },
-    Rename { group_id: String },
-    RenameTab { tab_id: String },
-    RenameFolder { folder_id: String },
+    New {
+        tab_id: String,
+    },
+    Rename {
+        group_id: String,
+    },
+    RenameTab {
+        tab_id: String,
+    },
+    RenameFolder {
+        folder_id: String,
+    },
     /// A new space with the colour it will take, and whether it keeps data of its own.
-    NewSpace { theme: Option<WorkspaceTheme>, own_data: bool },
-    RenameSpace { space_id: String },
+    NewSpace {
+        theme: Option<WorkspaceTheme>,
+        own_data: bool,
+    },
+    RenameSpace {
+        space_id: String,
+    },
 }
 
 /// A notice under the toolbar. `serial` tells notices with the same words apart.
@@ -387,7 +400,9 @@ impl BrowserStore {
         }
         self.state.peeking = self.state.peeking && snapshot.modal.sidebar_hidden.unwrap_or(false);
         let modal = &snapshot.modal;
-        let changed = before.as_ref().is_none_or(|b| b.modal.message != modal.message || b.modal.message_is_error != modal.message_is_error);
+        let changed = before
+            .as_ref()
+            .is_none_or(|b| b.modal.message != modal.message || b.modal.message_is_error != modal.message_is_error);
         if !modal.message.is_empty() && changed {
             let (text, is_error) = (modal.message.clone(), modal.message_is_error.unwrap_or(false));
             let serial = self.next_serial();
@@ -453,8 +468,8 @@ impl BrowserStore {
             "downloads" => Panel::Downloads,
             _ => Panel::Updates,
         };
-        self.state.return_to_page =
-            matches!(panel, Panel::Settings | Panel::History | Panel::Bookmarks | Panel::Downloads) || (panel == Panel::NewTab && self.state.return_to_page);
+        self.state.return_to_page = matches!(panel, Panel::Settings | Panel::History | Panel::Bookmarks | Panel::Downloads)
+            || (panel == Panel::NewTab && self.state.return_to_page);
         if panel == Panel::NewTab {
             self.state.return_to_page = false;
         }
@@ -662,7 +677,8 @@ mod tests {
             completion: "mple.com".into(),
             default: true,
         };
-        let results = |id: &str| EngineEvent::OmniboxResults { window_id: "w".into(), query_id: id.into(), items: vec![item.clone()] };
+        let results =
+            |id: &str| EngineEvent::OmniboxResults { window_id: "w".into(), query_id: id.into(), items: vec![item.clone()] };
         store.handle_event(results("q1"), &prefs());
         assert!(store.state.omnibox.as_ref().unwrap().items.is_empty());
         store.handle_event(results("q2"), &prefs());
@@ -788,15 +804,30 @@ mod tests {
 
     #[test]
     fn a_pinned_tab_remembers_the_page_it_was_pinned_on_until_it_is_unpinned_or_closes() {
-        let pinned = |id: &str, url: &str, pinned: bool| Tab { id: id.into(), title: url.into(), url: url.into(), pinned, ..Tab::default() };
+        let pinned = |id: &str, url: &str, pinned: bool| Tab {
+            id: id.into(),
+            title: url.into(),
+            url: url.into(),
+            pinned,
+            ..Tab::default()
+        };
         let mut store = BrowserStore::new("w");
-        store.accept_snapshot(with_tabs(1, vec![pinned("1", "merlin://newtab", true), pinned("2", "https://b.test/", false)], None), &prefs());
+        store.accept_snapshot(
+            with_tabs(1, vec![pinned("1", "merlin://newtab", true), pinned("2", "https://b.test/", false)], None),
+            &prefs(),
+        );
         assert!(store.state.pinned_homes.is_empty());
-        store.accept_snapshot(with_tabs(2, vec![pinned("1", "https://a.test/", true), pinned("2", "https://b.test/", true)], None), &prefs());
+        store.accept_snapshot(
+            with_tabs(2, vec![pinned("1", "https://a.test/", true), pinned("2", "https://b.test/", true)], None),
+            &prefs(),
+        );
         let homes = store.state.pinned_homes.clone();
         assert_eq!(homes["1"].url, "https://a.test/");
         assert_eq!(homes["2"].url, "https://b.test/");
-        store.accept_snapshot(with_tabs(3, vec![pinned("1", "https://a.test/elsewhere", true), pinned("2", "https://b.test/", true)], None), &prefs());
+        store.accept_snapshot(
+            with_tabs(3, vec![pinned("1", "https://a.test/elsewhere", true), pinned("2", "https://b.test/", true)], None),
+            &prefs(),
+        );
         assert_eq!(store.state.pinned_homes, homes);
         assert!(away_from_home(&store.state.snapshot.as_ref().unwrap().tabs[0], homes.get("1")));
         assert!(!away_from_home(&pinned("2", "https://b.test/#top", true), homes.get("2")));
@@ -830,7 +861,8 @@ mod tests {
     #[test]
     fn a_hover_card_goes_when_the_keyboard_moves_on() {
         let mut store = BrowserStore::new("w");
-        let tabs = |ids: &[&str]| ids.iter().map(|id| Tab { url: format!("https://{id}.test/"), ..tab(id, id) }).collect::<Vec<_>>();
+        let tabs =
+            |ids: &[&str]| ids.iter().map(|id| Tab { url: format!("https://{id}.test/"), ..tab(id, id) }).collect::<Vec<_>>();
         store.accept_snapshot(with_tabs(1, tabs(&["a", "b"]), Some("b")), &prefs());
         store.state.hover_card = Some(card("a"));
         store.accept_snapshot(with_tabs(2, tabs(&["a", "b", "c"]), Some("c")), &prefs());

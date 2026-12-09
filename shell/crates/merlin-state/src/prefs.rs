@@ -8,11 +8,11 @@
 
 use std::fmt;
 
-use crate::engines::{parse_site_engines, SiteEngines};
-use crate::favourite_folders::{parse_folders, FavouriteFolder};
+use crate::engines::{SiteEngines, parse_site_engines};
+use crate::favourite_folders::{FavouriteFolder, parse_folders};
 use crate::private_site_prefs::PrivateSitePrefs;
-use crate::spaces::{read_space_catalog, write_space_catalog, Space};
-use crate::workspace_theme::{parse_workspace_theme, WorkspaceTheme};
+use crate::spaces::{Space, read_space_catalog, write_space_catalog};
+use crate::workspace_theme::{WorkspaceTheme, parse_workspace_theme};
 
 /// Where preferences are kept: `MerlinShell.<key>` in user defaults.
 pub trait PreferenceStore {

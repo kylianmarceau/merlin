@@ -18,7 +18,7 @@ use merlin_protocol::{Snapshot, Tab};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::workspace_theme::{parse_workspace_theme, WorkspaceTheme};
+use crate::workspace_theme::{WorkspaceTheme, parse_workspace_theme};
 
 /// `Space`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,10 +100,34 @@ pub fn sharing_with(spaces: &[Space], id: &str) -> Vec<String> {
 
 /// The icons a space can take (Change Icon).
 pub const SPACE_ICONS: &[&str] = &[
-    "circle.fill", "house", "briefcase", "book", "graduationcap", "paintpalette",
-    "chevron.left.forwardslash.chevron.right", "leaf", "heart", "star", "flame", "bolt", "sparkles", "atom",
-    "cup.and.saucer", "music.note", "film", "gamecontroller", "camera", "cart", "airplane", "dumbbell", "pawprint",
-    "moon", "sun.max", "globe", "flag", "calendar",
+    "circle.fill",
+    "house",
+    "briefcase",
+    "book",
+    "graduationcap",
+    "paintpalette",
+    "chevron.left.forwardslash.chevron.right",
+    "leaf",
+    "heart",
+    "star",
+    "flame",
+    "bolt",
+    "sparkles",
+    "atom",
+    "cup.and.saucer",
+    "music.note",
+    "film",
+    "gamecontroller",
+    "camera",
+    "cart",
+    "airplane",
+    "dumbbell",
+    "pawprint",
+    "moon",
+    "sun.max",
+    "globe",
+    "flag",
+    "calendar",
 ];
 
 /// The most spaces Merlin keeps.
@@ -165,10 +189,7 @@ pub fn clean_name(name: &str) -> String {
 
 /// The file name a space would be saved under.
 pub fn saved_name_for(name: &str) -> String {
-    let plain: String = name
-        .nfkd()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ' ' | '-'))
-        .collect();
+    let plain: String = name.nfkd().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ' ' | '-')).collect();
     let dashed = plain.split_whitespace().collect::<Vec<_>>().join("-");
     let trimmed = dashed.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
     let cut: String = trimmed.chars().take(64).collect();
@@ -419,7 +440,13 @@ mod tests {
 
     #[test]
     fn a_space_shows_the_favourites_its_own_tabs_and_the_active_tab() {
-        let tabs = vec![Tab { pinned: true, ..tab("fav") }, in_space("a1", "a"), in_space("b1", "b"), tab("loose"), in_space("gone", "z")];
+        let tabs = vec![
+            Tab { pinned: true, ..tab("fav") },
+            in_space("a1", "a"),
+            in_space("b1", "b"),
+            tab("loose"),
+            in_space("gone", "z"),
+        ];
         let view = space_view(&snapshot_with(tabs.clone(), Some("a1")), &spaces(), Some("a"));
         assert_eq!(ids(&view.tabs), ["fav", "a1", "loose", "gone"]);
         let view = space_view(&snapshot_with(tabs.clone(), Some("b1")), &spaces(), Some("a"));
@@ -450,15 +477,18 @@ mod tests {
 
     #[test]
     fn strays_are_the_unpinned_tabs_with_no_space_or_a_space_that_is_gone() {
-        let tabs: Vec<Arc<Tab>> =
-            [Tab { pinned: true, ..tab("p") }, in_space("a1", "a"), tab("n"), in_space("z", "z")].into_iter().map(Arc::new).collect();
+        let tabs: Vec<Arc<Tab>> = [Tab { pinned: true, ..tab("p") }, in_space("a1", "a"), tab("n"), in_space("z", "z")]
+            .into_iter()
+            .map(Arc::new)
+            .collect();
         assert_eq!(ids(&strays(&tabs, &spaces())), ["n", "z"]);
         assert_eq!(ids(&tabs_of(&tabs, "b", &spaces(), "b")), ["n", "z"]);
     }
 
     #[test]
     fn arriving_in_a_space_shows_its_last_selected_tab_else_its_last_tab_else_none() {
-        let tabs: Vec<Arc<Tab>> = [in_space("b1", "b"), in_space("b2", "b"), in_space("a1", "a")].into_iter().map(Arc::new).collect();
+        let tabs: Vec<Arc<Tab>> =
+            [in_space("b1", "b"), in_space("b2", "b"), in_space("a1", "a")].into_iter().map(Arc::new).collect();
         assert_eq!(arrival_tab(&tabs, "b", &spaces(), "a", Some("b1")).unwrap().id, "b1");
         assert_eq!(arrival_tab(&tabs, "b", &spaces(), "a", Some("a1")).unwrap().id, "b2");
         assert!(arrival_tab(&tabs, "c", &spaces(), "a", None).is_none());
@@ -519,7 +549,8 @@ mod tests {
         assert_eq!(read[1].saved, None);
         assert!(parse_spaces(Some("nonsense"), MAX_SPACES).is_empty());
         assert!(parse_spaces(None, MAX_SPACES).is_empty());
-        let many: Vec<_> = (0..20).map(|i| serde_json::json!({ "id": format!("s{i}"), "name": format!("S{i}"), "icon": "house" })).collect();
+        let many: Vec<_> =
+            (0..20).map(|i| serde_json::json!({ "id": format!("s{i}"), "name": format!("S{i}"), "icon": "house" })).collect();
         assert_eq!(parse_spaces(Some(&serde_json::Value::from(many).to_string()), MAX_SPACES).len(), MAX_SPACES);
         assert_eq!(saved_spaces(&read), BTreeMap::from([("home".to_owned(), "a".to_owned())]));
     }
@@ -558,7 +589,13 @@ mod tests {
 
     #[test]
     fn deleting_the_last_space_with_some_data_deletes_the_data_never_homes() {
-        let all = vec![sp("home"), sp("study"), with_data("work", "Profile 1"), with_data("side", "Profile 1"), with_data("solo", "Profile 2")];
+        let all = vec![
+            sp("home"),
+            sp("study"),
+            with_data("work", "Profile 1"),
+            with_data("side", "Profile 1"),
+            with_data("solo", "Profile 2"),
+        ];
         assert!(data_left_unused(&all, "solo"));
         assert!(!data_left_unused(&all, "work"));
         let without_side: Vec<Space> = all.iter().filter(|s| s.id != "side").cloned().collect();
@@ -598,7 +635,8 @@ mod tests {
         let deleting = Space { deleting: true, ..with_data("gone", "Profile 2") };
         let old = read_space_catalog(Some(&serde_json::to_string(std::slice::from_ref(&shared)).unwrap()));
         assert_eq!(old, SpaceCatalog { spaces: vec![shared.clone()], closed_spaces: vec![] });
-        let next = read_space_catalog(Some(&write_space_catalog(&[shared.clone(), deleting.clone()], std::slice::from_ref(&closed))));
+        let next =
+            read_space_catalog(Some(&write_space_catalog(&[shared.clone(), deleting.clone()], std::slice::from_ref(&closed))));
         assert_eq!(next, SpaceCatalog { spaces: vec![shared.clone(), deleting], closed_spaces: vec![closed] });
         let all: Vec<Space> = next.spaces.iter().chain(&next.closed_spaces).cloned().collect();
         assert!(!data_left_unused(&all, &shared.id));

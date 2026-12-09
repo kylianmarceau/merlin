@@ -2,13 +2,13 @@
 //! own curves and springs (`fixtures/theme.json`, from `generate.mjs`).
 
 use merlin_protocol::vocabulary::AppearanceAccent as Accent;
+use merlin_theme::Rgba;
 use merlin_theme::chrome::{
-    control_glass, panel_glass, pinned_tile_ring, pinned_tile_tint, shell_tint_for, site_chrome, start_falcon, GlassLook, GlassState,
-    ToolbarColor,
+    GlassLook, GlassState, ToolbarColor, control_glass, panel_glass, pinned_tile_ring, pinned_tile_tint, shell_tint_for,
+    site_chrome, start_falcon,
 };
 use merlin_theme::motion::{Curve, Spring};
-use merlin_theme::palette::{palette, Mode, Role};
-use merlin_theme::Rgba;
+use merlin_theme::palette::{Mode, Role, palette};
 use serde_json::Value;
 
 fn fixture() -> Value {
@@ -69,7 +69,13 @@ fn site_colours_match_for_every_style_appearance_and_page() {
             "workspace" => ToolbarColor::Workspace,
             _ => ToolbarColor::White,
         };
-        let got = site_chrome(mode(&case["mode"]), case["site"].as_str(), style, case["followShell"].as_bool().unwrap(), case["surface"].as_str());
+        let got = site_chrome(
+            mode(&case["mode"]),
+            case["site"].as_str(),
+            style,
+            case["followShell"].as_bool().unwrap(),
+            case["surface"].as_str(),
+        );
         let want = &case["chrome"];
         let what = format!("{case}");
         same(got.bar, &want["bar"], &what);
@@ -90,7 +96,8 @@ fn site_colours_match_for_every_style_appearance_and_page() {
 fn glass_matches_for_every_look() {
     let fixture = fixture();
     for case in fixture["panelGlass"].as_array().unwrap() {
-        let got = panel_glass(mode(&case["mode"]), accent(&case["accent"]), &look(&case["look"]), case["backing"].as_f64().unwrap());
+        let got =
+            panel_glass(mode(&case["mode"]), accent(&case["accent"]), &look(&case["look"]), case["backing"].as_f64().unwrap());
         let what = format!("{case}");
         same(got.fill, &case["glass"]["fill"], &what);
         same(got.tint, &case["glass"]["tint"], &what);
@@ -103,7 +110,11 @@ fn glass_matches_for_every_look() {
             "pressed" => GlassState::Pressed,
             _ => GlassState::Active,
         };
-        same(control_glass(mode(&case["mode"]), accent(&case["accent"]), &look(&case["look"]), state), &case["glass"], &format!("{case}"));
+        same(
+            control_glass(mode(&case["mode"]), accent(&case["accent"]), &look(&case["look"]), state),
+            &case["glass"],
+            &format!("{case}"),
+        );
     }
     for case in fixture["shellTint"].as_array().unwrap() {
         let tint = Rgba::parse(case["tint"].as_str().unwrap()).unwrap();
@@ -157,7 +168,8 @@ fn springs_follow_react_natives_curves() {
             damping: s["damping"].as_f64().unwrap(),
             mass: s["mass"].as_f64().unwrap(),
         };
-        let (from, to, velocity) = (case["from"].as_f64().unwrap(), case["to"].as_f64().unwrap(), case["velocity"].as_f64().unwrap());
+        let (from, to, velocity) =
+            (case["from"].as_f64().unwrap(), case["to"].as_f64().unwrap(), case["velocity"].as_f64().unwrap());
         for point in case["points"].as_array().unwrap() {
             let t = point[0].as_f64().unwrap();
             let (position, speed) = spring.sample(from, to, velocity, t);

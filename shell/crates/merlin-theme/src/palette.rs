@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use merlin_protocol::vocabulary::AppearanceAccent as Accent;
 
-use crate::color::{c, Rgba};
+use crate::color::{Rgba, c};
 
 /// Light or dark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -114,53 +114,233 @@ fn build_scale(accent: Accent) -> Scale {
     match accent {
         Accent::Graphite => Scale {
             label: "Graphite",
-            light: Shades { base: c("#555555"), hover: c("#484848"), pressed: c("#3A3A3A"), soft: c("#E9E9E9"), soft_text: c("#414141"), ring: c("#818181"), shell: Some(c("rgba(228, 228, 228, 0.84)")), swatch: c("#C8C8C8") },
-            dark: Shades { base: c("#C3C3C3"), hover: c("#D5D5D5"), pressed: c("#AAAAAA"), soft: c("#333333"), soft_text: c("#E1E1E1"), ring: c("#8E8E8E"), shell: None, swatch: c("#575757") },
+            light: Shades {
+                base: c("#555555"),
+                hover: c("#484848"),
+                pressed: c("#3A3A3A"),
+                soft: c("#E9E9E9"),
+                soft_text: c("#414141"),
+                ring: c("#818181"),
+                shell: Some(c("rgba(228, 228, 228, 0.84)")),
+                swatch: c("#C8C8C8"),
+            },
+            dark: Shades {
+                base: c("#C3C3C3"),
+                hover: c("#D5D5D5"),
+                pressed: c("#AAAAAA"),
+                soft: c("#333333"),
+                soft_text: c("#E1E1E1"),
+                ring: c("#8E8E8E"),
+                shell: None,
+                swatch: c("#575757"),
+            },
         },
         Accent::Fern => Scale {
             label: "Sage",
-            light: Shades { base: c("#2F6B58"), hover: c("#285D4C"), pressed: c("#214E40"), soft: c("#E2EEE8"), soft_text: c("#24544A"), ring: c("#7FB39E"), shell: Some(c("rgba(222, 232, 225, 0.84)")), swatch: c("#B8D4C3") },
-            dark: Shades { base: c("#86C5A9"), hover: c("#9DD3BA"), pressed: c("#72B497"), soft: c("#1C3329"), soft_text: c("#BFE3D1"), ring: c("#4F8F75"), shell: None, swatch: c("#3C5A4C") },
+            light: Shades {
+                base: c("#2F6B58"),
+                hover: c("#285D4C"),
+                pressed: c("#214E40"),
+                soft: c("#E2EEE8"),
+                soft_text: c("#24544A"),
+                ring: c("#7FB39E"),
+                shell: Some(c("rgba(222, 232, 225, 0.84)")),
+                swatch: c("#B8D4C3"),
+            },
+            dark: Shades {
+                base: c("#86C5A9"),
+                hover: c("#9DD3BA"),
+                pressed: c("#72B497"),
+                soft: c("#1C3329"),
+                soft_text: c("#BFE3D1"),
+                ring: c("#4F8F75"),
+                shell: None,
+                swatch: c("#3C5A4C"),
+            },
         },
         Accent::Ocean => Scale {
             label: "Ocean",
-            light: Shades { base: c("#1F6688"), hover: c("#1A5875"), pressed: c("#154A62"), soft: c("#DDEBF3"), soft_text: c("#164E69"), ring: c("#74AFCB"), shell: Some(c("rgba(219, 231, 239, 0.84)")), swatch: c("#9FD0EA") },
-            dark: Shades { base: c("#79BCDD"), hover: c("#93CAE5"), pressed: c("#62AACF"), soft: c("#16303D"), soft_text: c("#B5DDF0"), ring: c("#4A8AAA"), shell: None, swatch: c("#2F5266") },
+            light: Shades {
+                base: c("#1F6688"),
+                hover: c("#1A5875"),
+                pressed: c("#154A62"),
+                soft: c("#DDEBF3"),
+                soft_text: c("#164E69"),
+                ring: c("#74AFCB"),
+                shell: Some(c("rgba(219, 231, 239, 0.84)")),
+                swatch: c("#9FD0EA"),
+            },
+            dark: Shades {
+                base: c("#79BCDD"),
+                hover: c("#93CAE5"),
+                pressed: c("#62AACF"),
+                soft: c("#16303D"),
+                soft_text: c("#B5DDF0"),
+                ring: c("#4A8AAA"),
+                shell: None,
+                swatch: c("#2F5266"),
+            },
         },
         Accent::Iris => Scale {
             label: "Ember",
-            light: Shades { base: c("#A4532E"), hover: c("#8F4727"), pressed: c("#7A3C21"), soft: c("#F5E4DA"), soft_text: c("#7E3E20"), ring: c("#D69A7B"), shell: Some(c("rgba(240, 229, 220, 0.84)")), swatch: c("#F6B49A") },
-            dark: Shades { base: c("#E59A72"), hover: c("#ECAD8B"), pressed: c("#D9875D"), soft: c("#3A2419"), soft_text: c("#F5CDB7"), ring: c("#B36D4B"), shell: None, swatch: c("#6B4232") },
+            light: Shades {
+                base: c("#A4532E"),
+                hover: c("#8F4727"),
+                pressed: c("#7A3C21"),
+                soft: c("#F5E4DA"),
+                soft_text: c("#7E3E20"),
+                ring: c("#D69A7B"),
+                shell: Some(c("rgba(240, 229, 220, 0.84)")),
+                swatch: c("#F6B49A"),
+            },
+            dark: Shades {
+                base: c("#E59A72"),
+                hover: c("#ECAD8B"),
+                pressed: c("#D9875D"),
+                soft: c("#3A2419"),
+                soft_text: c("#F5CDB7"),
+                ring: c("#B36D4B"),
+                shell: None,
+                swatch: c("#6B4232"),
+            },
         },
         Accent::Gold => Scale {
             label: "Gold",
-            light: Shades { base: c("#795400"), hover: c("#694800"), pressed: c("#593D00"), soft: c("#F6EBD1"), soft_text: c("#634600"), ring: c("#AE801B"), shell: Some(c("rgba(244, 235, 214, 0.84)")), swatch: c("#EDCF80") },
-            dark: Shades { base: c("#E9BE62"), hover: c("#F0CE82"), pressed: c("#D7AC4E"), soft: c("#392D17"), soft_text: c("#F6DEA5"), ring: c("#C0943D"), shell: None, swatch: c("#635022") },
+            light: Shades {
+                base: c("#795400"),
+                hover: c("#694800"),
+                pressed: c("#593D00"),
+                soft: c("#F6EBD1"),
+                soft_text: c("#634600"),
+                ring: c("#AE801B"),
+                shell: Some(c("rgba(244, 235, 214, 0.84)")),
+                swatch: c("#EDCF80"),
+            },
+            dark: Shades {
+                base: c("#E9BE62"),
+                hover: c("#F0CE82"),
+                pressed: c("#D7AC4E"),
+                soft: c("#392D17"),
+                soft_text: c("#F6DEA5"),
+                ring: c("#C0943D"),
+                shell: None,
+                swatch: c("#635022"),
+            },
         },
         Accent::Teal => Scale {
             label: "Teal",
-            light: Shades { base: c("#006765"), hover: c("#005856"), pressed: c("#004A48"), soft: c("#DCEFEB"), soft_text: c("#00504E"), ring: c("#45958F"), shell: Some(c("rgba(216, 235, 232, 0.84)")), swatch: c("#9DD8CF") },
-            dark: Shades { base: c("#68CDBF"), hover: c("#8FDACE"), pressed: c("#54B9AA"), soft: c("#163531"), soft_text: c("#AAE6DD"), ring: c("#52A69A"), shell: None, swatch: c("#2C6259") },
+            light: Shades {
+                base: c("#006765"),
+                hover: c("#005856"),
+                pressed: c("#004A48"),
+                soft: c("#DCEFEB"),
+                soft_text: c("#00504E"),
+                ring: c("#45958F"),
+                shell: Some(c("rgba(216, 235, 232, 0.84)")),
+                swatch: c("#9DD8CF"),
+            },
+            dark: Shades {
+                base: c("#68CDBF"),
+                hover: c("#8FDACE"),
+                pressed: c("#54B9AA"),
+                soft: c("#163531"),
+                soft_text: c("#AAE6DD"),
+                ring: c("#52A69A"),
+                shell: None,
+                swatch: c("#2C6259"),
+            },
         },
         Accent::Indigo => Scale {
             label: "Indigo",
-            light: Shades { base: c("#414CA2"), hover: c("#37408C"), pressed: c("#2D3576"), soft: c("#E6E9F9"), soft_text: c("#353D83"), ring: c("#7F89CB"), shell: Some(c("rgba(224, 228, 245, 0.84)")), swatch: c("#B5BFF1") },
-            dark: Shades { base: c("#A5ADF8"), hover: c("#BDC3FC"), pressed: c("#8E99EC"), soft: c("#292D49"), soft_text: c("#D0D4FA"), ring: c("#828CD3"), shell: None, swatch: c("#424974") },
+            light: Shades {
+                base: c("#414CA2"),
+                hover: c("#37408C"),
+                pressed: c("#2D3576"),
+                soft: c("#E6E9F9"),
+                soft_text: c("#353D83"),
+                ring: c("#7F89CB"),
+                shell: Some(c("rgba(224, 228, 245, 0.84)")),
+                swatch: c("#B5BFF1"),
+            },
+            dark: Shades {
+                base: c("#A5ADF8"),
+                hover: c("#BDC3FC"),
+                pressed: c("#8E99EC"),
+                soft: c("#292D49"),
+                soft_text: c("#D0D4FA"),
+                ring: c("#828CD3"),
+                shell: None,
+                swatch: c("#424974"),
+            },
         },
         Accent::Lavender => Scale {
             label: "Lavender",
-            light: Shades { base: c("#70449B"), hover: c("#603985"), pressed: c("#502F70"), soft: c("#EFE6F7"), soft_text: c("#5C367F"), ring: c("#9D78BF"), shell: Some(c("rgba(234, 224, 242, 0.84)")), swatch: c("#D9BAED") },
-            dark: Shades { base: c("#C7A3EF"), hover: c("#D8BCF5"), pressed: c("#B68DDD"), soft: c("#362843"), soft_text: c("#E7D0F8"), ring: c("#A781CA"), shell: None, swatch: c("#584068") },
+            light: Shades {
+                base: c("#70449B"),
+                hover: c("#603985"),
+                pressed: c("#502F70"),
+                soft: c("#EFE6F7"),
+                soft_text: c("#5C367F"),
+                ring: c("#9D78BF"),
+                shell: Some(c("rgba(234, 224, 242, 0.84)")),
+                swatch: c("#D9BAED"),
+            },
+            dark: Shades {
+                base: c("#C7A3EF"),
+                hover: c("#D8BCF5"),
+                pressed: c("#B68DDD"),
+                soft: c("#362843"),
+                soft_text: c("#E7D0F8"),
+                ring: c("#A781CA"),
+                shell: None,
+                swatch: c("#584068"),
+            },
         },
         Accent::Rose => Scale {
             label: "Rose",
-            light: Shades { base: c("#98416C"), hover: c("#84365D"), pressed: c("#702C4E"), soft: c("#F7E5EE"), soft_text: c("#793255"), ring: c("#BB749B"), shell: Some(c("rgba(244, 224, 235, 0.84)")), swatch: c("#ECB2D2") },
-            dark: Shades { base: c("#E8A0CA"), hover: c("#F2B9DB"), pressed: c("#D78AB7"), soft: c("#402636"), soft_text: c("#F5CDE6"), ring: c("#C678A7"), shell: None, swatch: c("#633D55") },
+            light: Shades {
+                base: c("#98416C"),
+                hover: c("#84365D"),
+                pressed: c("#702C4E"),
+                soft: c("#F7E5EE"),
+                soft_text: c("#793255"),
+                ring: c("#BB749B"),
+                shell: Some(c("rgba(244, 224, 235, 0.84)")),
+                swatch: c("#ECB2D2"),
+            },
+            dark: Shades {
+                base: c("#E8A0CA"),
+                hover: c("#F2B9DB"),
+                pressed: c("#D78AB7"),
+                soft: c("#402636"),
+                soft_text: c("#F5CDE6"),
+                ring: c("#C678A7"),
+                shell: None,
+                swatch: c("#633D55"),
+            },
         },
         Accent::Ruby => Scale {
             label: "Ruby",
-            light: Shades { base: c("#A13749"), hover: c("#8B2E3E"), pressed: c("#752633"), soft: c("#F8E5E8"), soft_text: c("#812C3A"), ring: c("#C86D7C"), shell: Some(c("rgba(245, 224, 226, 0.84)")), swatch: c("#EDADB5") },
-            dark: Shades { base: c("#F299A8"), hover: c("#F7B1BD"), pressed: c("#E78394"), soft: c("#43252C"), soft_text: c("#F9CBD3"), ring: c("#D07888"), shell: None, swatch: c("#6B3B45") },
+            light: Shades {
+                base: c("#A13749"),
+                hover: c("#8B2E3E"),
+                pressed: c("#752633"),
+                soft: c("#F8E5E8"),
+                soft_text: c("#812C3A"),
+                ring: c("#C86D7C"),
+                shell: Some(c("rgba(245, 224, 226, 0.84)")),
+                swatch: c("#EDADB5"),
+            },
+            dark: Shades {
+                base: c("#F299A8"),
+                hover: c("#F7B1BD"),
+                pressed: c("#E78394"),
+                soft: c("#43252C"),
+                soft_text: c("#F9CBD3"),
+                ring: c("#D07888"),
+                shell: None,
+                swatch: c("#6B3B45"),
+            },
         },
     }
 }
@@ -409,7 +589,8 @@ fn roles(mode: Mode, accent: Accent) -> Palette {
     let light = mode == Mode::Light;
     let a = *scale(accent).shades(mode);
     let pick = |l: Rgba, d: Rgba| if light { l } else { d };
-    let shell = if light { scale(accent).light.shell.expect("light shades have a shell") } else { with_alpha(dark_ink(925), 0.86) };
+    let shell =
+        if light { scale(accent).light.shell.expect("light shades have a shell") } else { with_alpha(dark_ink(925), 0.86) };
     Palette {
         // Window structure. The shell is drawn over vibrancy, so it tints rather than fills.
         window_background: pick(ink(100), dark_ink(925)),
@@ -614,9 +795,8 @@ fn roles(mode: Mode, accent: Accent) -> Palette {
 /// The palette for an appearance and workspace colour.
 pub fn palette(mode: Mode, accent: Accent) -> &'static Palette {
     static PALETTES: OnceLock<Vec<Palette>> = OnceLock::new();
-    let palettes = PALETTES.get_or_init(|| {
-        [Mode::Light, Mode::Dark].into_iter().flat_map(|m| ACCENTS.iter().map(move |a| roles(m, *a))).collect()
-    });
+    let palettes = PALETTES
+        .get_or_init(|| [Mode::Light, Mode::Dark].into_iter().flat_map(|m| ACCENTS.iter().map(move |a| roles(m, *a))).collect());
     let index = ACCENTS.iter().position(|a| *a == accent).expect("every accent has a palette");
     &palettes[if light_index(mode) { index } else { ACCENTS.len() + index }]
 }

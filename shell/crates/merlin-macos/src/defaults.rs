@@ -16,9 +16,7 @@ fn key(name: &str) -> Retained<NSString> {
 
 /// The string stored for the shell preference `name`.
 pub fn read(name: &str) -> Option<String> {
-    NSUserDefaults::standardUserDefaults()
-        .stringForKey(&key(name))
-        .map(|value| value.to_string())
+    NSUserDefaults::standardUserDefaults().stringForKey(&key(name)).map(|value| value.to_string())
 }
 
 /// Stores `value` for the shell preference `name`, or removes it for `None`.

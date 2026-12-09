@@ -38,9 +38,7 @@ struct State {
 
 impl Shell {
     pub fn new() -> Self {
-        Self {
-            state: Rc::new(State::default()),
-        }
+        Self { state: Rc::new(State::default()) }
     }
 }
 
@@ -77,17 +75,13 @@ fn open_window(window_id: String, host: HostWindow, view: merlin_abi::RawView, c
         ..Default::default()
     };
     let id = window_id.clone();
-    let opened = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| BrowserWindow::new(id, window, cx))
-    });
+    let opened = cx.open_window(options, move |window, cx| cx.new(|cx| BrowserWindow::new(id, window, cx)));
     match opened {
         Ok(handle) => {
             merlin_macos::input::route_through_gpui(host);
             let entity = handle.entity(cx).map(|entity| entity.downgrade());
             if let Ok(entity) = entity {
-                cx.global_mut::<Windows>()
-                    .0
-                    .insert(window_id, (handle.into(), entity));
+                cx.global_mut::<Windows>().0.insert(window_id, (handle.into(), entity));
             }
         }
         Err(error) => log::error!("couldn't open the interface of window {window_id}: {error:#}"),
@@ -115,10 +109,7 @@ impl ShellHost for Shell {
     fn release_root(&self, root: OwnedRoot) {
         let released = root.view();
         let window_id = ROOTS.with_borrow_mut(|roots| {
-            let id = roots
-                .iter()
-                .find(|(_, view)| view.raw() == released)
-                .map(|(id, _)| id.clone());
+            let id = roots.iter().find(|(_, view)| view.raw() == released).map(|(id, _)| id.clone());
             if let Some(view) = id.as_ref().and_then(|id| roots.remove(id)) {
                 view.forget_callback();
             }

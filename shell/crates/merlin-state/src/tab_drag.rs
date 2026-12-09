@@ -7,7 +7,7 @@
 
 use merlin_protocol::{Split, SplitLayout};
 
-use crate::geometry::{pane, Panes, Rect};
+use crate::geometry::{Panes, Rect, pane};
 
 /// Which side of a pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,9 +152,8 @@ pub fn pane_rects(page: &Rect, split: Option<&Split>, active_id: Option<&str>, g
         return vec![(active.to_owned(), *page)];
     };
     let stacked = split.layout == SplitLayout::Stacked;
-    let shares: Vec<f64> = (0..split.tabs.len())
-        .map(|i| if i == 0 { split.ratio } else { 1.0 - split.ratio }.clamp(0.1, 0.9))
-        .collect();
+    let shares: Vec<f64> =
+        (0..split.tabs.len()).map(|i| if i == 0 { split.ratio } else { 1.0 - split.ratio }.clamp(0.1, 0.9)).collect();
     let sum: f64 = shares.iter().sum();
     let room = if stacked { page.height } else { page.width } - gap * (split.tabs.len() as f64 - 1.0);
     let mut at = if stacked { page.y } else { page.x };
@@ -174,7 +173,14 @@ pub fn pane_rects(page: &Rect, split: Option<&Split>, active_id: Option<&str>, g
 /// What letting go at (x, y) does: on a zone, a split; elsewhere on the
 /// page or outside the window, a window of its own (when it isn't the only
 /// tab); over the window's controls, nothing.
-pub fn drop_outcome(x: f64, y: f64, window: (f64, f64), page: Option<&Rect>, target: Option<&DropTarget>, can_detach: bool) -> Option<DropOutcome> {
+pub fn drop_outcome(
+    x: f64,
+    y: f64,
+    window: (f64, f64),
+    page: Option<&Rect>,
+    target: Option<&DropTarget>,
+    can_detach: bool,
+) -> Option<DropOutcome> {
     let outside = x < 0.0 || y < 0.0 || x > window.0 || y > window.1;
     if outside {
         return can_detach.then_some(DropOutcome::Window);
@@ -292,7 +298,10 @@ mod tests {
         let stacked = pane_rects(&PAGE, Some(&split(&["a", "b"], SplitLayout::Stacked, 0.5)), Some("a"), 6.0);
         let (sa, sb) = (pane(&stacked, "a").unwrap(), pane(&stacked, "b").unwrap());
         assert_eq!(sb.y, sa.y + sa.height + 6.0);
-        assert_eq!(pane_rects(&PAGE, Some(&split(&["x", "y"], SplitLayout::SideBySide, 0.5)), Some("a"), 6.0), vec![("a".into(), PAGE)]);
+        assert_eq!(
+            pane_rects(&PAGE, Some(&split(&["x", "y"], SplitLayout::SideBySide, 0.5)), Some("a"), 6.0),
+            vec![("a".into(), PAGE)]
+        );
         assert!(pane_rects(&PAGE, None, None, 6.0).is_empty());
         let names = |p: Panes| p.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
         assert_eq!(names(drop_candidates(&halves, "c", Some("a"))), ["a", "b"]);
@@ -324,7 +333,10 @@ mod tests {
     #[test]
     fn letting_go_splits_on_a_zone_leaves_for_a_window_elsewhere_and_does_nothing_over_the_controls() {
         let at = |x: f64, y: f64, t: Option<DropTarget>, can: bool| drop_outcome(x, y, WINDOW, Some(&PAGE), t.as_ref(), can);
-        assert_eq!(at(300.0, 300.0, Some(target("a", SplitSide::Left)), true), Some(DropOutcome::Split(target("a", SplitSide::Left))));
+        assert_eq!(
+            at(300.0, 300.0, Some(target("a", SplitSide::Left)), true),
+            Some(DropOutcome::Split(target("a", SplitSide::Left)))
+        );
         assert_eq!(at(600.0, 300.0, None, true), Some(DropOutcome::Window));
         assert_eq!(at(-20.0, 300.0, None, true), Some(DropOutcome::Window));
         assert_eq!(at(100.0, 300.0, None, true), None);

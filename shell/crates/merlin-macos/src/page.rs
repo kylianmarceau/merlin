@@ -94,11 +94,7 @@ impl PageHolder {
 
     /// Shows the holder in a GPUI window, beneath its content. GPUI decides
     /// its frame and order from then on.
-    pub fn native_view(
-        &self,
-        window: &mut gpui::Window,
-        cx: &mut gpui::App,
-    ) -> anyhow::Result<gpui::NativeView> {
+    pub fn native_view(&self, window: &mut gpui::Window, cx: &mut gpui::App) -> anyhow::Result<gpui::NativeView> {
         let view: NonNull<c_void> = NonNull::from(&*self.view).cast();
         // SAFETY: A live NSView that is in no other hierarchy yet (it was just
         // made, and only this call puts it anywhere).

@@ -118,9 +118,7 @@ extern "C-unwind" fn perform_key_equivalent(this: &AnyObject, sel: Sel, event: *
     let Some(event_ptr) = NonNull::new(event.cast::<c_void>()) else { return Bool::NO };
     // SAFETY: As in `send_event`.
     let handled = unsafe {
-        hosted::perform_key_equivalent(non_null(this), event_ptr, || {
-            call_bool(hooked.perform_key_equivalent, this, sel, event)
-        })
+        hosted::perform_key_equivalent(non_null(this), event_ptr, || call_bool(hooked.perform_key_equivalent, this, sel, event))
     };
     Bool::new(handled)
 }
@@ -211,13 +209,9 @@ pub fn route_through_gpui(window: HostWindow) -> bool {
         let equivalent = replace(class, sel!(performKeyEquivalent:), as_imp(perform_key_equivalent as *const ()));
         let first = replace(class, sel!(makeFirstResponder:), as_imp(make_first_responder as *const ()));
         match (send, key, equivalent, first) {
-            (Some(send_event), Some(key_down), Some(perform_key_equivalent), Some(make_first_responder)) => Hooked {
-                class: address,
-                send_event,
-                key_down,
-                perform_key_equivalent,
-                make_first_responder,
-            },
+            (Some(send_event), Some(key_down), Some(perform_key_equivalent), Some(make_first_responder)) => {
+                Hooked { class: address, send_event, key_down, perform_key_equivalent, make_first_responder }
+            }
             _ => {
                 log::error!("{:?} isn't a window class", class.name());
                 return false;

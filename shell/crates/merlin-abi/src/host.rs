@@ -86,9 +86,7 @@ pub(crate) fn install(host: Box<dyn ShellHost>) {
 /// Runs `body` with the host, containing any panic. `fallback` is returned
 /// when there is no host or it panicked.
 fn with_host<R>(what: &str, fallback: R, body: impl FnOnce(&dyn ShellHost) -> R) -> R {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        HOST.with(|slot| slot.get().map(|host| body(host.as_ref())))
-    }));
+    let result = catch_unwind(AssertUnwindSafe(|| HOST.with(|slot| slot.get().map(|host| body(host.as_ref())))));
     match result {
         Ok(Some(value)) => value,
         Ok(None) => {
@@ -121,8 +119,7 @@ extern "C" fn create_root(window_id: *const c_char) -> *mut c_void {
         return ptr::null_mut();
     };
     with_host("create_root", ptr::null_mut(), |host| {
-        host.create_root(window_id)
-            .map_or(ptr::null_mut(), |root| root.into_retained().as_ptr())
+        host.create_root(window_id).map_or(ptr::null_mut(), |root| root.into_retained().as_ptr())
     })
 }
 
@@ -143,11 +140,7 @@ extern "C" fn prewarm() {
     with_host("prewarm", (), |host| host.prewarm());
 }
 
-extern "C" fn clear_webkit_data(
-    json: *const c_char,
-    done: Option<WebKitDataDone>,
-    context: *mut c_void,
-) {
+extern "C" fn clear_webkit_data(json: *const c_char, done: Option<WebKitDataDone>, context: *mut c_void) {
     let Some(done) = done else {
         return;
     };
@@ -171,9 +164,7 @@ extern "C" fn clear_webkit_data(
 
 extern "C" fn reload(reason: *const c_char) {
     // SAFETY: Chromium passes null or a NUL-terminated string valid for the call.
-    let reason = unsafe { text(reason) }
-        .filter(|reason| !reason.is_empty())
-        .unwrap_or("requested by the browser");
+    let reason = unsafe { text(reason) }.filter(|reason| !reason.is_empty()).unwrap_or("requested by the browser");
     with_host("reload", (), |host| host.reload(reason));
 }
 

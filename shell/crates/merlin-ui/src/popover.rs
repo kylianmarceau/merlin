@@ -29,22 +29,12 @@ pub struct Frame {
 
 impl Frame {
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+        Self { x, y, width, height }
     }
 
     /// A GPUI element's bounds as a frame.
     pub fn of(bounds: gpui::Bounds<gpui::Pixels>) -> Self {
-        Self::new(
-            bounds.origin.x.into(),
-            bounds.origin.y.into(),
-            bounds.size.width.into(),
-            bounds.size.height.into(),
-        )
+        Self::new(bounds.origin.x.into(), bounds.origin.y.into(), bounds.size.width.into(), bounds.size.height.into())
     }
 }
 
@@ -75,13 +65,7 @@ pub const POPOVER_GAP: f32 = space::XS + space::HAIR;
 
 /// Where a popover `width` wide goes next to `anchor`, kept inside `bounds`
 /// (width, height) (`placePopover`).
-pub fn place_popover(
-    anchor: Frame,
-    width: f32,
-    bounds: (f32, f32),
-    placement: Placement,
-    gap: f32,
-) -> Place {
+pub fn place_popover(anchor: Frame, width: f32, bounds: (f32, f32), placement: Placement, gap: f32) -> Place {
     use Placement::*;
     let (bw, bh) = bounds;
     let end = matches!(placement, BelowEnd | AboveEnd);
@@ -98,24 +82,10 @@ pub fn place_popover(
     if matches!(placement, AboveStart | AboveEnd) {
         // Grows upwards from just above the anchor.
         let bottom = bh - anchor.y + gap;
-        return Place {
-            left,
-            top: None,
-            bottom: Some(bottom),
-            max_height: (anchor.y - gap - space::MD).max(0.0),
-        };
+        return Place { left, top: None, bottom: Some(bottom), max_height: (anchor.y - gap - space::MD).max(0.0) };
     }
-    let top = if placement == RightStart {
-        anchor.y
-    } else {
-        anchor.y + anchor.height + gap
-    };
-    Place {
-        left,
-        top: Some(top),
-        bottom: None,
-        max_height: (bh - top - space::MD).max(0.0),
-    }
+    let top = if placement == RightStart { anchor.y } else { anchor.y + anchor.height + gap };
+    Place { left, top: Some(top), bottom: None, max_height: (bh - top - space::MD).max(0.0) }
 }
 
 /// Where a popover with an arrow goes (`placeBubble`, after Ardia).
@@ -212,16 +182,7 @@ pub struct Popover {
     children: SmallVec<[AnyElement; 2]>,
 }
 
-debug_fields!(Popover {
-    id,
-    open,
-    anchor,
-    bounds,
-    placement,
-    width,
-    look,
-    label
-});
+debug_fields!(Popover { id, open, anchor, bounds, placement, width, look, label });
 
 impl Popover {
     /// A popover for the control at `anchor` in a window `bounds` big.
@@ -301,29 +262,15 @@ impl RenderOnce for Popover {
         let theme = theme(cx);
         let showing = self.open && self.anchor.is_some();
         let reduce = theme.reduce_motion || self.instant;
-        let progress = use_presence(
-            (self.id.clone(), "presence"),
-            showing,
-            self.kind,
-            reduce,
-            window,
-            cx,
-        );
-        let anchor =
-            crate::motion::use_latest((self.id.clone(), "anchor"), self.anchor, window, cx);
+        let progress = use_presence((self.id.clone(), "presence"), showing, self.kind, reduce, window, cx);
+        let anchor = crate::motion::use_latest((self.id.clone(), "anchor"), self.anchor, window, cx);
         let (Some(progress), Some(frame)) = (progress, anchor) else {
             return div().into_any_element();
         };
         let open = self.open;
         let close = self.on_close.clone();
         if open {
-            dismiss::register(
-                (self.id.clone(), "dismiss"),
-                !self.instant,
-                close.clone(),
-                window,
-                cx,
-            );
+            dismiss::register((self.id.clone(), "dismiss"), !self.instant, close.clone(), window, cx);
         }
         let (bw, bh) = self.bounds;
         let w = self.width.min(bw - 2.0 * space::SM).max(0.0);
@@ -346,35 +293,18 @@ impl RenderOnce for Popover {
                     .children(children);
                 let body = div()
                     .relative()
-                    .child(
-                        PopoverSurface::new()
-                            .arrow(place.arrow, place.arrow_x)
-                            .fill(fill)
-                            .glass_floor(ANCHORED_GLASS),
-                    )
+                    .child(PopoverSurface::new().arrow(place.arrow, place.arrow_x).fill(fill).glass_floor(ANCHORED_GLASS))
                     .child(list);
-                (
-                    positioned(place.left, place.top, place.bottom, place.width),
-                    upward,
-                    body.into_any_element(),
-                )
+                (positioned(place.left, place.top, place.bottom, place.width), upward, body.into_any_element())
             }
             look => {
                 let joined = matches!(look, PopoverLook::Joined(..));
-                let place = place_popover(
-                    frame,
-                    w,
-                    self.bounds,
-                    self.placement,
-                    if joined { 0.0 } else { POPOVER_GAP },
-                );
+                let place = place_popover(frame, w, self.bounds, self.placement, if joined { 0.0 } else { POPOVER_GAP });
                 let upward = place.bottom.is_some();
                 let body = match look {
                     PopoverLook::Flush => {
                         // An extension above the footer leaves the window controls clear.
-                        let height = place
-                            .bottom
-                            .map_or(place.max_height, |b| (bh - b - geometry::TITLEBAR).max(0.0));
+                        let height = place.bottom.map_or(place.max_height, |b| (bh - b - geometry::TITLEBAR).max(0.0));
                         Panel::new()
                             .fill(Role::ContentBackground)
                             .radius(Radius::Card)
@@ -395,13 +325,7 @@ impl RenderOnce for Popover {
                         .relative()
                         .px(pt(geometry::HAIRLINE))
                         .pb(pt(geometry::HAIRLINE))
-                        .child(joined_surface(
-                            fill,
-                            self.corner_radius.unwrap_or(0.0),
-                            left,
-                            right,
-                            &theme,
-                        ))
+                        .child(joined_surface(fill, self.corner_radius.unwrap_or(0.0), left, right, &theme))
                         .child(
                             div()
                                 .id(scroll_id)
@@ -414,11 +338,7 @@ impl RenderOnce for Popover {
                     _ => {
                         let mut surface = PopoverSurface::new()
                             .fill(fill)
-                            .elevation(if self.kind == presence::MENU {
-                                Elevation::Menu
-                            } else {
-                                Elevation::Popover
-                            })
+                            .elevation(if self.kind == presence::MENU { Elevation::Menu } else { Elevation::Popover })
                             .glass_floor(ANCHORED_GLASS);
                         if let Some(radius) = self.corner_radius {
                             surface = surface.radius(radius);
@@ -437,11 +357,7 @@ impl RenderOnce for Popover {
                             .into_any_element()
                     }
                 };
-                (
-                    positioned(place.left, place.top, place.bottom, w),
-                    upward,
-                    body,
-                )
+                (positioned(place.left, place.top, place.bottom, w), upward, body)
             }
         };
 
@@ -477,13 +393,7 @@ fn positioned(left: f32, top: Option<f32>, bottom: Option<f32>, width: f32) -> g
 
 /// A solid surface whose fill runs on across its shared top edge
 /// (`JoinedSurface.tsx`): no top edge line, and its top corners square.
-fn joined_surface(
-    fill: Role,
-    radius: f32,
-    left: bool,
-    right: bool,
-    theme: &merlin_theme::Theme,
-) -> impl IntoElement {
+fn joined_surface(fill: Role, radius: f32, left: bool, right: bool, theme: &merlin_theme::Theme) -> impl IntoElement {
     let edge = crate::style::color(theme.colors.get(Role::SurfaceBorder));
     let hair = pt(geometry::HAIRLINE);
     div()
@@ -510,10 +420,7 @@ mod tests {
         assert_eq!(place.left, 1000.0 - 300.0 - space::SM);
         assert_eq!(place.top, Some(30.0 + POPOVER_GAP));
         let at_left = Frame::new(-50.0, 10.0, 20.0, 20.0);
-        assert_eq!(
-            place_popover(at_left, 300.0, WINDOW, Placement::BelowEnd, POPOVER_GAP).left,
-            space::SM
-        );
+        assert_eq!(place_popover(at_left, 300.0, WINDOW, Placement::BelowEnd, POPOVER_GAP).left, space::SM);
     }
 
     #[test]

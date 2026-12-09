@@ -85,17 +85,27 @@ mod tests {
     use crate::testing::snapshot_value;
 
     fn folder() -> FavouriteFolder {
-        FavouriteFolder { id: "f".into(), name: "Private".into(), members: vec!["https://a.test".into(), "https://b.test".into()] }
+        FavouriteFolder {
+            id: "f".into(),
+            name: "Private".into(),
+            members: vec!["https://a.test".into(), "https://b.test".into()],
+        }
     }
 
     #[test]
     fn private_folder_and_engine_changes_belong_to_their_originating_profile_only() {
-        let sessions = change_private_site_prefs(&PrivateSitePrefs::new(), "Profile 1",
-            SitePrefsChange { favourite_folders: Some(vec![folder()]), site_engines: None });
+        let sessions = change_private_site_prefs(
+            &PrivateSitePrefs::new(),
+            "Profile 1",
+            SitePrefsChange { favourite_folders: Some(vec![folder()]), site_engines: None },
+        );
         let engines = SiteEngines::from([("https://a.test".to_owned(), PageEngine::Webkit)]);
         let prefs = ShellPrefs {
-            private_sessions: change_private_site_prefs(&sessions, "Profile 1",
-                SitePrefsChange { favourite_folders: None, site_engines: Some(engines.clone()) }),
+            private_sessions: change_private_site_prefs(
+                &sessions,
+                "Profile 1",
+                SitePrefsChange { favourite_folders: None, site_engines: Some(engines.clone()) },
+            ),
             ..ShellPrefs::default()
         };
         assert_eq!(site_prefs(&prefs, Some("Profile 1")), SitePrefs { favourite_folders: vec![folder()], site_engines: engines });
@@ -130,14 +140,20 @@ mod tests {
         let site = "https://video.test";
         let prefs = ShellPrefs {
             site_engines: SiteEngines::from([(site.to_owned(), PageEngine::Webkit)]),
-            private_sessions: change_private_site_prefs(&PrivateSitePrefs::new(), "Default",
-                SitePrefsChange { favourite_folders: Some(vec![]), site_engines: None }),
+            private_sessions: change_private_site_prefs(
+                &PrivateSitePrefs::new(),
+                "Default",
+                SitePrefsChange { favourite_folders: Some(vec![]), site_engines: None },
+            ),
             ..ShellPrefs::default()
         };
         assert_eq!(site_prefs(&prefs, Some("Default")).site_engines.get(site), Some(&PageEngine::Webkit));
         let edited = ShellPrefs {
-            private_sessions: change_private_site_prefs(&prefs.private_sessions, "Default",
-                SitePrefsChange { favourite_folders: None, site_engines: Some(SiteEngines::new()) }),
+            private_sessions: change_private_site_prefs(
+                &prefs.private_sessions,
+                "Default",
+                SitePrefsChange { favourite_folders: None, site_engines: Some(SiteEngines::new()) },
+            ),
             ..prefs
         };
         assert_eq!(site_prefs(&edited, Some("Default")).site_engines.get(site), None);

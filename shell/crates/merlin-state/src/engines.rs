@@ -135,16 +135,27 @@ mod tests {
 
     #[test]
     fn protected_video_sites_and_their_subdomains_open_in_webkit() {
-        for url in ["https://www.netflix.com/browse", "https://netflix.com/", "https://open.spotify.com/track/1",
-            "https://www.disneyplus.com/en-gb"] {
+        for url in [
+            "https://www.netflix.com/browse",
+            "https://netflix.com/",
+            "https://open.spotify.com/track/1",
+            "https://www.disneyplus.com/en-gb",
+        ] {
             assert_eq!(engine_for(url, &defaults()), PageEngine::Webkit, "{url}");
         }
     }
 
     #[test]
     fn everything_else_stays_in_chromium() {
-        for url in ["https://notnetflix.com/", "https://netflix.com.evil.example/", "https://spotify.com/",
-            "http://www.netflix.com/", "chrome://settings", "about:blank", ""] {
+        for url in [
+            "https://notnetflix.com/",
+            "https://netflix.com.evil.example/",
+            "https://spotify.com/",
+            "http://www.netflix.com/",
+            "chrome://settings",
+            "about:blank",
+            "",
+        ] {
             assert_eq!(engine_for(url, &defaults()), PageEngine::Chromium, "{url}");
         }
     }

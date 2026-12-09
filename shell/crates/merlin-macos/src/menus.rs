@@ -10,40 +10,21 @@ use std::cell::RefCell;
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, NSObject, Sel};
-use objc2::{class, msg_send, sel, ClassType};
+use objc2::{ClassType, class, msg_send, sel};
 use objc2_foundation::{NSPoint, NSString};
 
 /// One entry of a menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuItem {
-    Action {
-        id: String,
-        title: String,
-        enabled: bool,
-        checked: bool,
-        destructive: bool,
-        symbol: Option<String>,
-    },
-    Submenu {
-        title: String,
-        children: Vec<MenuItem>,
-        enabled: bool,
-        symbol: Option<String>,
-    },
+    Action { id: String, title: String, enabled: bool, checked: bool, destructive: bool, symbol: Option<String> },
+    Submenu { title: String, children: Vec<MenuItem>, enabled: bool, symbol: Option<String> },
     Separator,
 }
 
 impl MenuItem {
     /// An enabled, unchecked action.
     pub fn action(id: impl Into<String>, title: impl Into<String>) -> Self {
-        Self::Action {
-            id: id.into(),
-            title: title.into(),
-            enabled: true,
-            checked: false,
-            destructive: false,
-            symbol: None,
-        }
+        Self::Action { id: id.into(), title: title.into(), enabled: true, checked: false, destructive: false, symbol: None }
     }
 }
 
@@ -105,8 +86,7 @@ fn build(items: &[MenuItem], target: &AnyObject) -> Retained<AnyObject> {
                         let attributes: Retained<AnyObject> =
                             msg_send![class!(NSDictionary), dictionaryWithObject: red, forKey: key];
                         let alloc: Allocated<AnyObject> = msg_send![class!(NSAttributedString), alloc];
-                        let titled: Retained<AnyObject> =
-                            msg_send![alloc, initWithString: &*ns(title), attributes: &*attributes];
+                        let titled: Retained<AnyObject> = msg_send![alloc, initWithString: &*ns(title), attributes: &*attributes];
                         let _: () = msg_send![&*entry, setAttributedTitle: &*titled];
                     }
                     let _: () = msg_send![&*entry, setRepresentedObject: &*ns(id)];

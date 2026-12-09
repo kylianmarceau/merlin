@@ -2,7 +2,7 @@
 
 use gpui::App;
 use merlin_macos::menus;
-use merlin_macos::symbols::{render_symbol, SymbolWeight};
+use merlin_macos::symbols::{SymbolWeight, render_symbol};
 use merlin_state::PreferenceStore;
 use merlin_ui::icon::{IconWeight, SymbolPixels, SymbolRequest};
 use merlin_ui::menu::{MenuDone, MenuItem};

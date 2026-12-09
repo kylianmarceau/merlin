@@ -10,5 +10,5 @@ pub mod theme;
 pub mod tokens;
 
 pub use color::Rgba;
-pub use palette::{palette, Mode, Palette, Role};
+pub use palette::{Mode, Palette, Role, palette};
 pub use theme::Theme;

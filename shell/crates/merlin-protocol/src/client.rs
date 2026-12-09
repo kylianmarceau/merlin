@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::calls::{Call, Request};
 use crate::events::EngineEvent;
-use crate::validate::{decode_call_value, decode_reply, decode_request_value, Answer, ProtocolError};
+use crate::validate::{Answer, ProtocolError, decode_call_value, decode_reply, decode_request_value};
 
 /// How the client reaches Chromium: `MerlinEngineAPI.call`.
 pub trait Transport {
@@ -70,10 +70,7 @@ pub struct EngineClient<T: Transport> {
 
 impl<T: Transport> fmt::Debug for EngineClient<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EngineClient")
-            .field("window_id", &self.window_id)
-            .field("pending", &self.pending.borrow().len())
-            .finish()
+        f.debug_struct("EngineClient").field("window_id", &self.window_id).field("pending", &self.pending.borrow().len()).finish()
     }
 }
 
@@ -120,9 +117,7 @@ impl<T: Transport> EngineClient<T> {
     pub fn request(&self, request: &Request, timeout: Duration, now: Instant, settle: Settle) -> String {
         let id = request_id();
         let (method, args) = request.encode(&id);
-        self.pending
-            .borrow_mut()
-            .insert(id.clone(), Pending { method: method.clone(), deadline: now + timeout, settle });
+        self.pending.borrow_mut().insert(id.clone(), Pending { method: method.clone(), deadline: now + timeout, settle });
         self.sent.set(self.sent.get() + 1);
         let acknowledged = self.transport.call(&self.window_id, &method, &args).and_then(|raw| decode_reply(&raw));
         if let Err(error) = acknowledged {
@@ -153,9 +148,7 @@ impl<T: Transport> EngineClient<T> {
         let result = if *ok {
             decode_request_value(&method, value.clone().unwrap_or(serde_json::Value::Null))
         } else {
-            Err(ProtocolError(
-                error.clone().filter(|e| !e.is_empty()).unwrap_or_else(|| "Browser operation failed".into()),
-            ))
+            Err(ProtocolError(error.clone().filter(|e| !e.is_empty()).unwrap_or_else(|| "Browser operation failed".into())))
         };
         self.finish(request_id, result);
         true
@@ -163,13 +156,8 @@ impl<T: Transport> EngineClient<T> {
 
     /// Fails every request whose time is up.
     pub fn expire(&self, now: Instant) {
-        let late: Vec<String> = self
-            .pending
-            .borrow()
-            .iter()
-            .filter(|(_, pending)| pending.deadline <= now)
-            .map(|(id, _)| id.clone())
-            .collect();
+        let late: Vec<String> =
+            self.pending.borrow().iter().filter(|(_, pending)| pending.deadline <= now).map(|(id, _)| id.clone()).collect();
         for id in late {
             self.finish(&id, Err(ProtocolError("The browser did not answer in time".into())));
         }

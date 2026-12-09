@@ -425,15 +425,20 @@ pub struct Presence {
 /// Overlays in the middle of the window arrive from 92% on the `appear`
 /// spring; popovers grow out of their arrow from 94%.
 pub mod presence {
-    use super::{duration, Presence, APPEAR_FROM};
+    use super::{APPEAR_FROM, Presence, duration};
 
-    pub const POPOVER: Presence = Presence { enter: duration::BASE, exit: duration::FAST, scale_from: 0.94, shift_from: -4.0, spring_in: false };
-    pub const MENU: Presence = Presence { enter: duration::FAST, exit: duration::FAST, scale_from: 0.98, shift_from: -2.0, spring_in: false };
-    pub const DIALOG: Presence = Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 4.0, spring_in: true };
-    pub const SHEET: Presence = Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 6.0, spring_in: true };
+    pub const POPOVER: Presence =
+        Presence { enter: duration::BASE, exit: duration::FAST, scale_from: 0.94, shift_from: -4.0, spring_in: false };
+    pub const MENU: Presence =
+        Presence { enter: duration::FAST, exit: duration::FAST, scale_from: 0.98, shift_from: -2.0, spring_in: false };
+    pub const DIALOG: Presence =
+        Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 4.0, spring_in: true };
+    pub const SHEET: Presence =
+        Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 6.0, spring_in: true };
     pub const MEDIA_PLAYER: Presence =
         Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 8.0, spring_in: true };
-    pub const FADE: Presence = Presence { enter: duration::BASE, exit: duration::FAST, scale_from: 1.0, shift_from: 0.0, spring_in: false };
+    pub const FADE: Presence =
+        Presence { enter: duration::BASE, exit: duration::FAST, scale_from: 1.0, shift_from: 0.0, spring_in: false };
     pub const DROP_ZONE: Presence =
         Presence { enter: duration::DROP_ZONE, exit: duration::DROP_ZONE, scale_from: 1.0, shift_from: 0.0, spring_in: false };
 }

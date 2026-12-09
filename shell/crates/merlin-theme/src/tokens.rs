@@ -801,16 +801,10 @@ pub mod setup_mock_ink {
             pub classic: Rgba,
             pub classic_edge: Rgba,
         }
-        pub const LIGHT: Stage = Stage {
-            ink: Rgba::hex(0x1D1D1F),
-            classic: Rgba::hex(0xF4F4F2),
-            classic_edge: Rgba::new(0, 0, 0, 0.1),
-        };
-        pub const DARK: Stage = Stage {
-            ink: Rgba::hex(0xFFFFFF),
-            classic: Rgba::hex(0x2E2B2A),
-            classic_edge: Rgba::new(255, 255, 255, 0.1),
-        };
+        pub const LIGHT: Stage =
+            Stage { ink: Rgba::hex(0x1D1D1F), classic: Rgba::hex(0xF4F4F2), classic_edge: Rgba::new(0, 0, 0, 0.1) };
+        pub const DARK: Stage =
+            Stage { ink: Rgba::hex(0xFFFFFF), classic: Rgba::hex(0x2E2B2A), classic_edge: Rgba::new(255, 255, 255, 0.1) };
         /// The set for the appearance.
         pub const fn for_mode(dark: bool) -> &'static Stage {
             if dark { &DARK } else { &LIGHT }
@@ -902,7 +896,6 @@ pub mod space {
     pub const HUGE: f32 = 48.0;
 }
 pub const TRAFFIC_LIGHT_COLORS: [Rgba; 3] = [Rgba::hex(0xFF605C), Rgba::hex(0xFFBD44), Rgba::hex(0x00CA4E)];
-
 
 /// The new tab page's backdrop: two slow colour fields and a grain tile.
 pub mod start_backdrop {

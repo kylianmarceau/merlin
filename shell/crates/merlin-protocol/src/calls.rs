@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{Appearance, WelcomeProgress};
 use crate::vocabulary::{
-    BooleanOption, ClearDataType, DownloadAction, GroupColor, MediaAction, PaletteKey,
-    PreferenceKey, ShellReport, SplitSide, StringOption,
+    BooleanOption, ClearDataType, DownloadAction, GroupColor, MediaAction, PaletteKey, PreferenceKey, ShellReport, SplitSide,
+    StringOption,
 };
 
 /// `welcome.advance`'s `next`.
@@ -336,9 +336,7 @@ pub enum Request {
 fn split(tagged: impl Serialize) -> (String, serde_json::Map<String, serde_json::Value>) {
     let value = serde_json::to_value(tagged).expect("calls always serialize");
     let serde_json::Value::Object(mut object) = value else { unreachable!("calls are tagged objects") };
-    let Some(serde_json::Value::String(method)) = object.remove("method") else {
-        unreachable!("calls name their method")
-    };
+    let Some(serde_json::Value::String(method)) = object.remove("method") else { unreachable!("calls name their method") };
     let args = match object.remove("args") {
         Some(serde_json::Value::Object(args)) => args,
         _ => serde_json::Map::new(),

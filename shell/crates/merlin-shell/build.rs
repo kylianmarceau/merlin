@@ -49,10 +49,7 @@ fn build_native(repo: &Path, out: &Path) {
     assert!(status.success(), "the MerlinNative Swift library didn't compile");
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=MerlinNative");
-    let sdk = Command::new("xcrun")
-        .args(["--sdk", "macosx", "--show-sdk-path"])
-        .output()
-        .expect("xcrun finds the macOS SDK");
+    let sdk = Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]).output().expect("xcrun finds the macOS SDK");
     let sdk = String::from_utf8_lossy(&sdk.stdout).trim().to_owned();
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
 }

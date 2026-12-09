@@ -4,9 +4,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{App, ElementId, Window};
-use merlin_theme::motion::{
-    Curve, Presence, Spring, SpringAnimation, curve, duration, spring, timed,
-};
+use merlin_theme::motion::{Curve, Presence, Spring, SpringAnimation, curve, duration, spring, timed};
 
 /// React Native's first step after a spring starts: one 60 Hz frame.
 const FIRST_FRAME: Duration = Duration::from_micros(16_667);
@@ -21,10 +19,7 @@ pub struct SpringValue {
 impl SpringValue {
     /// At rest at `value`.
     pub fn at(spring: Spring, value: f64) -> Self {
-        Self {
-            animation: SpringAnimation::new(spring, value, value, 0.0),
-            last: None,
-        }
+        Self { animation: SpringAnimation::new(spring, value, value, 0.0), last: None }
     }
 
     pub fn value(&self) -> f64 {
@@ -58,9 +53,7 @@ impl SpringValue {
             self.last = None;
             return self.value();
         }
-        let delta = self
-            .last
-            .map_or(FIRST_FRAME, |last| now.saturating_duration_since(last));
+        let delta = self.last.map_or(FIRST_FRAME, |last| now.saturating_duration_since(last));
         self.last = Some(now);
         self.animation.step(delta)
     }
@@ -69,14 +62,7 @@ impl SpringValue {
 /// A spring kept in the element state under `id`, sent towards `target`
 /// and drawn this frame; another frame follows while it moves. With
 /// `reduce` it jumps there.
-pub fn use_spring(
-    id: impl Into<ElementId>,
-    spring: Spring,
-    target: f64,
-    reduce: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> f64 {
+pub fn use_spring(id: impl Into<ElementId>, spring: Spring, target: f64, reduce: bool, window: &mut Window, cx: &mut App) -> f64 {
     let state = window.use_keyed_state(id, cx, |_, _| SpringValue::at(spring, target));
     let (value, moving) = state.update(cx, |value, _| {
         if reduce {
@@ -106,14 +92,7 @@ pub struct Tween {
 impl Tween {
     /// At rest at `value`.
     pub fn at(value: f64) -> Self {
-        Self {
-            from: value,
-            to: value,
-            length: Duration::ZERO,
-            curve: Curve::Linear,
-            started: None,
-            value,
-        }
+        Self { from: value, to: value, length: Duration::ZERO, curve: Curve::Linear, started: None, value }
     }
 
     pub fn value(&self) -> f64 {
@@ -133,14 +112,7 @@ impl Tween {
         if self.to == to {
             return;
         }
-        *self = Self {
-            from: self.value,
-            to,
-            length,
-            curve,
-            started: None,
-            value: self.value,
-        };
+        *self = Self { from: self.value, to, length, curve, started: None, value: self.value };
         if length.is_zero() {
             self.value = to;
         }
@@ -153,13 +125,8 @@ impl Tween {
             return self.value;
         }
         let started = *self.started.get_or_insert(now);
-        let t = now.saturating_duration_since(started).as_secs_f64()
-            / self.length.as_secs_f64().max(f64::EPSILON);
-        self.value = if t >= 1.0 {
-            self.to
-        } else {
-            self.from + (self.to - self.from) * self.curve.ease(t)
-        };
+        let t = now.saturating_duration_since(started).as_secs_f64() / self.length.as_secs_f64().max(f64::EPSILON);
+        self.value = if t >= 1.0 { self.to } else { self.from + (self.to - self.from) * self.curve.ease(t) };
         self.value
     }
 }
@@ -188,22 +155,8 @@ pub fn use_tween(
 
 /// A 0 to 1 value easing with hover or selection, for row highlights
 /// (`useEased`).
-pub fn use_eased(
-    id: impl Into<ElementId>,
-    on: bool,
-    reduce: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> f64 {
-    use_tween(
-        id,
-        if on { 1.0 } else { 0.0 },
-        duration::FAST,
-        curve::MOVE,
-        reduce,
-        window,
-        cx,
-    )
+pub fn use_eased(id: impl Into<ElementId>, on: bool, reduce: bool, window: &mut Window, cx: &mut App) -> f64 {
+    use_tween(id, if on { 1.0 } else { 0.0 }, duration::FAST, curve::MOVE, reduce, window, cx)
 }
 
 /// An overlay's way in and out (`usePresence`): it springs or eases in,
@@ -218,11 +171,7 @@ pub struct PresenceValue {
 impl PresenceValue {
     pub fn new(open: bool) -> Self {
         let value = if open { 1.0 } else { 0.0 };
-        Self {
-            open,
-            spring: None,
-            tween: Tween::at(value),
-        }
+        Self { open, spring: None, tween: Tween::at(value) }
     }
 
     /// Opens or closes it.
@@ -239,26 +188,17 @@ impl PresenceValue {
         } else {
             self.spring = None;
             self.tween = Tween::at(now);
-            let (length, ease) = if open {
-                (kind.enter, curve::ENTER)
-            } else {
-                (kind.exit, curve::EXIT)
-            };
-            self.tween
-                .aim(if open { 1.0 } else { 0.0 }, timed(length, reduce), ease);
+            let (length, ease) = if open { (kind.enter, curve::ENTER) } else { (kind.exit, curve::EXIT) };
+            self.tween.aim(if open { 1.0 } else { 0.0 }, timed(length, reduce), ease);
         }
     }
 
     pub fn value(&self) -> f64 {
-        self.spring
-            .as_ref()
-            .map_or(self.tween.value(), SpringValue::value)
+        self.spring.as_ref().map_or(self.tween.value(), SpringValue::value)
     }
 
     pub fn moving(&self) -> bool {
-        self.spring
-            .as_ref()
-            .map_or(self.tween.moving(), SpringValue::moving)
+        self.spring.as_ref().map_or(self.tween.moving(), SpringValue::moving)
     }
 
     /// Still to be drawn: open, or on its way out.
@@ -287,11 +227,7 @@ pub fn use_presence(
     let state = window.use_keyed_state(id, cx, |_, _| PresenceValue::new(open));
     let (value, moving, mounted) = state.update(cx, |presence, _| {
         presence.set(open, kind, reduce);
-        (
-            presence.tick(Instant::now()),
-            presence.moving(),
-            presence.mounted(),
-        )
+        (presence.tick(Instant::now()), presence.moving(), presence.mounted())
     });
     if moving {
         window.request_animation_frame();

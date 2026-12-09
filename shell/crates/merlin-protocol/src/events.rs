@@ -32,26 +32,11 @@ pub enum EngineEvent {
         error: Option<String>,
     },
     #[serde(rename = "omnibox.results", rename_all = "camelCase")]
-    OmniboxResults {
-        window_id: String,
-        query_id: String,
-        items: Vec<Suggestion>,
-    },
+    OmniboxResults { window_id: String, query_id: String, items: Vec<Suggestion> },
     #[serde(rename = "history.swipe", rename_all = "camelCase")]
-    HistorySwipe {
-        window_id: String,
-        direction: SwipeDirection,
-        progress: f64,
-        ready: bool,
-        ended: bool,
-    },
+    HistorySwipe { window_id: String, direction: SwipeDirection, progress: f64, ready: bool, ended: bool },
     #[serde(rename = "space.command", rename_all = "camelCase")]
-    SpaceCommand {
-        window_id: String,
-        verb: String,
-        arg: String,
-        space_id: String,
-    },
+    SpaceCommand { window_id: String, verb: String, arg: String, space_id: String },
     /// Tests only: fail while drawing, or from a timer.
     #[serde(rename = "test.throw", rename_all = "camelCase")]
     TestThrow { window_id: String, r#where: ThrowSite },

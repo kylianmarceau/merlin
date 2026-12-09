@@ -201,7 +201,8 @@ mod tests {
 
     #[test]
     fn a_folder_takes_the_place_of_its_first_member_and_gathers_the_rest() {
-        let pinned = [tab("a", "https://a.test/"), tab("b", "https://b.test/"), tab("c", "https://c.test/"), tab("d", "https://d.test/")];
+        let pinned =
+            [tab("a", "https://a.test/"), tab("b", "https://b.test/"), tab("c", "https://c.test/"), tab("d", "https://d.test/")];
         let items = grid_items(&pinned, key, &[folder("f", "Mail", &["https://d.test", "https://b.test"])]);
         assert_eq!(items.iter().map(GridItem::id).collect::<Vec<_>>(), ["a", "folder:f", "c"]);
         let GridItem::Folder { tabs, .. } = &items[1] else { panic!() };

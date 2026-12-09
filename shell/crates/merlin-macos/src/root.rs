@@ -49,10 +49,7 @@ fn root_class() -> &'static AnyClass {
         builder.add_ivar::<*mut c_void>(CALLBACK_IVAR);
         // SAFETY: Each function's signature matches its selector's.
         unsafe {
-            builder.add_method(
-                sel!(viewDidMoveToWindow),
-                view_did_move_to_window as extern "C" fn(_, _),
-            );
+            builder.add_method(sel!(viewDidMoveToWindow), view_did_move_to_window as extern "C" fn(_, _));
             builder.add_method(sel!(isOpaque), not_opaque as extern "C" fn(_, _) -> _);
             builder.add_method(sel!(dealloc), dealloc as extern "C" fn(_, _));
         }
@@ -61,10 +58,7 @@ fn root_class() -> &'static AnyClass {
 }
 
 fn callback_slot(view: &AnyObject) -> *mut *mut c_void {
-    let ivar = view
-        .class()
-        .instance_variable(CALLBACK_IVAR)
-        .expect("MerlinShellRootView has its callback ivar");
+    let ivar = view.class().instance_variable(CALLBACK_IVAR).expect("MerlinShellRootView has its callback ivar");
     // SAFETY: The ivar was declared as `*mut c_void` on this class.
     unsafe { ivar.load_ptr::<*mut c_void>(view) }
 }
@@ -126,13 +120,9 @@ impl RootView {
             let view: *mut AnyObject = msg_send![view, initWithFrame: frame];
             Retained::from_raw(view.cast()).expect("a root view")
         };
-        view.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
-        );
+        view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         view.setWantsLayer(true);
-        let callback: Box<RefCell<Option<WindowCallback>>> =
-            Box::new(RefCell::new(Some(Box::new(on_window))));
+        let callback: Box<RefCell<Option<WindowCallback>>> = Box::new(RefCell::new(Some(Box::new(on_window))));
         // SAFETY: The slot is this view's own ivar; dealloc frees the box.
         unsafe { *callback_slot(&view) = Box::into_raw(callback).cast() };
         Self { view }
@@ -155,11 +145,7 @@ impl RootView {
     pub fn retained_for_chromium(&self) -> OwnedRoot {
         let retained = Retained::into_raw(self.view.clone());
         // SAFETY: `into_raw` gave up one retain, which the OwnedRoot now owns.
-        unsafe {
-            OwnedRoot::from_retained(RawView::new(
-                NonNull::new(retained.cast()).expect("a retained view"),
-            ))
-        }
+        unsafe { OwnedRoot::from_retained(RawView::new(NonNull::new(retained.cast()).expect("a retained view"))) }
     }
 
     /// Stops reporting window moves; the view keeps whatever it shows.

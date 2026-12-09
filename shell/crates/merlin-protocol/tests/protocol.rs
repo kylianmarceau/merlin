@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use merlin_protocol::calls::{Call, Request};
 use merlin_protocol::client::{EngineClient, Transport};
-use merlin_protocol::validate::{parse_engine_event, parse_snapshot, Answer, ProtocolError};
+use merlin_protocol::validate::{Answer, ProtocolError, parse_engine_event, parse_snapshot};
 use merlin_protocol::{EngineEvent, Snapshot};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn snapshot(revision: u32) -> Value {
     json!({ "session": "session-one", "windowId": "window-one", "revision": revision, "private": false,
@@ -89,10 +89,7 @@ fn routes_requests_to_the_owning_native_window_and_propagates_rejection() {
     let (client, recorder) = client(r#"{"ok":false,"error":"Tab closed"}"#);
     let error = client.call(&Call::TabsClose { tab_id: "gone".into() }).unwrap_err();
     assert_eq!(error.0, "Tab closed");
-    assert_eq!(
-        recorder.calls.borrow().as_slice(),
-        [("window-one".into(), "tabs.close".into(), r#"{"tabId":"gone"}"#.into())]
-    );
+    assert_eq!(recorder.calls.borrow().as_slice(), [("window-one".into(), "tabs.close".into(), r#"{"tabId":"gone"}"#.into())]);
 }
 
 #[test]
@@ -114,9 +111,11 @@ fn command_results_and_hint_geometry_are_validated_before_rendering() {
     };
     // JSON has no Infinity; a number too large for a double is the nearest thing.
     assert!(parse_engine_event(r#"{"type":"snapshot","snapshot":{"session":"s","windowId":"w","revision":1,"private":false,"tabs":[],"activeTabId":null,"downloads":[],"prompt":null,"appearance":{"mode":"system","accent":"ocean","reduceMotion":false},"modal":{"mode":"","pending":"","message":"","hints":[{"label":"a","x":1e999,"y":0}]}}}"#).is_err());
-    assert!(modal(json!({ "palette": { "visible": true, "prompt": "", "placeholder": "", "text": "",
+    assert!(
+        modal(json!({ "palette": { "visible": true, "prompt": "", "placeholder": "", "text": "",
         "selected": 4, "error": "", "status": "", "rows": [] } }))
-    .is_err());
+        .is_err()
+    );
 }
 
 fn reply(request_id: &str, ok: bool, value: Value, error: Option<&str>) -> EngineEvent {
@@ -145,8 +144,13 @@ fn requests_resolve_from_the_matching_reply_and_release_their_subscription() {
     let args: Value = serde_json::from_str(&recorder.calls.borrow()[0].2).unwrap();
     assert_eq!(recorder.calls.borrow()[0].1, "history.search");
     assert_eq!(args["requestId"], json!(id));
-    assert!(client.receive(&reply(&id, true, json!({ "items": [{ "url": "https://example.com/", "title": "Example",
-        "domain": "example.com", "time": 1 }], "done": true }), None)));
+    assert!(client.receive(&reply(
+        &id,
+        true,
+        json!({ "items": [{ "url": "https://example.com/", "title": "Example",
+        "domain": "example.com", "time": 1 }], "done": true }),
+        None
+    )));
     let Some(Ok(Answer::History(page))) = outcome.borrow_mut().take() else { panic!("no history") };
     assert_eq!(page.items[0].title, "Example");
     assert_eq!(client.pending(), 0);
@@ -156,8 +160,13 @@ fn requests_resolve_from_the_matching_reply_and_release_their_subscription() {
 fn a_reply_for_another_request_or_window_does_not_settle_a_request() {
     let (client, _) = client(r#"{"ok":true,"value":null}"#);
     let (_, outcome) = request(&client, Request::BookmarksRemove { id: "1".into() }, Duration::from_millis(30));
-    client.receive(&EngineEvent::Reply { window_id: "window-two".into(), request_id: "other".into(), ok: true,
-        value: None, error: None });
+    client.receive(&EngineEvent::Reply {
+        window_id: "window-two".into(),
+        request_id: "other".into(),
+        ok: true,
+        value: None,
+        error: None,
+    });
     client.receive(&reply("other", true, Value::Null, None));
     assert!(outcome.borrow().is_none());
     client.expire(Instant::now() + Duration::from_millis(31));
@@ -207,9 +216,8 @@ fn panel_events_name_only_known_panels() {
 #[test]
 fn split_views_must_name_open_tabs_including_the_active_one() {
     let s = with(snapshot(1), json!({ "tabs": [tab("a"), tab("b"), tab("c")], "activeTabId": "a" }));
-    let split = |tabs: Value, layout: &str| {
-        valid(with(s.clone(), json!({ "split": { "tabs": tabs, "layout": layout, "ratio": 0.5 } })))
-    };
+    let split =
+        |tabs: Value, layout: &str| valid(with(s.clone(), json!({ "split": { "tabs": tabs, "layout": layout, "ratio": 0.5 } })));
     assert!(split(json!(["a", "b"]), "sideBySide").is_ok());
     assert!(split(json!(["a", "gone"]), "sideBySide").is_err());
     assert!(split(json!(["b", "c"]), "stacked").is_err());
@@ -256,9 +264,7 @@ fn icons_must_be_png_data_urls() {
         let (client, _) = client(&json!({ "ok": true, "value": value }).to_string());
         client.call(&Call::FaviconsGet { tab_id: "t".into() })
     };
-    let Ok(Answer::Favicon(Some(icon))) = get(json!({ "key": "1", "url": "data:image/png;base64,AA==" })) else {
-        panic!()
-    };
+    let Ok(Answer::Favicon(Some(icon))) = get(json!({ "key": "1", "url": "data:image/png;base64,AA==" })) else { panic!() };
     assert_eq!(icon.key, "1");
     assert_eq!(get(Value::Null), Ok(Answer::Favicon(None)));
     assert!(get(json!({ "key": "1", "url": "https://tracker.example/icon.png" })).is_err());
@@ -402,11 +408,8 @@ fn every_call_and_request_in_the_vocabulary_has_a_variant() {
     let section = |from: &str, to: &str| {
         let start = source.find(from).unwrap();
         let end = source[start..].find(to).map(|i| start + i).unwrap_or(source.len());
-        let mut names: Vec<&str> = source[start..end]
-            .split("#[serde(rename = \"")
-            .skip(1)
-            .map(|rest| &rest[..rest.find('"').unwrap()])
-            .collect();
+        let mut names: Vec<&str> =
+            source[start..end].split("#[serde(rename = \"").skip(1).map(|rest| &rest[..rest.find('"').unwrap()]).collect();
         names.sort_unstable();
         names
     };

@@ -13,8 +13,8 @@ use serde_json::Value;
 
 use crate::events::EngineEvent;
 use crate::types::{
-    BookmarkView, ConfigFile, ConfigSave, Download, ExtensionInfo, Favicon, HistoryPage,
-    NavigationHistory, Preferences, Snapshot, Workspace,
+    BookmarkView, ConfigFile, ConfigSave, Download, ExtensionInfo, Favicon, HistoryPage, NavigationHistory, Preferences,
+    Snapshot, Workspace,
 };
 
 /// Something Chromium sent that the shell won't use.
@@ -56,29 +56,21 @@ pub fn is_space_data(value: &str) -> bool {
         return true;
     }
     let Some(number) = value.strip_prefix("Profile ") else { return false };
-    (1..=9).contains(&number.len())
-        && number.bytes().all(|b| b.is_ascii_digit())
-        && !number.starts_with('0')
+    (1..=9).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit()) && !number.starts_with('0')
 }
 
 /// "#RRGGBB".
 fn is_hex_colour(value: &str) -> bool {
-    value.len() == 7
-        && value.starts_with('#')
-        && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// A space ID: letters, digits, '-' and '_', at most 64.
 fn is_space_id(value: &str) -> bool {
-    (1..=64).contains(&value.len())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    (1..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn is_download(download: &Download) -> bool {
-    download.received.is_finite()
-        && download.received >= 0.0
-        && download.total.is_finite()
-        && download.total >= 0.0
+    download.received.is_finite() && download.received >= 0.0 && download.total.is_finite() && download.total >= 0.0
 }
 
 /// `validateSnapshot`: a snapshot for `window_id` whose references hold.
@@ -93,10 +85,7 @@ pub fn validate_snapshot(s: &Snapshot, window_id: &str) -> Result<(), ProtocolEr
         ensure(data.is_empty() || (s.private && is_space_data(data)), "Invalid private profile")?;
     }
     if let Some(find) = &s.find {
-        ensure(
-            [find.matches, find.ordinal, find.focus].iter().all(|&n| is_safe_integer(n) && n >= 0.0),
-            "Invalid find state",
-        )?;
+        ensure([find.matches, find.ordinal, find.focus].iter().all(|&n| is_safe_integer(n) && n >= 0.0), "Invalid find state")?;
     }
     if let Some(palette) = &s.modal.palette {
         let rows = palette.rows.len() as f64;
@@ -137,14 +126,8 @@ pub fn validate_snapshot(s: &Snapshot, window_id: &str) -> Result<(), ProtocolEr
     }
     if let Some(groups) = &s.groups {
         let group_ids: HashSet<&str> = groups.iter().map(|g| g.id.as_str()).collect();
-        ensure(
-            groups.iter().all(|g| !g.id.is_empty()) && group_ids.len() == groups.len(),
-            "Invalid tab groups",
-        )?;
-        ensure(
-            s.tabs.iter().all(|t| t.group.as_deref().is_none_or(|g| group_ids.contains(g))),
-            "Tab is in a missing group",
-        )?;
+        ensure(groups.iter().all(|g| !g.id.is_empty()) && group_ids.len() == groups.len(), "Invalid tab groups")?;
+        ensure(s.tabs.iter().all(|t| t.group.as_deref().is_none_or(|g| group_ids.contains(g))), "Tab is in a missing group")?;
     }
     ensure(s.downloads.iter().all(|d| is_download(d)), "Invalid download snapshot")?;
     if let Some(split) = &s.split {
@@ -177,8 +160,7 @@ pub fn validate_snapshot(s: &Snapshot, window_id: &str) -> Result<(), ProtocolEr
 
 /// A snapshot from JSON, for `window_id`.
 pub fn parse_snapshot(value: Value, window_id: &str) -> Result<Snapshot, ProtocolError> {
-    let snapshot: Snapshot =
-        serde_json::from_value(value).map_err(|_| ProtocolError("Invalid browser snapshot".into()))?;
+    let snapshot: Snapshot = serde_json::from_value(value).map_err(|_| ProtocolError("Invalid browser snapshot".into()))?;
     validate_snapshot(&snapshot, window_id)?;
     Ok(snapshot)
 }
@@ -196,8 +178,7 @@ pub fn parse_engine_event(json: &str) -> Result<EngineEvent, ProtocolError> {
         let snapshot = parse_snapshot(value["snapshot"].clone(), &window)?;
         return Ok(EngineEvent::Snapshot { snapshot: Box::new(snapshot) });
     }
-    let event: EngineEvent =
-        serde_json::from_value(value).map_err(|_| ProtocolError("Unknown engine event".into()))?;
+    let event: EngineEvent = serde_json::from_value(value).map_err(|_| ProtocolError("Unknown engine event".into()))?;
     if let EngineEvent::HistorySwipe { progress, .. } = &event {
         ensure(progress.is_finite(), "Unknown engine event")?;
     }
@@ -206,10 +187,7 @@ pub fn parse_engine_event(json: &str) -> Result<EngineEvent, ProtocolError> {
 
 /// What the event hub gives each window when an event doesn't parse.
 pub fn invalid_update(window_id: &str) -> EngineEvent {
-    EngineEvent::EngineError {
-        window_id: window_id.to_owned(),
-        message: "The browser sent an invalid state update.".into(),
-    }
+    EngineEvent::EngineError { window_id: window_id.to_owned(), message: "The browser sent an invalid state update.".into() }
 }
 
 /// A call's or request's answer, checked for its method.
@@ -252,17 +230,14 @@ pub fn decode_call_value(method: &str, value: Value, window_id: &str) -> Result<
     match method {
         WINDOW_SNAPSHOT => Ok(Answer::Snapshot(Box::new(parse_snapshot(value, window_id)?))),
         FAVICONS_GET => {
-            let icon: Option<Favicon> = serde_json::from_value(value)
-                .map_err(|_| ProtocolError("Invalid icon from the browser".into()))?;
-            ensure(
-                icon.as_ref().is_none_or(|i| i.url.starts_with("data:image/png;base64,")),
-                "Invalid icon from the browser",
-            )?;
+            let icon: Option<Favicon> =
+                serde_json::from_value(value).map_err(|_| ProtocolError("Invalid icon from the browser".into()))?;
+            ensure(icon.as_ref().is_none_or(|i| i.url.starts_with("data:image/png;base64,")), "Invalid icon from the browser")?;
             Ok(Answer::Favicon(icon))
         }
         NAVIGATION_HISTORY => {
-            let history: NavigationHistory = serde_json::from_value(value)
-                .map_err(|_| ProtocolError("Invalid history from the browser".into()))?;
+            let history: NavigationHistory =
+                serde_json::from_value(value).map_err(|_| ProtocolError("Invalid history from the browser".into()))?;
             ensure(
                 is_safe_integer(history.current) && history.entries.iter().all(|e| is_safe_integer(e.index)),
                 "Invalid history from the browser",
@@ -270,8 +245,8 @@ pub fn decode_call_value(method: &str, value: Value, window_id: &str) -> Result<
             Ok(Answer::NavigationHistory(history))
         }
         TABS_THUMBNAIL => {
-            let thumbnail: Option<String> = serde_json::from_value(value)
-                .map_err(|_| ProtocolError("Invalid thumbnail from the browser".into()))?;
+            let thumbnail: Option<String> =
+                serde_json::from_value(value).map_err(|_| ProtocolError("Invalid thumbnail from the browser".into()))?;
             ensure(
                 thumbnail.as_deref().is_none_or(|t| t.starts_with("data:image/jpeg;base64,")),
                 "Invalid thumbnail from the browser",

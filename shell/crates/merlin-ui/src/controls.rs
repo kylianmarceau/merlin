@@ -4,18 +4,18 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Bounds, ElementId, Entity, FontWeight, KeyDownEvent, Pixels,
-    Render, Role as AxRole, SharedString, Toggled, Window,
+    AnyElement, App, Bounds, ElementId, Entity, FontWeight, KeyDownEvent, Pixels, Render, Role as AxRole, SharedString, Toggled,
+    Window, div, prelude::*, px,
 };
+use merlin_theme::Role;
 use merlin_theme::motion::spring;
 use merlin_theme::tokens::{font, geometry, opacity, settings_geometry, space};
-use merlin_theme::Role;
 
-use crate::icon::{icon, IconSize, IconWeight};
-use crate::menu::{show_menu, MenuItem};
+use crate::icon::{IconSize, IconWeight, icon};
+use crate::menu::{MenuItem, show_menu};
 use crate::motion::use_spring;
 use crate::press::Interaction;
-use crate::style::{color, pt, text, theme, Radius, Space, TextVariant, Tokens};
+use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
 
 type OnChange<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -244,14 +244,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
             let y = spring_to("y", frame.origin.y);
             let w = spring_to("w", frame.size.width);
             let h = spring_to("h", frame.size.height);
-            div()
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(w))
-                .h(px(h))
-                .radius(Radius::Pill)
-                .fill(Role::FillSelectedStrong, &theme)
+            div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).radius(Radius::Pill).fill(Role::FillSelectedStrong, &theme)
         });
         let measured = chosen.is_some();
         let mut segments: Vec<AnyElement> = Vec::with_capacity(self.options.len());
@@ -275,15 +268,22 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                 // Until it has been measured, the chosen segment draws its own fill.
                 .fill(if selected && !measured { Role::FillSelectedStrong } else { Role::FillTransparent }, &theme);
             if let Some(symbol) = &option.icon {
-                segment = segment.child(icon(symbol.clone(), Role::TextPrimary, IconSize::Small, IconWeight::Regular, &theme, window, cx));
+                segment = segment.child(icon(
+                    symbol.clone(),
+                    Role::TextPrimary,
+                    IconSize::Small,
+                    IconWeight::Regular,
+                    &theme,
+                    window,
+                    cx,
+                ));
             }
-            segment = segment.child(
-                text(option.label.clone(), TextVariant::Body, None, &theme).font_weight(FontWeight(if selected {
+            segment =
+                segment.child(text(option.label.clone(), TextVariant::Body, None, &theme).font_weight(FontWeight(if selected {
                     font::weight::SEMIBOLD
                 } else {
                     font::weight::MEDIUM
-                })),
-            );
+                })));
             if let (Some(change), false) = (&self.on_change, self.disabled) {
                 let change = change.clone();
                 let value = option.value.clone();
@@ -321,11 +321,8 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                     .on_children_prepainted(move |bounds, _, cx| {
                         let Some((anchor, segments)) = bounds.split_first() else { return };
                         let origin = anchor.origin;
-                        let measured: Vec<_> = segments
-                            .iter()
-                            .take(count)
-                            .map(|b| Bounds { origin: b.origin - origin, size: b.size })
-                            .collect();
+                        let measured: Vec<_> =
+                            segments.iter().take(count).map(|b| Bounds { origin: b.origin - origin, size: b.size }).collect();
                         frames.update(cx, |frames, cx| {
                             if frames.0 != measured {
                                 frames.0 = measured;
@@ -376,12 +373,8 @@ impl RenderOnce for PopUp {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
         let focused = interaction.focus.is_focused(window);
-        let current = self
-            .options
-            .iter()
-            .find(|(value, _)| *value == self.value)
-            .map(|(_, title)| title.clone())
-            .unwrap_or_default();
+        let current =
+            self.options.iter().find(|(value, _)| *value == self.value).map(|(_, title)| title.clone()).unwrap_or_default();
         let plate_rest = color(theme.colors.get(Role::FillControl));
         let plate_hover = color(theme.colors.get(Role::FillControlHover));
         let button = div()
@@ -417,7 +410,15 @@ impl RenderOnce for PopUp {
                     .radius(Radius::Pill)
                     .bg(plate_rest)
                     .group_hover("popup", move |s| s.bg(plate_hover))
-                    .child(icon("chevron.up.chevron.down", Role::IconPrimary, IconSize::Chevron, IconWeight::Semibold, &theme, window, cx)),
+                    .child(icon(
+                        "chevron.up.chevron.down",
+                        Role::IconPrimary,
+                        IconSize::Chevron,
+                        IconWeight::Semibold,
+                        &theme,
+                        window,
+                        cx,
+                    )),
             );
         let button = interaction.wire(button, !self.disabled);
         let (Some(change), false) = (self.on_change, self.disabled) else {
@@ -427,10 +428,8 @@ impl RenderOnce for PopUp {
         let options = self.options.clone();
         let handle = window.window_handle();
         button.on_click(move |_, _, cx| {
-            let items = options
-                .iter()
-                .map(|(id, title)| MenuItem::action(id.clone(), title.clone()).checked(*id == value))
-                .collect();
+            let items =
+                options.iter().map(|(id, title)| MenuItem::action(id.clone(), title.clone()).checked(*id == value)).collect();
             let change = change.clone();
             let value = value.clone();
             show_menu(
@@ -493,7 +492,12 @@ pub struct Slider {
 debug_fields!(Slider { id, label, value, value_text, disabled });
 
 impl Slider {
-    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, value: f64, value_text: impl Into<SharedString>) -> Self {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        value: f64,
+        value_text: impl Into<SharedString>,
+    ) -> Self {
         Self { id: id.into(), label: label.into(), value, value_text: value_text.into(), disabled: false, on_change: None }
     }
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -536,17 +540,13 @@ impl RenderOnce for Slider {
             .justify_center()
             .when(self.disabled, |s| s.opacity(opacity::DISABLED))
             .child(
-                div()
-                    .h(pt(geometry::SLIDER_TRACK))
-                    .radius(Radius::Pill)
-                    .fill(Role::FillTrack, &theme)
-                    .child(
-                        div()
-                            .w(pt(thumb / 2.0 + travel * value))
-                            .h(pt(geometry::SLIDER_TRACK))
-                            .radius(Radius::Pill)
-                            .fill(Role::Accent, &theme),
-                    ),
+                div().h(pt(geometry::SLIDER_TRACK)).radius(Radius::Pill).fill(Role::FillTrack, &theme).child(
+                    div()
+                        .w(pt(thumb / 2.0 + travel * value))
+                        .h(pt(geometry::SLIDER_TRACK))
+                        .radius(Radius::Pill)
+                        .fill(Role::Accent, &theme),
+                ),
             )
             .child(
                 div()
@@ -652,7 +652,12 @@ impl RenderOnce for PictureChoice {
                 merlin_theme::tokens::radius::CARD + space::HAIR,
             )
         } else {
-            (geometry::PICTURE_CHOICE, geometry::PICTURE_CHOICE, geometry::PICTURE_CHOICE_HEIGHT, merlin_theme::tokens::radius::CARD)
+            (
+                geometry::PICTURE_CHOICE,
+                geometry::PICTURE_CHOICE,
+                geometry::PICTURE_CHOICE_HEIGHT,
+                merlin_theme::tokens::radius::CARD,
+            )
         };
         let selected = self.selected;
         let rest_border = color(theme.colors.get(if selected { Role::Accent } else { Role::BorderDefault }));
@@ -684,9 +689,14 @@ impl RenderOnce for PictureChoice {
                     .children(self.picture),
             )
             .child(
-                text(self.title.clone(), TextVariant::Label, Some(if selected { Role::TextPrimary } else { Role::TextSecondary }), &theme)
-                    .text_center()
-                    .truncate(),
+                text(
+                    self.title.clone(),
+                    TextVariant::Label,
+                    Some(if selected { Role::TextPrimary } else { Role::TextSecondary }),
+                    &theme,
+                )
+                .text_center()
+                .truncate(),
             );
         match self.on_click {
             Some(click) => choice.on_click(move |_, window, cx| click(window, cx)),

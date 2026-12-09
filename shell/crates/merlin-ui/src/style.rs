@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, App, Div, FontWeight, Global, Hsla, Pixels, SharedString, Styled};
+use gpui::{App, Div, FontWeight, Global, Hsla, Pixels, SharedString, Styled, div, prelude::*, px};
 use merlin_theme::tokens::{font, geometry, radius, space};
-use merlin_theme::{Role, Rgba, Theme};
+use merlin_theme::{Rgba, Role, Theme};
 
 /// A theme colour as GPUI draws it.
 pub fn color(c: Rgba) -> Hsla {
@@ -231,11 +231,19 @@ impl TextVariant {
             Self::Callout => plain(size::CALLOUT, line::CALLOUT),
             Self::CalloutStrong => TypeStyle { weight: weight::MEDIUM, ..plain(size::CALLOUT, line::CALLOUT) },
             Self::Title => TypeStyle { weight: weight::SEMIBOLD, tracking: tracking::SNUG, ..plain(size::TITLE, line::TITLE) },
-            Self::Headline => TypeStyle { weight: weight::SEMIBOLD, tracking: tracking::SNUG, ..plain(size::HEADLINE, line::HEADLINE) },
-            Self::Display => TypeStyle { weight: weight::SEMIBOLD, tracking: tracking::TIGHT, ..plain(size::DISPLAY, line::DISPLAY) },
-            Self::Greeting => TypeStyle { family: Some(font::SERIF), tracking: tracking::SNUG, ..plain(size::GREETING, line::GREETING) },
+            Self::Headline => {
+                TypeStyle { weight: weight::SEMIBOLD, tracking: tracking::SNUG, ..plain(size::HEADLINE, line::HEADLINE) }
+            }
+            Self::Display => {
+                TypeStyle { weight: weight::SEMIBOLD, tracking: tracking::TIGHT, ..plain(size::DISPLAY, line::DISPLAY) }
+            }
+            Self::Greeting => {
+                TypeStyle { family: Some(font::SERIF), tracking: tracking::SNUG, ..plain(size::GREETING, line::GREETING) }
+            }
             Self::Input => plain(size::INPUT, line::INPUT),
-            Self::Section => TypeStyle { weight: weight::SEMIBOLD, tracking: tracking::WIDE, ..plain(size::CAPTION, line::CAPTION) },
+            Self::Section => {
+                TypeStyle { weight: weight::SEMIBOLD, tracking: tracking::WIDE, ..plain(size::CAPTION, line::CAPTION) }
+            }
             Self::Row => plain(size::BODY, line::ROW),
             Self::Group => TypeStyle { weight: weight::SEMIBOLD, ..plain(size::CAPTION, line::CAPTION) },
             Self::Mono => TypeStyle { family: Some(font::MONO), ..plain(size::LABEL, line::LABEL) },

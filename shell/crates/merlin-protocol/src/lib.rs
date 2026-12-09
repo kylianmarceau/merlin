@@ -11,5 +11,5 @@ pub mod vocabulary;
 pub use calls::{Call, Request};
 pub use client::{EngineClient, Transport};
 pub use events::EngineEvent;
-pub use validate::{Answer, ProtocolError};
 pub use types::*;
+pub use validate::{Answer, ProtocolError};

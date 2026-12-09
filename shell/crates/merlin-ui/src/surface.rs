@@ -4,9 +4,8 @@
 //! vibrancy, and the overlay layers.
 
 use gpui::{
-    AnyElement, App, BoxShadow, Div, Hsla, LiquidGlassStyle, PathBuilder, Pixels,
-    VisualEffectBlending, VisualEffectMaterial, Window, canvas, deferred, div, liquid_glass, point,
-    prelude::*, px, visual_effect,
+    AnyElement, App, BoxShadow, Div, Hsla, LiquidGlassStyle, PathBuilder, Pixels, VisualEffectBlending, VisualEffectMaterial,
+    Window, canvas, deferred, div, liquid_glass, point, prelude::*, px, visual_effect,
 };
 use merlin_theme::chrome::{GlassState, LEGIBLE_GLASS, control_glass, panel_glass};
 use merlin_theme::tokens::{geometry, layer, shadow};
@@ -46,11 +45,7 @@ impl Elevation {
 /// Gaussian sigma GPUI's blur radius takes, so radii port one to one. Dark
 /// mode doubles the strength, as `Panel.tsx` does.
 pub fn drop_shadow(elevation: Elevation, theme: &Theme) -> Vec<BoxShadow> {
-    shadow_of(
-        elevation.shadow(),
-        theme.colors.get(Role::ShadowColor),
-        theme.dark(),
-    )
+    shadow_of(elevation.shadow(), theme.colors.get(Role::ShadowColor), theme.dark())
 }
 
 /// A shadow in any colour, for drawings drawn to scale (`Plate.tsx`).
@@ -58,11 +53,7 @@ pub fn shadow_of(drop: shadow::Shadow, tint: Rgba, dark: bool) -> Vec<BoxShadow>
     if drop.opacity <= 0.0 {
         return Vec::new();
     }
-    let strength = if dark {
-        (drop.opacity * 2.0).min(1.0)
-    } else {
-        drop.opacity
-    };
+    let strength = if dark { (drop.opacity * 2.0).min(1.0) } else { drop.opacity };
     let mut ink: Hsla = color(tint);
     ink.a *= strength;
     vec![BoxShadow {
@@ -99,14 +90,7 @@ pub struct PopoverSurface {
     glass_floor: f64,
 }
 
-debug_fields!(PopoverSurface {
-    arrow,
-    arrow_x,
-    radius,
-    fill,
-    elevation,
-    glass_floor
-});
+debug_fields!(PopoverSurface { arrow, arrow_x, radius, fill, elevation, glass_floor });
 
 impl Default for PopoverSurface {
     fn default() -> Self {
@@ -161,22 +145,12 @@ impl RenderOnce for PopoverSurface {
         let theme = theme(cx);
         let glass = theme.glass.on;
         let tinted = panel_glass(theme.mode, theme.accent, &theme.glass, self.glass_floor);
-        let fill = if glass {
-            color(tinted.fill)
-        } else {
-            color(theme.colors.get(self.fill))
-        };
+        let fill = if glass { color(tinted.fill) } else { color(theme.colors.get(self.fill)) };
         let edge = color(theme.colors.get(Role::SurfaceBorder));
         let arrow_h = pt(geometry::ARROW_HEIGHT);
         let radius = pt(self.radius);
 
-        let mut body = div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .top_0()
-            .bottom_0()
-            .rounded(radius);
+        let mut body = div().absolute().left_0().right_0().top_0().bottom_0().rounded(radius);
         match self.arrow {
             Arrow::Top => body = body.top(arrow_h),
             Arrow::Bottom => body = body.bottom(arrow_h),
@@ -189,55 +163,25 @@ impl RenderOnce for PopoverSurface {
             let fade = tinted.fade as f32;
             let tint = gpui::Rgba::from(color(tinted.tint));
             if fade < 1.0 {
-                body = body.child(glass_layer(
-                    LiquidGlassStyle::Regular,
-                    tint,
-                    1.0 - fade,
-                    radius,
-                ));
+                body = body.child(glass_layer(LiquidGlassStyle::Regular, tint, 1.0 - fade, radius));
             }
             if fade > 0.0 {
                 body = body.child(glass_layer(LiquidGlassStyle::Clear, tint, fade, radius));
             }
         }
-        let body = body.child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(radius)
-                .bg(fill)
-                .border(pt(geometry::HAIRLINE / 2.0))
-                .border_color(edge),
-        );
+        let body = body
+            .child(div().absolute().inset_0().rounded(radius).bg(fill).border(pt(geometry::HAIRLINE / 2.0)).border_color(edge));
 
         let mut surface = div().absolute().inset_0().child(body);
         if self.arrow != Arrow::None {
-            surface = surface.child(arrow(
-                self.arrow,
-                self.arrow_x,
-                fill,
-                edge,
-                glass,
-                tinted.tint,
-            ));
+            surface = surface.child(arrow(self.arrow, self.arrow_x, fill, edge, glass, tinted.tint));
         }
         surface
     }
 }
 
-fn glass_layer(
-    style: LiquidGlassStyle,
-    tint: gpui::Rgba,
-    alpha: f32,
-    radius: Pixels,
-) -> impl IntoElement {
-    liquid_glass()
-        .absolute()
-        .inset_0()
-        .style(style)
-        .tint(tint)
-        .alpha(alpha)
-        .corner_radius(radius)
+fn glass_layer(style: LiquidGlassStyle, tint: gpui::Rgba, alpha: f32, radius: Pixels) -> impl IntoElement {
+    liquid_glass().absolute().inset_0().style(style).tint(tint).alpha(alpha).corner_radius(radius)
 }
 
 /// The arrow: a triangle in the surface's fill whose two outer sides
@@ -247,31 +191,13 @@ fn arrow(edge: Arrow, x: f32, fill: Hsla, line: Hsla, glass: bool, tint: Rgba) -
     let h = geometry::ARROW_HEIGHT;
     let up = edge == Arrow::Top;
     // The base overlaps the body by a hairline so no seam shows.
-    let base_y = if up {
-        h + geometry::HAIRLINE
-    } else {
-        -geometry::HAIRLINE
-    };
+    let base_y = if up { h + geometry::HAIRLINE } else { -geometry::HAIRLINE };
     let tip_y = if up { 0.0 } else { h };
-    let mut strip = div()
-        .absolute()
-        .left(pt(x - w / 2.0))
-        .w(pt(w))
-        .h(pt(h + geometry::HAIRLINE));
+    let mut strip = div().absolute().left(pt(x - w / 2.0)).w(pt(w)).h(pt(h + geometry::HAIRLINE));
     strip = if up { strip.top_0() } else { strip.bottom_0() };
     if glass {
-        let corners = if up {
-            [[0.0, 1.0], [0.5, 0.0], [1.0, 1.0]]
-        } else {
-            [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]]
-        };
-        strip = strip.child(
-            liquid_glass()
-                .absolute()
-                .inset_0()
-                .tint(gpui::Rgba::from(color(tint)))
-                .triangle(corners),
-        );
+        let corners = if up { [[0.0, 1.0], [0.5, 0.0], [1.0, 1.0]] } else { [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]] };
+        strip = strip.child(liquid_glass().absolute().inset_0().tint(gpui::Rgba::from(color(tint))).triangle(corners));
     }
     let shape = canvas(
         |_, _, _| {},
@@ -315,14 +241,7 @@ pub struct Panel {
     children: SmallVec<[AnyElement; 2]>,
 }
 
-debug_fields!(Panel {
-    fill,
-    radius,
-    border,
-    elevation,
-    glass,
-    glass_floor
-});
+debug_fields!(Panel { fill, radius, border, elevation, glass, glass_floor });
 
 impl Panel {
     pub fn new() -> Self {
@@ -398,20 +317,10 @@ impl RenderOnce for Panel {
             return self
                 .base
                 .relative()
-                .child(
-                    PopoverSurface::new()
-                        .radius(self.radius.value())
-                        .elevation(self.elevation)
-                        .glass_floor(self.glass_floor),
-                )
+                .child(PopoverSurface::new().radius(self.radius.value()).elevation(self.elevation).glass_floor(self.glass_floor))
                 .children(self.children);
         }
-        let mut panel = self
-            .base
-            .relative()
-            .rounded(r)
-            .fill(self.fill, &theme)
-            .shadow(drop_shadow(self.elevation, &theme));
+        let mut panel = self.base.relative().rounded(r).fill(self.fill, &theme).shadow(drop_shadow(self.elevation, &theme));
         if let Some(border) = self.border {
             panel = panel.edge(border, &theme);
         }
@@ -421,12 +330,7 @@ impl RenderOnce for Panel {
 
 /// A rounded surface with a shadow at any size and colour, for drawings
 /// drawn to scale such as Setup's preview window (`Plate.tsx`).
-pub fn plate(
-    fill: Rgba,
-    radius: f32,
-    edge: Option<(Rgba, f32)>,
-    drop: Option<(shadow::Shadow, Rgba)>,
-) -> Div {
+pub fn plate(fill: Rgba, radius: f32, edge: Option<(Rgba, f32)>, drop: Option<(shadow::Shadow, Rgba)>) -> Div {
     let mut plate = div().relative().bg(color(fill)).rounded(pt(radius));
     if let Some((line, width)) = edge {
         plate = plate.border(pt(width)).border_color(color(line));
@@ -448,13 +352,7 @@ pub fn glass(
     theme: &Theme,
 ) -> Div {
     let r = pt(radius.value());
-    let mut glass = div().relative().child(
-        visual_effect(material)
-            .blending(blending)
-            .absolute()
-            .inset_0()
-            .rounded(r),
-    );
+    let mut glass = div().relative().child(visual_effect(material).blending(blending).absolute().inset_0().rounded(r));
     if radius != Radius::None {
         glass = glass.rounded(r).overflow_hidden();
     }
@@ -483,21 +381,10 @@ pub fn glass_fill(
         if state == GlassState::Rest {
             return None;
         }
-        return classic.map(|wash| {
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(r)
-                .fill(wash, theme)
-                .into_any_element()
-        });
+        return classic.map(|wash| div().absolute().inset_0().rounded(r).fill(wash, theme).into_any_element());
     }
     let shown_dark = dark.unwrap_or(theme.dark());
-    let mode = if shown_dark {
-        merlin_theme::palette::Mode::Dark
-    } else {
-        merlin_theme::palette::Mode::Light
-    };
+    let mode = if shown_dark { merlin_theme::palette::Mode::Dark } else { merlin_theme::palette::Mode::Light };
     let tint = control_glass(mode, theme.accent, &theme.glass, state);
     Some(
         liquid_glass()
@@ -548,19 +435,8 @@ mod tests {
 
     #[test]
     fn levels_stack_in_token_order() {
-        let levels = [
-            Level::Content,
-            Level::Chrome,
-            Level::Sheet,
-            Level::Dialog,
-            Level::Popover,
-            Level::Activity,
-        ];
-        assert!(
-            levels
-                .windows(2)
-                .all(|pair| pair[0].order() < pair[1].order())
-        );
+        let levels = [Level::Content, Level::Chrome, Level::Sheet, Level::Dialog, Level::Popover, Level::Activity];
+        assert!(levels.windows(2).all(|pair| pair[0].order() < pair[1].order()));
     }
 
     #[test]

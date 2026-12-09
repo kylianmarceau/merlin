@@ -1,12 +1,12 @@
 //! A window's resolved look (`theme.tsx`): its appearance turned into
 //! colour roles, with motion reduced when Merlin or macOS asks for it.
 
-use merlin_protocol::vocabulary::{AppearanceAccent as Accent, AppearanceMode};
 use merlin_protocol::Appearance;
+use merlin_protocol::vocabulary::{AppearanceAccent as Accent, AppearanceMode};
 
-use crate::chrome::{classic_look, GlassLook};
+use crate::chrome::{GlassLook, classic_look};
 use crate::color::Rgba;
-use crate::palette::{palette, Mode, Palette, Role};
+use crate::palette::{Mode, Palette, Role, palette};
 
 /// What a window draws with.
 #[derive(Clone, Debug, PartialEq)]

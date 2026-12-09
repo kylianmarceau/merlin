@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use merlin_protocol::{Appearance, Modal, Snapshot, Tab};
 use merlin_protocol::vocabulary::{AppearanceAccent, AppearanceMode};
+use merlin_protocol::{Appearance, Modal, Snapshot, Tab};
 
 /// A loaded tab with nothing special about it.
 pub fn tab(id: &str) -> Tab {

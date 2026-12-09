@@ -24,12 +24,7 @@ unsafe extern "C" {
     // the allocator's delegating zone before AppKit starts threads.
     fn AperitifCheckInitialized();
     // `ShellUpdate.swift`, in the MerlinNative library (plan, D8).
-    fn MerlinRunUpdateInstaller(
-        pid: c_int,
-        stage: *const c_char,
-        current: *const c_char,
-        version: *const c_char,
-    ) -> c_int;
+    fn MerlinRunUpdateInstaller(pid: c_int, stage: *const c_char, current: *const c_char, version: *const c_char) -> c_int;
 }
 
 #[link(name = "objc")]
@@ -44,10 +39,7 @@ unsafe extern "C" {
 macro_rules! shell_main {
     ($host:expr) => {
         #[unsafe(no_mangle)]
-        extern "C" fn main(
-            argc: ::std::ffi::c_int,
-            argv: *const *const ::std::ffi::c_char,
-        ) -> ::std::ffi::c_int {
+        extern "C" fn main(argc: ::std::ffi::c_int, argv: *const *const ::std::ffi::c_char) -> ::std::ffi::c_int {
             // SAFETY: `argc` and `argv` are the process's arguments, as the
             // C runtime passes them to `main`.
             unsafe { $crate::entry::run(argc, argv, || ::std::boxed::Box::new($host)) }
@@ -61,11 +53,7 @@ macro_rules! shell_main {
 ///
 /// `argv` must hold `argc` NUL-terminated strings, as the C runtime passes
 /// them, and this must run on the main thread before anything else.
-pub unsafe fn run(
-    argc: c_int,
-    argv: *const *const c_char,
-    host: impl FnOnce() -> Box<dyn ShellHost>,
-) -> c_int {
+pub unsafe fn run(argc: c_int, argv: *const *const c_char, host: impl FnOnce() -> Box<dyn ShellHost>) -> c_int {
     // SAFETY: Chromium's library initializes its allocator; it takes no arguments.
     unsafe { AperitifCheckInitialized() };
     // SAFETY: Balanced by the pop below, on this thread.
@@ -80,11 +68,7 @@ pub unsafe fn run(
 /// # Safety
 ///
 /// As [`run`].
-unsafe fn run_in_pool(
-    argc: c_int,
-    argv: *const *const c_char,
-    host: impl FnOnce() -> Box<dyn ShellHost>,
-) -> c_int {
+unsafe fn run_in_pool(argc: c_int, argv: *const *const c_char, host: impl FnOnce() -> Box<dyn ShellHost>) -> c_int {
     let count = usize::try_from(argc).unwrap_or(0);
     // SAFETY: `argv` holds `argc` pointers to C strings (the caller's promise).
     let args: Vec<*const c_char> = (0..count).map(|i| unsafe { *argv.add(i) }).collect();
@@ -125,14 +109,10 @@ unsafe fn run_in_pool(
         // SAFETY: Asking for ABI 1 is always allowed; the answer is static or null.
         unsafe { get_engine(1).as_ref() }
     };
-    let engine = engine.filter(|engine| {
-        engine.abi_version == 1
-            && engine.struct_size as usize >= size_of::<crate::ffi::MerlinEngineApi>()
-    });
+    let engine = engine
+        .filter(|engine| engine.abi_version == 1 && engine.struct_size as usize >= size_of::<crate::ffi::MerlinEngineApi>());
     let (Some(engine), false) = (engine, chrome_main.is_null()) else {
-        eprintln!(
-            "Merlin: the packaged Chromium framework does not support the shell ABI. Rebuild it with the shell patches."
-        );
+        eprintln!("Merlin: the packaged Chromium framework does not support the shell ABI. Rebuild it with the shell patches.");
         return EXIT_FRAMEWORK;
     };
     if (1..count).any(|i| arg(i) == c"--merlin-check-framework") {

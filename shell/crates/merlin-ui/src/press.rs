@@ -1,7 +1,7 @@
 //! Pressing, hovering and focusing a control (`interaction.ts`,
 //! `Pressable.tsx`): the state a control draws from, kept between frames.
 
-use gpui::{prelude::*, App, ElementId, Entity, FocusHandle, MouseButton, Stateful, Window, Div};
+use gpui::{App, Div, ElementId, Entity, FocusHandle, MouseButton, Stateful, Window, prelude::*};
 
 /// Whether a control is held down, and its keyboard focus.
 #[derive(Clone, Debug)]
@@ -14,10 +14,7 @@ impl Interaction {
     /// The state kept for the control `id`.
     pub fn of(id: &ElementId, window: &mut Window, cx: &mut App) -> Self {
         let pressed = window.use_keyed_state((id.clone(), "pressed"), cx, |_, _| false);
-        let focus = window
-            .use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle().tab_stop(true))
-            .read(cx)
-            .clone();
+        let focus = window.use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
         Self { pressed, focus }
     }
 

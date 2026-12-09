@@ -50,10 +50,7 @@ pub fn overlays<'a>(
     popover: Option<PopoverName>,
     revealed_prompt_id: Option<&str>,
 ) -> Overlays<'a> {
-    let shown = snapshot
-        .prompt
-        .as_ref()
-        .filter(|p| !p.quiet.unwrap_or(false) || Some(p.id.as_str()) == revealed_prompt_id);
+    let shown = snapshot.prompt.as_ref().filter(|p| !p.quiet.unwrap_or(false) || Some(p.id.as_str()) == revealed_prompt_id);
     let prompt = shown.map(|p| (p, prompt_presentation(p)));
     // A browser question is answered before the command menu returns.
     let palette = snapshot.modal.palette.as_ref().is_some_and(|p| p.visible) && prompt.is_none();
@@ -154,7 +151,10 @@ mod tests {
     #[test]
     fn one_popover_at_a_time_and_an_extension_popup_replaces_the_list_it_came_from() {
         let s = idle();
-        assert_eq!(overlays(&s, None, Some(PopoverName::Extensions), None).popover, Some(PopoverLayer::Shell(PopoverName::Extensions)));
+        assert_eq!(
+            overlays(&s, None, Some(PopoverName::Extensions), None).popover,
+            Some(PopoverLayer::Shell(PopoverName::Extensions))
+        );
         let mut popup = idle();
         popup.extension_popup =
             Some(ExtensionPopup { extension_id: "e".into(), name: "E".into(), width: 300.0, height: 200.0, ready: true });

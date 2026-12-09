@@ -10,9 +10,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    MouseButton, NativeView, ParentElement, Render, SharedString, Styled, Subscription, Window,
-    div, prelude::FluentBuilder, px, rgb, rgba,
+    AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton, NativeView,
+    ParentElement, Render, SharedString, Styled, Subscription, Window, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 use merlin_macos::page::PageHolder;
 use merlin_protocol::vocabulary::method;
@@ -113,10 +112,8 @@ impl BrowserWindow {
 
     /// Puts the active tab's page in the holder.
     fn sync_page(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        let active = self
-            .active_tab()
-            .filter(|tab| tab.start != Some(true) && tab.crashed != Some(true))
-            .map(|tab| tab.id.clone());
+        let active =
+            self.active_tab().filter(|tab| tab.start != Some(true) && tab.crashed != Some(true)).map(|tab| tab.id.clone());
         if active == self.attached {
             return;
         }
@@ -130,9 +127,7 @@ impl BrowserWindow {
             engine.detach_page(&self.window_id, &old, self.holder.raw());
         }
         if let Some(tab) = active
-            && engine
-                .attach_page(&self.window_id, &tab, self.holder.raw())
-                .is_some()
+            && engine.attach_page(&self.window_id, &tab, self.holder.raw()).is_some()
         {
             self.attached = Some(tab);
         }
@@ -159,23 +154,14 @@ impl BrowserWindow {
     }
 
     fn edit_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self
-            .active_tab()
-            .map(|tab| tab.url.clone())
-            .unwrap_or_default();
+        let text = self.active_tab().map(|tab| tab.url.clone()).unwrap_or_default();
         self.address.update(cx, |field, cx| field.set_text(text, cx));
         self.editing = true;
         window.focus(&self.address.focus_handle(cx), cx);
         cx.notify();
     }
 
-    fn on_address_event(
-        &mut self,
-        field: &Entity<TextField>,
-        event: &FieldEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_address_event(&mut self, field: &Entity<TextField>, event: &FieldEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             FieldEvent::Submit => {
                 let text = field.read(cx).text().trim().to_owned();
@@ -197,11 +183,7 @@ impl BrowserWindow {
 
     fn render_tab(&self, tab: &Arc<Tab>, active: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let id = tab.id.clone();
-        let title: SharedString = if tab.title.is_empty() {
-            tab.url.clone().into()
-        } else {
-            tab.title.clone().into()
-        };
+        let title: SharedString = if tab.title.is_empty() { tab.url.clone().into() } else { tab.title.clone().into() };
         div()
             .id(SharedString::from(format!("tab-{}", tab.id)))
             .px(px(10.))
@@ -214,9 +196,12 @@ impl BrowserWindow {
             .overflow_hidden()
             .whitespace_nowrap()
             .child(title)
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| {
-                this.call(method::TABS_ACTIVATE, json!({ "tabId": id }));
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, _| {
+                    this.call(method::TABS_ACTIVATE, json!({ "tabId": id }));
+                }),
+            )
             .into_any_element()
     }
 }
@@ -239,14 +224,9 @@ impl Render for BrowserWindow {
         }
         let snapshot = self.snapshot.as_ref();
         let active = snapshot.and_then(|s| s.active_tab_id.clone());
-        let tabs: Vec<_> = snapshot
-            .map(|s| s.tabs.to_vec())
-            .unwrap_or_default();
-        let shown_url: SharedString = self
-            .active_tab()
-            .map(|tab| tab.display_url.clone().unwrap_or_else(|| tab.url.clone()))
-            .unwrap_or_default()
-            .into();
+        let tabs: Vec<_> = snapshot.map(|s| s.tabs.to_vec()).unwrap_or_default();
+        let shown_url: SharedString =
+            self.active_tab().map(|tab| tab.display_url.clone().unwrap_or_else(|| tab.url.clone())).unwrap_or_default().into();
         let new_tab = cx.listener(|this, _, _, _| {
             this.call(method::TABS_CREATE, json!({}));
         });
@@ -292,42 +272,28 @@ impl Render for BrowserWindow {
                     .flex()
                     .flex_col()
                     .child(
-                        div()
-                            .h(px(44.))
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .bg(rgb(0xf2f2f4))
-                            .child(
-                                div()
-                                    .id("address")
-                                    .flex_1()
-                                    .h(px(30.))
-                                    .px(px(10.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(8.))
-                                    .bg(rgb(0xffffff))
-                                    .text_size(px(13.))
-                                    .text_color(rgb(0x1d1d1f))
-                                    .map(|field| {
-                                        if self.editing {
-                                            field.child(self.address.clone())
-                                        } else {
-                                            field
-                                                .child(shown_url)
-                                                .on_mouse_down(MouseButton::Left, edit)
-                                        }
-                                    }),
-                            ),
+                        div().h(px(44.)).px(px(12.)).flex().items_center().bg(rgb(0xf2f2f4)).child(
+                            div()
+                                .id("address")
+                                .flex_1()
+                                .h(px(30.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(8.))
+                                .bg(rgb(0xffffff))
+                                .text_size(px(13.))
+                                .text_color(rgb(0x1d1d1f))
+                                .map(|field| {
+                                    if self.editing {
+                                        field.child(self.address.clone())
+                                    } else {
+                                        field.child(shown_url).on_mouse_down(MouseButton::Left, edit)
+                                    }
+                                }),
+                        ),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .w_full()
-                            .bg(rgb(0xffffff))
-                            .when_some(self.page.clone(), |slot, page| slot.child(page)),
-                    ),
+                    .child(div().flex_1().w_full().bg(rgb(0xffffff)).when_some(self.page.clone(), |slot, page| slot.child(page))),
             )
     }
 }

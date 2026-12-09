@@ -25,14 +25,7 @@ pub enum MenuItem {
 impl MenuItem {
     /// An enabled, unchecked action.
     pub fn action(id: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
-        Self::Action {
-            id: id.into(),
-            title: title.into(),
-            enabled: true,
-            checked: false,
-            destructive: false,
-            symbol: None,
-        }
+        Self::Action { id: id.into(), title: title.into(), enabled: true, checked: false, destructive: false, symbol: None }
     }
 
     /// The same item ticked, or not.
