@@ -585,6 +585,10 @@ impl BrowserWindow {
                 })))
                 .child(div().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(&self.model, cx)))
         });
+        let strip = (tabs_shown && top).then(|| {
+            let width = f32::from(window.viewport_size().width);
+            crate::strip::tab_strip(&self.model, &chrome, width, window, cx)
+        });
         let shell = tabs_shown;
         let content = div()
             .relative()
@@ -595,6 +599,7 @@ impl BrowserWindow {
             .when(shell, |root| root.child(merlin_ui::gesture::drag_region("shell-drag").absolute().inset_0()))
             .children(sidebar)
             .child(card)
+            .children(strip)
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx));
         content.into_any_element()
     }

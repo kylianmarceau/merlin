@@ -29,7 +29,7 @@ fn anchor(model: &Entity<WindowModel>, name: AnchorName) -> impl Fn(Frame, &mut 
 /// Recent downloads. While files arrive a ring around the arrow fills with
 /// their progress (circling until their size is known), with a count when
 /// there are several; it fills completely as the last one finishes.
-fn downloads_button(model: &Entity<WindowModel>, cx: &mut App) -> AnyElement {
+pub(crate) fn downloads_button(model: &Entity<WindowModel>, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
     let state = model.read(cx);
     let selected = state.state().popover == Some(PopoverName::Downloads);

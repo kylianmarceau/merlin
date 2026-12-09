@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
 use merlin_state::format::tab_title;
 use merlin_state::geometry::Rect;
@@ -110,14 +110,18 @@ impl WindowModel {
 
 /// Wraps a tab (a row or tile) so resting the pointer on it brings up its
 /// card on `side`.
+/// `reach` stretches the card's anchor up and down past the tab, so a card
+/// below a tab across the top keeps its place under the strip. The caller
+/// places the wrapper the tab sits in.
 pub fn with_hover_card(
     element: AnyElement,
     model: &Entity<WindowModel>,
     tab_id: &str,
     side: CardSide,
+    reach: f32,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> Stateful<Div> {
     let id = ElementId::from(SharedString::from(format!("card-{tab_id}")));
     let bounds = window.use_keyed_state((id.clone(), "bounds"), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>)));
     let bounds = bounds.read(cx).clone();
@@ -131,9 +135,9 @@ pub fn with_hover_card(
         .on_hover(move |over, _, cx| {
             let anchor = bounds.get().map(|b| Rect {
                 x: f64::from(f32::from(b.origin.x)),
-                y: f64::from(f32::from(b.origin.y)),
+                y: f64::from(f32::from(b.origin.y) - reach),
                 width: f64::from(f32::from(b.size.width)),
-                height: f64::from(f32::from(b.size.height)),
+                height: f64::from(f32::from(b.size.height) + reach * 2.0),
             });
             let tab_id = tab_id.clone();
             model.update(cx, |model, cx| {
@@ -144,7 +148,6 @@ pub fn with_hover_card(
                 }
             });
         })
-        .into_any_element()
 }
 
 /// The card over the window, if one shows.

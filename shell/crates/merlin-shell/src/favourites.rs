@@ -206,7 +206,7 @@ fn favourite_tile(
     let tile = context_menu(interaction.wire(tile, true), move |_, cx| {
         menu_model.update(cx, |model, cx| model.tab_menu(menu_tab.clone(), cx));
     });
-    with_hover_card(tile.into_any_element(), model, &tab.id, CardSide::Below, window, cx)
+    with_hover_card(tile.into_any_element(), model, &tab.id, CardSide::Below, 0.0, window, cx).into_any_element()
 }
 
 #[allow(clippy::too_many_arguments, reason = "a tile's facts, each read once")]

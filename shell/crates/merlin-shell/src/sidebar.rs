@@ -148,7 +148,7 @@ pub fn tab_row(model: &Entity<WindowModel>, tab: &Arc<Tab>, active: bool, window
     let row = context_menu(interaction.wire(row, true), move |_, cx| {
         menu_model.update(cx, |model, cx| model.tab_menu(menu_tab.clone(), cx));
     });
-    with_hover_card(row.into_any_element(), model, &tab.id, CardSide::Right, window, cx)
+    with_hover_card(row.into_any_element(), model, &tab.id, CardSide::Right, 0.0, window, cx).into_any_element()
 }
 
 /// A group's colour as a role.
