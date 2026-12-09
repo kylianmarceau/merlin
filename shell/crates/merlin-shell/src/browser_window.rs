@@ -14,34 +14,34 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
 use merlin_macos::page::PageHolder;
-use merlin_protocol::events::ThrowSite;
 use merlin_protocol::vocabulary::ShellReport;
-use merlin_protocol::vocabulary::method;
-use merlin_protocol::{EngineEvent, Snapshot, Tab};
+use merlin_protocol::{Call, EngineEvent, Tab};
 use merlin_theme::Role;
 use merlin_theme::tokens::geometry;
 use merlin_ui::field::{FieldEvent, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::rows::ListRow;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
-use serde_json::json;
+
+use crate::model::WindowModel;
 
 pub struct BrowserWindow {
     window_id: String,
-    snapshot: Option<Snapshot>,
+    model: Entity<WindowModel>,
     holder: PageHolder,
     page: Option<NativeView>,
     /// The tab whose page is in the holder.
     attached: Option<String>,
     address: Entity<TextField>,
     editing: bool,
+    /// The store's address focus and revert counts last acted on.
+    address_focus: u64,
+    address_revert: u64,
     drew_once: bool,
     /// `shell.report` "ready" was sent: a snapshot has been drawn.
     reported_ready: bool,
     /// Drawing panicked; the window shows its error boundary.
     failure: Option<Failure>,
-    /// `test.shell throwInRender`: panic while drawing, once.
-    fail_in_render: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -64,9 +64,11 @@ impl BrowserWindow {
                 None
             }
         };
+        let model = WindowModel::new(window_id.clone(), cx);
         let address = cx.new(|cx| TextField::new("Search or enter address", cx));
         let subscriptions = vec![
             cx.subscribe_in(&address, window, Self::on_address_event),
+            cx.observe_in(&model, window, Self::model_changed),
             cx.observe_window_activation(window, |_, window, cx| {
                 if !window.is_window_active() {
                     merlin_ui::dismiss::blur(window, cx);
@@ -75,87 +77,73 @@ impl BrowserWindow {
             }),
             cx.observe_window_appearance(window, |_, _, cx| crate::look::system_appearance_changed(cx)),
         ];
-        let mut this = Self {
+        let this = Self {
             window_id,
-            snapshot: None,
+            model: model.clone(),
             holder,
             page,
             attached: None,
             address,
             editing: false,
+            address_focus: 0,
+            address_revert: 0,
             drew_once: false,
             reported_ready: false,
             failure: None,
-            fail_in_render: false,
             _subscriptions: subscriptions,
         };
-        this.read_snapshot(window, cx);
-        this.focus_page(window, cx);
+        model.update(cx, |model, cx| model.read_snapshot(cx));
         this
     }
 
     /// Rebuilds the interface from Chromium's latest snapshot (the ABI's
     /// `reload`, and "Reload Interface"). The pages carry on.
-    pub fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn rebuild(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.failure = None;
-        self.fail_in_render = false;
         self.reported_ready = false;
-        self.snapshot = None;
-        self.read_snapshot(window, cx);
+        self.model.update(cx, |model, cx| {
+            model.reset(cx);
+            model.read_snapshot(cx);
+        });
         cx.notify();
     }
 
-    fn read_snapshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(answer) = self.call(method::WINDOW_SNAPSHOT, json!({})) else {
-            return;
-        };
-        match serde_json::from_str::<Snapshot>(&answer) {
-            Ok(snapshot) => self.apply_snapshot(snapshot, window, cx),
-            Err(error) => log::error!("window.snapshot didn't parse: {error}"),
-        }
+    pub fn handle_event(&mut self, event: EngineEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| model.handle_event(event, cx));
     }
 
-    pub fn handle_event(&mut self, event: EngineEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event {
-            EngineEvent::Snapshot { snapshot } => self.apply_snapshot(*snapshot, window, cx),
-            EngineEvent::AddressFocus { .. } => self.edit_address(window, cx),
-            EngineEvent::TestThrow { r#where, .. } => match r#where {
-                ThrowSite::Render => {
-                    self.fail_in_render = true;
-                    cx.notify();
-                }
-                ThrowSite::Timer => crate::gpui_app::later(|_| panic!("test.shell: an uncaught error from a timer")),
-            },
-            EngineEvent::AddressRevert { .. } => {
+    /// The window's state changed: follow it outside drawing.
+    fn model_changed(&mut self, model: Entity<WindowModel>, window: &mut Window, cx: &mut Context<Self>) {
+        let (appearance, focus, revert) = {
+            let state = model.read(cx).state();
+            (state.snapshot.as_ref().map(|s| s.appearance), state.address_focus, state.address_revert)
+        };
+        if let Some(appearance) = appearance {
+            crate::look::set_appearance(appearance, cx);
+        }
+        self.sync_page(cx);
+        if focus != self.address_focus {
+            self.address_focus = focus;
+            self.edit_address(window, cx);
+        }
+        if revert != self.address_revert {
+            self.address_revert = revert;
+            if self.editing {
                 self.editing = false;
                 self.focus_page(window, cx);
-                cx.notify();
             }
-            _ => {}
         }
-    }
-
-    fn apply_snapshot(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(current) = &self.snapshot
-            && current.session == snapshot.session
-            && snapshot.revision <= current.revision
-        {
-            return;
-        }
-        crate::look::set_appearance(snapshot.appearance, cx);
-        self.snapshot = Some(snapshot);
-        self.sync_page(window, cx);
         cx.notify();
     }
 
-    fn active_tab(&self) -> Option<&Arc<Tab>> {
-        self.snapshot.as_ref()?.active_tab()
+    fn active_tab(&self, cx: &gpui::App) -> Option<Arc<Tab>> {
+        self.model.read(cx).active_tab().cloned()
     }
 
     /// Puts the active tab's page in the holder.
-    fn sync_page(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+    fn sync_page(&mut self, cx: &mut Context<Self>) {
         let active =
-            self.active_tab().filter(|tab| tab.start != Some(true) && tab.crashed != Some(true)).map(|tab| tab.id.clone());
+            self.active_tab(cx).filter(|tab| tab.start != Some(true) && tab.crashed != Some(true)).map(|tab| tab.id.clone());
         if active == self.attached {
             return;
         }
@@ -175,15 +163,11 @@ impl BrowserWindow {
         }
     }
 
-    fn call(&self, method: &str, args: serde_json::Value) -> Option<String> {
-        let engine = merlin_abi::engine()?;
-        match engine.call(&self.window_id, method, &args.to_string()) {
-            Ok(answer) => Some(answer),
-            Err(error) => {
-                log::error!("{method}: {error}");
-                None
-            }
-        }
+    /// Runs a browser command; a failure becomes a notice.
+    fn run(&self, call: Call, cx: &mut gpui::App) {
+        self.model.update(cx, |model, cx| {
+            model.run(call, cx);
+        });
     }
 
     /// Gives the keyboard back to the page: GPUI's focus first, which moves
@@ -192,11 +176,11 @@ impl BrowserWindow {
         if let Some(page) = &self.page {
             window.focus(&page.focus_handle(cx), cx);
         }
-        self.call(method::PAGE_FOCUS, json!({}));
+        self.run(Call::PageFocus {}, cx);
     }
 
     fn edit_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.active_tab().map(|tab| tab.url.clone()).unwrap_or_default();
+        let text = self.active_tab(cx).map(|tab| tab.url.clone()).unwrap_or_default();
         self.address.update(cx, |field, cx| field.set_text(text, cx));
         self.editing = true;
         window.focus(&self.address.focus_handle(cx), cx);
@@ -207,10 +191,10 @@ impl BrowserWindow {
         match event {
             FieldEvent::Submit => {
                 let text = field.read(cx).text().trim().to_owned();
-                let tab = self.active_tab().map(|tab| tab.id.clone());
+                let tab = self.active_tab(cx).map(|tab| tab.id.clone());
                 self.editing = false;
-                if let (Some(tab), false) = (tab, text.is_empty()) {
-                    self.call(method::NAVIGATION_OPEN, json!({ "tabId": tab, "text": text }));
+                if let (Some(tab_id), false) = (tab, text.is_empty()) {
+                    self.run(Call::NavigationOpen { tab_id, text }, cx);
                 }
                 self.focus_page(window, cx);
             }
@@ -228,8 +212,8 @@ impl BrowserWindow {
         let title: SharedString = if tab.title.is_empty() { tab.url.clone().into() } else { tab.title.clone().into() };
         ListRow::new(SharedString::from(format!("tab-{}", tab.id)), title)
             .selected(active)
-            .on_click(cx.listener(move |this, _, _, _| {
-                this.call(method::TABS_ACTIVATE, json!({ "tabId": id }));
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.run(Call::TabsActivate { tab_id: id.clone() }, cx);
             }))
             .into_any_element()
     }
@@ -245,11 +229,15 @@ impl BrowserWindow {
     /// Drawing panicked: show the boundary and tell Chromium, which logs it.
     pub fn fail(&mut self, message: String, location: Option<String>, _window: &mut Window, cx: &mut Context<Self>) {
         log::error!("Merlin's interface failed in window {}: {message}", self.window_id);
-        let mut report = json!({ "state": ShellReport::Failed.as_str(), "message": truncate(&message, 4096) });
-        if let Some(location) = &location {
-            report["stack"] = json!(truncate(location, 32 * 1024));
+        let report = Call::ShellReport {
+            state: ShellReport::Failed,
+            message: Some(truncate(&message, 4096).to_owned()),
+            stack: location.as_deref().map(|location| truncate(location, 32 * 1024).to_owned()),
+        };
+        // Straight to the engine: the store may be what failed.
+        if let Err(error) = self.model.read(cx).engine().call(&report) {
+            log::warn!("shell.report: {error}");
         }
-        self.call(method::SHELL_REPORT, report);
         self.failure = Some(Failure { message, location, at_ms: crate::recovery::now_ms(), copied: false });
         cx.notify();
     }
@@ -326,18 +314,16 @@ impl BrowserWindow {
     }
 
     /// Tells Chromium the interface has drawn its first snapshot.
-    fn report_ready(&mut self, window: &mut Window) {
-        if self.reported_ready || self.snapshot.is_none() {
+    fn report_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reported_ready || self.model.read(cx).snapshot().is_none() {
             return;
         }
         self.reported_ready = true;
-        let window_id = self.window_id.clone();
+        let engine = self.model.read(cx).engine().clone();
         window.on_next_frame(move |_, _| {
-            if let Some(engine) = merlin_abi::engine() {
-                let args = json!({ "state": ShellReport::Ready.as_str() }).to_string();
-                if let Err(error) = engine.call(&window_id, method::SHELL_REPORT, &args) {
-                    log::warn!("shell.report: {error}");
-                }
+            let ready = Call::ShellReport { state: ShellReport::Ready, message: None, stack: None };
+            if let Err(error) = engine.call(&ready) {
+                log::warn!("shell.report: {error}");
             }
         });
     }
@@ -359,7 +345,7 @@ impl Render for BrowserWindow {
         if self.failure.is_none() {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.render_content(window, cx))) {
                 Ok(content) => {
-                    self.report_ready(window);
+                    self.report_ready(window, cx);
                     return merlin_ui::dismiss::window_root(content, window, cx).into_any_element();
                 }
                 Err(payload) => {
@@ -374,8 +360,8 @@ impl Render for BrowserWindow {
 
 impl BrowserWindow {
     fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if self.fail_in_render {
-            self.fail_in_render = false;
+        if self.model.read(cx).state().fail_in_render {
+            self.model.update(cx, |model, cx| model.update_state(cx, |state| state.fail_in_render = false));
             panic!("test.shell: a failure while drawing");
         }
         if !self.drew_once {
@@ -386,13 +372,13 @@ impl BrowserWindow {
                 crate::host::content_appeared(&window_id);
             });
         }
-        let snapshot = self.snapshot.as_ref();
-        let active = snapshot.and_then(|s| s.active_tab_id.clone());
-        let tabs: Vec<_> = snapshot.map(|s| s.tabs.to_vec()).unwrap_or_default();
+        let snapshot = self.model.read(cx).snapshot().cloned();
+        let active = snapshot.as_ref().and_then(|s| s.active_tab_id.clone());
+        let tabs: Vec<_> = snapshot.as_ref().map(|s| s.tabs.to_vec()).unwrap_or_default();
         let shown_url: SharedString =
-            self.active_tab().map(|tab| tab.display_url.clone().unwrap_or_else(|| tab.url.clone())).unwrap_or_default().into();
-        let new_tab = cx.listener(|this, _, _, _| {
-            this.call(method::TABS_CREATE, json!({}));
+            self.active_tab(cx).map(|tab| tab.display_url.clone().unwrap_or_else(|| tab.url.clone())).unwrap_or_default().into();
+        let new_tab = cx.listener(|this, _, _, cx| {
+            this.run(Call::TabsCreate { url: None, opener: None, peek: None }, cx);
         });
         let edit = cx.listener(|this, _, window, cx| this.edit_address(window, cx));
         let rows: Vec<_> = tabs

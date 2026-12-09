@@ -1,0 +1,146 @@
+//! A window's state at work (`state/window.tsx`, the start of
+//! `state/actions.ts`): the store, the engine, and what the window's views
+//! may ask for. Views never call the engine; they call these, and failures
+//! become notices.
+
+#![allow(dead_code, reason = "the window's views call the rest as phase 3 ports them")]
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{AppContext as _, Context, Entity, Subscription};
+use merlin_protocol::{Answer, Call, EngineEvent, Snapshot, Tab};
+use merlin_state::store::{BrowserState, BrowserStore, Effect};
+
+use crate::engine::Engine;
+use crate::prefs::{self, Prefs};
+
+pub struct WindowModel {
+    store: BrowserStore,
+    engine: Rc<Engine>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl std::fmt::Debug for WindowModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WindowModel").field("window_id", &self.store.window_id).finish_non_exhaustive()
+    }
+}
+
+impl WindowModel {
+    pub fn new(window_id: String, cx: &mut gpui::App) -> Entity<Self> {
+        cx.new(|cx| {
+            let subscriptions = vec![cx.observe_global::<Prefs>(|this: &mut Self, cx| {
+                // The spaces or the tabs' looks may have changed what shows.
+                this.store.refresh_overlay(&prefs::get(cx));
+                cx.notify();
+            })];
+            Self { engine: Engine::new(window_id.clone()), store: BrowserStore::new(window_id), _subscriptions: subscriptions }
+        })
+    }
+
+    pub fn window_id(&self) -> &str {
+        &self.store.window_id
+    }
+
+    pub fn state(&self) -> &BrowserState {
+        &self.store.state
+    }
+
+    pub fn engine(&self) -> &Rc<Engine> {
+        &self.engine
+    }
+
+    /// What the window shows.
+    pub fn snapshot(&self) -> Option<&Arc<Snapshot>> {
+        self.store.state.snapshot.as_ref()
+    }
+
+    pub fn active_tab(&self) -> Option<&Arc<Tab>> {
+        self.snapshot()?.active_tab()
+    }
+
+    /// Changes the window's own state and redraws its views.
+    pub fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut BrowserState)) {
+        change(&mut self.store.state);
+        cx.notify();
+    }
+
+    /// Asks Chromium for the window's snapshot now (at start, and after a
+    /// rebuild). True when one was accepted.
+    pub fn read_snapshot(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.engine.call(&Call::WindowSnapshot {}) {
+            Ok(Answer::Snapshot(snapshot)) => {
+                let accepted = self.store.accept_snapshot(*snapshot, &prefs::get(cx));
+                cx.notify();
+                accepted
+            }
+            Ok(_) => false,
+            Err(error) => {
+                self.store.fail(error.0);
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Forgets the shown snapshot, so the next one is drawn whatever its
+    /// revision (Reload Interface).
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        let window_id = self.store.window_id.clone();
+        self.store = BrowserStore::new(window_id);
+        cx.notify();
+    }
+
+    /// One engine event for this window.
+    pub fn handle_event(&mut self, event: EngineEvent, cx: &mut Context<Self>) {
+        if self.engine.receive(&event) {
+            return;
+        }
+        let effects = self.store.handle_event(event, &prefs::get(cx));
+        cx.notify();
+        for effect in effects {
+            self.run_effect(effect, cx);
+        }
+    }
+
+    fn run_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {
+        match effect {
+            Effect::Call(call) => {
+                self.run(call, cx);
+            }
+            Effect::RetirePalette(panel) => {
+                self.read_snapshot(cx);
+                if let Some(call) = self.store.retire_palette_after(panel) {
+                    self.run(call, cx);
+                }
+            }
+            Effect::SpaceCommand { verb, arg, space_id } => {
+                log::info!("space command {verb} {arg} {space_id}: spaces arrive with the sidebar (phase 3.2)");
+            }
+            Effect::PanicInTimer => crate::gpui_app::later(|_| panic!("test.shell: an uncaught error from a timer")),
+        }
+    }
+
+    /// Runs a browser command; false (with a notice) when it fails.
+    pub fn run(&mut self, call: Call, cx: &mut Context<Self>) -> bool {
+        match self.engine.call(&call) {
+            Ok(_) => true,
+            Err(error) => {
+                self.fail(error.0, cx);
+                false
+            }
+        }
+    }
+
+    /// A failure the person should hear about: a notice.
+    pub fn fail(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.store.fail(message);
+        cx.notify();
+    }
+
+    pub fn dismiss_status_message(&mut self, serial: u64, cx: &mut Context<Self>) {
+        self.store.dismiss_status_message(serial);
+        cx.notify();
+    }
+}

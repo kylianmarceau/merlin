@@ -2581,6 +2581,7 @@ name = "merlin-shell"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "futures",
  "gpui",
  "gpui_platform",
  "log",

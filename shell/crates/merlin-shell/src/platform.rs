@@ -27,7 +27,6 @@ pub fn draw_symbol(request: &SymbolRequest<'_>) -> Option<SymbolPixels> {
 }
 
 /// The shell's preferences, in user defaults.
-#[expect(dead_code, reason = "the preference panes read it once they are ported")]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UserDefaults;
 

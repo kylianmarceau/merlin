@@ -41,6 +41,7 @@ merlin-ui = { path = "crates/merlin-ui" }
 gpui = { path = "third_party/gpui/gpui", default-features = false, features = ["font-kit"] }
 gpui_platform = { path = "third_party/gpui/gpui_platform", default-features = false, features = ["font-kit"] }
 anyhow = "1"
+futures = "0.3.34"
 log = "0.4"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

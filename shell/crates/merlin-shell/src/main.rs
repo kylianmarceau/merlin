@@ -9,10 +9,13 @@
 #![no_main]
 
 mod browser_window;
+mod engine;
 mod gpui_app;
 mod host;
 mod look;
+mod model;
 mod platform;
+mod prefs;
 mod recovery;
 mod trace;
 
