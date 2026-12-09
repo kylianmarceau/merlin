@@ -4,189 +4,226 @@
 //! views. It decides which of them has keyboard input, and offers itself keys
 //! and clicks ahead of a page only where its bindings or content need them
 //! (`gpui_macos::hosted_window`). AppKit asks the window, so the window has to
-//! ask GPUI: this gives each browser window a subclass of Chromium's own
-//! window class, made at run time, whose `sendEvent:`, `keyDown:`,
-//! `performKeyEquivalent:` and `makeFirstResponder:` go through GPUI first and
-//! then to Chromium's implementation. Chromium's window class and its own
-//! overrides (command dispatch, key equivalents, the modal key layer behind
-//! the page) are unchanged, and nothing in Chromium needs rebuilding.
+//! ask GPUI: the first time a browser window is hosted, its class (Chromium's
+//! own window class) gets `sendEvent:`, `keyDown:`, `performKeyEquivalent:`
+//! and `makeFirstResponder:` that go through GPUI first and then to the
+//! implementation the class had. A window GPUI doesn't host goes straight to
+//! that implementation. Chromium's overrides (command dispatch, key
+//! equivalents, the modal key layer behind the page) are unchanged, and
+//! nothing in Chromium needs rebuilding.
 //!
-//! The subclass hides itself as Key-Value Observing's does: `class` answers
-//! Chromium's class.
+//! The methods are replaced in the class rather than by giving each window
+//! a subclass: Key-Value Observing gives an observed window a subclass of
+//! its own, and a subclass of that breaks KVO's bookkeeping (it crashed on
+//! quit, in KVO's setters and its dealloc).
 
-use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_void};
+use std::cell::RefCell;
+use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;
-use std::sync::Mutex;
 
 use gpui_platform::macos_hosted_window as hosted;
-use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Method, Sel};
 use objc2::{msg_send, sel};
 
 use crate::root::HostWindow;
 
-const PREFIX: &str = "MerlinGPUIHosted_";
-
 #[link(name = "objc")]
 unsafe extern "C" {
-    fn object_setClass(object: *mut AnyObject, class: *const AnyClass) -> *const AnyClass;
     fn object_getClass(object: *const AnyObject) -> *const AnyClass;
+    fn method_getTypeEncoding(method: *const Method) -> *const c_char;
+    fn class_replaceMethod(class: *const AnyClass, name: Sel, imp: Imp, types: *const c_char) -> Option<Imp>;
 }
 
-/// Subclasses made so far, by the address of the class they subclass.
-fn subclasses() -> &'static Mutex<HashMap<usize, usize>> {
-    static SUBCLASSES: std::sync::OnceLock<Mutex<HashMap<usize, usize>>> =
-        std::sync::OnceLock::new();
-    SUBCLASSES.get_or_init(Default::default)
+/// A window class whose input goes through GPUI, and the implementations
+/// it had before.
+#[derive(Clone, Copy)]
+struct Hooked {
+    class: usize,
+    send_event: Imp,
+    key_down: Imp,
+    perform_key_equivalent: Imp,
+    make_first_responder: Imp,
 }
 
-/// Chromium's class: the superclass of the hosting subclass `this` is an instance of.
-fn original_class(this: &AnyObject) -> &'static AnyClass {
+thread_local! {
+    static HOOKED: RefCell<Vec<Hooked>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The hooked class `this` is (or inherits from), nearest first.
+fn hooked_for(this: &AnyObject) -> Option<Hooked> {
     // SAFETY: `this` is a live object.
     let mut class = unsafe { object_getClass(this) };
-    // SAFETY: Classes are never deallocated; walking superclasses is safe.
-    while let Some(current) = unsafe { class.as_ref() } {
-        if current.name().to_bytes().starts_with(PREFIX.as_bytes()) {
-            return current
-                .superclass()
-                .expect("a hosting subclass has Chromium's class as superclass");
+    HOOKED.with_borrow(|hooked| {
+        // SAFETY: Classes are never deallocated; walking superclasses is safe.
+        while let Some(current) = unsafe { class.as_ref() } {
+            if let Some(found) = hooked.iter().find(|h| h.class == current as *const AnyClass as usize) {
+                return Some(*found);
+            }
+            class = current.superclass().map_or(std::ptr::null(), |c| c as *const _);
         }
-        class = current.superclass().map_or(std::ptr::null(), |c| c as *const _);
-    }
-    // Not hosted (can't happen: only hosted windows have these methods).
-    this.class()
+        None
+    })
 }
 
 fn non_null(object: &AnyObject) -> NonNull<c_void> {
     NonNull::from(object).cast()
 }
 
-extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
-    let superclass = original_class(this);
-    let Some(event) = NonNull::new(event.cast::<c_void>()) else {
-        return;
-    };
-    // SAFETY: `this` is a live hosted window and `event` a live NSEvent;
-    // the closure calls Chromium's implementation exactly as AppKit would.
+type ObjectFn = unsafe extern "C-unwind" fn(*const AnyObject, Sel, *mut AnyObject);
+type BoolFn = unsafe extern "C-unwind" fn(*const AnyObject, Sel, *mut AnyObject) -> Bool;
+
+/// Calls `imp`, the class's own `(void)method:(id)argument`.
+///
+/// # Safety
+/// `imp` implements `sel` with that signature for `this`'s class.
+unsafe fn call_void(imp: Imp, this: &AnyObject, sel: Sel, argument: *mut AnyObject) {
+    // SAFETY: The caller guarantees the signature.
+    let imp: ObjectFn = unsafe { std::mem::transmute::<Imp, ObjectFn>(imp) };
+    // SAFETY: As above, with live arguments.
+    unsafe { imp(this, sel, argument) }
+}
+
+/// Calls `imp`, the class's own `(BOOL)method:(id)argument`.
+///
+/// # Safety
+/// As [`call_void`].
+unsafe fn call_bool(imp: Imp, this: &AnyObject, sel: Sel, argument: *mut AnyObject) -> bool {
+    // SAFETY: The caller guarantees the signature.
+    let imp: BoolFn = unsafe { std::mem::transmute::<Imp, BoolFn>(imp) };
+    // SAFETY: As above, with live arguments.
+    unsafe { imp(this, sel, argument) }.as_bool()
+}
+
+extern "C-unwind" fn send_event(this: &AnyObject, sel: Sel, event: *mut AnyObject) {
+    let Some(hooked) = hooked_for(this) else { return };
+    let Some(event_ptr) = NonNull::new(event.cast::<c_void>()) else { return };
+    // SAFETY: `this` is a live window and `event` a live NSEvent; the closure
+    // calls the class's own implementation exactly as AppKit would.
     unsafe {
-        hosted::send_event(non_null(this), event, || {
-            let () = msg_send![super(this, superclass), sendEvent: event.as_ptr().cast::<AnyObject>()];
-        });
+        hosted::send_event(non_null(this), event_ptr, || call_void(hooked.send_event, this, sel, event));
     }
 }
 
-extern "C" fn key_down(this: &AnyObject, _: Sel, event: *mut AnyObject) {
-    let superclass = original_class(this);
-    let Some(event) = NonNull::new(event.cast::<c_void>()) else {
-        return;
-    };
+extern "C-unwind" fn key_down(this: &AnyObject, sel: Sel, event: *mut AnyObject) {
+    let Some(hooked) = hooked_for(this) else { return };
+    let Some(event_ptr) = NonNull::new(event.cast::<c_void>()) else { return };
     // SAFETY: As in `send_event`.
     unsafe {
-        hosted::key_down(non_null(this), event, || {
-            let () = msg_send![super(this, superclass), keyDown: event.as_ptr().cast::<AnyObject>()];
-        });
+        hosted::key_down(non_null(this), event_ptr, || call_void(hooked.key_down, this, sel, event));
     }
 }
 
-extern "C" fn perform_key_equivalent(this: &AnyObject, _: Sel, event: *mut AnyObject) -> Bool {
-    let superclass = original_class(this);
-    let Some(event) = NonNull::new(event.cast::<c_void>()) else {
-        return Bool::NO;
-    };
+extern "C-unwind" fn perform_key_equivalent(this: &AnyObject, sel: Sel, event: *mut AnyObject) -> Bool {
+    let Some(hooked) = hooked_for(this) else { return Bool::NO };
+    let Some(event_ptr) = NonNull::new(event.cast::<c_void>()) else { return Bool::NO };
     // SAFETY: As in `send_event`.
     let handled = unsafe {
-        hosted::perform_key_equivalent(non_null(this), event, || {
-            let handled: Bool = msg_send![
-                super(this, superclass),
-                performKeyEquivalent: event.as_ptr().cast::<AnyObject>()
-            ];
-            handled.as_bool()
+        hosted::perform_key_equivalent(non_null(this), event_ptr, || {
+            call_bool(hooked.perform_key_equivalent, this, sel, event)
         })
     };
     Bool::new(handled)
 }
 
-extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut AnyObject) -> Bool {
-    let superclass = original_class(this);
-    let responder = NonNull::new(responder.cast::<c_void>());
-    // SAFETY: `this` is a live hosted window and `responder` null or a live
+extern "C-unwind" fn make_first_responder(this: &AnyObject, sel: Sel, responder: *mut AnyObject) -> Bool {
+    let Some(hooked) = hooked_for(this) else { return Bool::NO };
+    let responder_ptr = NonNull::new(responder.cast::<c_void>());
+    // SAFETY: `this` is a live window and `responder` null or a live
     // responder in it.
     let accepted = unsafe {
-        hosted::make_first_responder(non_null(this), responder, || {
-            let accepted: Bool = msg_send![
-                super(this, superclass),
-                makeFirstResponder: responder.map_or(std::ptr::null_mut(), |r| r.as_ptr()).cast::<AnyObject>()
-            ];
-            accepted.as_bool()
+        hosted::make_first_responder(non_null(this), responder_ptr, || {
+            call_bool(hooked.make_first_responder, this, sel, responder)
         })
     };
     Bool::new(accepted)
 }
 
-extern "C" fn class_of(this: &AnyObject, _: Sel) -> *const AnyClass {
-    original_class(this)
+/// Chromium's class for `window`: `-class`, which answers past any
+/// subclass Key-Value Observing made.
+fn real_class(window: &AnyObject) -> &'static AnyClass {
+    // SAFETY: `-class` takes no arguments and returns a class.
+    unsafe { msg_send![window, class] }
 }
 
-fn hosting_subclass(original: &'static AnyClass) -> Option<&'static AnyClass> {
-    let mut made = subclasses().lock().ok()?;
-    let key = original as *const AnyClass as usize;
-    if let Some(&class) = made.get(&key) {
-        // SAFETY: The value is a registered class, which is never freed.
-        return unsafe { (class as *const AnyClass).as_ref() };
+/// Replaces `sel` in `class` with `imp`, returning what `class` answered
+/// with before (its own method or an inherited one).
+///
+/// # Safety
+/// `imp` has the signature of `class`'s `sel`.
+unsafe fn replace(class: &AnyClass, sel: Sel, imp: Imp) -> Option<Imp> {
+    let method = class.instance_method(sel)?;
+    let original = method.implementation();
+    // SAFETY: `method` is a live method of `class`; its type encoding
+    // describes `imp` too, per the caller.
+    unsafe {
+        let types = method_getTypeEncoding(method);
+        class_replaceMethod(class, sel, imp, types);
     }
-    let name = CString::new(format!("{PREFIX}{}", original.name().to_string_lossy())).ok()?;
-    let class = match ClassBuilder::new(&name, original) {
-        Some(mut builder) => {
-            // SAFETY: Each function's signature matches its selector's.
-            unsafe {
-                builder.add_method(sel!(sendEvent:), send_event as extern "C" fn(_, _, _));
-                builder.add_method(sel!(keyDown:), key_down as extern "C" fn(_, _, _));
-                builder.add_method(
-                    sel!(performKeyEquivalent:),
-                    perform_key_equivalent as extern "C" fn(_, _, _) -> _,
-                );
-                builder.add_method(
-                    sel!(makeFirstResponder:),
-                    make_first_responder as extern "C" fn(_, _, _) -> _,
-                );
-                builder.add_method(sel!(class), class_of as extern "C" fn(_, _) -> _);
-            }
-            builder.register()
-        }
-        None => AnyClass::get(&name)?,
-    };
-    made.insert(key, class as *const AnyClass as usize);
-    Some(class)
+    Some(original)
 }
 
-/// Whether `window` already routes its input through GPUI.
+/// Whether `window`'s input goes through GPUI.
 pub fn routes_through_gpui(window: HostWindow) -> bool {
     // SAFETY: A live window.
-    let class = unsafe { object_getClass(window.as_non_null().as_ptr().cast()).as_ref() };
-    class.is_some_and(|class| class_name(class).to_bytes().starts_with(PREFIX.as_bytes()))
-}
-
-fn class_name(class: &AnyClass) -> &CStr {
-    class.name()
+    let object = unsafe { window.as_non_null().cast::<AnyObject>().as_ref() };
+    hooked_for(object).is_some()
 }
 
 /// Makes `window` route its input through GPUI, as described above. Call it
 /// once GPUI hosts a window in it; calling it again does nothing.
 pub fn route_through_gpui(window: HostWindow) -> bool {
+    // SAFETY: A live window.
+    let object = unsafe { window.as_non_null().cast::<AnyObject>().as_ref() };
     if routes_through_gpui(window) {
         return true;
     }
-    let object = window.as_non_null().as_ptr().cast::<AnyObject>();
-    // SAFETY: A live window; its class is registered.
-    let Some(original) = (unsafe { object_getClass(object).as_ref() }) else {
+    let class = real_class(object);
+    let address = class as *const AnyClass as usize;
+    // A hooked subclass would find this class's hook through `super` and
+    // call itself again.
+    let hooked_subclass = HOOKED.with_borrow(|hooked| {
+        hooked.iter().any(|h| {
+            // SAFETY: Hooked classes are registered classes, never freed.
+            let mut current = unsafe { (h.class as *const AnyClass).as_ref() };
+            while let Some(c) = current {
+                if c as *const AnyClass as usize == address {
+                    return true;
+                }
+                current = c.superclass();
+            }
+            false
+        })
+    });
+    if hooked_subclass {
+        log::error!("{:?} is a superclass of a hooked window class; its input can't go through GPUI", class.name());
         return false;
+    }
+    let as_imp = |f: *const ()| -> Imp {
+        // SAFETY: `f` is one of the functions above, whose signatures match
+        // the selectors they replace; Imp is a plain function pointer.
+        unsafe { std::mem::transmute::<*const (), Imp>(f) }
     };
-    let Some(subclass) = hosting_subclass(original) else {
-        log::error!("couldn't make a GPUI hosting class for {:?}", original.name());
-        return false;
+    // SAFETY: Each function's signature matches its selector's: an object
+    // argument, returning nothing or a BOOL.
+    let hooked = unsafe {
+        let send = replace(class, sel!(sendEvent:), as_imp(send_event as *const ()));
+        let key = replace(class, sel!(keyDown:), as_imp(key_down as *const ()));
+        let equivalent = replace(class, sel!(performKeyEquivalent:), as_imp(perform_key_equivalent as *const ()));
+        let first = replace(class, sel!(makeFirstResponder:), as_imp(make_first_responder as *const ()));
+        match (send, key, equivalent, first) {
+            (Some(send_event), Some(key_down), Some(perform_key_equivalent), Some(make_first_responder)) => Hooked {
+                class: address,
+                send_event,
+                key_down,
+                perform_key_equivalent,
+                make_first_responder,
+            },
+            _ => {
+                log::error!("{:?} isn't a window class", class.name());
+                return false;
+            }
+        }
     };
-    // SAFETY: `subclass` derives from the window's own class and adds only
-    // methods, no instance variables, so the object's layout is unchanged.
-    unsafe { object_setClass(object, subclass) };
+    HOOKED.with_borrow_mut(|all| all.push(hooked));
     true
 }
