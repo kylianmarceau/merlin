@@ -51,7 +51,13 @@ pub fn iso_time(ms: u64) -> String {
 /// What "Copy Diagnostics" copies when a window's interface failed
 /// (`interfaceDiagnostics`): the version, the window, when, the message and
 /// where it came from. Nothing from pages.
-pub fn interface_diagnostics(window_id: &str, version: Option<&str>, message: &str, at_ms: u64, location: Option<&str>) -> String {
+pub fn interface_diagnostics(
+    window_id: &str,
+    version: Option<&str>,
+    message: &str,
+    at_ms: u64,
+    location: Option<&str>,
+) -> String {
     let mut lines = vec![
         format!("Merlin {}: the interface failed in window {window_id}", version.unwrap_or("(development build)")),
         format!("At {}", iso_time(at_ms)),
