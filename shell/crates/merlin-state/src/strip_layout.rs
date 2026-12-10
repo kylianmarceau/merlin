@@ -244,6 +244,71 @@ pub fn drop_before(tabs: &[Arc<Tab>], lane: &[StripItem], key: &str, place: usiz
     rest.get(at + 1).map(|t| t.id.clone())
 }
 
+/// A strip item being dragged (`TabStrip.tsx`'s `Drag`): `dx` along the
+/// strip; `out` once it has left the tabs for the page; `released` once let
+/// go, waiting for the browser's new order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StripDrag {
+    pub key: String,
+    /// The tab under the pointer: one side of a split.
+    pub tab_id: String,
+    pub dx: f32,
+    pub out: bool,
+    pub released: bool,
+}
+
+impl StripDrag {
+    /// Whether the item follows the pointer, rather than resting in a place.
+    pub fn following(&self) -> bool {
+        !self.released && !self.out
+    }
+
+    /// The item pulled out of the tabs whole, so the others close up behind
+    /// it: a tab, not a split, whose side stays in its split until it lands.
+    pub fn lifted<'a>(&self, full: &'a StripLayout) -> Option<&'a StripItem> {
+        let item = full.pinned.iter().chain(&full.open).find(|i| i.key == self.key)?;
+        (self.out && item.tabs.len() == 1).then_some(item)
+    }
+}
+
+/// Where each tab is drawn while `drag` goes on, by tab ID, with the place
+/// the dragged item would drop at among its lane's others. `full` is the
+/// strip with every tab, `layout` without a lifted one.
+pub fn drag_slots(
+    full: &StripLayout,
+    layout: &StripLayout,
+    drag: Option<&StripDrag>,
+    m: &StripMetrics,
+) -> (HashMap<String, Slot>, Option<usize>) {
+    let Some(drag) = drag else { return (layout.slots.clone(), None) };
+    let moving = (!drag.out).then(|| layout.pinned.iter().chain(&layout.open).find(|i| i.key == drag.key)).flatten();
+    let mut place = None;
+    let mut slots = layout.slots.clone();
+    if let Some(item) = moving {
+        let lane = if item.pinned { &layout.pinned } else { &layout.open };
+        place = drop_place(lane, &layout.slots, &drag.key, drag.dx, if item.pinned { m.pin_gap } else { m.gap });
+        if let Some(place) = place {
+            slots = reflow(lane, &layout.slots, &drag.key, place);
+        }
+        // Under the pointer while it follows it.
+        if drag.following() {
+            for tab in &item.tabs {
+                if let Some(home) = layout.slots.get(&tab.id) {
+                    slots.insert(tab.id.clone(), Slot { x: home.x + drag.dx, ..*home });
+                }
+            }
+        }
+    }
+    if let Some(item) = drag.lifted(full) {
+        for tab in &item.tabs {
+            if let Some(home) = full.slots.get(&tab.id) {
+                slots.insert(tab.id.clone(), *home);
+            }
+        }
+    }
+    (slots, place)
+}
+
 #[cfg(test)]
 mod tests {
     use merlin_protocol::vocabulary::GroupColor;
@@ -395,6 +460,32 @@ mod tests {
         assert_eq!(moved["b"].x, l.slots["a"].x);
         assert_eq!(moved["c"].x, l.slots["b"].x);
         assert_eq!(moved["a"].x, l.slots["c"].x);
+    }
+
+    #[test]
+    fn a_followed_tab_is_drawn_under_the_pointer_a_released_one_in_its_new_place_and_a_lifted_one_where_it_was() {
+        let m = m();
+        let tabs = [tab("a"), tab("b"), tab("c")];
+        let full = layout(&tabs, "a", 2000.0);
+        let step = m.tab + m.gap;
+        let mut drag = StripDrag { key: "a".into(), tab_id: "a".into(), dx: step * 1.2, out: false, released: false };
+        let (slots, place) = drag_slots(&full, &full, Some(&drag), &m);
+        assert_eq!(place, Some(1));
+        assert_eq!(slots["a"].x, full.slots["a"].x + step * 1.2);
+        assert_eq!(slots["b"].x, full.slots["a"].x);
+        drag.released = true;
+        let (slots, _) = drag_slots(&full, &full, Some(&drag), &m);
+        assert_eq!(slots["a"].x, full.slots["b"].x);
+        // Out over the page: the others close up, and it stays drawn in its old place, faded.
+        drag = StripDrag { out: true, dx: 0.0, ..drag };
+        drag.released = false;
+        let lifted = drag.lifted(&full).map(|item| item.key.clone());
+        assert_eq!(lifted.as_deref(), Some("a"));
+        let without = layout_strip(&tabs, &[], Some("a"), 2000.0, &m, Some("a"), 0);
+        let (slots, place) = drag_slots(&full, &without, Some(&drag), &m);
+        assert_eq!(place, None);
+        assert_eq!(slots["a"], full.slots["a"]);
+        assert_eq!(slots["b"].x, without.slots["b"].x);
     }
 
     #[test]

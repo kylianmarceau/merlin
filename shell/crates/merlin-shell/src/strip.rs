@@ -9,6 +9,7 @@
 //!
 //! Where everything goes is `merlin_state::strip_layout`'s.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
@@ -18,9 +19,12 @@ use gpui::{
 use merlin_protocol::{Tab, TabGroup};
 use merlin_state::format::tab_title;
 use merlin_state::store::CardSide;
-use merlin_state::strip_layout::{Chip, Slot, StripLayout, StripMetrics, item_slot, layout_strip};
+use merlin_state::strip_layout::{
+    Chip, Slot, StripDrag, StripItem, StripLayout, StripMetrics, drag_slots, item_slot, layout_strip,
+};
 use merlin_state::tab_groups::group_title;
 use merlin_theme::chrome::SiteChrome;
+use merlin_theme::motion::{presence, spring};
 use merlin_theme::tokens::{geometry, opacity, radius, space};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize};
@@ -28,7 +32,7 @@ use merlin_ui::favicon::Favicon;
 use merlin_ui::gesture::drag_region;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
-use merlin_ui::motion::use_eased;
+use merlin_ui::motion::{use_eased, use_presence, use_spring};
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::tooltip::TooltipSpec;
@@ -124,9 +128,23 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
         memory.cells = layout.cells;
     });
 
-    let joined = layout.open.iter().find(|i| i.holds(active_id.as_deref())).and_then(|i| item_slot(i, &layout.slots));
+    // A tab pulled out of the tabs leaves its place and the others close up;
+    // a split's side stays in its split, faded, until it lands.
+    let drag = model.read(cx).strip_drags.drag.clone();
+    let full = layout;
+    let lifted = drag.as_ref().and_then(|d| d.lifted(&full)).cloned();
+    let layout = match &lifted {
+        Some(item) => layout_strip(&snapshot.tabs, &groups, active_id.as_deref(), room, &METRICS, Some(&item.key), hold),
+        None => full.clone(),
+    };
+    let (slots, place) = drag_slots(&full, &layout, drag.as_ref(), &METRICS);
+    model.update(cx, |model, _| model.strip_drawn(layout.clone(), METRICS, place));
+    let joined_item = layout.open.iter().find(|i| i.holds(active_id.as_deref()));
+    let joined = joined_item.and_then(|i| item_slot(i, &slots));
+    let drawn =
+        Drawn { slots: &slots, drag: drag.as_ref(), lifted: lifted.as_ref(), joined_key: joined_item.map(|i| i.key.as_str()) };
     let site = theme.with_roles(&chrome.roles);
-    let tabs = tabs_drawn(model, &layout, active_id.as_deref(), joined, chrome, &site, &theme, window, cx);
+    let tabs = tabs_drawn(model, &layout, &drawn, active_id.as_deref(), joined, chrome, &site, &theme, window, cx);
     let plus_x = if layout.scrolls { layout.lane } else { layout.end } + METRICS.gap;
     let new_tab = model.clone();
     let plus = div().absolute().left(pt(plus_x)).top(pt(ROW_TOP)).h(pt(geometry::STRIP_TAB_HEIGHT)).flex().items_center().child(
@@ -174,6 +192,7 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
             window.refresh();
         })
         .child(drag_region("strip-drag").absolute().inset_0())
+        .child(crate::strip_drag::strip_follow(model, window, cx))
         .child(
             div()
                 .size_full()
@@ -197,7 +216,7 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
                     model,
                     room,
                     // Crowded tabs scroll sideways under two fingers themselves, so then the swipe is theirs.
-                    has_spaces && !layout.scrolls,
+                    has_spaces && !layout.scrolls && drag.is_none(),
                     move |slide, _, _| {
                         div()
                             .absolute()
@@ -222,10 +241,22 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
         .into_any_element()
 }
 
+/// What a drag changes about where the tabs are drawn.
+struct Drawn<'a> {
+    /// Each tab's place, by ID.
+    slots: &'a HashMap<String, Slot>,
+    drag: Option<&'a StripDrag>,
+    /// Out of the tabs whole: drawn, faded, where it was.
+    lifted: Option<&'a StripItem>,
+    /// The item on the joined shape.
+    joined_key: Option<&'a str>,
+}
+
 #[allow(clippy::too_many_arguments, reason = "the strip's facts, each read once")]
 fn tabs_drawn(
     model: &Entity<WindowModel>,
     layout: &StripLayout,
+    drawn: &Drawn<'_>,
     active_id: Option<&str>,
     joined: Option<Slot>,
     chrome: &SiteChrome,
@@ -236,7 +267,7 @@ fn tabs_drawn(
 ) -> AnyElement {
     let band = |x: f32, width: f32| div().absolute().top(pt(ROW_TOP)).h(pt(geometry::STRIP_TAB_HEIGHT)).left(pt(x)).w(pt(width));
     let mut layer = div().absolute().inset_0();
-    for chip in layout.chips.iter().filter(|c| c.end > c.x + c.width) {
+    for chip in layout.chips.iter().filter(|c| drawn.drag.is_none() && c.end > c.x + c.width) {
         let wash = color(theme.colors.get(group_role(chip.group.color)));
         layer = layer.child(band(chip.x, chip.end - chip.x).radius(Radius::Tab).bg(wash).opacity(opacity::GROUP_WASH));
     }
@@ -255,22 +286,38 @@ fn tabs_drawn(
     for chip in &layout.chips {
         layer = layer.child(group_chip(model, chip, theme, window, cx));
     }
-    for item in layout.pinned.iter().chain(&layout.open) {
+    for item in layout.pinned.iter().chain(&layout.open).chain(drawn.lifted) {
         let split = item.tabs.len() > 1;
         let holds_active = item.holds(active_id);
         if split
             && !holds_active
             && !item.pinned
-            && let Some(slot) = item_slot(item, &layout.slots)
+            && let Some(slot) = item_slot(item, drawn.slots)
         {
             layer = layer.child(band(slot.x, slot.width).radius(Radius::Tab).fill(Role::SplitChip, theme));
         }
+        let dragging = drawn.drag.filter(|d| d.key == item.key);
+        // The joined shape sits behind the whole strip: the raised item has an opaque fill of its own.
+        let fill = dragging.filter(|d| d.following()).map(|_| {
+            if drawn.joined_key == Some(item.key.as_str()) {
+                color(chrome.bar)
+            } else {
+                color(theme.colors.get(Role::SurfaceSolid))
+            }
+        });
         for (i, tab) in item.tabs.iter().enumerate() {
-            let Some(slot) = layout.slots.get(&tab.id).copied() else { continue };
+            let Some(slot) = drawn.slots.get(&tab.id).copied() else { continue };
             let active = active_id == Some(tab.id.as_str());
             let on_joined = holds_active && !item.pinned;
             let look = if on_joined { site } else { theme };
-            layer = layer.child(strip_tab(model, tab, slot, active, item.pinned, split && i > 0, look, window, cx));
+            let marks = Marks {
+                key: &item.key,
+                pinned: item.pinned,
+                split_side: split && i > 0,
+                drag_fill: fill,
+                lifted: dragging.is_some_and(|d| d.out && d.tab_id == tab.id),
+            };
+            layer = layer.child(strip_tab(model, tab, slot, active, &marks, look, window, cx));
         }
     }
     layer.into_any_element()
@@ -378,25 +425,45 @@ fn group_chip(model: &Entity<WindowModel>, chip: &Chip, theme: &Theme, window: &
 /// One tab: its icon and title, its × when the pointer is on it (always on
 /// the active tab), and its sound. Pinned and crowded tabs show only their
 /// icons. A tab comes forward as soon as it is pressed, like a folder tab.
+/// How a strip tab sits in its item and in a drag.
+struct Marks<'a> {
+    /// Its item's key: a split's two tabs drag as one.
+    key: &'a str,
+    pinned: bool,
+    /// The second side of a split.
+    split_side: bool,
+    /// Followed along the strip: raised, with a fill of its own.
+    drag_fill: Option<gpui::Hsla>,
+    /// Pulled out of the tabs: it fades while the page shows where it can go.
+    lifted: bool,
+}
+
 #[allow(clippy::too_many_arguments, reason = "a tab's facts, each read once")]
 fn strip_tab(
     model: &Entity<WindowModel>,
     tab: &Arc<Tab>,
     slot: Slot,
     active: bool,
-    pinned: bool,
-    split_side: bool,
+    marks: &Marks<'_>,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let (pinned, split_side) = (marks.pinned, marks.split_side);
+    let dragging = marks.drag_fill.is_some();
     let id = ElementId::from(SharedString::from(format!("strip-tab-{}", tab.id)));
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
-    let wash = use_eased((id.clone(), "wash"), !active && hovered, theme.reduce_motion, window, cx);
+    let reduce = theme.reduce_motion;
+    let wash = use_eased((id.clone(), "wash"), !active && hovered && !dragging, reduce, window, cx);
+    // It slides to its place as the tabs reflow, and follows the pointer at once.
+    let x = use_spring((id.clone(), "x"), spring::slide(), f64::from(slot.x), reduce || dragging, window, cx) as f32;
+    let width = use_spring((id.clone(), "w"), spring::slide(), f64::from(slot.width), reduce || dragging, window, cx) as f32;
+    let there = use_presence((id.clone(), "there"), !marks.lifted, presence::FADE, reduce, window, cx).unwrap_or(0.0);
     let title = tab_title(tab, "New Tab");
     let icon_only = pinned || (!active && slot.width < geometry::STRIP_TAB_TITLE_MIN);
-    let close_on = !pinned && (active || slot.width >= geometry::STRIP_TAB_CLOSE_MIN) && (hovered || active);
+    let close_on =
+        !pinned && !dragging && !marks.lifted && (active || slot.width >= geometry::STRIP_TAB_CLOSE_MIN) && (hovered || active);
     let muted = tab.muted == Some(true);
     let show_sound = !pinned && if muted { hovered } else { tab.audible };
     let trailing = geometry::STRIP_CLOSE_INSET + (usize::from(show_sound) + usize::from(close_on)) as f32 * geometry::ICON_BUTTON;
@@ -472,7 +539,9 @@ fn strip_tab(
         .aria_selected(active)
         .relative()
         .size_full()
-        .when(pinned && active, |view| {
+        .opacity(there as f32)
+        .when_some(marks.drag_fill, |view, fill| view.child(face(face_inset).bg(fill)))
+        .when(pinned && active && !dragging, |view| {
             view.child(
                 face(geometry::STRIP_PIN_INSET)
                     .border(pt(geometry::STRIP_DOCK_STROKE))
@@ -480,11 +549,11 @@ fn strip_tab(
                     .fill(Role::TabActive, theme),
             )
         })
-        .child(face(face_inset).fill(if pressed { Role::TabPressed } else { Role::TabHoverInset }, theme).opacity(if pressed {
-            1.0
-        } else {
-            wash as f32
-        }))
+        .child(
+            face(face_inset)
+                .fill(if pressed { Role::TabPressed } else { Role::TabHoverInset }, theme)
+                .opacity(if pressed && !dragging { 1.0 } else { wash as f32 }),
+        )
         // The second side of a split is parted from the first by a hairline.
         .when(split_side, |view| {
             view.child(
@@ -515,8 +584,12 @@ fn strip_tab(
     let (menu_model, menu_tab) = (model.clone(), tab.id.clone());
     // After the press wiring, which keeps a press from reaching the window's
     // drag region beneath, so this handler runs first.
-    let tab_view = interaction.wire(tab_view, true).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+    let key = marks.key.to_owned();
+    let tab_view = interaction.wire(tab_view, true).on_mouse_down(MouseButton::Left, move |event, _, cx| {
         pick.update(cx, |model, cx| {
+            // Held and moved, it is dragged (`strip_drag`); drawn again so that follows from here.
+            model.press_strip_tab(key.clone(), tab_id.clone(), f32::from(event.position.x), f32::from(event.position.y));
+            cx.notify();
             model.close_hover_card(cx);
             if !was_active {
                 model.activate_tab(tab_id.clone(), cx);
@@ -531,11 +604,11 @@ fn strip_tab(
     });
     let scoped = merlin_ui::style::ThemeScope::new(theme.clone(), tab_view);
     // The card sits under the strip, not just under the pill.
-    with_hover_card(scoped.into_any_element(), model, &tab.id, CardSide::Below, ROW_TOP, window, cx)
+    let placed = with_hover_card(scoped.into_any_element(), model, &tab.id, CardSide::Below, ROW_TOP, window, cx)
         .absolute()
-        .left(pt(slot.x))
+        .left(pt(x))
         .top(pt(ROW_TOP))
-        .w(pt(slot.width))
-        .h(pt(geometry::STRIP_TAB_HEIGHT))
-        .into_any_element()
+        .w(pt(width))
+        .h(pt(geometry::STRIP_TAB_HEIGHT));
+    if dragging { gpui::deferred(placed).with_priority(1).into_any_element() } else { placed.into_any_element() }
 }

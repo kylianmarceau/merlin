@@ -108,8 +108,10 @@ goes into phase 7's engine-change batch instead.
   own. The regression set passes 36 of 36.
 - [x] 3.2 Dragging favourite tiles: move them, or rest one on another to
   make a folder. The regression set passes 36 of 36.
-- [ ] 3.2 Dragging strip tabs; a new tile's pop; the media player, sidebar
-  bookmarks, the folder pop-over and peek.
+- [x] 3.2 Dragging strip tabs: reorder, split on the page's drop zones or
+  move to a window of their own. The regression set passes 36 of 36.
+- [ ] 3.2 A new tile's pop; the media player, sidebar bookmarks, the folder
+  pop-over and peek.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

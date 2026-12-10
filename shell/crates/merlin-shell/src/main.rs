@@ -32,6 +32,7 @@ mod slide;
 mod spaces;
 mod status_line;
 mod strip;
+mod strip_drag;
 mod tab_menu;
 mod tile_drag;
 mod toolbar;
