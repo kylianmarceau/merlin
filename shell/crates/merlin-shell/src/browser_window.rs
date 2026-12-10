@@ -423,6 +423,12 @@ impl BrowserWindow {
             self.model.update(cx, |model, cx| model.update_state(cx, |state| state.fail_in_render = false));
             panic!("test.shell: a failure while drawing");
         }
+        // Dragged tabs let go outside it leave for a window of their own.
+        let viewport = window.viewport_size();
+        let size = (f64::from(f32::from(viewport.width)), f64::from(f32::from(viewport.height)));
+        if self.model.read(cx).state().window_size != size {
+            self.model.update(cx, |model, cx| model.update_state(cx, |state| state.window_size = size));
+        }
         if !self.drew_once {
             self.drew_once = true;
             let window_id = self.window_id.clone();
@@ -639,6 +645,7 @@ impl BrowserWindow {
             .child(card)
             .children(strip)
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
+            .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
             .children(self.naming.render(&self.model.clone(), window, cx));
         content.into_any_element()
     }

@@ -32,6 +32,8 @@ pub struct WindowModel {
     pub(crate) card_timer: Option<gpui::Task<()>>,
     /// Which space shows, and the tabs that join it.
     spaces: SpaceManager,
+    /// Rows of the sidebar's list being dragged.
+    pub(crate) row_drags: crate::row_drag::RowDrags,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -61,6 +63,7 @@ impl WindowModel {
                 cards: crate::hover_card::card_gate(),
                 card_timer: None,
                 spaces: SpaceManager::default(),
+                row_drags: crate::row_drag::RowDrags::default(),
                 _subscriptions: subscriptions,
             }
         })
@@ -128,6 +131,7 @@ impl WindowModel {
                 let accepted = self.store.accept_snapshot(*snapshot, &prefs::get(cx));
                 cx.notify();
                 self.sync_spaces(cx);
+                self.finish_joining(cx);
                 accepted
             }
             Ok(_) => false,
@@ -158,6 +162,7 @@ impl WindowModel {
             self.run_effect(effect, cx);
         }
         self.sync_spaces(cx);
+        self.finish_joining(cx);
         self.load_missing_favicons(cx);
         self.follow_downloads(cx);
         self.drop_lost_card(cx);

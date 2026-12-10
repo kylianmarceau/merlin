@@ -409,20 +409,25 @@ static void WatchPointer(NSString* path) {
       MoveGpuiPointer(root, window, point);
       [root mouseDown:PointerEvent(NSEventTypeLeftMouseDown, window, point)];
       [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
-    } else if (gpui && [verb isEqualToString:@"drag"] && words.count == 5) {
+    } else if (gpui && [verb isEqualToString:@"drag"] && (words.count == 5 || words.count == 6)) {
       // A press at one point carried to another over a fifth of a second, as
-      // a hand drags: the moves come a frame apart, after this answers.
+      // a hand drags, then held there for the milliseconds given, if any:
+      // the moves come a frame apart, after this answers.
       NSPoint from = at();
       CGFloat x = words[3].doubleValue, y = words[4].doubleValue;
       NSPoint to = [content convertPoint:NSMakePoint(x, NSHeight(content.bounds) - y) toView:nil];
       MoveGpuiPointer(root, window, from);
       [root mouseDown:PointerEvent(NSEventTypeLeftMouseDown, window, from)];
       const int steps = 12;
+      const double hold = words.count == 6 ? words[5].doubleValue : 0;
       for (int step = 1; step <= steps; step++) {
         NSPoint point = NSMakePoint(from.x + (to.x - from.x) * step / steps, from.y + (to.y - from.y) * step / steps);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(step * 16 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
           [root mouseDragged:PointerEvent(NSEventTypeLeftMouseDragged, window, point)];
-          if (step == steps) [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
+          if (step < steps) return;
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hold * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
+          });
         });
       }
     } else if (gpui && [verb isEqualToString:@"texts"]) {

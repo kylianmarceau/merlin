@@ -11,6 +11,7 @@
 mod actions;
 mod browser_window;
 mod chrome;
+mod drop_overlay;
 mod engine;
 mod favourites;
 mod footer;
@@ -25,6 +26,7 @@ mod platform;
 mod prefs;
 mod recovery;
 mod resize_edge;
+mod row_drag;
 mod sidebar;
 mod slide;
 mod spaces;

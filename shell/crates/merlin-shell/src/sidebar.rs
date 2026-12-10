@@ -16,12 +16,13 @@ use merlin_state::splits::tab_units;
 use merlin_state::store::CardSide;
 use merlin_state::tab_groups::{group_open, group_title, tab_blocks};
 use merlin_theme::Role;
-use merlin_theme::tokens::geometry;
+use merlin_theme::tokens::{geometry, opacity};
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::favicon::Favicon;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::use_eased;
+use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
@@ -29,6 +30,7 @@ use merlin_ui::tooltip::TooltipSpec;
 
 use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
+use crate::row_drag::RowPlace;
 
 fn glow(glow: TabGlow) -> Elevation {
     match glow {
@@ -38,15 +40,22 @@ fn glow(glow: TabGlow) -> Elevation {
     }
 }
 
-/// A tab in the sidebar list.
-pub fn tab_row(model: &Entity<WindowModel>, tab: &Arc<Tab>, active: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// A tab in the sidebar list, at `place` while rows are dragged.
+pub fn tab_row(
+    model: &Entity<WindowModel>,
+    tab: &Arc<Tab>,
+    active: bool,
+    place: &RowPlace,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let theme = theme(cx);
     let prefs = crate::prefs::get(cx);
     let id = ElementId::from(SharedString::from(format!("tab-{}", tab.id)));
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
     let reduce = theme.reduce_motion;
-    let wash = use_eased((id.clone(), "wash"), !active && hovered, reduce, window, cx);
+    let wash = use_eased((id.clone(), "wash"), !active && (hovered || place.lifted), reduce, window, cx);
     let title = tab_title(tab, "New Tab");
     let (url, tone) = {
         let state = model.read(cx).state();
@@ -67,8 +76,10 @@ pub fn tab_row(model: &Entity<WindowModel>, tab: &Arc<Tab>, active: bool, window
         .items_center()
         .gap(pt(geometry::TAB_ROW_TITLE_GAP))
         .pl(pt(geometry::TAB_ROW_INSET))
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             pick.update(cx, |model, cx| {
+                // Held and moved, the row is dragged instead (`row_drag`).
+                model.press_row(tab_id.clone(), f32::from(event.position.x), f32::from(event.position.y));
                 model.activate_tab(tab_id.clone(), cx);
             });
         })
@@ -120,8 +131,24 @@ pub fn tab_row(model: &Entity<WindowModel>, tab: &Arc<Tab>, active: bool, window
                 }),
         )
     });
+    let spoken = format!(
+        "{title}{}{}{}{}",
+        if tab.loading { ", loading" } else { "" },
+        if muted {
+            ", muted"
+        } else if tab.audible {
+            ", playing audio"
+        } else {
+            ""
+        },
+        if tab.engine == Some(merlin_protocol::TabEngine::Webkit) { ", in WebKit" } else { "" },
+        if tab.discarded == Some(true) { ", asleep" } else { "" },
+    );
     let row = div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(SharedString::from(spoken))
+        .aria_selected(active)
         .relative()
         .flex()
         .flex_row()
@@ -141,14 +168,57 @@ pub fn tab_row(model: &Entity<WindowModel>, tab: &Arc<Tab>, active: bool, window
                     .inset_0(),
             )
         })
+        // Lifted while dragged: a card with a shadow over the rows, as in Ardia.
+        .when(place.lifted && !active && !place.pinning, |row| {
+            row.child(
+                Panel::new()
+                    .fill(Role::TabActive)
+                    .radius(Radius::Row)
+                    .elevation(Elevation::Menu)
+                    .border(Some(Role::TabActiveBorder))
+                    .absolute()
+                    .inset_0(),
+            )
+        })
+        // Resting on another row to group with it, the card turns solid, so only its own title reads.
+        .when(place.lifted && place.dragged_contact, |row| {
+            row.child(
+                Panel::new()
+                    .fill(Role::SurfacePopoverSolid)
+                    .radius(Radius::Row)
+                    .elevation(Elevation::Menu)
+                    .border(Some(Role::TabActiveBorder))
+                    .absolute()
+                    .inset_0(),
+            )
+        })
+        // The row it rests on rings in the accent just outside its edge, as the group the two will make.
+        .when(place.target_contact, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .top(pt(-geometry::TILE_RING))
+                    .bottom(pt(-geometry::TILE_RING))
+                    .left(pt(-geometry::TILE_RING))
+                    .right(pt(-geometry::TILE_RING))
+                    .rounded(pt(merlin_theme::tokens::radius::ROW + geometry::TILE_RING))
+                    .border(pt(geometry::TILE_RING))
+                    .border_color(merlin_ui::style::color(theme.colors.get(Role::Accent))),
+            )
+        })
         .child(main)
         .children(sound_button)
-        .child(close);
+        .child(close)
+        .top(pt(place.offset))
+        // Over the favourites the row fades: its tile stands in for it there.
+        .when(place.pinning, |row| row.opacity(opacity::DIM));
     let (menu_model, menu_tab) = (model.clone(), tab.id.clone());
     let row = context_menu(interaction.wire(row, true), move |_, cx| {
         menu_model.update(cx, |model, cx| model.tab_menu(menu_tab.clone(), cx));
     });
-    with_hover_card(row.into_any_element(), model, &tab.id, CardSide::Right, 0.0, window, cx).into_any_element()
+    let row = with_hover_card(row.into_any_element(), model, &tab.id, CardSide::Right, 0.0, window, cx).into_any_element();
+    // Drawn over the other rows while it follows the pointer.
+    if place.lifted { gpui::deferred(row).with_priority(1).into_any_element() } else { row }
 }
 
 /// A group's colour as a role.
@@ -172,13 +242,25 @@ pub fn tab_list(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) 
     let active = snapshot.active_tab_id.clone();
     let open: Vec<_> = snapshot.tabs.iter().filter(|t| !t.pinned).cloned().collect();
     let groups = snapshot.groups.clone().unwrap_or_default();
-    let mut list = div().flex().flex_col().gap(pt(geometry::TAB_ROW_GAP));
+    let (places, follow) = crate::row_drag::row_places(model, window, cx);
+    let place = |id: &str| places.get(id).cloned().unwrap_or_default();
+    let mut list = div().relative().flex().flex_col().gap(pt(geometry::TAB_ROW_GAP)).child(follow);
+    // No favourites: the first one's place is the band just above the list.
+    if !snapshot.tabs.iter().any(|t| t.pinned) {
+        list = list.child(crate::favourites::zone_probe(model, |frame| Frame {
+            y: frame.y - geometry::FAVOURITE - crate::favourites::TILE_GAP,
+            height: geometry::FAVOURITE,
+            ..frame
+        }));
+    }
     for block in tab_blocks(&open, &groups) {
         let rows: Vec<AnyElement> = tab_units(&block.tabs)
             .into_iter()
             .map(|unit| {
-                let rows: Vec<AnyElement> =
-                    unit.iter().map(|tab| tab_row(model, tab, active.as_deref() == Some(tab.id.as_str()), window, cx)).collect();
+                let rows: Vec<AnyElement> = unit
+                    .iter()
+                    .map(|tab| tab_row(model, tab, active.as_deref() == Some(tab.id.as_str()), &place(&tab.id), window, cx))
+                    .collect();
                 if unit.len() > 1 { split_pill(rows, cx) } else { rows.into_iter().next().expect("a unit has a tab") }
             })
             .collect();

@@ -5,6 +5,7 @@
 
 pub mod bookmarks;
 pub mod clear_data;
+pub mod drags;
 pub mod engines;
 pub mod favicon;
 pub mod favourite_folders;

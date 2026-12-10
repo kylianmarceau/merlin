@@ -13,7 +13,7 @@ use gpui::{
 };
 use merlin_protocol::Tab;
 use merlin_state::favourite_folders::{GridItem, favourite_folder_key, grid_items};
-use merlin_state::favourite_grid::{columns_for, tile_width};
+use merlin_state::favourite_grid::{GridZone, columns_for, tile_width};
 use merlin_state::pinned::away_from_home;
 use merlin_state::prefs::TabGlow;
 use merlin_state::store::CardSide;
@@ -21,8 +21,10 @@ use merlin_state::unread::{Unread, unread_in, unread_label};
 use merlin_theme::chrome::{pinned_tile_ring, pinned_tile_tint};
 use merlin_theme::tokens::geometry;
 use merlin_theme::{Mode, Role, Theme};
+use merlin_ui::button::frame_probe;
 use merlin_ui::favicon::Favicon;
 use merlin_ui::menu::context_menu;
+use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
@@ -39,7 +41,13 @@ pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Wind
     let state = model.read(cx);
     let snapshot = state.snapshot()?.clone();
     let pinned: Vec<Arc<Tab>> = snapshot.tabs.iter().filter(|t| t.pinned).cloned().collect();
-    if pinned.is_empty() {
+    // A row dragged up over the favourites shows as the tile it would be, in the slot it would take.
+    let incoming = state
+        .state()
+        .pin_drop
+        .clone()
+        .and_then(|(id, at)| Some((snapshot.tabs.iter().find(|t| t.id == id && !t.pinned)?.clone(), at)));
+    if pinned.is_empty() && incoming.is_none() {
         return None;
     }
     let homes = state.state().pinned_homes.clone();
@@ -50,6 +58,10 @@ pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Wind
         |t| favourite_folder_key(homes.get(&t.id).map_or(t.url.as_str(), |h| h.url.as_str()), data.as_deref()),
         &folders,
     );
+    let mut items = items;
+    if let Some((tab, at)) = incoming {
+        items.insert(at.min(items.len()), GridItem::Tab { id: tab.id.clone(), tab });
+    }
     let columns = columns_for(items.len(), prefs.adaptive_favorites.then_some(f64::from(width)));
     let tile = tile_width(f64::from(width), columns, f64::from(TILE_GAP)) as f32;
     let active = snapshot.active_tab_id.clone();
@@ -75,7 +87,43 @@ pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Wind
             }
         })
         .collect();
-    Some(div().flex().flex_row().flex_wrap().gap(pt(TILE_GAP)).children(tiles).into_any_element())
+    Some(
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(pt(TILE_GAP))
+            .children(tiles)
+            .child(zone_probe(model, |frame| frame))
+            .into_any_element(),
+    )
+}
+
+/// Reports where the favourite tiles are, so a row dragged up over them is
+/// pinned into the slot under it; `place` turns the frame measured into the
+/// zone (with no tiles, the band just above the list). It is measured
+/// when no tab is being dragged, so it stays put through a drag.
+pub fn zone_probe(model: &Entity<WindowModel>, place: fn(Frame) -> Frame) -> impl IntoElement {
+    let model = model.clone();
+    frame_probe(std::rc::Rc::new(move |frame: Frame, _: &mut Window, cx: &mut App| {
+        let frame = place(frame);
+        let adaptive = crate::prefs::get(cx).adaptive_favorites;
+        let zone = GridZone {
+            x: frame.x.into(),
+            y: frame.y.into(),
+            width: frame.width.into(),
+            height: frame.height.into(),
+            gap: TILE_GAP.into(),
+            tile_height: geometry::FAVOURITE.into(),
+            adaptive,
+        };
+        // Held while a tab is dragged: the tile it would become pushes the list down.
+        let state = model.read(cx).state();
+        if state.tab_drag.is_none() && state.favourite_zone != Some(zone) {
+            model.update(cx, |model, cx| model.update_state(cx, |state| state.favourite_zone = Some(zone)));
+        }
+    }))
 }
 
 /// The tile's fill at rest, lit or pressed; none for the chosen tile, whose card shows.

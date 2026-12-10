@@ -103,7 +103,10 @@ goes into phase 7's engine-change batch instead.
   `test_workspaces`, `test_space_data`, `test_private`, `test_tabs`,
   `test_interface`, `test_session`) passes 36 of 36.
 - [x] 3.2 The sidebar's resize edge.
-- [ ] 3.2 Dragging rows, tiles and strip tabs; the media player, sidebar
+- [x] 3.2 Dragging sidebar rows: reorder, group on contact, pin over the
+  favourites, split on the page's drop zones or move to a window of its
+  own. The regression set passes 36 of 36.
+- [ ] 3.2 Dragging favourite tiles and strip tabs; the media player, sidebar
   bookmarks, the folder pop-over and peek.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
