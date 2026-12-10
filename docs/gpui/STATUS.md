@@ -89,8 +89,9 @@ goes into phase 7's engine-change batch instead.
   `test_crash`, `test_private` and `test_session` pass 43 of 44.
 - [x] 3.1 The link peek card, with its page, Open in Tab, Close and a
   press outside to dismiss. The regression set passes 45 of 45.
-- [ ] 3.1 Pop-up windows, the private window label, WorkspaceTint and the
-  inactive fade.
+- [x] 3.1 The shell's tint and the space's gradient and texture
+  (WorkspaceTint); the inactive cover and the tabs' fade.
+- [ ] 3.1 Pop-up windows and the private window label.
 - [x] 3.2 The sidebar: tab rows with icons and their tones, groups,
   splits, favourite tiles and folders, New Tab, and the footer.
 - [x] 3.2 Hover cards, the tab and group menus, the tab strip with its

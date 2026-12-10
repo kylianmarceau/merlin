@@ -27,6 +27,7 @@ mod prefs;
 mod recovery;
 mod resize_edge;
 mod row_drag;
+mod shell_tint;
 mod sidebar;
 mod slide;
 mod spaces;

@@ -385,6 +385,12 @@ pub fn control_glass(mode: Mode, accent: Accent, look: &GlassLook, state: GlassS
     with_alpha(color, thousandths(alpha))
 }
 
+/// The ink of a workspace colour's texture lines: black at `alpha`
+/// (`ShellGradient.swift`), darkening the colour beneath.
+pub fn texture_ink(alpha: f64) -> Rgba {
+    with_alpha(black(), thousandths(alpha))
+}
+
 /// The window shell's tint over its vibrancy: more transparent glass shows
 /// more of the desktop; Classic is opaque. An opaque tint stays as it is.
 pub fn shell_tint_for(tint: Rgba, look: &GlassLook) -> Rgba {

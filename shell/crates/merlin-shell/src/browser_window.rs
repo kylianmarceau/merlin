@@ -24,7 +24,7 @@ use merlin_theme::motion::{presence, spring};
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::IconButton;
 use merlin_ui::field::{FieldEvent, TextField};
-use merlin_ui::motion::{use_presence, use_spring};
+use merlin_ui::motion::{use_eased, use_presence, use_spring};
 use merlin_ui::rule::DashedRule;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::surface::{Elevation, Level, Panel, layer};
@@ -732,13 +732,24 @@ impl BrowserWindow {
                 .child(page_area)
                 .children(status),
         );
+        // While the window isn't in front its tabs fade back and the shell turns opaque, as macOS sidebars do.
+        let inactive = use_eased("window-inactive", !window.is_window_active(), theme.reduce_motion, window, cx);
+        let tabs_fade = (1.0 - inactive * (1.0 - f64::from(merlin_theme::tokens::INACTIVE_TABS))) as f32;
         let sidebar = side.then(|| {
             sidebar_column(&self.model, prefs.sidebar_width as f32, SidebarTop::Pad(sidebar_header), sidebar_address, window, cx)
+                .opacity(tabs_fade)
                 .child(crate::resize_edge::resize_edge(sidebar_header, window, cx))
         });
         let strip = (tabs_shown && top).then(|| {
             let width = f32::from(window.viewport_size().width);
-            crate::strip::tab_strip(&self.model, &chrome, width, false, window, cx)
+            div().absolute().top_0().left_0().right_0().h(pt(geometry::STRIP)).opacity(tabs_fade).child(crate::strip::tab_strip(
+                &self.model,
+                &chrome,
+                width,
+                false,
+                window,
+                cx,
+            ))
         });
         // The hidden tabs come in from the edge the pointer reaches.
         let peek = peekable.then(|| {
@@ -759,12 +770,19 @@ impl BrowserWindow {
             tabs_peek(&self.model, top, prefs.sidebar_width as f32, header, &chrome, address, window, cx)
         });
         let shell = tabs_shown;
+        let backdrop = shell.then(|| {
+            let space = self.model.read(cx).state().active_space.clone();
+            let theme =
+                merlin_state::workspace_theme::space_theme(&prefs.spaces, space.as_deref(), prefs.workspace_theme.as_ref());
+            crate::shell_tint::shell_backdrop(&chrome, theme, inactive, window, cx)
+        });
         let content = div()
             .relative()
             .size_full()
             .flex()
             .map(|root| if top { root.flex_col() } else { root.flex_row() })
             .fill(if shell { Role::SidebarFallback } else { Role::ContentBackground }, &theme)
+            .children(backdrop)
             .when(shell, |root| root.child(merlin_ui::gesture::drag_region("shell-drag").absolute().inset_0()))
             .children(sidebar)
             .child(card)
