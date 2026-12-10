@@ -32,6 +32,10 @@ pub struct WindowModel {
     pub(crate) card_timer: Option<gpui::Task<()>>,
     /// The peeking tabs sliding away a moment after the pointer left them.
     pub(crate) peek_close: Option<gpui::Task<()>>,
+    /// The sidebar's bookmarks, once read, and the tabs' bookmarked marks
+    /// they were read for, so a star anywhere reads them again.
+    pub(crate) bar_bookmarks: Option<Vec<merlin_protocol::BookmarkItem>>,
+    pub(crate) bar_marks: Option<String>,
     /// Which space shows, and the tabs that join it.
     spaces: SpaceManager,
     /// Rows of the sidebar's list being dragged.
@@ -67,6 +71,8 @@ impl WindowModel {
                 cards: crate::hover_card::card_gate(),
                 card_timer: None,
                 peek_close: None,
+                bar_bookmarks: None,
+                bar_marks: None,
                 spaces: SpaceManager::default(),
                 row_drags: crate::row_drag::RowDrags::default(),
                 tile_drags: crate::tile_drag::TileDrags::default(),

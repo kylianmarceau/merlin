@@ -29,6 +29,7 @@ mod resize_edge;
 mod row_drag;
 mod shell_tint;
 mod sidebar;
+mod sidebar_bookmarks;
 mod slide;
 mod spaces;
 mod status_line;

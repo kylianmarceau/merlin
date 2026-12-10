@@ -163,6 +163,33 @@ impl RenderOnce for Favicon {
     }
 }
 
+/// A page's icon from the history, for a bookmark or a history row
+/// (`PageFavicon`): the globe until one comes, or when there is none.
+#[derive(Debug, IntoElement)]
+pub struct PageIcon {
+    url: Option<String>,
+    tone: Option<IconTone>,
+}
+
+impl PageIcon {
+    pub fn new(url: Option<String>, tone: Option<IconTone>) -> Self {
+        Self { url, tone }
+    }
+}
+
+impl RenderOnce for PageIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let side = pt(geometry::FAVICON);
+        let slot = div().size(side).flex_none().flex().items_center().justify_center();
+        let ink = is_template(self.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
+        match self.url.as_deref().filter(|url| !url.is_empty()).and_then(|url| render_image(url, ink, cx)) {
+            Some(image) => slot.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),
+            None => slot.child(icon("globe", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

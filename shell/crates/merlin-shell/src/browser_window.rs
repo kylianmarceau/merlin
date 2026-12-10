@@ -949,6 +949,9 @@ fn sidebar_column(
             // As in Ardia, a dashed rule closes the favourites.
             div().flex().flex_col().gap_t(Space::Sm).child(grid).child(DashedRule::new().inset(Space::Xs))
         }))
+        .children(
+            crate::sidebar_bookmarks::sidebar_bookmarks(model, window, cx).map(|section| div().pad_y(Space::Xs).child(section)),
+        )
         .child(div().flex_1().min_h_0().child(crate::slide::space_slide(
             "sidebar-slide",
             model,
