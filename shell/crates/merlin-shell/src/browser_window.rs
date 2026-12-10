@@ -224,6 +224,11 @@ impl BrowserWindow {
                 let _ = me.update(cx, |this, cx| this.window_facts(facts, cx));
             });
         }));
+        // The watch's first report goes through GPUI's queue, which the
+        // first window can be built before; its facts are taken here too.
+        if let Some(facts) = this.watch.as_ref().map(WindowWatch::facts) {
+            this.window_facts(facts, cx);
+        }
         model.update(cx, |model, cx| model.read_snapshot(cx));
         this
     }
@@ -939,7 +944,11 @@ impl BrowserWindow {
         let prefs = crate::prefs::get(cx);
         let state = self.model.read(cx);
         let snapshot = state.snapshot().cloned();
-        let window_buttons_max_center = state.state().window_buttons_max_center as f32;
+        // Unmeasured, it is the strip's middle, as in React.
+        let window_buttons_max_center = match state.state().window_buttons_max_center as f32 {
+            measured if measured > 0.0 => measured,
+            _ => geometry::STRIP / 2.0,
+        };
         let active_tab = state.active_tab().cloned();
         let fullscreen = snapshot.as_ref().is_some_and(|s| s.fullscreen == Some(true));
         let hidden = snapshot.as_ref().is_some_and(|s| s.modal.sidebar_hidden == Some(true));
@@ -1209,25 +1218,35 @@ fn sidebar_column(
     let list_model = model.clone();
     let column = div().relative().w(pt(width)).h_full();
     let column = match top {
-        SidebarTop::Pad(header) => column.pt(pt(header)),
+        // The header is the column's first item, with the room every item
+        // has under it (`Sidebar.tsx`'s gap).
+        SidebarTop::Pad(header) => column.child(div().flex_none().h(pt(header + Space::Sm.value()))),
         SidebarTop::Floating(header) => {
             let keep = model.clone();
             column.child(
-                div().h(pt(header)).flex().flex_row().items_center().justify_end().px(pt(Space::Sm.value())).child(
-                    IconButton::new("peek-keep-open", "Keep sidebar open", "sidebar.left")
-                        .tip(Some(TooltipSpec::new("Keep sidebar open").keys(["⌘", "S"])))
-                        .on_click(move |_, _, cx| {
-                            keep.update(cx, |model, cx| {
-                                model.end_peek(cx);
-                                model.command("sidebar", cx);
-                            });
-                        }),
-                ),
+                div()
+                    .h(pt(header))
+                    .mb(pt(Space::Sm.value()))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_end()
+                    .px(pt(Space::Sm.value()))
+                    .child(
+                        IconButton::new("peek-keep-open", "Keep sidebar open", "sidebar.left")
+                            .tip(Some(TooltipSpec::new("Keep sidebar open").keys(["⌘", "S"])))
+                            .on_click(move |_, _, cx| {
+                                keep.update(cx, |model, cx| {
+                                    model.end_peek(cx);
+                                    model.command("sidebar", cx);
+                                });
+                            }),
+                    ),
             )
         }
     };
     column
-        .pad_x(Space::Sm)
+        .px(pt(geometry::SIDEBAR_INSET))
         .flex()
         .flex_col()
         .gap_t(Space::Hair)

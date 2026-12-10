@@ -233,6 +233,15 @@ impl WindowWatch {
         }
     }
 
+    /// The window's facts now.
+    pub fn facts(&self) -> WindowFacts {
+        let window = self.watch().map_or(std::ptr::null_mut(), |watch| watch.borrow().window);
+        if window.is_null() {
+            return WindowFacts::default();
+        }
+        facts(window)
+    }
+
     fn watch(&self) -> Option<Rc<RefCell<Watch>>> {
         WATCHES.with_borrow(|watches| watches.get(&(self.observer as usize)).cloned())
     }
