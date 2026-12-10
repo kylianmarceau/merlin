@@ -428,6 +428,11 @@ static void WatchPointer(NSString* path) {
         NSRect frame = AxFrame(element, window);
         result = [NSString stringWithFormat:@"%g %g %g %g", NSMinX(frame), NSMinY(frame), NSWidth(frame), NSHeight(frame)];
       }
+    } else if (gpui && [verb isEqualToString:@"state"]) {
+      // A control's value as VoiceOver reads it: a switch's 0 or 1.
+      id element = AxFind(root, rest, 0);
+      id value = element ? [element accessibilityValue] : nil;
+      result = element ? [NSString stringWithFormat:@"%@", value ?: @"nil"] : @"none";
     } else if (gpui && [verb isEqualToString:@"hover"]) {
       NSRange space = [rest rangeOfString:@" " options:NSBackwardsSearch];
       NSString* label = [rest substringToIndex:space.location];

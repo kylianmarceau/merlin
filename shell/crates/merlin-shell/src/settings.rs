@@ -83,6 +83,12 @@ pub struct SettingsData {
     pub sleeping: Option<(usize, usize, f64)>,
     /// The preferences are to be read again (the config file changed).
     pub reload_prefs: bool,
+
+    pub login: Option<merlin_macos::services::LoginItem>,
+    pub login_error: Option<String>,
+    /// Whether Merlin is the default browser, and when that was asked.
+    pub default_browser: Option<(bool, f64)>,
+    pub export: Option<merlin_state::bookmarks::ExportOutcome>,
 }
 
 pub type Data = Entity<SettingsData>;
@@ -109,12 +115,24 @@ pub fn ask(
     then: impl FnOnce(&mut SettingsData, Answer) + 'static,
     cx: &mut App,
 ) {
+    ask_within(data, model, request, merlin_protocol::client::REQUEST_TIMEOUT, then, cx);
+}
+
+/// [`ask`], waiting up to `timeout` for the answer.
+pub fn ask_within(
+    data: &Data,
+    model: &Entity<WindowModel>,
+    request: Request,
+    timeout: std::time::Duration,
+    then: impl FnOnce(&mut SettingsData, Answer) + 'static,
+    cx: &mut App,
+) {
     data.update(cx, |d, cx| {
         d.busy = true;
         d.action_error = None;
         cx.notify();
     });
-    let answer = model.read(cx).engine().clone().request(&request, cx);
+    let answer = model.read(cx).engine().clone().request_within(&request, timeout, cx);
     let data = data.clone();
     cx.spawn(async move |cx| {
         let answer = answer.await;
@@ -151,7 +169,7 @@ pub fn set(data: &Data, model: &Entity<WindowModel>, key: PreferenceKey, value: 
     );
 }
 
-fn load_prefs(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
+pub fn load_prefs(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
     let answer = model.read(cx).engine().clone().request(&Request::SettingsGet {}, cx);
     let data = data.clone();
     cx.spawn(async move |cx| {
@@ -177,7 +195,7 @@ pub fn open_page(data: &Data, model: &Entity<WindowModel>, key: &str, cx: &mut A
 }
 
 /// Writes an option to the config file; its refusal is shown.
-fn set_option(data: &Data, model: &Entity<WindowModel>, name: BooleanOption, value: bool, cx: &mut App) {
+pub fn set_option(data: &Data, model: &Entity<WindowModel>, name: BooleanOption, value: bool, cx: &mut App) {
     data.update(cx, |d, _| d.option_error = None);
     ask(
         data,
@@ -243,7 +261,7 @@ pub fn load_config(data: &Data, model: &Entity<WindowModel>, field: &Entity<Text
     .detach();
 }
 
-fn now_ms() -> f64 {
+pub fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
 
@@ -639,12 +657,13 @@ impl Pane {
         .into_any_element()
     }
 
+    // Serves Appearance, ported next.
     #[allow(dead_code)]
     pub fn set(&self, key: PreferenceKey, value: serde_json::Value, cx: &mut App) {
         set(&self.data, &self.model, key, value, cx);
     }
 
-    fn setter(&self, key: PreferenceKey) -> impl Fn(bool, &mut App) + 'static {
+    pub fn setter(&self, key: PreferenceKey) -> impl Fn(bool, &mut App) + 'static {
         let (data, model) = (self.data.clone(), self.model.clone());
         move |on, cx| set(&data, &model, key, serde_json::Value::Bool(on), cx)
     }
@@ -775,7 +794,8 @@ impl Pane {
                         data.update(cx, |d, _| d.cleared = false);
                         let request =
                             Request::PrivacyClearData { since: range.since(now_ms()), types: clear_types.clone(), site: None };
-                        ask(&data, &model, request, |d, _| d.cleared = true, cx);
+                        let wait = merlin_protocol::client::CLEAR_DATA_TIMEOUT;
+                        ask_within(&data, &model, request, wait, |d, _| d.cleared = true, cx);
                     }),
             );
         let mut parts = vec![

@@ -42,6 +42,10 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long Chromium may take to delete a space's data (`spaces.deleteData`).
 pub const DELETE_DATA_TIMEOUT: Duration = Duration::from_secs(600);
+/// A system picker (the downloads folder) stays open until the person chooses.
+pub const PICKER_TIMEOUT: Duration = Duration::from_secs(600);
+/// Clearing browsing data from Chromium and WebKit together.
+pub const CLEAR_DATA_TIMEOUT: Duration = Duration::from_secs(300);
 
 static REQUESTS: AtomicU64 = AtomicU64::new(0);
 

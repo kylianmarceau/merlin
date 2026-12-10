@@ -583,10 +583,14 @@ impl RenderOnce for Sheet {
             ),
         };
         let (opacity, shift, scale) = presence::SHEET.style(progress, false);
+        // Text asked for its narrowest width answers with its whole line,
+        // so the sheet's boxes never take their content's width: a long line
+        // would push the controls past the sheet's edge.
         let body = div()
             .id((self.id.clone(), "keys"))
             .track_focus(&focus)
             .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .rounded(pt(Radius::Panel.value()))
@@ -606,7 +610,16 @@ impl RenderOnce for Sheet {
             .mt(pt(shift as f32))
             .scale(scale as f32)
             .occlude()
-            .child(Panel::new().fill(self.fill).radius(Radius::Panel).elevation(Elevation::Dialog).flex_1().flex().child(body));
+            .child(
+                Panel::new()
+                    .fill(self.fill)
+                    .radius(Radius::Panel)
+                    .elevation(Elevation::Dialog)
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .child(body),
+            );
         let close = self.on_close.clone();
         div()
             .absolute()

@@ -2557,6 +2557,7 @@ name = "merlin-macos"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "block2 0.6.2",
  "gpui",
  "gpui_platform",
  "log",

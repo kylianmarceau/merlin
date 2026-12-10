@@ -179,7 +179,7 @@ goes into phase 7's engine-change batch instead.
   Extensions, Spaces and Keys. `test_config` and the regression set pass
   138 of 138 on the GPUI build.
 - [x] 3.7 The Config File section, with a multi-line text field.
-- [ ] 3.7 The General section.
+- [x] 3.7 The General section (checking for updates comes with 3.10).
 - [ ] 3.7 The Appearance section and the space colour editor.
 - [ ] 3.7 The version in About and the sidebar comes with updates (3.10).
 
