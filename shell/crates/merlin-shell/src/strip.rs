@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Entity, IntoElement, MouseButton, ParentElement, PathBuilder, Pixels, SharedString,
-    Styled, Window, canvas, div, point, prelude::*,
+    AnyElement, App, Bounds, ElementId, Entity, IntoElement, MouseButton, ParentElement, PathBuilder, Pixels, ScrollHandle,
+    SharedString, Styled, Window, canvas, div, point, prelude::*,
 };
 use merlin_protocol::{Tab, TabGroup};
 use merlin_state::format::tab_title;
@@ -157,8 +157,20 @@ pub fn tab_strip(
         lifted: lifted.as_ref(),
         joined_key: joined_item.map(|i| i.key.as_str()),
         floating,
+        shown: (f32::MIN, f32::MAX),
     };
     let site = theme.with_roles(&chrome.roles);
+    // Only the tabs in the lane, and a lane's worth either side, are drawn.
+    let lane_scroll = window
+        .use_keyed_state(SharedString::from(format!("strip-lane-scroll-{floating}")), cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone();
+    let shown = if layout.scrolls {
+        merlin_state::visible_rows::band(-f32::from(lane_scroll.offset().x) - EAR, layout.lane + EAR)
+    } else {
+        (f32::MIN, f32::MAX)
+    };
+    let drawn = Drawn { shown, ..drawn };
     let tabs = tabs_drawn(model, &layout, &drawn, active_id.as_deref(), joined, chrome, &site, &theme, window, cx);
     let plus_x = if layout.scrolls { layout.lane } else { layout.end } + METRICS.gap;
     let new_tab = model.clone();
@@ -177,6 +189,7 @@ pub fn tab_strip(
             .w(pt(layout.lane + EAR))
             .h(pt(geometry::STRIP + geometry::HAIRLINE))
             .overflow_x_scroll()
+            .track_scroll(&lane_scroll)
             .child(
                 div()
                     .relative()
@@ -268,6 +281,8 @@ struct Drawn<'a> {
     /// The item on the joined shape.
     joined_key: Option<&'a str>,
     floating: bool,
+    /// Across the strip, the tabs drawn: the rest are scrolled far out of view.
+    shown: (f32, f32),
 }
 
 #[allow(clippy::too_many_arguments, reason = "the strip's facts, each read once")]
@@ -326,6 +341,9 @@ fn tabs_drawn(
         for (i, tab) in item.tabs.iter().enumerate() {
             let Some(slot) = drawn.slots.get(&tab.id).copied() else { continue };
             let active = active_id == Some(tab.id.as_str());
+            if !active && dragging.is_none() && (slot.x + slot.width < drawn.shown.0 || slot.x > drawn.shown.1) {
+                continue;
+            }
             let on_joined = holds_active && !item.pinned;
             let look = if on_joined { site } else { theme };
             let marks = Marks {

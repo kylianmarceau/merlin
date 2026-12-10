@@ -1257,11 +1257,21 @@ fn sidebar_column(
                     .flex()
                     .flex_col()
                     .children(crate::spaces::space_heading(&list_model, window, cx))
-                    .child(div().id("tab-list").flex_shrink(1.0).min_h_0().overflow_y_scroll().child(crate::sidebar::tab_list(
-                        &list_model,
-                        window,
-                        cx,
-                    )))
+                    .child({
+                        // Only the rows in view, and a view's worth either side, are drawn.
+                        let scroll =
+                            window.use_keyed_state("tab-list-scroll", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+                        let shown = f32::from(scroll.bounds().size.height);
+                        let shown = if shown > 0.0 { shown } else { f32::from(window.viewport_size().height) };
+                        let band = merlin_state::visible_rows::band(-f32::from(scroll.offset().y), shown);
+                        div()
+                            .id("tab-list")
+                            .flex_shrink(1.0)
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&scroll)
+                            .child(crate::sidebar::tab_list(&list_model, band, window, cx))
+                    })
                     .child(div().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(&list_model, window, cx)))
                     // Double-clicking the empty space under the tabs opens a new one, as in Arc.
                     .child(div().id("under-tabs").flex_1().on_click(under_tabs))

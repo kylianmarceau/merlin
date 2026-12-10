@@ -41,6 +41,7 @@ pub mod tab_looks;
 pub mod tab_menu;
 pub mod unread;
 pub mod updates;
+pub mod visible_rows;
 pub mod webkit_model;
 pub mod workspace_theme;
 

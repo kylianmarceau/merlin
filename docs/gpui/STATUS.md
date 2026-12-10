@@ -127,10 +127,13 @@ goes into phase 7's engine-change batch instead.
 - [x] 3.2 Sidebar bookmarks. The regression set with `test_shell_api`
   passes 55 of 55.
 - [x] 3.2 The media player. The regression set passes 45 of 45.
+- [x] 3.1 and 3.2 Rows drawn only where they show, so the sidebar and
+  strip stay smooth with hundreds of tabs (`merlin_state::visible_rows`):
+  with 400 tabs a window's frame takes 3.1 ms at the median, down from
+  6.1 ms with every row drawn. `test_long_lists` on the GPUI build.
 - [ ] 3.1 and 3.2 The plan's checks before an area is ticked: light and
   dark, Reduce Motion, VoiceOver labels and keyboard-only use in both tab
-  layouts and private windows; and rows drawn only where they show, so
-  the sidebar and strip stay smooth with hundreds of tabs.
+  layouts and private windows.
 - [x] 3.3 The address field: the sidebar's pill and the toolbar's field
   with the site and breadcrumb at rest, the whole address, bookmark and
   copy link under the pointer, the security badge, loading bar and Insert

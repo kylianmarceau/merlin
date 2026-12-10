@@ -114,6 +114,10 @@ paths on `main`.
   a pop-over grows from its middle rather than from its arrow.
 - **Row actions** are keys only: AccessKit has no custom actions, so
   VoiceOver's actions menu on rows is missing until it does.
+- **Long tab lists** draw the rows in view and a view's worth either
+  side; the rest are spaces of their height. React's ScrollView drew
+  every row, so VoiceOver could reach a tab far out of view without
+  scrolling; here it reaches the rows drawn, the active one among them.
 - **A space's own colour in the glass** tints the window, but not the
   pop-overs and tooltips drawn over it, which keep the workspace colour:
   GPUI's theme is the app's, and those layers are drawn outside the
