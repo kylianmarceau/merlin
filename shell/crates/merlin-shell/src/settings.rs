@@ -310,9 +310,10 @@ impl SettingsView {
         .size(size::WIDTH, size::HEIGHT);
         if open {
             let sheet_width = size::WIDTH.min(width * 0.94);
-            sheet = sheet.child(ThemeScope::new(scoped, self.layout(model, sheet_width < size::COMPACT_WIDTH, window, cx)));
+            sheet = sheet.child(self.layout(model, sheet_width < size::COMPACT_WIDTH, window, cx));
         }
-        div().absolute().inset_0().child(sheet).into_any_element()
+        // The sheet's own fill is Settings' too (its pane grey, under the white cards).
+        div().absolute().inset_0().child(ThemeScope::new(scoped, sheet)).into_any_element()
     }
 
     fn layout<T>(&mut self, model: &Entity<WindowModel>, compact: bool, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
@@ -1220,6 +1221,11 @@ fn history_arrow(
 /// A section's picture: its artwork, or the app's icon for About.
 pub fn section_icon(section: Section, side: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx).settings();
+    // About shows the app icon chosen in Appearance, as the Dock does.
+    let app_icon = (section == Section::About).then(|| crate::app_icon::picture(crate::app_icon::current())).flatten();
+    if let Some(path) = app_icon {
+        return gpui::img(std::path::PathBuf::from(path)).size(pt(side)).flex_none().into_any_element();
+    }
     match ART.iter().find(|(s, _, _)| *s == section).and_then(|(_, name, bytes)| picture(name, bytes, None, cx)) {
         Some(image) => picture_element(image).size(pt(side)).flex_none().into_any_element(),
         None => icon("m.square", Role::IconPrimary, IconSize::Large, IconWeight::Regular, &theme, window, cx).into_any_element(),

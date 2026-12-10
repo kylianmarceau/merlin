@@ -936,7 +936,8 @@ fn lit_glow(id: ElementId, lit: bool, window: &mut Window, cx: &mut App) -> AnyE
     }
     let glow = use_eased(id, lit && held, theme.reduce_motion, window, cx);
     if !lit && glow == 0.0 {
-        return div().into_any_element();
+        // Out of the flow even when idle, or the row's gap would set its words in.
+        return div().absolute().into_any_element();
     }
     div()
         .absolute()

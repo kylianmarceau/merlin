@@ -76,8 +76,17 @@ goes into phase 7's engine-change batch instead.
 - [x] Gallery (`MERLIN_GPUI_GALLERY=1`) and the Rust conventions test
   (`merlin-ui/tests/conventions.rs`); `generate_design_tokens.py` writes
   `merlin-theme/src/design.rs`.
-- [ ] Gate 2's side-by-side screenshots of the gallery and the React
-  components.
+- [x] Gate 2's side-by-side screenshots of the gallery and the React
+  components. React has no gallery of its own, so its components were
+  captured where it draws them: the window (sidebar, toolbar) and
+  Settings' General, Privacy, Appearance and Performance sections, at
+  1280×900 in light and dark, against the same GPUI screens. The pass
+  fixed the window buttons' and toolbar's height (the first window
+  facts arrived late), the sidebar's inset and header room, the Settings
+  pane's fill, FormRow text set in by an idle glow, the Appearance
+  galleries' stretched tiles and rule, and the app icon in About and
+  the update row. What's left is about a point at the page card's edge,
+  from how each shell strokes its hairline.
 
 ## Phase 3: features
 

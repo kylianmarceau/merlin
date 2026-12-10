@@ -311,7 +311,14 @@ fn updates(pane: &Pane, prefs: &ShellPrefs, window: &mut Window, cx: &mut App) -
         .gap(pt(space::SM))
         .when(busy, |d| d.child(merlin_ui::feedback::spinner("settings-updates-spinner", true)))
         .child(action);
-    let mut rows = vec![FormRow::new(row_id("Merlin"), state.title()).detail(detail).control(control).into_any_element()];
+    // The app's icon leads it, as the one chosen in Appearance.
+    let leading = crate::app_icon::picture(crate::app_icon::current())
+        .map(|path| gpui::img(std::path::PathBuf::from(path)).size(pt(geometry::CONTROL_LARGE)).flex_none().into_any_element());
+    let mut row = FormRow::new(row_id("Merlin"), state.title()).detail(detail).control(control);
+    if let Some(leading) = leading {
+        row = row.leading(leading);
+    }
+    let mut rows = vec![row.into_any_element()];
     if let Some(error) = &state.install_error {
         rows.push(notice("settings-update-error", NoticeTone::Error, error.clone(), window, cx).into_any_element());
     }
@@ -499,6 +506,13 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
     let top = p.as_ref().is_some_and(|p| p.tabs == "top");
     let mut parts = Vec::new();
 
+    // Liquid Glass needs macOS 26: before it the style isn't offered.
+    let liquid = merlin_macos::system::liquid_glass();
+    // Wide enough, the two galleries share the row, their tiles stretched
+    // (`wideGallery`), with a rule between; the row's width is measured
+    // as it is drawn.
+    let wide = window.use_keyed_state("settings-gallery-wide", cx, |_, _| true);
+    let expand = liquid && *wide.read(cx);
     let schemes = [
         (AppearanceMode::System, "Auto", SCHEME_ART[0]),
         (AppearanceMode::Light, "Light", SCHEME_ART[1]),
@@ -514,7 +528,7 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
                     .h(pt(settings_geometry::MINI_HEIGHT))
                     .into_any_element()
             });
-            preview_tile(title, look.mode == mode, art, move |cx| set_look(&model, cx, |a| a.mode = mode), window, cx)
+            preview_tile(title, look.mode == mode, expand, art, move |cx| set_look(&model, cx, |a| a.mode = mode), window, cx)
         })
         .collect();
     let theme = theme(cx).settings();
@@ -532,12 +546,36 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
                     .font_weight(FontWeight(font::weight::SEMIBOLD)),
             ),
         )
-        .child(div().flex().flex_row().flex_wrap().gap(pt(space::XS)).children(tiles))
+        .child(div().flex().flex_row().when(!expand, |row| row.flex_wrap()).gap(pt(space::XS)).children(tiles))
+        .when(expand, |group| group.flex_grow(3.0).flex_basis(pt(0.0)).min_w_0())
         .into_any_element();
-    // Liquid Glass needs macOS 26: before it the style isn't offered.
-    let liquid = merlin_macos::system::liquid_glass();
-    let styles = liquid.then(|| interface_styles(prefs.interface_style, window, cx));
-    let galleries = div().flex().flex_row().flex_wrap().gap(pt(space::SM)).child(gallery).children(styles).into_any_element();
+    let styles = liquid.then(|| interface_styles(prefs.interface_style, expand, window, cx));
+    let rule = expand.then(|| div().w(pt(geometry::HAIRLINE)).bg(color(theme.colors.get(Role::BorderSubtle))));
+    let measure = gpui::canvas(
+        move |bounds, window, cx| {
+            let fits = f32::from(bounds.size.width) >= settings_geometry::GALLERY_WIDTH;
+            if *wide.read(cx) != fits {
+                wide.update(cx, |wide, _| *wide = fits);
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+    let galleries = div()
+        .relative()
+        .flex()
+        .flex_row()
+        .when(!expand, |row| row.flex_wrap())
+        .gap(pt(space::SM))
+        .child(gallery)
+        .children(rule)
+        .children(styles)
+        .child(measure)
+        .into_any_element();
     let mut rows = vec![galleries];
     if liquid && prefs.interface_style == InterfaceStyle::Glass {
         rows.push(percent_row(
@@ -902,6 +940,7 @@ fn app_icons(pane: &Pane, window: &mut Window, cx: &mut App) -> Option<AnyElemen
             Some(preview_tile(
                 name,
                 *id == current,
+                false,
                 Some(art),
                 move |cx| {
                     crate::app_icon::set(id);
@@ -961,6 +1000,7 @@ fn set_look(model: &Entity<WindowModel>, cx: &mut App, edit: impl FnOnce(&mut me
 fn preview_tile(
     title: &'static str,
     selected: bool,
+    expand: bool,
     art: Option<AnyElement>,
     choose: impl Fn(&mut App) + 'static,
     window: &mut Window,
@@ -989,7 +1029,7 @@ fn preview_tile(
         .role(gpui::Role::RadioButton)
         .aria_label(title)
         .aria_selected(selected)
-        .w(pt(settings_geometry::PREVIEW))
+        .map(|tile| if expand { tile.flex_1().min_w_0() } else { tile.w(pt(settings_geometry::PREVIEW)) })
         .flex()
         .flex_col()
         .gap(pt(space::XS))
@@ -1076,7 +1116,7 @@ fn swatch(accent: Accent, selected: bool, choose: impl Fn(&mut App) + 'static, t
 
 /// Interface style: Classic's solid panels or Glass, each as a disc of its
 /// material (`PreviewGroup` in `AppearancePane.tsx`).
-fn interface_styles(chosen: InterfaceStyle, window: &mut Window, cx: &mut App) -> AnyElement {
+fn interface_styles(chosen: InterfaceStyle, expand: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx).settings();
     let tiles: Vec<AnyElement> = [(InterfaceStyle::Classic, "Classic"), (InterfaceStyle::Glass, "Glass")]
         .into_iter()
@@ -1092,6 +1132,7 @@ fn interface_styles(chosen: InterfaceStyle, window: &mut Window, cx: &mut App) -
             preview_tile(
                 title,
                 chosen == style,
+                expand,
                 Some(disc),
                 move |cx| crate::prefs::set(cx, SimpleKey::interface_style, |p| p.interface_style = style),
                 window,
@@ -1113,7 +1154,8 @@ fn interface_styles(chosen: InterfaceStyle, window: &mut Window, cx: &mut App) -
                     .font_weight(FontWeight(font::weight::SEMIBOLD)),
             ),
         )
-        .child(div().flex().flex_row().flex_wrap().gap(pt(space::XS)).children(tiles))
+        .child(div().flex().flex_row().when(!expand, |row| row.flex_wrap()).gap(pt(space::XS)).children(tiles))
+        .when(expand, |group| group.flex_grow(2.0).flex_basis(pt(0.0)).min_w_0())
         .into_any_element()
 }
 
