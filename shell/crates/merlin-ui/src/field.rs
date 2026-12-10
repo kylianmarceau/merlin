@@ -144,6 +144,9 @@ pub enum FieldEvent {
     Blurred,
 }
 
+/// What a password field shows for each character.
+const BULLET: &str = "•";
+
 /// A single-line text field.
 pub struct TextField {
     focus_handle: FocusHandle,
@@ -155,6 +158,8 @@ pub struct TextField {
     editable: bool,
     /// Its text shows in the danger colour (a search that found nothing).
     refused: bool,
+    /// A password: it shows a bullet for each character and never copies.
+    secure: bool,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled left to keep the caret in view.
@@ -182,6 +187,7 @@ impl TextField {
             placeholder,
             hands_keys: false,
             refused: false,
+            secure: false,
             editable: true,
             last_layout: None,
             last_bounds: None,
@@ -205,6 +211,37 @@ impl TextField {
         self.placeholder = placeholder.into();
         self.label = label.into();
         cx.notify();
+    }
+
+    /// A password field: a bullet shows for each character, VoiceOver
+    /// reads it as one, and nothing in it can be copied out.
+    pub fn secure(mut self) -> Self {
+        self.secure = true;
+        self
+    }
+
+    /// What the field draws: the text, or a bullet for each character.
+    fn shown(&self) -> SharedString {
+        if self.secure { BULLET.repeat(self.buffer.text().chars().count()).into() } else { self.buffer.text().to_string().into() }
+    }
+
+    /// The drawn line's index for a byte index into the text.
+    fn shown_index(&self, index: usize) -> usize {
+        if self.secure { self.buffer.text()[..index].chars().count() * BULLET.len() } else { index }
+    }
+
+    /// The text's byte index for an index into the drawn line.
+    fn text_index(&self, shown: usize) -> usize {
+        if !self.secure {
+            return shown;
+        }
+        let text = self.buffer.text();
+        text.char_indices().nth(shown / BULLET.len()).map_or(text.len(), |(i, _)| i)
+    }
+
+    /// The last drawn line, if it still shows the text.
+    fn current_layout(&self) -> Option<&ShapedLine> {
+        self.last_layout.as_ref().filter(|layout| layout.text.as_ref() == self.shown().as_ref())
     }
 
     /// Up, Down and Tab go to the owner as [`FieldEvent::Key`].
@@ -365,11 +402,11 @@ impl TextField {
         if self.buffer.text().is_empty() {
             return 0;
         }
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
+        self.text_index(line.closest_index_for_x(position.x - bounds.left() + self.scroll_x))
     }
 
     fn copy_selection(&self, cx: &mut Context<Self>) {
-        if !self.buffer.selection().is_empty() {
+        if !self.secure && !self.buffer.selection().is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(self.buffer.selected_text().to_string()));
         }
     }
@@ -418,7 +455,7 @@ action_handlers! {
     };
     Copy => |this, _window, cx| this.copy_selection(cx);
     Cut => |this, window, cx| {
-        if !this.editable { return this.copy_selection(cx) }
+        if !this.editable || this.secure { return this.copy_selection(cx) }
         if let Some(cut) = this.buffer.cut() {
             cx.write_to_clipboard(ClipboardItem::new_string(cut));
             this.changed(window, cx);
@@ -532,15 +569,12 @@ impl EntityInputHandler for TextField {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let layout = self.last_layout.as_ref()?;
-        if layout.text.as_ref() != self.buffer.text() {
-            return None;
-        }
+        let layout = self.current_layout()?;
         let range = self.buffer.range_from_utf16(&range_utf16);
         let left = bounds.left() - self.scroll_x;
         Some(Bounds::from_corners(
-            point(left + layout.x_for_index(range.start), bounds.top()),
-            point(left + layout.x_for_index(range.end), bounds.bottom()),
+            point(left + layout.x_for_index(self.shown_index(range.start)), bounds.top()),
+            point(left + layout.x_for_index(self.shown_index(range.end)), bounds.bottom()),
         ))
     }
 
@@ -561,11 +595,8 @@ impl EntityInputHandler for TextField {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         let local = self.last_bounds?.localize(&point)?;
-        let layout = self.last_layout.as_ref()?;
-        if layout.text.as_ref() != self.buffer.text() {
-            return None;
-        }
-        Some(self.buffer.offset_to_utf16(layout.closest_index_for_x(local.x + self.scroll_x)))
+        let layout = self.current_layout()?;
+        Some(self.buffer.offset_to_utf16(self.text_index(layout.closest_index_for_x(local.x + self.scroll_x))))
     }
 }
 
@@ -616,10 +647,11 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let theme = theme(cx);
         let input = self.input.read(cx);
-        let content: SharedString = input.buffer.text().to_string().into();
+        let content = input.shown();
         let selection = input.buffer.selection();
-        let cursor = input.buffer.cursor();
-        let marked = input.buffer.marked();
+        let selection = input.shown_index(selection.start)..input.shown_index(selection.end);
+        let cursor = input.shown_index(input.buffer.cursor());
+        let marked = input.buffer.marked().map(|m| input.shown_index(m.start)..input.shown_index(m.end));
         let mut scroll_x = input.scroll_x;
         let style = window.text_style();
         let (display, ink) = if content.is_empty() {
@@ -748,7 +780,12 @@ impl Render for TextField {
             .w_full()
             .child(TextElement { input: cx.entity() });
         let element = self.on_actions(element, cx);
-        div().id("text-field").role(AxRole::TextInput).aria_label(self.label.clone()).w_full().child(element)
+        div()
+            .id("text-field")
+            .role(if self.secure { AxRole::PasswordInput } else { AxRole::TextInput })
+            .aria_label(self.label.clone())
+            .w_full()
+            .child(element)
     }
 }
 

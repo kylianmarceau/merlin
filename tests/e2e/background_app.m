@@ -97,9 +97,15 @@ static NSView* FindTestView(NSView* root, NSString* label) {
 
 // A shell-call can answer even when the buttons are clipped. Only press OK
 // if the compact prompt's response field and both actions are on screen.
+static BOOL AnswerVisibleGpuiPrompt(NSWindow* window);
+
 static void AnswerVisiblePrompt(void) {
   [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer* timer) {
     for (NSWindow* window in NSApp.windows) {
+      if (AnswerVisibleGpuiPrompt(window)) {
+        [timer invalidate];
+        return;
+      }
       // WebKit uses an AppKit sheet. With unbounded informativeText even
       // its buttons can be thousands of points outside the display.
       NSWindow* sheet = window.attachedSheet;
@@ -337,6 +343,30 @@ static NSEvent* KeyEvent(NSWindow* window, NSString* characters, unsigned short 
 // directly, as the tracking area would tell it.
 static void MoveGpuiPointer(NSView* root, NSWindow* window, NSPoint inWindow) {
   [root mouseMoved:PointerEvent(NSEventTypeMouseMoved, window, inWindow)];
+}
+
+// The GPUI shell's prompt answered with its OK button, once its response
+// field and both buttons lie wholly inside the window.
+static BOOL AnswerVisibleGpuiPrompt(NSWindow* window) {
+  NSView* root = FindTestView(window.contentView, @"GPUIView");
+  if (!root) return NO;
+  NSRect content = window.contentView.bounds;
+  id ok = nil;
+  for (NSString* label in @[@"Your response", @"Cancel", @"OK"]) {
+    id element = AxFind(root, label, 0);
+    if (!element) return NO;
+    NSRect frame = AxFrame(element, window);
+    if (NSIsEmptyRect(frame) || !NSContainsRect(content, NSInsetRect(frame, 1, 1))) return NO;
+    ok = element;
+  }
+  // A question refuses answers for its first moments, and says so.
+  if (![ok isAccessibilityEnabled]) return NO;
+  NSRect screen = [ok accessibilityFrame];
+  NSPoint point = [window convertPointFromScreen:NSMakePoint(NSMidX(screen), NSMidY(screen))];
+  MoveGpuiPointer(root, window, point);
+  [root mouseDown:PointerEvent(NSEventTypeLeftMouseDown, window, point)];
+  [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
+  return YES;
 }
 
 static NSWindow* ShellWindow(void) {

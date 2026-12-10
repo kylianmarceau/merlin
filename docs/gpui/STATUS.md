@@ -142,8 +142,8 @@ goes into phase 7's engine-change batch instead.
   a Command. On the GPUI build `test_address`, `test_keys`, `test_hints`,
   `test_input`, `test_editor`, `test_shell_api` and the regression set
   pass 97 of 97.
-- [ ] 3.3 The address field's waiting-request chip (with prompts, 3.5) and
-  WebKit's engine badge and menu (3.8).
+- [x] 3.3 The address field's waiting-request chip (with prompts, 3.5).
+- [ ] 3.3 WebKit's engine badge and menu (3.8).
 - [x] 3.4 The start page (the falcon in the space colour over the frosted
   search card, its drifting fields, grain and area light, suggestions in
   place, Go, Jump to a tab or file, the window's other pages or the
@@ -155,6 +155,15 @@ goes into phase 7's engine-change batch instead.
 - [x] 3.4 The back and forward swipe arrow (`page/SwipeArrow.tsx`).
   Built and drawn from the store's `history.swipe`; no test or harness verb
   makes a trackpad swipe, so it is still to be seen by hand.
+- [x] 3.5 Prompts and dialogs: site questions in a popover beside the
+  address (Escape or a press outside gives their quiet answer), page and
+  window questions as dialogs, answers refused for their first moments,
+  typed answers sent as they change, the sign-in's password field
+  (bullets, no copying, read as a password), the refused sign-in's shake,
+  Don't ask again, and refusals under the question. `test_prompts`,
+  `test_signin` and the GPUI half of `test_prompt_layout` pass, with the
+  regression set (113 of 113).
+- [ ] 3.5 `test_prompt_layout`'s WebKit case needs WebKit tabs (3.8).
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

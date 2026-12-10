@@ -30,6 +30,7 @@ mod page_area;
 mod palette;
 mod platform;
 mod prefs;
+mod prompt;
 mod recovery;
 mod resize_edge;
 mod row_drag;

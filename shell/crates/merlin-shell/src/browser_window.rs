@@ -59,6 +59,8 @@ pub struct BrowserWindow {
     start: crate::start_page::StartPage,
     /// The new-tab pop-up's field.
     new_tab: crate::new_tab_popup::NewTabPopup,
+    /// The browser's current question.
+    prompt: crate::prompt::PromptView,
     editing: bool,
     /// The address field's text as last typed, and whether that was a deletion.
     address_text: String,
@@ -111,6 +113,7 @@ impl BrowserWindow {
         let palette = crate::palette::Palette::new(cx);
         let start = crate::start_page::StartPage::new(cx);
         let new_tab = crate::new_tab_popup::NewTabPopup::new(cx);
+        let prompt = crate::prompt::PromptView::new(cx);
         let subscriptions = vec![
             cx.subscribe_in(&address, window, Self::on_address_event),
             cx.subscribe_in(&naming.field, window, |this, _, event, _, cx| this.naming.on_event(&this.model, event, cx)),
@@ -118,6 +121,10 @@ impl BrowserWindow {
             cx.subscribe_in(&palette.field, window, |this, _, event, _, cx| this.palette.on_field_event(&this.model, event, cx)),
             cx.subscribe_in(&start.search.field, window, |this, _, event, _, cx| this.start.on_event(&this.model, event, cx)),
             cx.subscribe_in(&new_tab.search.field, window, |this, _, event, _, cx| this.new_tab.on_event(&this.model, event, cx)),
+            cx.subscribe_in(&prompt.input, window, |this, _, event, window, cx| {
+                this.prompt.on_input_event(&this.model, event, window, cx)
+            }),
+            cx.subscribe_in(&prompt.secret, window, |this, _, event, _, cx| this.prompt.on_secret_event(&this.model, event, cx)),
             cx.subscribe_in(&palette.command, window, |this, _, event, _, cx| {
                 this.palette.on_command_event(&this.model, event, cx)
             }),
@@ -145,6 +152,7 @@ impl BrowserWindow {
             palette,
             start,
             new_tab,
+            prompt,
             editing: false,
             address_text: String::new(),
             deleting: false,
@@ -1009,7 +1017,8 @@ impl BrowserWindow {
             .children(self.peek_overlay(window, cx))
             .children(self.naming.render(&self.model.clone(), window, cx))
             .children(self.palette.render(&self.model.clone(), window, cx))
-            .children(self.new_tab.render(&self.model.clone(), window, cx));
+            .children(self.new_tab.render(&self.model.clone(), window, cx))
+            .children(self.prompt.render(&self.model.clone(), window, cx));
         content.into_any_element()
     }
 }

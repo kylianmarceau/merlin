@@ -14,6 +14,7 @@ use gpui::{AnyElement, App, Entity, InteractiveElement, MouseButton, SharedStrin
 use merlin_protocol::{Call, Tab, TabEngine};
 use merlin_state::format::{address_parts, display_host, is_start_url, left_to_right, page_title};
 use merlin_state::omnibox::current_suggestions;
+use merlin_state::prompts::{prompt_chip_label, prompt_icon};
 use merlin_state::security::{BadgeTone, security_badge};
 use merlin_state::store::AnchorName;
 use merlin_theme::chrome::GlassState;
@@ -71,13 +72,20 @@ impl AddressField {
         let key = move |part: &str| gpui::ElementId::Name(format!("{id}-{part}").into());
         let hovered_state = window.use_keyed_state(key("hovered"), cx, |_, _| false);
         let hovered = *hovered_state.read(cx);
-        let (tab, insert, joined, top, bookmarks) = {
+        let (tab, insert, joined, top, bookmarks, waiting) = {
             let model_ref = model.read(cx);
             let tab: Option<Arc<Tab>> = model_ref.active_tab().cloned();
             let insert = model_ref.snapshot().is_some_and(|s| s.modal.modal_browsing != Some(false) && s.modal.mode == "Insert");
             let top = current_suggestions(model_ref.state().omnibox.as_ref()).first().cloned();
             let joined = if self.editing && self.anchors { crate::suggestions::address_dropdown(model, cx).joined } else { None };
-            (tab, insert, joined, top, crate::prefs::get(cx).show_bookmarks)
+            // A quiet question waits on its chip until it is asked to show.
+            let revealed = model_ref.state().revealed_prompt_id.as_deref();
+            let waiting = model_ref
+                .snapshot()
+                .and_then(|s| s.prompt.as_ref())
+                .filter(|p| p.quiet.unwrap_or(false) && Some(p.id.as_str()) != revealed)
+                .cloned();
+            (tab, insert, joined, top, crate::prefs::get(cx).show_bookmarks, waiting)
         };
         let url = tab.as_ref().map_or("", |t| t.url.as_str());
         let start = is_start_url(Some(url));
@@ -210,6 +218,40 @@ impl AddressField {
         }
         if webkit && !self.editing && !self.shell {
             trailing.push(text("WebKit", TextVariant::Caption, Some(Role::TextTertiary), theme).into_any_element());
+        }
+        if let (false, Some(waiting)) = (self.editing, waiting.as_ref()) {
+            let label = prompt_chip_label(waiting.into());
+            let (model, id) = (model.clone(), waiting.id.clone());
+            trailing.push(
+                div()
+                    .id(key("request"))
+                    .role(gpui::Role::Button)
+                    .aria_label(SharedString::from(label))
+                    .aria_description("Shows a request this page is waiting on")
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(pt(Space::Xs.value()))
+                    .h(pt(geometry::CONTROL - Space::Xs.value()))
+                    .px(pt(Space::Sm.value()))
+                    .rounded(pt(radius::SM))
+                    .bg(merlin_ui::style::color(theme.colors.get(Role::AccentSoft)))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| model.update(cx, |model, cx| model.reveal_prompt(id.clone(), cx)))
+                    .child(icon(
+                        prompt_icon(waiting.into()),
+                        Role::AccentSoftText,
+                        IconSize::Small,
+                        IconWeight::Regular,
+                        theme,
+                        window,
+                        cx,
+                    ))
+                    .child(text(label, TextVariant::Caption, Some(Role::AccentSoftText), theme).weight(Weight::Semibold))
+                    .into_any_element(),
+            );
         }
         if let (false, true, Some(tab)) = (self.editing, page, tab.as_ref()) {
             if bookmarks && (hovered || bookmarked) {
