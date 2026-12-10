@@ -44,6 +44,7 @@ mod status_line;
 mod strip;
 mod strip_drag;
 mod suggestions;
+mod swipe_arrow;
 mod tab_menu;
 mod tile_drag;
 mod toolbar;

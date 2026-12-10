@@ -172,6 +172,51 @@ pub fn use_drift(id: impl Into<ElementId>, still: bool, length: Duration, window
     value
 }
 
+/// The swipe arrow's (x, scale, opacity) (`useSwipeArrow`): while the
+/// swipe goes it follows `progress` out to `reach`, giving less and less
+/// past it as a rubber band does; let go `ready`, it pops and fades;
+/// short of it, it springs back out. `swipe` is (progress, ready, ended).
+pub fn use_swipe_arrow(
+    id: impl Into<ElementId>,
+    swipe: Option<(f64, bool, bool)>,
+    reach: f64,
+    reduce: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> (f64, f64, f64) {
+    let state = window.use_keyed_state(id, cx, |_, _| {
+        (None::<(f64, bool, bool)>, SpringValue::at(spring::SNAPPY, 0.0), Tween::at(1.0), Tween::at(0.0))
+    });
+    let (values, moving) = state.update(cx, |(seen, x, scale, shown), _| {
+        if let Some((progress, ready, ended)) = swipe
+            && *seen != swipe
+        {
+            *seen = swipe;
+            if !ended {
+                x.jump(merlin_theme::motion::rubber_band(progress.max(0.0) * reach, 0.0, reach, reach / 2.0));
+                *scale = Tween::at(1.0);
+                *shown = Tween::at(1.0);
+            } else {
+                shown.aim(0.0, timed(if ready { duration::BASE } else { duration::FAST }, reduce), curve::EXIT);
+                if ready {
+                    scale.aim(merlin_theme::motion::POP_FROM, timed(duration::BASE, reduce), curve::EXIT);
+                } else if reduce {
+                    x.jump(0.0);
+                } else {
+                    x.aim(0.0);
+                }
+            }
+        }
+        let now = Instant::now();
+        let values = (x.tick(now), scale.tick(now), shown.tick(now));
+        (values, x.moving() || scale.moving() || shown.moving())
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    values
+}
+
 /// A value eased along a curve over a set time (`Animated.timing`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tween {

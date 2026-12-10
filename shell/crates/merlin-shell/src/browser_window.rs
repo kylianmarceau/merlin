@@ -916,7 +916,8 @@ impl BrowserWindow {
             .flex_col()
             .child(page_area(&self.model, page, window, cx))
             .children(start)
-            .children(find);
+            .children(find)
+            .children(crate::swipe_arrow::swipe_arrow(&self.model, window, cx));
         let status = (!fullscreen).then(|| status_line(&self.model, cx)).flatten();
         let card = div()
             .flex_1()

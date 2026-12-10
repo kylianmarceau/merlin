@@ -152,7 +152,9 @@ goes into phase 7's engine-change batch instead.
   `test_site_panel`, `test_adblock`, `test_adblock_states`,
   `test_defaults`, `test_identity`, 3.3's tests and the regression set
   pass 128 of 128 on the GPUI build.
-- [ ] 3.4 The back and forward swipe arrow (`page/SwipeArrow.tsx`).
+- [x] 3.4 The back and forward swipe arrow (`page/SwipeArrow.tsx`).
+  Built and drawn from the store's `history.swipe`; no test or harness verb
+  makes a trackpad swipe, so it is still to be seen by hand.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It
