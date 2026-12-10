@@ -30,7 +30,7 @@ goes into phase 7's engine-change batch instead.
 
 - [x] Rust startup and ABI (`merlin-abi`), hosted GPUI window per Chromium
   window (`merlin-macos`, `merlin-shell`), a tab list and an address field.
-- [x] `scripts/build_gpui_shell.sh` builds the app; `scripts/assemble_react_app.py
+- [x] `scripts/build_gpui_shell.sh` builds the app; `scripts/assemble_app.py
   --shell gpui` assembles it with the engine.
 - [x] Gate 1: pages draw and take input; `test_keys` 15/15, `test_hints` 7/7
   and `test_tabs` 9/9 (one hint test is flaky on both shells and passed on
@@ -251,3 +251,38 @@ the next key closes the tab in normal mode. Sizing the page after attach
 (as the React page view does) made it rarer. What remains is how soon the
 shell attaches after the switch; snapshot pacing in hidden test windows is
 the likely difference.
+
+**Gate 3** met on 2026-12-10: every area above is ticked in
+[PARITY.md](PARITY.md), and all 39 e2e modules pass on one GPUI build
+(commit 518e97e's shell): 165 tests in the regression set, 58 in the
+eight modules outside it (`test_adblock`, `test_adblock_states`,
+`test_auto_pip`, `test_crash`, `test_external_links`,
+`test_prompt_layout`, `test_service_worker_reload`, `test_webkit`), and
+the 15 opt-in tests that open windows on the desktop, run with
+`MERLIN_E2E_PIP=1 MERLIN_E2E_DESKTOP=1`. None failed and none were
+skipped. Two checks stay with a person: IME layouts (above) and the
+history swipe arrow (PARITY), whose gesture Chromium's HistorySwiper
+reads from the trackpad and the harness can't make.
+
+## Phase 4: build, packaging and tools
+
+- [x] `scripts/build_gpui_shell.sh` builds the arm64 release, the
+  `MerlinNative` Swift library (through `merlin-macos/build.rs`), the CLI
+  and the Dock tile plug-in, with a dSYM for each, and stamps the build.
+- [x] Assembly: `scripts/assemble_app.py` (was `assemble_react_app.py`)
+  takes the GPUI shell by default; `--shell react` assembles the React
+  host until it is deleted. Its tests are `scripts/test_assembly.py`.
+- [x] `package_mac.sh` no longer asks for Hermes or `main.jsbundle`, keeps
+  the engine and shell API export checks, and names the shell's
+  architecture in `build-info.txt`. `match_dsyms.py` finds the Rust
+  executable's, the CLI's and the Dock tile's dSYMs next to the shell.
+- [x] `sign_app.py`: unchanged; ad-hoc, with library validation off for
+  every executable.
+- [x] Licences: `shell_notices.py` credits every crate the shell and the
+  CLI link (`cargo metadata`, normal dependencies, Apple Silicon), with
+  their licence files; GPUI's Apache-2.0 licence and Zed's copyright come
+  from the vendored copy, and NOTICE credits GPUI. `licenses.sh` and
+  packaging add and check them.
+- [x] `scripts/check.sh` runs `cargo fmt --check`, Clippy with warnings
+  as errors and `cargo test` in `shell/` too; CI installs the Metal
+  toolchain and caches both workspaces.
