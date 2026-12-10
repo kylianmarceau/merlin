@@ -239,6 +239,7 @@ impl WindowModel {
         let snapshot = self.store.state.engine_snapshot.clone();
         let active = self.store.state.active_space.clone();
         let last = self.store.state.last_selected.clone();
+        let deleting = cx.try_global::<crate::spaces::DeletingData>().map(|d| d.0.clone()).unwrap_or_default();
         let facts = SpaceFacts {
             snapshot: snapshot.as_deref(),
             spaces: &prefs.spaces,
@@ -246,6 +247,7 @@ impl WindowModel {
             loaded: prefs.spaces_loaded,
             active: active.as_deref(),
             last_selected: &last,
+            deleting_data: &deleting,
             now: crate::recovery::now_ms(),
         };
         let effects = step(&mut self.spaces, &facts);
@@ -288,6 +290,7 @@ impl WindowModel {
                     self.store.state.last_selected.insert(space, tab);
                 }
                 SpaceEffect::Fail(message) => self.fail(message, cx),
+                SpaceEffect::DeleteData { space, data } => self.delete_space_data(space, data, cx),
             }
         }
         // What the window shows changed: look again, once.

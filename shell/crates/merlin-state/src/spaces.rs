@@ -379,6 +379,58 @@ pub fn swipe_offset(dx: f64, index: usize, count: usize, width: f64) -> f64 {
     dx.signum() * reach * (1.0 - 1.0 / (dx.abs() / reach + 1.0))
 }
 
+/// Where the fingers are taking the space: the next one, at the edge it
+/// comes from, or New Space (`None`) past the last.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlideHint {
+    /// 1 when it comes from the right.
+    pub side: i8,
+    pub space: Option<Space>,
+}
+
+/// The hint while the fingers are `dx` along over space `index`.
+pub fn slide_hint(dx: f64, spaces: &[Space], index: usize) -> Option<SlideHint> {
+    if dx == 0.0 {
+        return None;
+    }
+    let side: i8 = if dx < 0.0 { 1 } else { -1 };
+    let to = index.checked_add_signed(side as isize).and_then(|to| spaces.get(to));
+    match to {
+        Some(space) => Some(SlideHint { side, space: Some(space.clone()) }),
+        None if side > 0 && spaces.len() < MAX_SPACES => Some(SlideHint { side, space: None }),
+        None => None,
+    }
+}
+
+/// What a let-go swipe does: show a space or make one, and the side it
+/// slides in from (1, the right).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SlideGo {
+    Switch { id: String, direction: i8 },
+    Create,
+}
+
+impl SlideGo {
+    pub fn direction(&self) -> i8 {
+        match self {
+            Self::Switch { direction, .. } => *direction,
+            Self::Create => 1,
+        }
+    }
+}
+
+/// The swipe let go `dx` along at `velocity` over space `index` of an area
+/// `width` wide: where it goes, if anywhere.
+pub fn swipe_end(dx: f64, velocity: f64, width: f64, spaces: &[Space], index: usize) -> Option<SlideGo> {
+    match swipe_outcome(dx, velocity, width, index, spaces.len()) {
+        SwipeOutcome::Stay => None,
+        SwipeOutcome::Create => Some(SlideGo::Create),
+        SwipeOutcome::Switch(to) => {
+            Some(SlideGo::Switch { id: spaces.get(to)?.id.clone(), direction: if to > index { 1 } else { -1 } })
+        }
+    }
+}
+
 /// What the window shows of a snapshot with `active` showing: favourites,
 /// the space's own tabs, and the active tab (with its split). Groups with
 /// nothing left go. The same snapshot comes back when nothing is hidden.
@@ -415,6 +467,19 @@ pub fn space_view(snapshot: &Arc<Snapshot>, spaces: &[Space], active: Option<&st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swipe_hints_at_and_goes_to_the_space_beside() {
+        let spaces = vec![Space::new("a", "A", "house"), Space::new("b", "B", "leaf")];
+        assert_eq!(slide_hint(-10.0, &spaces, 0).map(|h| (h.side, h.space.map(|s| s.id))), Some((1, Some("b".into()))));
+        assert_eq!(slide_hint(10.0, &spaces, 0), None);
+        assert_eq!(slide_hint(-10.0, &spaces, 1), Some(SlideHint { side: 1, space: None }));
+        assert_eq!(slide_hint(0.0, &spaces, 0), None);
+        assert_eq!(swipe_end(-200.0, 0.0, 300.0, &spaces, 0), Some(SlideGo::Switch { id: "b".into(), direction: 1 }));
+        assert_eq!(swipe_end(200.0, 0.0, 300.0, &spaces, 1), Some(SlideGo::Switch { id: "a".into(), direction: -1 }));
+        assert_eq!(swipe_end(-200.0, 0.0, 300.0, &spaces, 1), Some(SlideGo::Create));
+        assert_eq!(swipe_end(-20.0, 0.0, 300.0, &spaces, 0), None);
+    }
     use crate::testing::{snapshot_with, tab};
     use merlin_protocol::TabGroup;
 

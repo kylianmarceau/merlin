@@ -159,6 +159,13 @@ pub fn use_eased(id: impl Into<ElementId>, on: bool, reduce: bool, window: &mut 
     use_tween(id, if on { 1.0 } else { 0.0 }, duration::FAST, curve::MOVE, reduce, window, cx)
 }
 
+/// A 0 to 1 value fading in quickly with hover and out more slowly, for
+/// controls that show only under the pointer (`useHoverFade`).
+pub fn use_hover_fade(id: impl Into<ElementId>, on: bool, reduce: bool, window: &mut Window, cx: &mut App) -> f64 {
+    let (length, curve) = if on { (duration::HOVER_IN, curve::ENTER) } else { (duration::HOVER_OUT, curve::EXIT) };
+    use_tween(id, if on { 1.0 } else { 0.0 }, length, curve, reduce, window, cx)
+}
+
 /// An overlay's way in and out (`usePresence`): it springs or eases in,
 /// eases out, and stays drawn until it has gone.
 #[derive(Clone, Debug, PartialEq)]

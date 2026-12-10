@@ -19,7 +19,7 @@ use merlin_ui::menu::{MenuItem, show_menu};
 use crate::model::WindowModel;
 use crate::prefs;
 
-fn menu_item(entry: Entry) -> MenuItem {
+pub(crate) fn menu_item(entry: Entry) -> MenuItem {
     match entry {
         Entry::Action { id, title, symbol, enabled, checked, destructive } => MenuItem::Action {
             id: id.into(),

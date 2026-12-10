@@ -294,6 +294,26 @@ pub fn text(content: impl Into<SharedString>, variant: TextVariant, tone: Option
     div().type_style(variant).tone(tone.unwrap_or(variant.default_tone()), theme).child(content)
 }
 
+/// How wide `content` is in `variant`, on one line.
+pub fn text_width(content: &SharedString, variant: TextVariant, window: &gpui::Window) -> f32 {
+    let style = variant.style();
+    let mut text = window.text_style();
+    text.font_weight = FontWeight(style.weight);
+    if let Some(family) = style.family {
+        text.font_family = family.into();
+    }
+    let run = gpui::TextRun {
+        len: content.len(),
+        font: text.font(),
+        // Measuring only: the colour is never drawn.
+        color: gpui::Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(window.text_system().shape_line(content.clone(), px(style.size), &[run], None).width)
+}
+
 /// Words a screen reader (and the e2e suite) can read, as a native label's
 /// are: GPUI keeps text out of the accessibility tree unless it has an
 /// element id, so `element`, showing `words`, becomes a labelled static text.

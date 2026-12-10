@@ -25,6 +25,8 @@ mod platform;
 mod prefs;
 mod recovery;
 mod sidebar;
+mod slide;
+mod spaces;
 mod status_line;
 mod strip;
 mod tab_menu;

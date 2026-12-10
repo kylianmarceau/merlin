@@ -558,7 +558,14 @@ impl BrowserWindow {
                 .child(page_area)
                 .children(status),
         );
+        let has_spaces = self.model.read(cx).state().active_space.is_some();
         let sidebar = side.then(|| {
+            let model = self.model.clone();
+            let under_tabs = cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    this.model.update(cx, |model, cx| model.open_new_tab(cx));
+                }
+            });
             div()
                 .w(pt(prefs.sidebar_width as f32))
                 .h_full()
@@ -576,19 +583,43 @@ impl BrowserWindow {
                         },
                     ),
                 )
-                .child(div().id("tab-list").flex_shrink(1.0).min_h_0().overflow_y_scroll().child(crate::sidebar::tab_list(
+                .child(div().flex_1().min_h_0().child(crate::slide::space_slide(
+                    "sidebar-slide",
                     &self.model,
+                    prefs.sidebar_width as f32 - SIDE_PADDING,
+                    has_spaces,
+                    move |slide, window, cx| {
+                        // Spaces, as in Arc: the space's heading over its tabs, which slide with two fingers.
+                        div()
+                            .relative()
+                            .left(pt(slide.x))
+                            .opacity(slide.opacity)
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .children(crate::spaces::space_heading(&model, window, cx))
+                            .child(
+                                div()
+                                    .id("tab-list")
+                                    .flex_shrink(1.0)
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .child(crate::sidebar::tab_list(&model, window, cx)),
+                            )
+                            .child(div().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(&model, window, cx)))
+                            // Double-clicking the empty space under the tabs opens a new one, as in Arc.
+                            .child(div().id("under-tabs").flex_1().on_click(under_tabs))
+                            .into_any_element()
+                    },
                     window,
                     cx,
                 )))
-                .child(div().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(&self.model, window, cx)))
-                // Double-clicking the empty space under the tabs opens a new one, as in Arc.
-                .child(div().id("under-tabs").flex_1().on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                    if event.click_count() == 2 {
-                        this.model.update(cx, |model, cx| model.open_new_tab(cx));
-                    }
-                })))
-                .child(div().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(&self.model, cx)))
+                .child(div().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(
+                    &self.model,
+                    prefs.sidebar_width as f32 - SIDE_PADDING,
+                    window,
+                    cx,
+                )))
         });
         let strip = (tabs_shown && top).then(|| {
             let width = f32::from(window.viewport_size().width);

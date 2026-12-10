@@ -224,7 +224,7 @@ pub fn swipe_area(
     )
     .absolute()
     .size_full();
-    div().id(id).relative().child(child).child(watch).into_any_element()
+    div().id(id).relative().size_full().child(child).child(watch).into_any_element()
 }
 
 /// What a file drag shows under the pointer: the file's name.

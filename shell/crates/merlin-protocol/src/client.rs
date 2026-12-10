@@ -40,6 +40,9 @@ struct Pending {
 /// How long a request waits for its reply by default.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long Chromium may take to delete a space's data (`spaces.deleteData`).
+pub const DELETE_DATA_TIMEOUT: Duration = Duration::from_secs(600);
+
 static REQUESTS: AtomicU64 = AtomicU64::new(0);
 
 /// `r<milliseconds>-<counter>`, both base 36, as the React shell made them.

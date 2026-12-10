@@ -102,9 +102,15 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
     let active_id = snapshot.active_tab_id.clone();
     let groups = snapshot.groups.clone().unwrap_or_default();
     let private = snapshot.private;
+    let has_spaces = state.state().active_space.is_some();
     let memory = window.use_keyed_state("strip-memory", cx, |_, _| Memory::default());
     let remembered = *memory.read(cx);
-    let room = (width - LEFT - RIGHT - geometry::CONTROL - if private { geometry::ICON_SMALL + space::SM } else { 0.0 }).max(0.0);
+    // The space showing sits at the end, before downloads.
+    let chip = crate::spaces::space_chip_width(model, window, cx);
+    let chip_room = if chip > 0.0 { chip + space::XS * 2.0 } else { 0.0 };
+    let room =
+        (width - LEFT - RIGHT - geometry::CONTROL - chip_room - if private { geometry::ICON_SMALL + space::SM } else { 0.0 })
+            .max(0.0);
     let mut layout = layout_strip(&snapshot.tabs, &groups, active_id.as_deref(), room, &METRICS, None, remembered.hold);
     // A tab closed under the pointer: the others keep their widths until it leaves the strip.
     let mut hold = remembered.hold;
@@ -186,7 +192,31 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
                         cx,
                     )))
                 })
-                .child(div().relative().flex_1().h(pt(geometry::STRIP)).child(lane).child(plus))
+                .child(div().relative().flex_1().h(pt(geometry::STRIP)).child(crate::slide::space_slide(
+                    "strip-slide",
+                    model,
+                    room,
+                    // Crowded tabs scroll sideways under two fingers themselves, so then the swipe is theirs.
+                    has_spaces && !layout.scrolls,
+                    move |slide, _, _| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(pt(slide.x))
+                            .w(pt(room))
+                            .opacity(slide.opacity)
+                            .child(lane)
+                            .child(plus)
+                            .into_any_element()
+                    },
+                    window,
+                    cx,
+                )))
+                .children(
+                    crate::spaces::space_chip(model, window, cx)
+                        .map(|chip| div().h(pt(geometry::STRIP)).flex().items_center().mx(pt(space::XS)).child(chip)),
+                )
                 .child(div().flex().items_center().child(crate::footer::downloads_button(model, cx))),
         )
         .into_any_element()

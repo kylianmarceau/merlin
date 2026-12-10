@@ -1,6 +1,4 @@
 //! The sidebar's bottom row (`SidebarFooter` in `tabs/WindowButtons.tsx`).
-//! In a window without spaces: downloads on the left and the extensions,
-//! command menu, Library and Settings on the right.
 
 use gpui::{AnyElement, App, Entity, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder};
 use merlin_protocol::DownloadState;
@@ -81,11 +79,45 @@ pub(crate) fn downloads_button(model: &Entity<WindowModel>, cx: &mut App) -> Any
 }
 
 /// The bottom row of a window without spaces.
-pub fn sidebar_footer(model: &Entity<WindowModel>, cx: &mut App) -> AnyElement {
+/// The extensions button; in the sidebar layout it lives here, as the card
+/// has no toolbar.
+fn extensions_button(model: &Entity<WindowModel>, cx: &App) -> AnyElement {
+    let state = model.read(cx);
+    let selected =
+        state.state().popover == Some(PopoverName::Extensions) || state.snapshot().is_some_and(|s| s.extension_popup.is_some());
+    let toggle = model.clone();
+    IconButton::new("footer-extensions", "Extensions", "shippingbox")
+        .tip(Some(TooltipSpec::new("Extensions")))
+        .selected(selected)
+        .selected_fill(Role::FillShellControl)
+        .on_frame(anchor(model, AnchorName::Extensions))
+        .on_click(move |_, _, cx| toggle.update(cx, |model, cx| model.toggle_popover(PopoverName::Extensions, cx)))
+        .into_any_element()
+}
+
+/// The sidebar's bottom row. With spaces, as Arc's: downloads and
+/// extensions on the left, a button per space in the middle, New Space and
+/// ⋯ on the right. In a window without spaces (private), downloads on the
+/// left and the other controls on the right. `width` is the row's.
+pub fn sidebar_footer(model: &Entity<WindowModel>, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+    if model.read(cx).state().active_space.is_some() {
+        // The switcher has what the four buttons and the gaps between them leave.
+        let room = width - 4.0 * geometry::CONTROL - 4.0 * Space::Hair.value();
+        let switcher = crate::spaces::space_switcher(model, room, window, cx);
+        return div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(pt(Space::Hair.value()))
+            .child(downloads_button(model, cx))
+            .child(extensions_button(model, cx))
+            .child(switcher)
+            .children(crate::spaces::new_space_button(model, cx))
+            .child(crate::spaces::more_button(model))
+            .into_any_element();
+    }
     let state = model.read(cx);
     let modal = state.snapshot().is_none_or(|s| s.modal.modal_browsing != Some(false));
-    let extensions_selected =
-        state.state().popover == Some(PopoverName::Extensions) || state.snapshot().is_some_and(|s| s.extension_popup.is_some());
     let on = |act: fn(&mut WindowModel, &mut gpui::Context<WindowModel>)| {
         let model = model.clone();
         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| model.update(cx, act)
@@ -99,14 +131,7 @@ pub fn sidebar_footer(model: &Entity<WindowModel>, cx: &mut App) -> AnyElement {
         .gap(pt(Space::Hair.value()))
         .child(downloads_button(model, cx))
         .child(div().flex_1())
-        .child(
-            IconButton::new("footer-extensions", "Extensions", "shippingbox")
-                .tip(Some(TooltipSpec::new("Extensions")))
-                .selected(extensions_selected)
-                .selected_fill(Role::FillShellControl)
-                .on_frame(anchor(model, AnchorName::Extensions))
-                .on_click(on(|model, cx| model.toggle_popover(PopoverName::Extensions, cx))),
-        )
+        .child(extensions_button(model, cx))
         .child(IconButton::new("footer-command", "Command menu", "command").tip(Some(menu_tip)).on_click(on(|model, cx| {
             model.command("palette menu", cx);
         })))
