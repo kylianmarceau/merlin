@@ -20,3 +20,5 @@ smallvec = "1.6"
 
 [dev-dependencies]
 regex.workspace = true
+# TestAppContext and the accessibility tree hooks (tests/components.rs).
+gpui = { workspace = true, features = ["test-support"] }

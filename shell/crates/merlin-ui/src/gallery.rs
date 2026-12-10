@@ -32,13 +32,22 @@ pub struct Gallery {
     slider: f64,
     segment: u8,
     choice: SharedString,
-    fields: [Entity<TextField>; 2],
+    /// Each field its own: one entity drawn twice would be one accessibility
+    /// node in two places.
+    fields: [Entity<TextField>; 4],
 }
 
 impl Gallery {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let field = |cx: &mut Context<Self>| cx.new(|cx| TextField::new("Search or enter address", cx));
-        Self { toggle: true, check: false, slider: 0.4, segment: 1, choice: "fern".into(), fields: [field(cx), field(cx)] }
+        Self {
+            toggle: true,
+            check: false,
+            slider: 0.4,
+            segment: 1,
+            choice: "fern".into(),
+            fields: [field(cx), field(cx), field(cx), field(cx)],
+        }
     }
 }
 
@@ -92,7 +101,7 @@ impl RenderOnce for Column {
         let state = self.gallery.read(cx);
         let (toggle, check, slider, segment, choice) =
             (state.toggle, state.check, state.slider, state.segment, state.choice.clone());
-        let field = state.fields[self.index].clone();
+        let (field, large) = (state.fields[self.index * 2].clone(), state.fields[self.index * 2 + 1].clone());
         let id = |name: &str| SharedString::from(format!("{}-{name}", self.index));
         let g = self.gallery.clone();
 
@@ -196,7 +205,7 @@ impl RenderOnce for Column {
             })
             .into_any_element(),
             Field::new(field.clone()).icon("magnifyingglass").into_any_element(),
-            Field::new(field).size(FieldSize::Large).pill(false).into_any_element(),
+            Field::new(large).size(FieldSize::Large).pill(false).into_any_element(),
         ];
 
         let menu = Panel::new()

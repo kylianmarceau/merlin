@@ -1,0 +1,160 @@
+//! Components drawn in GPUI's test window and read through the
+//! accessibility tree VoiceOver would get (D9): every control speaks its
+//! name, its role and its state, and VoiceOver's actions change it.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::accesskit::{Action, Node, NodeId, Role as AxRole, Toggled, TreeUpdate};
+use gpui::{Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div};
+use merlin_protocol::Appearance;
+use merlin_protocol::vocabulary::{AppearanceAccent, AppearanceMode};
+use merlin_theme::Theme;
+use merlin_theme::chrome::classic_look;
+use merlin_ui::button::Button;
+use merlin_ui::controls::{Segment, Segmented, Slider, Toggle};
+use merlin_ui::gallery::Gallery;
+
+fn install_theme(cx: &mut TestAppContext, mode: AppearanceMode) {
+    cx.update(|cx| {
+        let appearance = Appearance { mode, accent: AppearanceAccent::Ocean, reduce_motion: false };
+        merlin_ui::style::set_theme(Theme::resolve(&appearance, false, false, classic_look()), cx);
+    });
+}
+
+/// The window's tree with VoiceOver on, after a frame.
+fn spoken(cx: &mut VisualTestContext) -> TreeUpdate {
+    cx.update(|window, _| window.activate_a11y_for_tests());
+    cx.run_until_parked();
+    cx.update(|window, _| window.a11y_tree_for_tests()).expect("the window sent an accessibility tree")
+}
+
+fn named<'a>(tree: &'a TreeUpdate, label: &str) -> Vec<(NodeId, &'a Node)> {
+    tree.nodes.iter().filter(|(_, node)| node.label() == Some(label)).map(|(id, node)| (*id, node)).collect()
+}
+
+fn only<'a>(tree: &'a TreeUpdate, label: &str) -> (NodeId, &'a Node) {
+    let nodes = named(tree, label);
+    assert_eq!(nodes.len(), 1, "one node is named {label:?}");
+    nodes[0]
+}
+
+#[gpui::test]
+fn every_control_in_the_gallery_is_spoken(cx: &mut TestAppContext) {
+    for mode in [AppearanceMode::Light, AppearanceMode::Dark] {
+        install_theme(cx, mode);
+        let (_, cx) = cx.add_window_view(|_, cx| Gallery::new(cx));
+        let tree = spoken(cx);
+        let unspoken = cx.update(|window, _| window.a11y_unspoken_clickables_for_tests());
+        assert!(unspoken.is_empty(), "clickables with no accessibility node: {unspoken:#?}");
+        // Both columns (light and dark) carry the same controls: two fields each.
+        assert_eq!(named(&tree, "Search or enter address").len(), 4);
+        assert!(tree.nodes.iter().any(|(_, node)| node.role() == AxRole::Switch));
+        assert!(tree.nodes.iter().any(|(_, node)| node.role() == AxRole::Slider));
+        assert!(tree.nodes.iter().any(|(_, node)| node.role() == AxRole::Button));
+    }
+}
+
+/// A view holding one control's value, so a test can read what an action did.
+struct Harness<T: 'static> {
+    value: Rc<RefCell<T>>,
+    draw: fn(T, Rc<RefCell<T>>) -> gpui::AnyElement,
+}
+
+impl<T: Clone + 'static> Render for Harness<T> {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let value = self.value.borrow().clone();
+        div().size_full().p_4().child((self.draw)(value, self.value.clone()))
+    }
+}
+
+fn harness<T: Clone + 'static>(
+    cx: &mut TestAppContext,
+    value: T,
+    draw: fn(T, Rc<RefCell<T>>) -> gpui::AnyElement,
+) -> (Rc<RefCell<T>>, &mut VisualTestContext) {
+    install_theme(cx, AppearanceMode::Light);
+    let value = Rc::new(RefCell::new(value));
+    let shared = value.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| Harness { value: shared, draw });
+    (value, cx)
+}
+
+fn act(cx: &mut VisualTestContext, node: NodeId, action: Action) {
+    cx.update(|window, cx| window.perform_a11y_action_for_tests(node, action, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_toggle_is_a_switch_voiceover_can_flip(cx: &mut TestAppContext) {
+    let (value, cx) = harness(cx, false, |on, value| {
+        Toggle::new("wifi", "Wi-Fi", on).on_change(move |on, _, _| *value.borrow_mut() = on).into_any_element()
+    });
+    let tree = spoken(cx);
+    let (id, node) = only(&tree, "Wi-Fi");
+    assert_eq!(node.role(), AxRole::Switch);
+    assert_eq!(node.toggled(), Some(Toggled::False));
+    act(cx, id, Action::Click);
+    assert!(*value.borrow(), "VoiceOver's press turned it on");
+    let tree = spoken(cx);
+    assert_eq!(only(&tree, "Wi-Fi").1.toggled(), Some(Toggled::True));
+}
+
+#[gpui::test]
+fn a_disabled_toggle_ignores_voiceover(cx: &mut TestAppContext) {
+    let (value, cx) = harness(cx, false, |on, value| {
+        Toggle::new("wifi", "Wi-Fi", on).disabled(true).on_change(move |on, _, _| *value.borrow_mut() = on).into_any_element()
+    });
+    let tree = spoken(cx);
+    let (id, node) = only(&tree, "Wi-Fi");
+    assert!(node.is_disabled());
+    act(cx, id, Action::Click);
+    assert!(!*value.borrow());
+}
+
+#[gpui::test]
+fn a_slider_steps_with_voiceover(cx: &mut TestAppContext) {
+    let (value, cx) = harness(cx, 0.5, |level, value| {
+        Slider::new("glass", "Transparency", level, format!("{}%", (level * 100.0).round()))
+            .on_change(move |level, _, _| *value.borrow_mut() = level)
+            .into_any_element()
+    });
+    let tree = spoken(cx);
+    let (id, node) = only(&tree, "Transparency");
+    assert_eq!(node.role(), AxRole::Slider);
+    act(cx, id, Action::Increment);
+    assert!((*value.borrow() - 0.6).abs() < 1e-9, "one step up: {}", value.borrow());
+    act(cx, id, Action::Decrement);
+    act(cx, id, Action::Decrement);
+    assert!((*value.borrow() - 0.4).abs() < 1e-9, "two steps down: {}", value.borrow());
+}
+
+#[gpui::test]
+fn a_segmented_control_says_which_segment_is_chosen(cx: &mut TestAppContext) {
+    let (value, cx) = harness(cx, 0u8, |chosen, value| {
+        Segmented::new("place", "Address Bar", chosen, vec![Segment::new(0u8, "Toolbar"), Segment::new(1u8, "Sidebar")])
+            .on_change(move |chosen, _, _| *value.borrow_mut() = chosen)
+            .into_any_element()
+    });
+    let tree = spoken(cx);
+    assert!(only(&tree, "Toolbar").1.is_selected() == Some(true));
+    assert!(only(&tree, "Sidebar").1.is_selected() != Some(true));
+    let (sidebar, _) = only(&tree, "Sidebar");
+    act(cx, sidebar, Action::Click);
+    assert_eq!(*value.borrow(), 1);
+    let tree = spoken(cx);
+    assert!(only(&tree, "Sidebar").1.is_selected() == Some(true));
+}
+
+#[gpui::test]
+fn a_button_is_pressed_by_voiceover(cx: &mut TestAppContext) {
+    let (value, cx) = harness(cx, 0u32, |presses, value| {
+        let _ = presses;
+        Button::new("check", "Check Now").on_click(move |_, _, _| *value.borrow_mut() += 1).into_any_element()
+    });
+    let tree = spoken(cx);
+    let (id, node) = only(&tree, "Check Now");
+    assert_eq!(node.role(), AxRole::Button);
+    act(cx, id, Action::Click);
+    assert_eq!(*value.borrow(), 1);
+}
