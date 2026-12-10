@@ -67,6 +67,7 @@ pub struct BrowserWindow {
     prompt: crate::prompt::PromptView,
     /// History, bookmarks and downloads.
     library: crate::library::Library,
+    settings: crate::settings::SettingsView,
     editing: bool,
     /// The address field's text as last typed, and whether that was a deletion.
     address_text: String,
@@ -123,6 +124,7 @@ impl BrowserWindow {
         let new_tab = crate::new_tab_popup::NewTabPopup::new(cx);
         let prompt = crate::prompt::PromptView::new(cx);
         let library = crate::library::Library::new(cx);
+        let settings = crate::settings::SettingsView::new(cx);
         let subscriptions = vec![
             cx.subscribe_in(&address, window, Self::on_address_event),
             cx.subscribe_in(&naming.field, window, |this, _, event, _, cx| this.naming.on_event(&this.model, event, cx)),
@@ -143,6 +145,10 @@ impl BrowserWindow {
             cx.subscribe_in(&library.downloads_field, window, |this, _, event, _, cx| {
                 this.library.on_search(&this.model, crate::library::SearchField::Downloads, event, cx)
             }),
+            cx.subscribe_in(&settings.search_field, window, |this, _, event, _, cx| {
+                this.settings.on_search(&this.model, event, cx)
+            }),
+            cx.subscribe_in(&settings.config_field, window, |this, _, event, _, cx| this.settings.on_config(event, cx)),
             cx.subscribe_in(&library.name_field, window, |this, _, event, _, cx| this.library.on_editor(&this.model, event, cx)),
             cx.subscribe_in(&library.address_field, window, |this, _, event, _, cx| {
                 this.library.on_editor(&this.model, event, cx)
@@ -179,6 +185,7 @@ impl BrowserWindow {
             new_tab,
             prompt,
             library,
+            settings,
             editing: false,
             address_text: String::new(),
             deleting: false,
@@ -1064,6 +1071,7 @@ impl BrowserWindow {
             .children(strip)
             .children(peek)
             .child(self.library.render(&self.model.clone(), window, cx))
+            .child(self.settings.render(&self.model.clone(), window, cx))
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
             .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
             .child(crate::favourites::folder_popover(&self.model, window, cx))

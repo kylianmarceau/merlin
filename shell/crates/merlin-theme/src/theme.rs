@@ -50,6 +50,49 @@ impl Theme {
         theme
     }
 
+    /// Settings' own palette over the theme (`settingsPalette`, applied
+    /// with `PaletteScope`), in the theme's mode.
+    pub fn settings(&self) -> Self {
+        macro_rules! roles {
+            ($m:ident) => {{
+                use crate::tokens::settings_palette::$m as p;
+                [
+                    (Role::SurfaceSheet, p::SURFACE_SHEET),
+                    (Role::SurfaceSheetNav, p::SURFACE_SHEET_NAV),
+                    (Role::SurfaceCard, p::SURFACE_CARD),
+                    (Role::TextPrimary, p::TEXT_PRIMARY),
+                    (Role::TabText, p::TAB_TEXT),
+                    (Role::TextSecondary, p::TEXT_SECONDARY),
+                    (Role::TextTertiary, p::TEXT_TERTIARY),
+                    (Role::GroupLabel, p::GROUP_LABEL),
+                    (Role::IconPrimary, p::ICON_PRIMARY),
+                    (Role::IconSecondary, p::ICON_SECONDARY),
+                    (Role::IconDisabled, p::ICON_DISABLED),
+                    (Role::FillControl, p::FILL_CONTROL),
+                    (Role::FillSelectedStrong, p::FILL_SELECTED_STRONG),
+                    (Role::FillTrack, p::FILL_TRACK),
+                    (Role::FillThumb, p::FILL_THUMB),
+                    (Role::FillField, p::FILL_FIELD),
+                    (Role::FillFieldFocus, p::FILL_FIELD_FOCUS),
+                    (Role::FillSelected, p::FILL_SELECTED),
+                    (Role::BorderSubtle, p::BORDER_SUBTLE),
+                    (Role::SurfaceBorder, p::SURFACE_BORDER),
+                    (Role::BorderDefault, p::BORDER_DEFAULT),
+                    (Role::RoundFill, p::ROUND_FILL),
+                    (Role::FocusRing, p::FOCUS_RING),
+                    (Role::Accent, p::ACCENT),
+                ]
+            }};
+        }
+        if self.dark() {
+            let mut roles = roles!(dark).to_vec();
+            roles.push((Role::FillHover, crate::tokens::settings_palette::dark::FILL_HOVER));
+            self.with_roles(&roles)
+        } else {
+            self.with_roles(&roles!(light))
+        }
+    }
+
     /// The theme with another glass look, such as Settings' preview of Glass.
     pub fn with_glass(&self, glass: GlassLook) -> Self {
         Self { glass, ..self.clone() }

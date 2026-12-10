@@ -174,6 +174,14 @@ goes into phase 7's engine-change batch instead.
 - [ ] 3.6 Dragging a download row out as a file (`FileDragArea`).
 - [ ] 3.6 Check the extensions popover and an extension's popup with a
   real extension installed.
+- [x] 3.7 The Settings sheet: its sections, search, Back and Forward, and
+  About, Privacy (with Clear Browsing Data), Blocking, Performance,
+  Extensions, Spaces and Keys. `test_config` and the regression set pass
+  138 of 138 on the GPUI build.
+- [ ] 3.7 The Config File section (a multi-line editor).
+- [ ] 3.7 The General section.
+- [ ] 3.7 The Appearance section and the space colour editor.
+- [ ] 3.7 The version in About and the sidebar comes with updates (3.10).
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

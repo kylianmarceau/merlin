@@ -48,6 +48,11 @@ pub fn time_of_day(ms: f64) -> String {
     format(ms, "jmm", true)
 }
 
+/// The time of day with its seconds, as "9:41:07 AM".
+pub fn time_of_day_with_seconds(ms: f64) -> String {
+    format(ms, "jmmss", true)
+}
+
 /// The day written out, as "Thursday, December 10".
 pub fn long_day(ms: f64) -> String {
     format(ms, "EEEEMMMMd", true)

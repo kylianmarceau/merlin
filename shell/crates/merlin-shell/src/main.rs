@@ -39,6 +39,8 @@ mod recovery;
 mod resize_edge;
 mod row_drag;
 mod search_field;
+mod settings;
+mod settings_panes;
 mod shell_tint;
 mod sidebar;
 mod sidebar_bookmarks;
