@@ -153,6 +153,8 @@ pub struct TextField {
     /// Up, Down and Tab go to the owner (a pop-up's list) instead.
     hands_keys: bool,
     editable: bool,
+    /// Its text shows in the danger colour (a search that found nothing).
+    refused: bool,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled left to keep the caret in view.
@@ -179,6 +181,7 @@ impl TextField {
             label: placeholder.clone(),
             placeholder,
             hands_keys: false,
+            refused: false,
             editable: true,
             last_layout: None,
             last_bounds: None,
@@ -229,6 +232,22 @@ impl TextField {
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.buffer.set_text(text.into().to_string());
         self.scroll_x = px(0.0);
+        cx.notify();
+    }
+
+    /// Shows the text in the danger colour, or not.
+    pub fn set_refused(&mut self, refused: bool, cx: &mut Context<Self>) {
+        if self.refused != refused {
+            self.refused = refused;
+            cx.notify();
+        }
+    }
+
+    /// Replaces the text with the caret after it (text the owner was sent,
+    /// so typing goes on from its end).
+    pub fn set_text_at_end(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.buffer.set_text(text.into().to_string());
+        self.buffer.move_to(self.buffer.text().len());
         cx.notify();
     }
 
@@ -606,7 +625,7 @@ impl Element for TextElement {
         let (display, ink) = if content.is_empty() {
             (input.placeholder.clone(), color(theme.colors.get(Role::TextTertiary)))
         } else {
-            (content, color(theme.colors.get(Role::TextPrimary)))
+            (content, color(theme.colors.get(if input.refused { Role::TextDanger } else { Role::TextPrimary })))
         };
         let run = TextRun {
             len: display.len(),

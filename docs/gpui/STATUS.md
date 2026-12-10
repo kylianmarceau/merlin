@@ -138,6 +138,10 @@ goes into phase 7's engine-change batch instead.
   the arrows, Tab's completion, Return and ⌘Return. On the GPUI build
   `test_address`, `test_keys`, `test_hints`, `test_input`, `test_editor`
   and the regression set pass 87 of 87.
+- [x] 3.3 Find in page and the command bar (`:` and Command-K), with Run
+  a Command. On the GPUI build `test_address`, `test_keys`, `test_hints`,
+  `test_input`, `test_editor`, `test_shell_api` and the regression set
+  pass 97 of 97.
 - [ ] 3.3 The address field's waiting-request chip (with prompts, 3.5) and
   WebKit's engine badge and menu (3.8).
 

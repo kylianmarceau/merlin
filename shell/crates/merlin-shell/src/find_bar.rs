@@ -1,0 +1,158 @@
+//! Find in page (`find/FindBar.tsx`): a glass capsule at the top right of
+//! the page. A search that finds nothing shakes it once and turns the text
+//! red; pressing Return on it again shakes it again.
+
+use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, StatefulInteractiveElement, Window, div, prelude::*};
+use merlin_protocol::Call;
+use merlin_theme::Role;
+use merlin_theme::tokens::geometry;
+use merlin_ui::button::RoundButton;
+use merlin_ui::feedback::{Refusals, shake};
+use merlin_ui::field::{FieldEvent, TextField};
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
+use merlin_ui::surface::{Elevation, Panel};
+
+use crate::model::WindowModel;
+
+/// The bar's field, and which search it was last filled for.
+pub struct FindBar {
+    pub field: Entity<TextField>,
+    /// The tab and Command-F count the field was last focused for.
+    seen: Option<(String, u64)>,
+    refusals: Refusals,
+}
+
+impl std::fmt::Debug for FindBar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FindBar").field("seen", &self.seen).finish_non_exhaustive()
+    }
+}
+
+/// Whether Chromium has answered "nothing" for this very text.
+fn found_nothing(model: &WindowModel, text: &str) -> bool {
+    model.snapshot().and_then(|s| s.find.clone()).is_some_and(|find| !text.is_empty() && find.text == text && find.matches == 0.0)
+}
+
+impl FindBar {
+    pub fn new(cx: &mut App) -> Self {
+        let field = cx.new(|cx| TextField::new("Find in page", cx).with_label("Find in page"));
+        Self { field, seen: None, refusals: Refusals::default() }
+    }
+
+    /// The bar over the page, while the active tab is finding.
+    pub fn render<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> Option<AnyElement> {
+        let (find, tab_id) = {
+            let model = model.read(cx);
+            let find = model.snapshot().and_then(|s| s.find.clone()).filter(|f| f.visible);
+            (find, model.active_tab().map(|t| t.id.clone()))
+        };
+        let (Some(find), Some(tab_id)) = (find, tab_id) else {
+            self.seen = None;
+            return None;
+        };
+        // Each Command-F focuses the field with the last search selected, so typing replaces it.
+        let seen = Some((tab_id.clone(), find.focus as u64));
+        if self.seen != seen {
+            self.seen = seen;
+            self.refusals = Refusals::default();
+            let last = find.text.clone();
+            self.field.update(cx, |field, cx| field.set_text(last, cx));
+            let focus = self.field.focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+        let typed = self.field.read(cx).text().to_owned();
+        let none = found_nothing(model.read(cx), &typed);
+        self.refusals.see(none.then_some("none"));
+        self.field.update(cx, |field, cx| field.set_refused(none, cx));
+        let theme = theme(cx);
+        let query = |forward: bool| {
+            let (model, tab_id, typed) = (model.clone(), tab_id.clone(), typed.clone());
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                model.update(cx, |model, cx| {
+                    model.run(Call::FindQuery { tab_id: tab_id.clone(), text: typed.clone(), forward }, cx);
+                });
+            }
+        };
+        let closer = model.clone();
+        let nothing = typed.is_empty() || find.matches == 0.0;
+        let count = (!typed.is_empty()).then(|| {
+            let words =
+                if find.matches > 0.0 { format!("{} of {}", find.ordinal, find.matches) } else { "No matches".to_owned() };
+            text(words, TextVariant::Label, Some(if none { Role::TextDanger } else { Role::TextSecondary }), &theme)
+                .weight(Weight::Regular)
+                .whitespace_nowrap()
+        });
+        let capsule = Panel::new().glass(true).radius(Radius::Pill).elevation(Elevation::Popover).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(pt(Space::Xs.value() + Space::Hair.value()))
+                .min_h(pt(geometry::CONTROL_LARGE + Space::Sm.value()))
+                .pl(pt(Space::Lg.value()))
+                .pr(pt(Space::Sm.value()))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(self.field.clone()))
+                .children(count)
+                .child(
+                    RoundButton::new("find-previous", "Previous match", "chevron.up")
+                        .soft(true)
+                        .disabled(nothing)
+                        .on_click(query(false)),
+                )
+                .child(
+                    RoundButton::new("find-next", "Next match", "chevron.down")
+                        .soft(true)
+                        .disabled(nothing)
+                        .on_click(query(true)),
+                )
+                .child(RoundButton::new("find-close", "Close find", "xmark").on_click(move |_, _, cx| {
+                    closer.update(cx, |model, cx| {
+                        model.run(Call::FindClose {}, cx);
+                    });
+                })),
+        );
+        let shaken = shake("find-shake", self.refusals.count, Radius::Pill.value(), capsule, window, cx);
+        Some(
+            div()
+                .id("find-bar")
+                .role(gpui::Role::Group)
+                .aria_label("Find in page")
+                .absolute()
+                .top(pt(Space::Md.value()))
+                .right(pt(Space::Lg.value()))
+                .w(pt(geometry::FIND_BAR))
+                .occlude()
+                .child(shaken)
+                .into_any_element(),
+        )
+    }
+
+    /// Typing searches as it goes; Return finds the next match (shaking
+    /// again when there is none); Escape closes a popover first, then the bar.
+    pub fn on_event(&mut self, model: &Entity<WindowModel>, event: &FieldEvent, cx: &mut App) {
+        let Some(tab_id) = model.read(cx).active_tab().map(|t| t.id.clone()) else { return };
+        let typed = self.field.read(cx).text().to_owned();
+        let call = match event {
+            FieldEvent::Changed => Call::FindQuery { tab_id, text: typed, forward: true },
+            FieldEvent::Submit => {
+                if found_nothing(model.read(cx), &typed) {
+                    self.refusals.again();
+                }
+                Call::FindQuery { tab_id, text: typed, forward: true }
+            }
+            FieldEvent::Cancel => {
+                if model.update(cx, |model, cx| model.escape_popover(cx)) {
+                    return;
+                }
+                Call::FindClose {}
+            }
+            FieldEvent::Focused => Call::FindFocus { tab_id, focused: true },
+            FieldEvent::Blurred => Call::FindFocus { tab_id, focused: false },
+            FieldEvent::Key(_) => return,
+        };
+        model.update(cx, |model, cx| {
+            model.run(call, cx);
+            cx.notify();
+        });
+    }
+}

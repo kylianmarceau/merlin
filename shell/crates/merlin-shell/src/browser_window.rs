@@ -51,6 +51,10 @@ pub struct BrowserWindow {
     address: Entity<TextField>,
     /// The naming dialog's field.
     naming: crate::naming::Naming,
+    /// Find in page's field.
+    find: crate::find_bar::FindBar,
+    /// The command bar's and Run a Command's fields.
+    palette: crate::palette::Palette,
     editing: bool,
     /// The address field's text as last typed, and whether that was a deletion.
     address_text: String,
@@ -99,9 +103,16 @@ impl BrowserWindow {
         let address =
             cx.new(|cx| TextField::new("Search or enter an address", cx).with_label("Address and search").handing_keys());
         let naming = crate::naming::Naming::new(cx);
+        let find = crate::find_bar::FindBar::new(cx);
+        let palette = crate::palette::Palette::new(cx);
         let subscriptions = vec![
             cx.subscribe_in(&address, window, Self::on_address_event),
             cx.subscribe_in(&naming.field, window, |this, _, event, _, cx| this.naming.on_event(&this.model, event, cx)),
+            cx.subscribe_in(&find.field, window, |this, _, event, _, cx| this.find.on_event(&this.model, event, cx)),
+            cx.subscribe_in(&palette.field, window, |this, _, event, _, cx| this.palette.on_field_event(&this.model, event, cx)),
+            cx.subscribe_in(&palette.command, window, |this, _, event, _, cx| {
+                this.palette.on_command_event(&this.model, event, cx)
+            }),
             cx.observe_in(&model, window, Self::model_changed),
             cx.observe_window_activation(window, |_, window, cx| {
                 if !window.is_window_active() {
@@ -122,6 +133,8 @@ impl BrowserWindow {
             peek_attached: false,
             address,
             naming,
+            find,
+            palette,
             editing: false,
             address_text: String::new(),
             deleting: false,
@@ -867,7 +880,10 @@ impl BrowserWindow {
             ))
         });
         let page = self.page.clone().map(|page| page.into_any_element());
-        let page_area = page_area(&self.model, page, window, cx);
+        let model = self.model.clone();
+        let find = self.find.render(&model, window, cx);
+        let page_area =
+            div().relative().flex_1().flex().flex_col().child(page_area(&self.model, page, window, cx)).children(find);
         let status = (!fullscreen).then(|| status_line(&self.model, cx)).flatten();
         let card = div()
             .flex_1()
@@ -957,7 +973,8 @@ impl BrowserWindow {
                 cx,
             ))
             .children(self.peek_overlay(window, cx))
-            .children(self.naming.render(&self.model.clone(), window, cx));
+            .children(self.naming.render(&self.model.clone(), window, cx))
+            .children(self.palette.render(&self.model.clone(), window, cx));
         content.into_any_element()
     }
 }
