@@ -594,6 +594,124 @@ fn decode_uri_component(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+impl Screen {
+    /// Its question and the line under it (`headings` in `SetupPages.tsx`).
+    pub const fn heading(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Source => {
+                ("Which browser feels like home?", "Merlin starts from its settings. You can change any of them later.")
+            }
+            Self::Import => (
+                "Bring your things along",
+                "Merlin copies them from this Mac. Nothing is uploaded, and the other browser stays as it is.",
+            ),
+            Self::Layout => ("Where do your tabs belong?", "See how each layout feels in your window."),
+            Self::Address => ("Place the address bar", "Choose where navigation sits when tabs are in the sidebar."),
+            Self::Command => ("Place the command bar", "Choose where Merlin searches when you press ⌘L."),
+            Self::NewTab => ("Open a new tab", "Choose what you see when you press ⌘T."),
+            Self::Position => ("Place new tabs", "Choose where a new tab lands in your tab list."),
+            Self::Tidy => ("Manage inactive tabs", "Keep them open or move them to Recently Closed after a set time."),
+            Self::Startup => ("Pick up where you left off", "Choose what Merlin opens when you return."),
+            Self::Sharing => ("Share tabs between windows", "Choose whether normal windows show the same tab list."),
+            Self::Habits => ("Customize tab shortcuts", "Make your favorite sites and link actions easier to reach."),
+            Self::Color => ("Choose a workspace colour", "Pick a colour or blend up to three colours for your window."),
+            Self::Appearance => ("Set your appearance", "Follow macOS or choose a light or dark window."),
+            Self::Material => ("Choose a window material", "Set how buttons, fields, and panels look."),
+            Self::Frame => ("Frame the page", "Adjust the space between the page and the window."),
+            Self::SiteColor => ("Choose a toolbar colour", "Keep your workspace colour or let each site tint the toolbar."),
+            Self::Details => ("Set the finishing details", "Choose an app icon, toolbar behavior, and bookmarks bar."),
+            Self::Search => ("Choose a search engine", "Merlin uses it when you enter search terms."),
+            Self::Privacy => ("Set your privacy controls", "Choose what Merlin blocks and which updates it checks for."),
+            Self::Favorites => ("Pin your favorite sites", "Keep the sites you visit most within reach when you open Merlin."),
+            Self::System => ("Make Merlin at home", "Choose how Merlin fits into macOS. Continue applies the selected changes."),
+            Self::Links => ("Open links from other apps", "Choose where links from Mail, Messages, and other apps appear."),
+            Self::Cli => (
+                "Use Merlin from Terminal",
+                "Install the Merlin CLI to open pages, list tabs, and work with workspaces from your Mac.",
+            ),
+            Self::Finish => ("Your workspace is ready", "Start browsing or try Merlin’s keyboard shortcuts in the field guide."),
+        }
+    }
+}
+
+/// A place in setup's scroll document and the station the camera stands
+/// at when it is at the top of the window (`SetupJourney.tsx`'s stops).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stop {
+    pub y: f64,
+    pub station: f64,
+}
+
+/// Where the journey's camera stands with the document scrolled to `y` in
+/// a window `height` tall (`MerlinSnowJourney.update`): it travels from one
+/// stop's station to the next as the next page rises into view.
+pub fn travel_station(stops: &[Stop], y: f64, height: f64) -> f64 {
+    let Some(first) = stops.first() else { return 0.0 };
+    let mut station = first.station;
+    for pair in stops.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if b.y <= a.y {
+            continue;
+        }
+        let start = a.y.max(b.y - height);
+        let progress = ((y - start) / (b.y - start).max(1.0)).clamp(0.0, 1.0);
+        station = a.station + (b.station - a.station) * progress;
+        if y < b.y {
+            break;
+        }
+    }
+    station
+}
+
+/// A chapter page's fade and drift as the document scrolls past it
+/// (`SetupJourney.tsx`, where the native page dissolve is unavailable): its
+/// opacity, and how far down it is moved. `top` and `bottom` are where the
+/// page rests: its own top, and its top once a taller page has scrolled
+/// to its end.
+pub fn chapter_motion(y: f64, top: f64, bottom: f64, height: f64) -> (f64, f64) {
+    let range = [top - height * 0.68, top, (top + 1.0).max(bottom), bottom + height * 0.58];
+    let opacity = interpolate(y, range, [0.0, 1.0, 1.0, 0.0]);
+    let drift = interpolate(y, range, [-height * 0.43, 0.0, 0.0, height * 0.34]);
+    (opacity, drift)
+}
+
+/// The film's opacity as setup scrolls away from it.
+pub fn film_opacity(y: f64, height: f64) -> f64 {
+    interpolate3(y, [0.0, height * 0.13, height * 0.96], [1.0, 1.0, 0.0])
+}
+
+fn interpolate(x: f64, input: [f64; 4], output: [f64; 4]) -> f64 {
+    if x <= input[0] {
+        return output[0];
+    }
+    for i in 0..3 {
+        if x <= input[i + 1] {
+            let span = input[i + 1] - input[i];
+            let t = if span > 0.0 { (x - input[i]) / span } else { 1.0 };
+            return output[i] + (output[i + 1] - output[i]) * t;
+        }
+    }
+    output[3]
+}
+
+fn interpolate3(x: f64, input: [f64; 3], output: [f64; 3]) -> f64 {
+    interpolate(x, [input[0], input[1], input[2], input[2]], [output[0], output[1], output[2], output[2]])
+}
+
+/// How long the camera takes between stations `distance` apart, in
+/// milliseconds (`duration.chapterScroll` plus a little for each doubling).
+pub fn travel_time(base: f64, distance: f64) -> f64 {
+    base + (80.0 * distance.max(1.0).log2()).min(240.0)
+}
+
+/// An answer's accessible name: its title, and its detail after a comma.
+pub fn answer_label(title: &str, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) if !detail.is_empty() => format!("{title}, {detail}"),
+        _ => title.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -709,5 +827,48 @@ mod tests {
         code.shell.apply(&mut prefs);
         assert_eq!(prefs.page_frame, 8.0);
         assert_eq!(prefs.glass_tint_amount, 0.35);
+    }
+    #[test]
+    fn the_camera_travels_as_the_next_page_rises() {
+        let h = 800.0;
+        let stops = [Stop { y: 0.0, station: 0.0 }, Stop { y: h, station: 1.0 }, Stop { y: 2.0 * h, station: 3.0 }];
+        assert_eq!(travel_station(&stops, 0.0, h), 0.0);
+        assert!((travel_station(&stops, 200.0, h) - 0.25).abs() < 1e-9);
+        assert_eq!(travel_station(&stops, h, h), 1.0);
+        assert!((travel_station(&stops, 1.5 * h, h) - 2.0).abs() < 1e-9);
+        assert_eq!(travel_station(&stops, 2.0 * h, h), 3.0);
+        assert_eq!(travel_station(&stops, 3.0 * h, h), 3.0);
+        assert_eq!(travel_station(&[], 10.0, h), 0.0);
+        // A tall page holds its station until the next one rises.
+        let tall = [Stop { y: 0.0, station: 1.0 }, Stop { y: 2000.0, station: 2.0 }];
+        assert_eq!(travel_station(&tall, 600.0, h), 1.0);
+        assert!((travel_station(&tall, 1600.0, h) - 0.5 - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn chapters_fade_in_from_above_and_out_below() {
+        let h = 1000.0;
+        assert_eq!(chapter_motion(1000.0, 1000.0, 1000.0, h), (1.0, 0.0));
+        let (o, d) = chapter_motion(320.0, 1000.0, 1000.0, h);
+        assert_eq!(o, 0.0);
+        assert_eq!(d, -430.0);
+        let (o, d) = chapter_motion(1290.0, 1000.0, 1000.0, h);
+        assert!((o - 0.5).abs() < 0.01 && (d - 170.0).abs() < 1.0, "{o} {d}");
+        assert_eq!(chapter_motion(5000.0, 1000.0, 1000.0, h), (0.0, 340.0));
+        assert_eq!(film_opacity(0.0, h), 1.0);
+        assert_eq!(film_opacity(130.0, h), 1.0);
+        assert_eq!(film_opacity(960.0, h), 0.0);
+    }
+
+    #[test]
+    fn every_screen_has_a_heading() {
+        for screen in Screen::ALL {
+            let (title, detail) = screen.heading();
+            assert!(!title.is_empty() && !detail.is_empty(), "{screen:?}");
+        }
+        assert_eq!(answer_label("In the sidebar", Some("A vertical list of tabs")), "In the sidebar, A vertical list of tabs");
+        assert_eq!(answer_label("Gmail", None), "Gmail");
+        assert_eq!(travel_time(500.0, 1.0), 500.0);
+        assert_eq!(travel_time(500.0, 64.0), 740.0);
     }
 }
