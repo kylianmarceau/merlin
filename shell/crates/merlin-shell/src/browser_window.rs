@@ -226,8 +226,13 @@ impl BrowserWindow {
 
     /// Puts the active tab's page in the holder.
     fn sync_page(&mut self, cx: &mut Context<Self>) {
-        let active =
-            self.active_tab(cx).filter(|tab| tab.start != Some(true) && tab.crashed != Some(true)).map(|tab| tab.id.clone());
+        // The page is in place whenever the tab isn't on the start page, as
+        // the page area shows it: a page left from the start page stays
+        // covered (`Tab.start`) until it draws, which it can only do here.
+        let active = self
+            .active_tab(cx)
+            .filter(|tab| !merlin_state::format::is_start_url(Some(&tab.url)) && tab.crashed != Some(true))
+            .map(|tab| tab.id.clone());
         if active == self.attached {
             return;
         }

@@ -93,6 +93,11 @@ goes into phase 7's engine-change batch instead.
   (WorkspaceTint); the inactive cover and the tabs' fade.
 - [x] 3.1 Pop-up windows and the private window label. `test_signin` and
   the regression set pass 47 of 47.
+- [x] 3.1 A page left from the start page is put in place at once, as the
+  page area shows it, so it can draw and lift the start page's cover.
+  Before, a window's first page could stay unattached at 0×0.
+  `test_external_links`, `test_shell_api` and `test_crash` with the rest
+  of the window's modules pass 55 of 55.
 - [x] 3.2 The sidebar: tab rows with icons and their tones, groups,
   splits, favourite tiles and folders, New Tab, and the footer.
 - [x] 3.2 Hover cards, the tab and group menus, the tab strip with its
