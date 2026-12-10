@@ -1054,7 +1054,6 @@ fn amount_control(slider: Slider, amount: String, theme: &Theme) -> AnyElement {
 /// The gradient over the window (`WorkspaceColourEditor`, `ThemeEditor`):
 /// the showing space's own, or Appearance's in a window without spaces.
 fn gradient(pane: &Pane, prefs: &ShellPrefs, look: merlin_protocol::Appearance, window: &mut Window, cx: &mut App) -> AnyElement {
-    let theme = theme(cx).settings();
     let active_id = pane.model.read(cx).state().active_space.clone();
     let active = active_id.as_ref().and_then(|id| prefs.spaces.iter().find(|s| &s.id == id)).cloned();
     let current = match &active {
@@ -1071,10 +1070,31 @@ fn gradient(pane: &Pane, prefs: &ShellPrefs, look: merlin_protocol::Appearance, 
         }
         None => crate::prefs::set(cx, SimpleKey::workspace_theme, |p| p.workspace_theme = value),
     });
+    let model = pane.model.clone();
+    let set_accent: SetAccent = Rc::new(move |accent, cx| set_look(&model, cx, |a| a.accent = accent));
+    let rows = theme_editor(current, look.accent, set_accent, apply, window, cx);
+    let body = div().flex().flex_col().gap(pt(space::SM)).py(pt(space::MD)).children(rows).into_any_element();
+    pane.group("gradient", Some(title.as_str()), None, vec![body], window, cx)
+}
+
+/// Chooses the workspace colour (an accent).
+pub type SetAccent = Rc<dyn Fn(Accent, &mut App)>;
+
+/// The workspace colour and gradient editor's rows (`ThemeEditor.tsx`):
+/// the accents, then the gradient's stops, colour and texture once it is
+/// customised. Settings and setup's colour question share it.
+pub fn theme_editor(
+    current: Option<WorkspaceTheme>,
+    accent_now: Accent,
+    set_accent: SetAccent,
+    apply: ApplyTheme,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let theme = theme(cx).settings();
     let chosen = window.use_keyed_state("settings-gradient-stop", cx, |_, _| 0usize);
     let fill = |accent: Accent| accent_swatch(theme.mode, accent).0.to_hex();
 
-    let model = pane.model.clone();
     let accents = div()
         .id("settings-gradient-accents")
         .role(gpui::Role::RadioGroup)
@@ -1085,8 +1105,8 @@ fn gradient(pane: &Pane, prefs: &ShellPrefs, look: merlin_protocol::Appearance, 
         .gap(pt(space::SM))
         .children(ACCENTS.iter().map(|accent| {
             let accent = *accent;
-            let on = current.is_none() && look.accent == accent;
-            let (model, apply) = (model.clone(), apply.clone());
+            let on = current.is_none() && accent_now == accent;
+            let (set_accent, apply) = (set_accent.clone(), apply.clone());
             div()
                 .id(ElementId::Name(format!("settings-gradient-accent-{}", accent_label(accent)).into()))
                 .role(gpui::Role::RadioButton)
@@ -1104,14 +1124,14 @@ fn gradient(pane: &Pane, prefs: &ShellPrefs, look: merlin_protocol::Appearance, 
                     d.child(icon("checkmark", Role::TextPrimary, IconSize::Small, IconWeight::Semibold, &theme, window, cx))
                 })
                 .on_click(move |_, _, cx| {
-                    set_look(&model, cx, |a| a.accent = accent);
+                    set_accent(accent, cx);
                     apply(None, cx);
                 })
         }));
     let mut rows: Vec<AnyElement> = vec![accents.into_any_element()];
     match current {
         None => {
-            let (apply, chosen, start) = (apply.clone(), chosen.clone(), fill(look.accent));
+            let (apply, chosen, start) = (apply.clone(), chosen.clone(), fill(accent_now));
             rows.push(
                 div()
                     .flex()
@@ -1283,12 +1303,11 @@ fn gradient(pane: &Pane, prefs: &ShellPrefs, look: merlin_protocol::Appearance, 
             );
         }
     }
-    let body = div().flex().flex_col().gap(pt(space::SM)).py(pt(space::MD)).children(rows).into_any_element();
-    pane.group("gradient", Some(title.as_str()), None, vec![body], window, cx)
+    rows
 }
 
 /// Sets the gradient: the space's own, or the window's.
-type ApplyTheme = Rc<dyn Fn(Option<WorkspaceTheme>, &mut App)>;
+pub type ApplyTheme = Rc<dyn Fn(Option<WorkspaceTheme>, &mut App)>;
 
 fn percent(value: f64) -> String {
     format!("{}%", (value * 100.0).round())

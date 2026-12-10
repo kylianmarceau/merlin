@@ -42,6 +42,10 @@ mod row_drag;
 mod search_field;
 mod settings;
 mod settings_panes;
+mod setup_pages;
+mod setup_parts;
+mod setup_preview;
+mod setup_wizard;
 mod shell_tint;
 mod sidebar;
 mod sidebar_bookmarks;
@@ -58,5 +62,6 @@ mod tile_drag;
 mod toolbar;
 mod trace;
 mod webkit;
+mod welcome;
 
 merlin_abi::shell_main!(host::Shell::new());

@@ -593,6 +593,18 @@ pub mod setup_layout {
     pub const SUMMARY_LINE: f32 = 32.0;
 }
 pub mod setup_mock {
+    /// The still preview's placeholder shapes: a favicon's corner, a line
+    /// of text drawn as a bar, the widths of a tab title, a heading and an
+    /// address, and the window's edge.
+    pub mod sketch {
+        pub const MARK_RADIUS: f32 = 4.0;
+        pub const LINE: f32 = 6.0;
+        pub const LINE_RADIUS: f32 = 3.0;
+        pub const TITLE_MAX: f32 = 90.0;
+        pub const HEADING: f32 = 70.0;
+        pub const ADDRESS: f32 = 110.0;
+        pub const EDGE: f32 = 1.0;
+    }
     pub mod canvas {
         pub const WIDTH: f32 = 860.0;
         pub const HEIGHT: f32 = 600.0;

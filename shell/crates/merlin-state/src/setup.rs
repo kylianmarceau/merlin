@@ -392,7 +392,7 @@ fn raw(value: &Value) -> Option<String> {
 }
 
 /// A setup preference as JSON, as `prefs` has it.
-fn current(prefs: &ShellPrefs, key: SimpleKey) -> Value {
+pub fn current(prefs: &ShellPrefs, key: SimpleKey) -> Value {
     use crate::prefs::Choice;
     let text = |s: &str| Value::String(s.to_owned());
     // Whole numbers as JavaScript writes them.
@@ -704,12 +704,75 @@ pub fn travel_time(base: f64, distance: f64) -> f64 {
     base + (80.0 * distance.max(1.0).log2()).min(240.0)
 }
 
+/// The ease of a trip between chapters (`curve.chapter`): smootherstep.
+pub fn chapter_curve(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
 /// An answer's accessible name: its title, and its detail after a comma.
 pub fn answer_label(title: &str, detail: Option<&str>) -> String {
     match detail {
         Some(detail) if !detail.is_empty() => format!("{title}, {detail}"),
         _ => title.to_owned(),
     }
+}
+
+/// One category's import, as the importer reports it.
+#[derive(Clone, Copy, Debug)]
+pub struct ImportTally<'a> {
+    pub category: &'a str,
+    pub count: u64,
+    pub found: Option<u64>,
+    pub skipped: Option<u64>,
+    pub error: Option<&'a str>,
+    /// macOS kept Merlin from reading the browser's data.
+    pub access: bool,
+}
+
+/// How an import went, for its line's tone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Added,
+    Nothing,
+    Failed,
+}
+
+/// `1234567` as "1,234,567".
+pub fn thousands(value: u64) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// What an import of one category did, in a line (`importOutcome`);
+/// `on_bar` when the bookmarks went onto Merlin's empty Bookmarks Bar.
+pub fn import_outcome(tally: &ImportTally, on_bar: bool) -> (String, Outcome) {
+    if let Some(error) = tally.error {
+        let text = if tally.access { "macOS didn’t allow Merlin to read this." } else { error };
+        return (text.to_owned(), Outcome::Failed);
+    }
+    let found = tally.found.unwrap_or(tally.count + tally.skipped.unwrap_or(0));
+    if found == 0 {
+        return ("Nothing to bring over".to_owned(), Outcome::Nothing);
+    }
+    if tally.count == 0 {
+        return ("Already in Merlin".to_owned(), Outcome::Nothing);
+    }
+    let n = thousands(tally.count);
+    let one = tally.count == 1;
+    let text = match tally.category {
+        "bookmarks" => format!("{n} added to {}", if on_bar { "your Bookmarks Bar" } else { "Other Bookmarks" }),
+        "history" => format!("{n} {} added to History", if one { "page" } else { "pages" }),
+        _ => format!("{n} {} opened", if one { "tab" } else { "tabs" }),
+    };
+    (text, Outcome::Added)
 }
 
 #[cfg(test)]
@@ -870,5 +933,25 @@ mod tests {
         assert_eq!(answer_label("Gmail", None), "Gmail");
         assert_eq!(travel_time(500.0, 1.0), 500.0);
         assert_eq!(travel_time(500.0, 64.0), 740.0);
+    }
+
+    #[test]
+    fn import_outcomes_read_as_react_writes_them() {
+        let tally = |category, count, found, error, access| ImportTally { category, count, found, skipped: None, error, access };
+        assert_eq!(
+            import_outcome(&tally("bookmarks", 1200, Some(1200), None, false), true).0,
+            "1,200 added to your Bookmarks Bar"
+        );
+        assert_eq!(import_outcome(&tally("bookmarks", 2, Some(2), None, false), false).0, "2 added to Other Bookmarks");
+        assert_eq!(import_outcome(&tally("history", 1, Some(1), None, false), false).0, "1 page added to History");
+        assert_eq!(import_outcome(&tally("tabs", 3, Some(3), None, false), false), ("3 tabs opened".into(), Outcome::Added));
+        assert_eq!(import_outcome(&tally("tabs", 0, Some(0), None, false), false).0, "Nothing to bring over");
+        assert_eq!(import_outcome(&tally("tabs", 0, Some(2), None, false), false).0, "Already in Merlin");
+        assert_eq!(
+            import_outcome(&tally("tabs", 0, None, Some("No"), true), false),
+            ("macOS didn’t allow Merlin to read this.".into(), Outcome::Failed)
+        );
+        assert_eq!(thousands(1234567), "1,234,567");
+        assert_eq!(thousands(12), "12");
     }
 }

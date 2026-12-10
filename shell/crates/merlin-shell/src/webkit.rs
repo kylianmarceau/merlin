@@ -32,7 +32,7 @@ type Pages = Rc<RefCell<HashMap<String, Arc<WebKitTab>>>>;
 
 /// A closed tab's page goes once no window has had the tab for this long
 /// (a tab moving between windows leaves one first).
-const CLOSED_TAB_GRACE: Duration = Duration::from_millis(1000);
+const CLOSED_TAB_GRACE: Duration = merlin_theme::motion::duration::CLOSED_TAB_GRACE;
 /// Chromium may send nothing more while the shell waits on it.
 const RECHECK_SLACK_MS: f64 = 100.0;
 

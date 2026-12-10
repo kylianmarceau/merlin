@@ -55,6 +55,12 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         crate::look::install(cx);
         crate::app_icon::restore();
         crate::webkit::install(cx);
+        merlin_macos::setup::install();
+        // Setup's typeface.
+        let plex = include_bytes!("../../../../packages/shell/macos/Onboarding/OnboardingFonts/IBMPlexMono-Medium.otf");
+        if let Err(error) = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(plex.as_slice())]) {
+            log::error!("setup's typeface didn't load: {error:#}");
+        }
         on_launch(cx);
         if std::env::var_os("MERLIN_GPUI_GALLERY").is_some_and(|v| v == "1") {
             open_gallery(cx);

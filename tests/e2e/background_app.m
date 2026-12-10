@@ -141,11 +141,20 @@ static void AnswerVisiblePrompt(void) {
   }];
 }
 
+// The GPUI shell's setup journey; nil while the window doesn't show it.
+static NSString* GpuiSetupScroll(NSWindow* window, NSString* action);
+
 static void WatchSetupScroll(NSString* path) {
   [NSTimer scheduledTimerWithTimeInterval:0.06 repeats:YES block:^(NSTimer* timer) {
     NSString* action = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
     if (!action.length) return;
     for (NSWindow* window in NSApp.windows) {
+      NSString* gpui = GpuiSetupScroll(window, action);
+      if (gpui) {
+        [gpui writeToFile:[path stringByAppendingString:@".result"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        return;
+      }
       NSView* canvas = FindTestView(window.contentView, @".FlightCanvas");
       NSScrollView* document = canvas.enclosingScrollView;
       if (!document || NSHeight(document.documentVisibleRect) < 1) continue;
@@ -190,13 +199,25 @@ static void WatchOpeningDrag(NSString* path) {
       NSPoint point = [content convertPoint:NSMakePoint(NSMidX(content.bounds), NSMidY(content.bounds)) toView:nil];
       NSView* target = held;
       if (press) {
+        BOOL react = NO;
         for (NSView* shell in content.subviews) {
           if (![NSStringFromClass(shell.class) isEqualToString:@"RCTRootView"]) continue;
+          react = YES;
           BOOL wasHidden = shell.hidden;
           shell.hidden = NO;
           target = [content.superview hitTest:point];
           shell.hidden = wasHidden;
           break;
+        }
+        // The GPUI shell hosts the film's view under its own drawing, which
+        // lets presses through to it.
+        if (!react) {
+          NSView* film = FindTestView(content, @".FlightCanvas");
+          // Chromium hides the shell's root view in a window launched with -j.
+          if (film && film.window == window) {
+            target = film;
+            point = [film convertPoint:NSMakePoint(NSMidX(film.bounds), NSMidY(film.bounds)) toView:nil];
+          }
         }
       }
       if (target.window != window || ![NSStringFromClass(target.class) hasSuffix:@".FlightCanvas"]) continue;
@@ -367,6 +388,51 @@ static BOOL AnswerVisibleGpuiPrompt(NSWindow* window) {
   [root mouseDown:PointerEvent(NSEventTypeLeftMouseDown, window, point)];
   [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
   return YES;
+}
+
+static NSString* GpuiSetupScroll(NSWindow* window, NSString* action) {
+  NSView* root = FindTestView(window.contentView, @"GPUIView");
+  id journey = root ? AxFind(root, @"Setup journey", 0) : nil;
+  if (!journey) return nil;
+  // Its value is "position camera" while MERLIN_E2E_SETUP_SCROLL is set.
+  id value = [journey accessibilityValue];
+  NSArray<NSString*>* place = [value isKindOfClass:NSString.class] ? [value componentsSeparatedByString:@" "] : @[];
+  if ([action isEqualToString:@"position"] || [action isEqualToString:@"camera"]) {
+    if (place.count != 2) return nil;
+    return [action isEqualToString:@"position"] ? place[0] : place[1];
+  }
+  NSRect bounds = window.contentView.bounds;
+  NSPoint middle = NSMakePoint(NSMidX(bounds), NSMidY(bounds));
+  if ([action hasPrefix:@"wheel "]) {
+    NSPoint screen = [window convertPointToScreen:middle];
+    CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+    CGEventRef cg = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, [[action substringFromIndex:6] intValue]);
+    CGEventSetLocation(cg, CGPointMake(screen.x, top - screen.y));
+    CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointer, window.windowNumber);
+    CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, window.windowNumber);
+    NSEvent* event = [NSEvent eventWithCGEvent:cg];
+    CFRelease(cg);
+    MoveGpuiPointer(root, window, middle);
+    [root scrollWheel:event];
+    return @"ok";
+  }
+  if ([action isEqualToString:@"escape"]) {
+    NSString* escape = [NSString stringWithFormat:@"%C", (unichar)27];
+    [NSApp postEvent:KeyEvent(window, escape, 53, 0) atStart:YES];
+    return @"ok";
+  }
+  if ([action hasPrefix:@"press "]) {
+    id control = AxFind(root, [action substringFromIndex:6], 0);
+    if (!control || ![control isAccessibilityEnabled]) return nil;
+    NSRect screen = [control accessibilityFrame];
+    NSPoint point = [window convertPointFromScreen:NSMakePoint(NSMidX(screen), NSMidY(screen))];
+    if (!NSPointInRect(point, bounds)) return nil;
+    MoveGpuiPointer(root, window, point);
+    [root mouseDown:PointerEvent(NSEventTypeLeftMouseDown, window, point)];
+    [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
+    return @"ok";
+  }
+  return nil;
 }
 
 static NSWindow* ShellWindow(void) {

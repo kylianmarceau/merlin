@@ -92,6 +92,8 @@ pub struct BrowserWindow {
     watch: Option<WindowWatch>,
     /// In macOS full screen (not a page's own fullscreen).
     mac_full_screen: bool,
+    /// The first-run welcome, while the window shows it.
+    pub(crate) welcome: crate::welcome::WelcomeState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -207,6 +209,7 @@ impl BrowserWindow {
             status_timer: None,
             watch: None,
             mac_full_screen: false,
+            welcome: crate::welcome::WelcomeState::default(),
             _subscriptions: subscriptions,
         };
         let mut this = this;
@@ -880,6 +883,23 @@ impl BrowserWindow {
         if self.model.read(cx).snapshot().is_some_and(|s| s.kind == Some(merlin_protocol::WindowKind::Popup)) {
             return self.popup_window(window, cx);
         }
+        if let Some(stage) = crate::welcome::WelcomeState::stage(&self.model, cx) {
+            let model = self.model.clone();
+            let mut welcome = std::mem::take(&mut self.welcome);
+            let element = welcome.element(
+                stage,
+                &model,
+                |window, cx| {
+                    let page = self.pages(cx);
+                    page_area(&model, page, window, cx)
+                },
+                window,
+                cx,
+            );
+            self.welcome = welcome;
+            return element;
+        }
+        self.welcome.clear();
         let theme = theme(cx);
         let prefs = crate::prefs::get(cx);
         let state = self.model.read(cx);

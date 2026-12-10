@@ -21,6 +21,10 @@ pub mod duration {
     pub const SLOW: Duration = ms(220);
     pub const SETUP: Duration = ms(320);
     pub const CHAPTER_SCROLL: Duration = ms(1200);
+    /// A step of a glide that GPUI's animations can't drive (a scroll offset).
+    pub const FRAME: Duration = ms(8);
+    /// A closed WebKit tab's page waits this long for its tab to come back.
+    pub const CLOSED_TAB_GRACE: Duration = ms(1000);
     /// How long a hover must rest before a tooltip-like hint appears.
     pub const HOVER_INTENT: Duration = ms(350);
     /// Rows wash in on hover almost at once and fade out more slowly, as in Dia.

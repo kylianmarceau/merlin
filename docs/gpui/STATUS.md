@@ -196,6 +196,14 @@ goes into phase 7's engine-change batch instead.
   set passed 139 with 1 skip (`test_open_and_show_a_finished_file`, which
   needs `MERLIN_E2E_DESKTOP=1`) on the build before the split pages.
 
+- [x] 3.9 Onboarding: the film built into `MerlinNative` (D8) and hosted
+  as a native view; setup's macOS helpers (default browser, the Dock,
+  the CLI, other browsers' data and import) bridged through
+  `SetupBridge.swift`; setup's questions, headings and journey motion in
+  `merlin-state/src/setup.rs`; the welcome, the wizard, its pages, parts
+  and preview in merlin-shell. `test_welcome` 8 of 8 and
+  `test_onboarding_behaviors` 4 of 4 on the GPUI build.
+
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It
 presses F as soon as browserctl reports the switch back to the hints tab.
