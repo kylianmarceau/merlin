@@ -40,6 +40,8 @@ pub struct WindowModel {
     /// last looked at, so a dismissal ends when that tab plays again.
     pub(crate) media_dismissed: std::collections::BTreeSet<String>,
     pub(crate) media_was: std::collections::BTreeMap<String, bool>,
+    /// Numbers the address field's queries.
+    pub(crate) query_counter: u64,
     /// Which space shows, and the tabs that join it.
     spaces: SpaceManager,
     /// Rows of the sidebar's list being dragged.
@@ -79,6 +81,7 @@ impl WindowModel {
                 bar_marks: None,
                 media_dismissed: std::collections::BTreeSet::new(),
                 media_was: std::collections::BTreeMap::new(),
+                query_counter: 0,
                 spaces: SpaceManager::default(),
                 row_drags: crate::row_drag::RowDrags::default(),
                 tile_drags: crate::tile_drag::TileDrags::default(),

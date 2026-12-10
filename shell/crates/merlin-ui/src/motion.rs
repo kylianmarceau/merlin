@@ -98,6 +98,38 @@ pub fn use_arrival(id: impl Into<ElementId>, fresh: bool, reduce: bool, window: 
     value
 }
 
+/// A glyph popping as it turns on (`usePop`): it jumps to a larger size
+/// and settles back on the pop spring when `on` becomes true for the same
+/// `subject`; switching subject (another tab) changes nothing.
+pub fn use_pop<S: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    on: bool,
+    subject: S,
+    reduce: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f64 {
+    let state = window.use_keyed_state(id, cx, |_, _| (on, subject.clone(), SpringValue::at(spring::pop(), 1.0)));
+    let (value, moving) = state.update(cx, |(was_on, was_subject, value), _| {
+        let turned_on = on && !*was_on && subject == *was_subject;
+        *was_on = on;
+        *was_subject = subject;
+        if turned_on && !reduce {
+            value.jump(merlin_theme::motion::POP_FROM);
+        }
+        if reduce {
+            value.jump(1.0);
+        } else {
+            value.aim(1.0);
+        }
+        (value.tick(Instant::now()), value.moving())
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    value
+}
+
 /// A value eased along a curve over a set time (`Animated.timing`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tween {

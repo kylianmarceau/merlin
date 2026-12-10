@@ -9,6 +9,8 @@
 #![no_main]
 
 mod actions;
+mod address;
+mod address_field;
 mod browser_window;
 mod chrome;
 mod drop_overlay;
@@ -36,6 +38,7 @@ mod spaces;
 mod status_line;
 mod strip;
 mod strip_drag;
+mod suggestions;
 mod tab_menu;
 mod tile_drag;
 mod toolbar;

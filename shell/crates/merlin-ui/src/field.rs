@@ -52,6 +52,7 @@ actions!(
         Paste,
         ShowCharacterPalette,
         Submit,
+        SubmitAlternate,
         Cancel,
         NextField,
     ]
@@ -112,6 +113,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-v", Paste, c),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, c),
         KeyBinding::new("enter", Submit, c),
+        KeyBinding::new("cmd-enter", SubmitAlternate, c),
         KeyBinding::new("escape", Cancel, c),
         KeyBinding::new("tab", NextField, c),
     ]);
@@ -123,6 +125,8 @@ pub enum FieldKey {
     Up,
     Down,
     Tab,
+    /// ⌘Return (the address field's "in a new tab").
+    CommandReturn,
 }
 
 /// What a text field tells its owner.
@@ -226,6 +230,15 @@ impl TextField {
         self.buffer.set_text(text.into().to_string());
         self.scroll_x = px(0.0);
         cx.notify();
+    }
+
+    /// Types `rest` at the end of the text, the caret after it (the
+    /// address field taking its completion with Tab).
+    pub fn append(&mut self, rest: &str, window: &Window, cx: &mut Context<Self>) {
+        self.buffer.move_to(self.buffer.text().len());
+        if self.buffer.insert(rest) {
+            self.changed(window, cx);
+        }
     }
 
     /// Selects everything, so typing replaces it (⌘L's address).
@@ -400,6 +413,9 @@ action_handlers! {
     };
     ShowCharacterPalette => |_this, window, _cx| window.show_character_palette();
     Submit => |_this, _window, cx| cx.emit(FieldEvent::Submit);
+    SubmitAlternate => |this, _window, cx| {
+        cx.emit(if this.hands_keys { FieldEvent::Key(FieldKey::CommandReturn) } else { FieldEvent::Submit })
+    };
     Cancel => |_this, _window, cx| cx.emit(FieldEvent::Cancel);
     NextField => |this, window, cx| {
         if this.hands_keys { cx.emit(FieldEvent::Key(FieldKey::Tab)) } else { window.focus_next(cx) }

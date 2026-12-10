@@ -229,6 +229,9 @@ static void WatchOpeningDrag(NSString* path) {
 //   move X Y       (GPUI) the pointer rests at that point; at -1 -1 it leaves
 //   drag X1 Y1 X2 Y2 [MS] (GPUI) a press carried from one point to another,
 //                  held there MS ms before it lets go
+//   type TEXT      (GPUI) TEXT typed, a key at a time, into what has focus
+//   key NAME       (GPUI) one key: up, down, tab, return, escape or backspace,
+//                  "cmd-" before it for ⌘
 //   texts          every piece of text drawn, one per line (a tooltip's too)
 //   snap H PATH    the window's top H points, drawn into a PNG at PATH
 // X and Y are points from the window's top left. The answer goes in <file>.result.
@@ -319,6 +322,14 @@ static NSEvent* PointerEvent(NSEventType kind, NSWindow* window, NSPoint inWindo
                            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
                              context:nil eventNumber:0 clickCount:kind == NSEventTypeMouseMoved ? 0 : 1
                             pressure:down ? 1 : 0];
+}
+
+// A key press for the view, as the window server would send it.
+static NSEvent* KeyEvent(NSWindow* window, NSString* characters, unsigned short code, NSEventModifierFlags flags) {
+  return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+                         timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                           context:nil characters:characters charactersIgnoringModifiers:characters
+                         isARepeat:NO keyCode:code];
 }
 
 // GPUI follows the pointer through the events its view's tracking area
@@ -439,6 +450,32 @@ static void WatchPointer(NSString* path) {
             [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
           });
         });
+      }
+    } else if (gpui && [verb isEqualToString:@"type"]) {
+      // A background window gets no keys from the window server: its view
+      // is handed them, a character at a time, as a keyboard would send them.
+      for (NSUInteger i = 0; i < rest.length; i++) {
+        NSString* character = [rest substringWithRange:NSMakeRange(i, 1)];
+        [root keyDown:KeyEvent(window, character, 0, 0)];
+      }
+    } else if (gpui && [verb isEqualToString:@"key"]) {
+      BOOL command = [rest hasPrefix:@"cmd-"];
+      NSString* name = command ? [rest substringFromIndex:4] : rest;
+      NSDictionary<NSString*, NSArray*>* keys = @{
+        @"up": @[[NSString stringWithFormat:@"%C", (unichar)NSUpArrowFunctionKey], @126],
+        @"down": @[[NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey], @125],
+        @"tab": @[@"\t", @48],
+        @"return": @[@"\r", @36],
+        @"escape": @[[NSString stringWithFormat:@"%C", (unichar)27], @53],
+        @"backspace": @[[NSString stringWithFormat:@"%C", (unichar)127], @51],
+      };
+      NSArray* key = keys[name];
+      if (!key) {
+        result = @"unknown key";
+      } else {
+        NSEvent* event = KeyEvent(window, key[0], [key[1] unsignedShortValue], command ? NSEventModifierFlagCommand : 0);
+        // ⌘ keys reach a view as key equivalents first, as AppKit sends them.
+        if (!command || ![root performKeyEquivalent:event]) [root keyDown:event];
       }
     } else if (gpui && [verb isEqualToString:@"texts"]) {
       NSMutableArray<NSString*>* texts = [NSMutableArray array];

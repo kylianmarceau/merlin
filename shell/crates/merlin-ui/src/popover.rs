@@ -391,6 +391,26 @@ fn positioned(left: f32, top: Option<f32>, bottom: Option<f32>, width: f32) -> g
     container
 }
 
+/// The address field's half of a joined surface (`JoinedSurface.tsx`
+/// with `join="bottom"`): the popover's fill, its edge line on the top
+/// and sides, and its bottom corners square where the popover meets them.
+pub fn joined_field_surface(fill: Role, radius: f32, left: bool, right: bool, theme: &merlin_theme::Theme) -> impl IntoElement {
+    let edge = crate::style::color(theme.colors.get(Role::SurfaceBorder));
+    let hair = pt(geometry::HAIRLINE);
+    let r = pt(radius);
+    div()
+        .absolute()
+        .inset_0()
+        .bg(crate::style::color(theme.colors.get(fill)))
+        .rounded_t(r)
+        .when(!left, |s| s.rounded_bl(r))
+        .when(!right, |s| s.rounded_br(r))
+        .border_t(hair)
+        .border_l(hair)
+        .border_r(hair)
+        .border_color(edge)
+}
+
 /// A solid surface whose fill runs on across its shared top edge
 /// (`JoinedSurface.tsx`): no top edge line, and its top corners square.
 fn joined_surface(fill: Role, radius: f32, left: bool, right: bool, theme: &merlin_theme::Theme) -> impl IntoElement {

@@ -131,6 +131,15 @@ goes into phase 7's engine-change batch instead.
   dark, Reduce Motion, VoiceOver labels and keyboard-only use in both tab
   layouts and private windows; and rows drawn only where they show, so
   the sidebar and strip stay smooth with hundreds of tabs.
+- [x] 3.3 The address field: the sidebar's pill and the toolbar's field
+  with the site and breadcrumb at rest, the whole address, bookmark and
+  copy link under the pointer, the security badge, loading bar and Insert
+  ring; Chromium's suggestions joined under it as it is typed in, with
+  the arrows, Tab's completion, Return and ⌘Return. On the GPUI build
+  `test_address`, `test_keys`, `test_hints`, `test_input`, `test_editor`
+  and the regression set pass 87 of 87.
+- [ ] 3.3 The address field's waiting-request chip (with prompts, 3.5) and
+  WebKit's engine badge and menu (3.8).
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

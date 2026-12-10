@@ -1,7 +1,7 @@
 //! The address field's suggestions (`state/omnibox.ts`): which rows answer
 //! which query, and what choosing one opens.
 
-use merlin_protocol::Suggestion;
+use merlin_protocol::{Suggestion, SuggestionKind};
 
 /// The field that asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,10 +89,72 @@ pub fn suggestion_choice(omnibox: Option<&Omnibox>, index: usize) -> Option<Sugg
     Some(SuggestionChoice { query_id: omnibox?.query_id.clone(), index, url: item.url.clone() })
 }
 
+/// The rest of the top suggestion's address, shown after what was typed
+/// (`AddressField.tsx`): only for the text that query was for, never while
+/// deleting, and only when that row is Chromium's default.
+pub fn inline_completion<'a>(omnibox: Option<&'a Omnibox>, text: &str, deleting: bool) -> &'a str {
+    let Some(o) = omnibox.filter(|o| o.text == text && !deleting) else {
+        return "";
+    };
+    match current_suggestions(Some(o)).first() {
+        Some(top) if top.default => &top.completion,
+        _ => "",
+    }
+}
+
+/// What Return in the address field opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AddressEnter {
+    /// A row, as Chromium's list has it.
+    Open(SuggestionChoice),
+    /// Chromium's own Enter for the text, naming the query it answers.
+    Enter { query_id: Option<String> },
+}
+
+/// Return takes the default suggestion, as Chromium does, except that
+/// with Settings › General › "When input looks like a website: Prefer
+/// Search Engine" a site-looking default ("example.com") gives way to
+/// the search row. A typed scheme ("https://…") still opens.
+pub fn address_enter(omnibox: Option<&Omnibox>, text: &str, prefer_search: bool) -> AddressEnter {
+    let items = current_suggestions(omnibox);
+    if let Some(top) = items.first()
+        && prefer_search
+        && top.default
+        && top.kind == SuggestionKind::Url
+        && !typed_scheme(text.trim())
+        && let Some(choice) =
+            items.iter().position(|item| item.kind == SuggestionKind::Search).and_then(|index| suggestion_choice(omnibox, index))
+    {
+        return AddressEnter::Open(choice);
+    }
+    AddressEnter::Enter { query_id: omnibox.map(|o| o.query_id.clone()) }
+}
+
+/// "scheme://" at the start, as `/^[a-z][a-z0-9+.-]*:\/\//i`.
+fn typed_scheme(text: &str) -> bool {
+    let Some((scheme, _)) = text.split_once("://") else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+}
+
+/// Whether row `index` shows highlighted. While a new query's rows are
+/// on their way the old default stays lit, until the rows grey (`stale`).
+pub fn row_highlighted(omnibox: Option<&Omnibox>, index: usize, default: bool, stale: bool) -> bool {
+    let Some(o) = omnibox else {
+        return false;
+    };
+    if current_suggestions(Some(o)).is_empty() {
+        return !stale && index == 0 && default;
+    }
+    o.selected == index as isize || (o.selected == -1 && index == 0 && default)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use merlin_protocol::SuggestionKind;
 
     fn row(url: &str) -> Suggestion {
         Suggestion {
@@ -187,5 +249,53 @@ mod tests {
         let search = start_query(address.as_ref(), "q2", "your", SearchOwner::Search, None);
         assert!(search.items.is_empty());
         assert_eq!(search.items_query_id, None);
+    }
+
+    #[test]
+    fn the_completion_follows_only_the_text_its_query_was_for() {
+        let o = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube(), search()])]);
+        assert_eq!(inline_completion(o.as_ref(), "you", false), "tube.com");
+        assert_eq!(inline_completion(o.as_ref(), "you", true), "");
+        assert_eq!(inline_completion(o.as_ref(), "yo", false), "");
+        let pending = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube()]), Step::Text("q2", "yout")]);
+        assert_eq!(inline_completion(pending.as_ref(), "yout", false), "");
+        let plain = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![search()])]);
+        assert_eq!(inline_completion(plain.as_ref(), "you", false), "");
+    }
+
+    #[test]
+    fn return_leaves_the_text_to_chromium_unless_search_is_preferred() {
+        let o = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube(), search()])]);
+        assert_eq!(address_enter(o.as_ref(), "you", false), AddressEnter::Enter { query_id: Some("q1".into()) });
+        assert_eq!(
+            address_enter(o.as_ref(), "you", true),
+            AddressEnter::Open(SuggestionChoice { query_id: "q1".into(), index: 1, url: search().url })
+        );
+        assert_eq!(address_enter(o.as_ref(), "https://you", true), AddressEnter::Enter { query_id: Some("q1".into()) });
+        assert_eq!(address_enter(None, "you", true), AddressEnter::Enter { query_id: None });
+        let no_search = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube()])]);
+        assert_eq!(address_enter(no_search.as_ref(), "you", true), AddressEnter::Enter { query_id: Some("q1".into()) });
+    }
+
+    #[test]
+    fn a_scheme_is_letters_then_letters_digits_or_plus_dot_dash() {
+        assert!(typed_scheme("https://a"));
+        assert!(typed_scheme("chrome-extension://x"));
+        assert!(!typed_scheme("1http://a"));
+        assert!(!typed_scheme("example.com/a://b c"));
+        assert!(!typed_scheme("example.com"));
+    }
+
+    #[test]
+    fn the_default_row_shows_lit_until_another_is_chosen() {
+        let o = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube(), search()])]);
+        assert!(row_highlighted(o.as_ref(), 0, true, false));
+        assert!(!row_highlighted(o.as_ref(), 1, false, false));
+        let moved = move_selection(o.as_ref(), 1);
+        assert!(!row_highlighted(moved.as_ref(), 0, true, false));
+        assert!(row_highlighted(moved.as_ref(), 1, false, false));
+        let pending = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube()]), Step::Text("q2", "yout")]);
+        assert!(row_highlighted(pending.as_ref(), 0, true, false));
+        assert!(!row_highlighted(pending.as_ref(), 0, true, true));
     }
 }

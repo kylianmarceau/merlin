@@ -10,9 +10,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
-    NativeView, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, NativeView,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
 use merlin_macos::page::PageHolder;
 use merlin_macos::root::HostWindow;
@@ -23,7 +22,7 @@ use merlin_theme::Role;
 use merlin_theme::motion::{presence, spring};
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::IconButton;
-use merlin_ui::field::{FieldEvent, TextField};
+use merlin_ui::field::{FieldEvent, FieldKey, TextField};
 use merlin_ui::motion::{use_eased, use_presence, use_spring};
 use merlin_ui::rule::DashedRule;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
@@ -53,6 +52,11 @@ pub struct BrowserWindow {
     /// The naming dialog's field.
     naming: crate::naming::Naming,
     editing: bool,
+    /// The address field's text as last typed, and whether that was a deletion.
+    address_text: String,
+    deleting: bool,
+    /// Ends editing a moment after the field lost focus.
+    blur_task: Option<gpui::Task<()>>,
     /// The store's address focus and revert counts last acted on.
     address_focus: u64,
     address_revert: u64,
@@ -92,7 +96,8 @@ impl BrowserWindow {
         let peek_holder = PageHolder::new();
         let peek_page = peek_holder.native_view(window, cx).ok();
         let model = WindowModel::new(window_id.clone(), cx);
-        let address = cx.new(|cx| TextField::new("Search or enter address", cx));
+        let address =
+            cx.new(|cx| TextField::new("Search or enter an address", cx).with_label("Address and search").handing_keys());
         let naming = crate::naming::Naming::new(cx);
         let subscriptions = vec![
             cx.subscribe_in(&address, window, Self::on_address_event),
@@ -118,6 +123,9 @@ impl BrowserWindow {
             address,
             naming,
             editing: false,
+            address_text: String::new(),
+            deleting: false,
+            blur_task: None,
             address_focus: 0,
             address_revert: 0,
             drew_once: false,
@@ -213,7 +221,7 @@ impl BrowserWindow {
         if revert != self.address_revert {
             self.address_revert = revert;
             if self.editing {
-                self.editing = false;
+                self.end_editing(cx);
                 self.focus_page(window, cx);
             }
         }
@@ -488,29 +496,110 @@ impl BrowserWindow {
     }
 
     fn edit_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.active_tab(cx).map(|tab| tab.url.clone()).unwrap_or_default();
-        self.address.update(cx, |field, cx| field.set_text(text, cx));
+        self.blur_task = None;
+        // A start page's field starts empty; any other, with the whole address.
+        let text = self
+            .active_tab(cx)
+            .filter(|tab| !merlin_state::format::is_start_url(Some(&tab.url)))
+            .map(|tab| tab.url.clone())
+            .unwrap_or_default();
+        self.address.update(cx, |field, cx| field.set_text(text.clone(), cx));
+        self.address_text = text;
+        self.deleting = false;
         self.editing = true;
         window.focus(&self.address.focus_handle(cx), cx);
         cx.notify();
     }
 
+    /// Editing ends: the suggestions close and the site shows again.
+    fn end_editing(&mut self, cx: &mut Context<Self>) {
+        self.blur_task = None;
+        self.editing = false;
+        self.model.update(cx, |model, cx| model.stop_suggesting(cx));
+    }
+
+    /// The completion the field shows after the typed text.
+    fn completion(&self, cx: &gpui::App) -> String {
+        if !self.editing {
+            return String::new();
+        }
+        let state = self.model.read(cx).state();
+        merlin_state::omnibox::inline_completion(state.omnibox.as_ref(), &self.address_text, self.deleting).to_owned()
+    }
+
+    /// Return opens the highlighted suggestion, or what was typed with
+    /// its completion, as Chromium's own field does; ⌘Return in a new tab.
+    fn submit_address(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.address.read(cx).text().to_owned();
+        if text.trim().is_empty() {
+            return;
+        }
+        let completion = self.completion(cx);
+        let selected = self.model.read(cx).state().omnibox.as_ref().map_or(-1, |o| o.selected);
+        self.blur_task = None;
+        self.editing = false;
+        self.model.update(cx, |model, cx| {
+            if selected >= 0 {
+                model.open_suggestion(selected as usize, new_tab, cx);
+            } else {
+                model.submit_address(text + &completion, new_tab, cx);
+            }
+        });
+        self.focus_page(window, cx);
+    }
+
+    /// A suggestion was pressed: it opens, and the keyboard goes back to the page.
+    fn open_suggestion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.blur_task = None;
+        self.editing = false;
+        self.model.update(cx, |model, cx| model.open_suggestion(index, false, cx));
+        self.focus_page(window, cx);
+        cx.notify();
+    }
+
     fn on_address_event(&mut self, field: &Entity<TextField>, event: &FieldEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            FieldEvent::Submit => {
-                let text = field.read(cx).text().trim().to_owned();
-                let tab = self.active_tab(cx).map(|tab| tab.id.clone());
-                self.editing = false;
-                if let (Some(tab_id), false) = (tab, text.is_empty()) {
-                    self.run(Call::NavigationOpen { tab_id, text }, cx);
+            FieldEvent::Changed => {
+                // Typing always edits, even if the focus went missing.
+                self.editing = true;
+                self.blur_task = None;
+                let text = field.read(cx).text().to_owned();
+                self.deleting = text.len() < self.address_text.len();
+                self.address_text = text.clone();
+                let deleting = self.deleting;
+                self.model.update(cx, |model, cx| {
+                    model.suggest(&text, deleting, merlin_state::omnibox::SearchOwner::Address, None, cx);
+                });
+            }
+            FieldEvent::Key(FieldKey::Down) => self.model.update(cx, |model, cx| model.move_suggestion(1, cx)),
+            FieldEvent::Key(FieldKey::Up) => self.model.update(cx, |model, cx| model.move_suggestion(-1, cx)),
+            FieldEvent::Key(FieldKey::Tab) => {
+                let completion = self.completion(cx);
+                if !completion.is_empty() {
+                    field.update(cx, |field, cx| field.append(&completion, window, cx));
                 }
-                self.focus_page(window, cx);
             }
+            FieldEvent::Submit => self.submit_address(false, window, cx),
+            FieldEvent::Key(FieldKey::CommandReturn) => self.submit_address(true, window, cx),
             FieldEvent::Cancel => {
-                self.editing = false;
+                // Escape leaves the field; an open popover closes too.
+                self.model.update(cx, |model, cx| {
+                    model.escape_popover(cx);
+                });
+                self.end_editing(cx);
                 self.focus_page(window, cx);
             }
-            FieldEvent::Changed | FieldEvent::Key(_) | FieldEvent::Focused | FieldEvent::Blurred => {}
+            FieldEvent::Focused => self.blur_task = None,
+            FieldEvent::Blurred => {
+                // Let a click on a suggestion land before the list goes away.
+                self.blur_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(merlin_theme::motion::duration::BASE).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.end_editing(cx);
+                        cx.notify();
+                    });
+                }));
+            }
         }
         cx.notify();
     }
@@ -734,31 +823,26 @@ impl BrowserWindow {
         }
         let sidebar_header = toolbar_top + toolbar_height;
         let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, &theme);
-        let shown_url: SharedString =
-            active_tab.as_ref().map(|tab| tab.display_url.clone().unwrap_or_else(|| tab.url.clone())).unwrap_or_default().into();
-        let edit = cx.listener(|this, _, window, cx| this.edit_address(window, cx));
 
         // In the toolbar the field takes the site's colours, as the toolbar does.
         let field_theme = if side && !address_in_toolbar { (*theme).clone() } else { theme.with_roles(&chrome.roles) };
-        let address = div()
-            .id("address")
-            .flex_1()
-            .h(pt(geometry::ADDRESS))
-            .pad_x(Space::Md)
-            .flex()
-            .items_center()
-            .radius(Radius::Field)
-            .fill(Role::FillField, &field_theme)
-            .map(|field| {
-                if self.editing {
-                    field.child(self.address.clone())
-                } else {
-                    field
-                        .child(text(shown_url.clone(), TextVariant::Body, None, &field_theme))
-                        .on_mouse_down(MouseButton::Left, edit)
-                }
+        let on_edit: crate::address_field::OnEdit = {
+            let me = cx.entity().downgrade();
+            std::rc::Rc::new(move |window, cx| {
+                let _ = me.update(cx, |this, cx| this.edit_address(window, cx));
             })
-            .into_any_element();
+        };
+        let completion = self.completion(cx);
+        let address = crate::address_field::AddressField {
+            id: "address",
+            shell: side && !address_in_toolbar,
+            compact: prefs.compact_toolbar,
+            editing: self.editing,
+            completion,
+            anchors: true,
+            on_edit: on_edit.clone(),
+        }
+        .render(&self.model, &self.address, &field_theme, window, cx);
         let layout = ToolbarLayout {
             height: toolbar_height,
             compact: prefs.compact_toolbar,
@@ -831,16 +915,16 @@ impl BrowserWindow {
             let header = (peek_center - peek_inset) * 2.0;
             // The address shows here as it does in the sidebar; it's typed into in the toolbar.
             let address = (!address_in_toolbar).then(|| {
-                div()
-                    .flex_1()
-                    .h(pt(geometry::ADDRESS))
-                    .pad_x(Space::Md)
-                    .flex()
-                    .items_center()
-                    .radius(Radius::Field)
-                    .fill(Role::FillField, &theme)
-                    .child(text(shown_url.clone(), TextVariant::Body, None, &theme))
-                    .into_any_element()
+                crate::address_field::AddressField {
+                    id: "peek-address",
+                    shell: true,
+                    compact: false,
+                    editing: false,
+                    completion: String::new(),
+                    anchors: false,
+                    on_edit: on_edit.clone(),
+                }
+                .render(&self.model, &self.address, &theme, window, cx)
             });
             tabs_peek(&self.model, top, prefs.sidebar_width as f32, header, &chrome, address, window, cx)
         });
@@ -866,6 +950,12 @@ impl BrowserWindow {
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
             .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
             .child(crate::favourites::folder_popover(&self.model, window, cx))
+            .child(crate::suggestions::suggestions(
+                &self.model,
+                cx.listener(|this, index: &usize, window, cx| this.open_suggestion(*index, window, cx)),
+                window,
+                cx,
+            ))
             .children(self.peek_overlay(window, cx))
             .children(self.naming.render(&self.model.clone(), window, cx));
         content.into_any_element()
