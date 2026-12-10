@@ -222,7 +222,11 @@ pub fn swipe_area(
             });
         },
     )
+    // Pinned to the corner: an absolute box with no inset would sit where
+    // the flow leaves it, under the child, and hear nothing over it.
     .absolute()
+    .top_0()
+    .left_0()
     .size_full();
     div().id(id).relative().size_full().child(child).child(watch).into_any_element()
 }

@@ -254,8 +254,9 @@ static void WatchOpeningDrag(NSString* path) {
 //   hover LABEL MS the pointer rests on that control's middle for MS ms, then
 //                  leaves the window
 //   move X Y       (GPUI) the pointer rests at that point; at -1 -1 it leaves
-//   scroll X Y DY [DX] (GPUI) a trackpad's scroll there; negative DY is down,
-//                  negative DX is right
+//   scroll X Y DY [DX [PHASE]] (GPUI) a trackpad's scroll there; negative DY
+//                  is down, negative DX is right; PHASE (began, changed,
+//                  ended) makes it a step of a two-finger gesture
 //   drag X1 Y1 X2 Y2 [MS] (GPUI) a press carried from one point to another,
 //                  held there MS ms before it lets go
 //   type TEXT      (GPUI) TEXT typed, a key at a time, into what has focus
@@ -541,14 +542,23 @@ static void WatchPointer(NSString* path) {
         NSRect frame = AxFrame(element, window);
         result = [NSString stringWithFormat:@"%g %g %g %g", NSMinX(frame), NSMinY(frame), NSWidth(frame), NSHeight(frame)];
       }
-    } else if (gpui && [verb isEqualToString:@"scroll"] && (words.count == 4 || words.count == 5)) {
-      // "scroll X Y DY [DX]": a trackpad's scroll of DY (and DX) points at
-      // a place, as the window under the pointer gets it (a negative DY
-      // scrolls down, a negative DX right).
+    } else if (gpui && [verb isEqualToString:@"scroll"] && words.count >= 4 && words.count <= 6) {
+      // "scroll X Y DY [DX [PHASE]]": a trackpad's scroll of DY (and DX)
+      // points at a place, as the window under the pointer gets it (a
+      // negative DY scrolls down, a negative DX right). PHASE, began,
+      // changed or ended, makes it one step of a two-finger gesture.
       NSPoint screen = [window convertPointToScreen:at()];
       CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
-      int32_t dx = words.count == 5 ? (int32_t)words[4].intValue : 0;
+      int32_t dx = words.count >= 5 ? (int32_t)words[4].intValue : 0;
       CGEventRef cg = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, (int32_t)words[3].intValue, dx);
+      if (words.count == 6) {
+        NSDictionary<NSString*, NSNumber*>* phases =
+            @{@"began": @(kCGScrollPhaseBegan), @"changed": @(kCGScrollPhaseChanged), @"ended": @(kCGScrollPhaseEnded)};
+        CGEventSetIntegerValueField(cg, kCGScrollWheelEventIsContinuous, 1);
+        CGEventSetIntegerValueField(cg, kCGScrollWheelEventScrollPhase, phases[words[5]].longLongValue);
+        // Stamped now, as a trackpad's are, so a swipe's speed is its own.
+        CGEventSetTimestamp(cg, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+      }
       CGEventSetLocation(cg, CGPointMake(screen.x, top - screen.y));
       CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointer, window.windowNumber);
       CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, window.windowNumber);
