@@ -144,6 +144,15 @@ goes into phase 7's engine-change batch instead.
   pass 97 of 97.
 - [ ] 3.3 The address field's waiting-request chip (with prompts, 3.5) and
   WebKit's engine badge and menu (3.8).
+- [x] 3.4 The start page (the falcon in the space colour over the frosted
+  search card, its drifting fields, grain and area light, suggestions in
+  place, Go, Jump to a tab or file, the window's other pages or the
+  private note) and the new-tab pop-up (New tab and ⌘L's Address). The
+  site panel is Chromium's, opened by the address field's badge.
+  `test_site_panel`, `test_adblock`, `test_adblock_states`,
+  `test_defaults`, `test_identity`, 3.3's tests and the regression set
+  pass 128 of 128 on the GPUI build.
+- [ ] 3.4 The back and forward swipe arrow (`page/SwipeArrow.tsx`).
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It
