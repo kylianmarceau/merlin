@@ -399,6 +399,73 @@ impl BrowserWindow {
         Some(layer(Level::Dialog, overlay).into_any_element())
     }
 
+    /// A pop-up a page opened (`window/PopupWindow.tsx`: sign-in windows,
+    /// payment pages). It shows who it belongs to and the page, nothing
+    /// else, so it can't pass for a browser window. A video gone fullscreen
+    /// shows alone.
+    fn popup_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = theme(cx);
+        let (tab, fullscreen) = {
+            let model = self.model.read(cx);
+            (model.active_tab().cloned(), model.snapshot().is_some_and(|s| s.fullscreen.is_some()))
+        };
+        // Chromium's security state and formatting, as the address field shows them.
+        let badge = merlin_state::security::security_badge(tab.as_ref().and_then(|t| t.security));
+        let host = tab.as_ref().map_or_else(String::new, |tab| {
+            let parts = merlin_state::format::address_parts(&tab.url, tab.display_url.as_deref(), tab.display_host.as_deref());
+            merlin_state::format::left_to_right(&parts.host)
+        });
+        let tone = match badge.tone {
+            merlin_state::security::BadgeTone::SiteSecure => Role::SiteSecure,
+            merlin_state::security::BadgeTone::SiteInsecure => Role::SiteInsecure,
+            merlin_state::security::BadgeTone::Danger => Role::Danger,
+        };
+        let loading = tab.as_ref().is_some_and(|t| t.loading);
+        let model = self.model.clone();
+        let bar =
+            (!fullscreen).then(|| {
+                div()
+                    .relative()
+                    .h(pt(geometry::TITLEBAR))
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(pt(Space::Xs.value()))
+                    .pr(pt(Space::Sm.value()))
+                    .fill(Role::TitlebarBackground, &theme)
+                    .border_b(pt(geometry::HAIRLINE))
+                    .border_color(merlin_ui::style::color(theme.colors.get(Role::ToolbarDivider)))
+                    .child(merlin_ui::gesture::drag_region("popup-drag").absolute().inset_0())
+                    .child(div().w(pt(geometry::SIDEBAR_COLLAPSED_INSET)).flex_none())
+                    .child(
+                        IconButton::new("popup-site", format!("{}. Show site information", badge.label), badge.icon)
+                            .size(merlin_ui::button::IconButtonSize::Small)
+                            .tone(tone)
+                            .on_click(move |_, _, cx| {
+                                model.update(cx, |model, cx| {
+                                    model.run(Call::SiteInfo {}, cx);
+                                });
+                            }),
+                    )
+                    .child(div().flex_1().min_w_0().child(
+                        text(host, TextVariant::Label, None, &theme).overflow_hidden().text_ellipsis().whitespace_nowrap(),
+                    ))
+                    .when(loading, |bar| bar.child(text("Loading…", TextVariant::Caption, None, &theme)))
+            });
+        let page = self.page.clone().map(|page| page.into_any_element());
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .fill(Role::ContentBackground, &theme)
+            .children(bar)
+            .child(page_area(&self.model, page, window, cx))
+            .children(self.naming.render(&self.model.clone(), window, cx))
+            .into_any_element()
+    }
+
     /// Runs a browser command; a failure becomes a notice.
     fn run(&self, call: Call, cx: &mut gpui::App) {
         self.model.update(cx, |model, cx| {
@@ -602,6 +669,9 @@ impl BrowserWindow {
                 crate::trace::mark("content-appeared");
                 crate::host::content_appeared(&window_id);
             });
+        }
+        if self.model.read(cx).snapshot().is_some_and(|s| s.kind == Some(merlin_protocol::WindowKind::Popup)) {
+            return self.popup_window(window, cx);
         }
         let theme = theme(cx);
         let prefs = crate::prefs::get(cx);
@@ -816,6 +886,7 @@ fn sidebar_column(
     cx: &mut App,
 ) -> gpui::Div {
     let has_spaces = model.read(cx).state().active_space.is_some();
+    let private = model.read(cx).snapshot().is_some_and(|s| s.private);
     let inner = width - SIDE_PADDING;
     let new_tab = model.clone();
     let under_tabs = move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -849,6 +920,26 @@ fn sidebar_column(
         .flex_col()
         .gap_t(Space::Hair)
         .children(address.map(|address| div().pad_bottom(Space::Sm).flex().child(address)))
+        .children(private.then(|| {
+            let theme = theme(cx);
+            div()
+                .pad_bottom(Space::Sm)
+                .px(pt(Space::Sm.value() + Space::Hair.value()))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(pt(Space::Xs.value() + Space::Hair.value()))
+                .child(merlin_ui::icon::icon(
+                    "eye.slash",
+                    Role::IconSecondary,
+                    merlin_ui::icon::IconSize::Small,
+                    merlin_ui::icon::IconWeight::Regular,
+                    &theme,
+                    window,
+                    cx,
+                ))
+                .child(text("Private window", TextVariant::Label, Some(Role::TextSecondary), &theme))
+        }))
         .children(crate::favourites::favourite_grid(model, inner, window, cx).map(|grid| {
             // As in Ardia, a dashed rule closes the favourites.
             div().flex().flex_col().gap_t(Space::Sm).child(grid).child(DashedRule::new().inset(Space::Xs))

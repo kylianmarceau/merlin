@@ -91,7 +91,8 @@ goes into phase 7's engine-change batch instead.
   press outside to dismiss. The regression set passes 45 of 45.
 - [x] 3.1 The shell's tint and the space's gradient and texture
   (WorkspaceTint); the inactive cover and the tabs' fade.
-- [ ] 3.1 Pop-up windows and the private window label.
+- [x] 3.1 Pop-up windows and the private window label. `test_signin` and
+  the regression set pass 47 of 47.
 - [x] 3.2 The sidebar: tab rows with icons and their tones, groups,
   splits, favourite tiles and folders, New Tab, and the footer.
 - [x] 3.2 Hover cards, the tab and group menus, the tab strip with its
