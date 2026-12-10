@@ -20,14 +20,14 @@ use merlin_macos::window_state::{WindowFacts, WindowWatch};
 use merlin_protocol::vocabulary::ShellReport;
 use merlin_protocol::{Call, EngineEvent, Tab};
 use merlin_theme::Role;
-use merlin_theme::motion::spring;
+use merlin_theme::motion::{presence, spring};
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::IconButton;
 use merlin_ui::field::{FieldEvent, TextField};
-use merlin_ui::motion::use_spring;
+use merlin_ui::motion::{use_presence, use_spring};
 use merlin_ui::rule::DashedRule;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
-use merlin_ui::surface::{Elevation, Panel};
+use merlin_ui::surface::{Elevation, Level, Panel, layer};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
@@ -45,6 +45,10 @@ pub struct BrowserWindow {
     page: Option<NativeView>,
     /// The tab whose page is in the holder.
     attached: Option<String>,
+    /// The peeked page's holder and view, and whether its page is in it.
+    peek_holder: PageHolder,
+    peek_page: Option<NativeView>,
+    peek_attached: bool,
     address: Entity<TextField>,
     /// The naming dialog's field.
     naming: crate::naming::Naming,
@@ -85,6 +89,8 @@ impl BrowserWindow {
                 None
             }
         };
+        let peek_holder = PageHolder::new();
+        let peek_page = peek_holder.native_view(window, cx).ok();
         let model = WindowModel::new(window_id.clone(), cx);
         let address = cx.new(|cx| TextField::new("Search or enter address", cx));
         let naming = crate::naming::Naming::new(cx);
@@ -106,6 +112,9 @@ impl BrowserWindow {
             holder,
             page,
             attached: None,
+            peek_holder,
+            peek_page,
+            peek_attached: false,
             address,
             naming,
             editing: false,
@@ -196,6 +205,7 @@ impl BrowserWindow {
             crate::look::set_appearance(appearance, cx);
         }
         self.sync_page(cx);
+        self.sync_peek(cx);
         if focus != self.address_focus {
             self.address_focus = focus;
             self.edit_address(window, cx);
@@ -236,6 +246,157 @@ impl BrowserWindow {
             self.holder.fit();
             self.attached = Some(tab);
         }
+    }
+
+    /// Puts the peeked page in its card, once the card is in the window,
+    /// and takes it out when the peek closes.
+    fn sync_peek(&mut self, cx: &mut Context<Self>) {
+        let peeking = self.model.read(cx).snapshot().is_some_and(|s| s.peek.is_some());
+        if peeking == self.peek_attached {
+            return;
+        }
+        let Some(engine) = merlin_abi::engine() else { return };
+        if !peeking {
+            engine.detach_page(&self.window_id, "peek", self.peek_holder.raw());
+            self.peek_attached = false;
+        } else if self.peek_holder.in_window() && engine.attach_page(&self.window_id, "peek", self.peek_holder.raw()).is_some() {
+            self.peek_holder.fit();
+            self.peek_attached = true;
+        }
+    }
+
+    /// Peek (`page/PeekOverlay.tsx`): a link (the `gf` hint, `:peek`) in a
+    /// card floating over the dimmed page, read without leaving the tab.
+    /// The close button or a press outside dismiss it; Open in Tab keeps
+    /// the page as a tab beside the current one. Chromium closes it when
+    /// the tab changes, and takes Escape and ⌘↩ in the page itself.
+    fn peek_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = theme(cx);
+        let peek = self.model.read(cx).snapshot().and_then(|s| s.peek.clone());
+        // The page goes into the card once the card is drawn.
+        if peek.is_some() != self.peek_attached {
+            cx.on_next_frame(window, |this, _, cx| this.sync_peek(cx));
+        }
+        let progress = use_presence("peek-card", peek.is_some(), presence::DIALOG, theme.reduce_motion, window, cx)?;
+        let shown = merlin_ui::motion::use_latest("peek-shown", peek.clone(), window, cx)?;
+        let (opacity, shift, _) = presence::DIALOG.style(progress, false);
+        let host = merlin_state::format::display_host(&shown.url);
+        let title = if !shown.title.is_empty() {
+            shown.title.clone()
+        } else if !host.is_empty() {
+            host.clone()
+        } else {
+            "Loading…".to_owned()
+        };
+        let model = self.model.clone();
+        let close = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            model.update(cx, |model, cx| {
+                model.run(Call::PeekClose {}, cx);
+            });
+        };
+        let promote_model = self.model.clone();
+        let scrim_close = close.clone();
+        let header = div()
+            .h(pt(geometry::PEEK_HEADER))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(pt(Space::Sm.value()))
+            .pl(pt(Space::Md.value() + Space::Xs.value()))
+            .pr(pt(Space::Sm.value()))
+            .child(div().w(pt(geometry::ICON)).flex().justify_center().child(if shown.loading {
+                merlin_ui::feedback::spinner("peek-loading", true).into_any_element()
+            } else {
+                merlin_ui::icon::icon(
+                    "globe",
+                    Role::IconSecondary,
+                    merlin_ui::icon::IconSize::Small,
+                    merlin_ui::icon::IconWeight::Regular,
+                    &theme,
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        text(title.clone(), TextVariant::Body, None, &theme)
+                            .weight(merlin_ui::style::Weight::Medium)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap(),
+                    )
+                    .when(!host.is_empty() && host != title, |names| {
+                        names.child(
+                            text(host.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap(),
+                        )
+                    }),
+            )
+            .child(
+                merlin_ui::button::Button::new("peek-promote", "Open in Tab")
+                    .size(merlin_ui::button::ButtonSize::Small)
+                    .icon("arrow.up.forward.app")
+                    .on_click(move |_, _, cx| {
+                        promote_model.update(cx, |model, cx| {
+                            model.run(Call::PeekPromote {}, cx);
+                        });
+                    }),
+            )
+            .child(IconButton::new("peek-close", "Close Peek", "xmark").on_click(close));
+        let page = self.peek_page.clone().map(|page| page.into_any_element());
+        let card = Panel::new()
+            .fill(Role::SurfaceDialog)
+            .radius(Radius::Dialog)
+            .elevation(Elevation::Dialog)
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            // Inset so the page's corners (rounded by Chromium) sit inside the card's.
+            .child(
+                div()
+                    .flex_1()
+                    .mx(pt(Space::Sm.value()))
+                    .mb(pt(Space::Sm.value()))
+                    .fill(Role::ContentBackground, &theme)
+                    .children(page),
+            );
+        let overlay = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .id("peek-scrim")
+                    .absolute()
+                    .inset_0()
+                    .fill(Role::Scrim, &theme)
+                    .opacity(progress as f32)
+                    .on_click(scrim_close),
+            )
+            .child(
+                div()
+                    .id("peek-card")
+                    .role(gpui::Role::Dialog)
+                    .aria_label(SharedString::from(format!("Peek: {title}")))
+                    .relative()
+                    .w(gpui::relative(0.84))
+                    .h(gpui::relative(0.88))
+                    .top(pt(shift as f32))
+                    .opacity(opacity as f32)
+                    .child(card),
+            );
+        Some(layer(Level::Dialog, overlay).into_any_element())
     }
 
     /// Runs a browser command; a failure becomes a notice.
@@ -612,6 +773,7 @@ impl BrowserWindow {
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
             .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
             .child(crate::favourites::folder_popover(&self.model, window, cx))
+            .children(self.peek_overlay(window, cx))
             .children(self.naming.render(&self.model.clone(), window, cx));
         content.into_any_element()
     }
