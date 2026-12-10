@@ -1,16 +1,21 @@
 //! Builds libMerlinNative.a, the Swift the GPUI shell keeps (decision D8 of
-//! docs/GPUI_PORT_PLAN.md): WebKit's pages from packages/webkit/macos and
-//! the C interface in shell/native. Linked whole, so Chromium finds its
+//! docs/GPUI_PORT_PLAN.md): WebKit's pages from packages/webkit/macos, the
+//! first-run film from packages/shell/macos, and the C interface in
+//! shell/native. Linked whole, so Chromium finds its
 //! Objective-C classes (MerlinWebKitData) by name.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SOURCES: [&str; 4] = [
+const SOURCES: [&str; 8] = [
     "../../../packages/webkit/macos/WebKitPages.swift",
     "../../../packages/webkit/macos/WebKitPictureInPicture.swift",
     "../../../packages/webkit/macos/WebKitIconCache.swift",
     "../../native/WebKitBridge.swift",
+    "../../../packages/shell/macos/WelcomeFilmView.swift",
+    "../../../packages/shell/macos/FlightCanvas.swift",
+    "../../../packages/shell/macos/FlightRenderer.swift",
+    "../../native/FilmBridge.swift",
 ];
 
 /// The oldest macOS Merlin runs on (`LSMinimumSystemVersion`).
@@ -64,7 +69,9 @@ fn main() {
     let toolchain = Path::new(&swiftc_path).parent().and_then(Path::parent).expect("swiftc is in a toolchain's bin");
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     println!("cargo:rustc-link-search=native={}", toolchain.join("lib/swift/macosx").display());
-    for framework in ["WebKit", "CryptoKit", "AppKit", "Foundation"] {
+    for framework in
+        ["WebKit", "CryptoKit", "AppKit", "Foundation", "Metal", "MetalKit", "AVFoundation", "CoreMedia", "QuartzCore"]
+    {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

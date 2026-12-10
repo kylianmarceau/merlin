@@ -12,6 +12,7 @@
 pub mod dates;
 pub mod defaults;
 pub mod files;
+pub mod film;
 pub mod input;
 pub mod menus;
 pub mod page;

@@ -5,7 +5,7 @@ import simd
 /// Dragging holds the cut while the real-time particle clock keeps running.
 final class FlightCanvas: MTKView, MTKViewDelegate {
   var onHold: ((Bool) -> Void)?
-  weak var journey: MerlinSnowJourney?
+  weak var journey: FlightOpeningCapture?
   var onRendererNeeded: (() -> Void)?
   private var renderer: FlightRenderer?
   private var idleRelease: DispatchWorkItem?

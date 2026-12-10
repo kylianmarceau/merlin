@@ -42,7 +42,7 @@ final class MerlinJourneyPage: ExpoView {
   }
 }
 
-final class MerlinSnowJourney: ExpoView {
+final class MerlinSnowJourney: ExpoView, FlightOpeningCapture {
   fileprivate let pages = NSHashTable<MerlinJourneyPage>.weakObjects()
   var stops: [MerlinTerrainStop] = [] { didSet { bindScroll(); update() } }
   var still = false { didSet { update() } }
