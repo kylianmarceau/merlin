@@ -30,6 +30,8 @@ pub struct WindowModel {
     /// When tabs' hover cards open and close.
     pub(crate) cards: crate::hover_card::CardGate,
     pub(crate) card_timer: Option<gpui::Task<()>>,
+    /// The peeking tabs sliding away a moment after the pointer left them.
+    pub(crate) peek_close: Option<gpui::Task<()>>,
     /// Which space shows, and the tabs that join it.
     spaces: SpaceManager,
     /// Rows of the sidebar's list being dragged.
@@ -64,6 +66,7 @@ impl WindowModel {
                 finishing_timer: None,
                 cards: crate::hover_card::card_gate(),
                 card_timer: None,
+                peek_close: None,
                 spaces: SpaceManager::default(),
                 row_drags: crate::row_drag::RowDrags::default(),
                 tile_drags: crate::tile_drag::TileDrags::default(),

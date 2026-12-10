@@ -156,7 +156,34 @@ impl WindowModel {
 
     // The hidden tabs peeking in from the window's edge.
 
+    /// The pointer reached the edge, or came back to the peeking tabs.
+    pub fn peek(&mut self, cx: &mut Context<Self>) {
+        self.peek_close = None;
+        let hidden = self.snapshot().is_some_and(|s| s.modal.sidebar_hidden == Some(true) && s.fullscreen != Some(true));
+        if hidden && !self.state().peeking {
+            self.update_state(cx, |state| state.peeking = true);
+        }
+    }
+
+    /// The pointer left the peeking tabs: they slide away shortly, unless
+    /// the address is being typed in.
+    pub fn unpeek(&mut self, cx: &mut Context<Self>) {
+        if self.peek_close.is_some() || !self.state().peeking {
+            return;
+        }
+        self.peek_close = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(merlin_theme::motion::duration::PEEK_CLOSE).await;
+            let _ = this.update(cx, |model, cx| {
+                model.peek_close = None;
+                if model.state().omnibox.is_none() && model.state().peeking {
+                    model.update_state(cx, |state| state.peeking = false);
+                }
+            });
+        }));
+    }
+
     pub fn end_peek(&mut self, cx: &mut Context<Self>) {
+        self.peek_close = None;
         if self.state().peeking {
             self.update_state(cx, |state| state.peeking = false);
         }

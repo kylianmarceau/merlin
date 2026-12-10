@@ -10,8 +10,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton, NativeView,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
+    NativeView, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder,
 };
 use merlin_macos::page::PageHolder;
 use merlin_macos::root::HostWindow;
@@ -19,11 +20,15 @@ use merlin_macos::window_state::{WindowFacts, WindowWatch};
 use merlin_protocol::vocabulary::ShellReport;
 use merlin_protocol::{Call, EngineEvent, Tab};
 use merlin_theme::Role;
+use merlin_theme::motion::spring;
 use merlin_theme::tokens::geometry;
+use merlin_ui::button::IconButton;
 use merlin_ui::field::{FieldEvent, TextField};
+use merlin_ui::motion::use_spring;
 use merlin_ui::rule::DashedRule;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
+use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
 
@@ -512,7 +517,9 @@ impl BrowserWindow {
                 if self.editing {
                     field.child(self.address.clone())
                 } else {
-                    field.child(text(shown_url, TextVariant::Body, None, &field_theme)).on_mouse_down(MouseButton::Left, edit)
+                    field
+                        .child(text(shown_url.clone(), TextVariant::Body, None, &field_theme))
+                        .on_mouse_down(MouseButton::Left, edit)
                 }
             })
             .into_any_element();
@@ -564,74 +571,31 @@ impl BrowserWindow {
                 .child(page_area)
                 .children(status),
         );
-        let has_spaces = self.model.read(cx).state().active_space.is_some();
         let sidebar = side.then(|| {
-            let model = self.model.clone();
-            let under_tabs = cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                if event.click_count() == 2 {
-                    this.model.update(cx, |model, cx| model.open_new_tab(cx));
-                }
-            });
-            div()
-                .relative()
-                .w(pt(prefs.sidebar_width as f32))
-                .h_full()
-                .pt(pt(sidebar_header))
-                .pad_x(Space::Sm)
-                .flex()
-                .flex_col()
-                .gap_t(Space::Hair)
-                .children(sidebar_address.map(|address| div().pad_bottom(Space::Sm).flex().child(address)))
-                .children(
-                    crate::favourites::favourite_grid(&self.model, prefs.sidebar_width as f32 - SIDE_PADDING, window, cx).map(
-                        |grid| {
-                            // As in Ardia, a dashed rule closes the favourites.
-                            div().flex().flex_col().gap_t(Space::Sm).child(grid).child(DashedRule::new().inset(Space::Xs))
-                        },
-                    ),
-                )
-                .child(div().flex_1().min_h_0().child(crate::slide::space_slide(
-                    "sidebar-slide",
-                    &self.model,
-                    prefs.sidebar_width as f32 - SIDE_PADDING,
-                    has_spaces,
-                    move |slide, window, cx| {
-                        // Spaces, as in Arc: the space's heading over its tabs, which slide with two fingers.
-                        div()
-                            .relative()
-                            .left(pt(slide.x))
-                            .opacity(slide.opacity)
-                            .size_full()
-                            .flex()
-                            .flex_col()
-                            .children(crate::spaces::space_heading(&model, window, cx))
-                            .child(
-                                div()
-                                    .id("tab-list")
-                                    .flex_shrink(1.0)
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .child(crate::sidebar::tab_list(&model, window, cx)),
-                            )
-                            .child(div().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(&model, window, cx)))
-                            // Double-clicking the empty space under the tabs opens a new one, as in Arc.
-                            .child(div().id("under-tabs").flex_1().on_click(under_tabs))
-                            .into_any_element()
-                    },
-                    window,
-                    cx,
-                )))
-                .child(div().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(
-                    &self.model,
-                    prefs.sidebar_width as f32 - SIDE_PADDING,
-                    window,
-                    cx,
-                )))
+            sidebar_column(&self.model, prefs.sidebar_width as f32, SidebarTop::Pad(sidebar_header), sidebar_address, window, cx)
                 .child(crate::resize_edge::resize_edge(sidebar_header, window, cx))
         });
         let strip = (tabs_shown && top).then(|| {
             let width = f32::from(window.viewport_size().width);
-            crate::strip::tab_strip(&self.model, &chrome, width, window, cx)
+            crate::strip::tab_strip(&self.model, &chrome, width, false, window, cx)
+        });
+        // The hidden tabs come in from the edge the pointer reaches.
+        let peek = peekable.then(|| {
+            let header = (peek_center - peek_inset) * 2.0;
+            // The address shows here as it does in the sidebar; it's typed into in the toolbar.
+            let address = (!address_in_toolbar).then(|| {
+                div()
+                    .flex_1()
+                    .h(pt(geometry::ADDRESS))
+                    .pad_x(Space::Md)
+                    .flex()
+                    .items_center()
+                    .radius(Radius::Field)
+                    .fill(Role::FillField, &theme)
+                    .child(text(shown_url.clone(), TextVariant::Body, None, &theme))
+                    .into_any_element()
+            });
+            tabs_peek(&self.model, top, prefs.sidebar_width as f32, header, &chrome, address, window, cx)
         });
         let shell = tabs_shown;
         let content = div()
@@ -644,10 +608,202 @@ impl BrowserWindow {
             .children(sidebar)
             .child(card)
             .children(strip)
+            .children(peek)
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
             .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
             .child(crate::favourites::folder_popover(&self.model, window, cx))
             .children(self.naming.render(&self.model.clone(), window, cx));
         content.into_any_element()
     }
+}
+
+/// What sits above the sidebar's content: room for the toolbar's line, or
+/// in the peeking sidebar a header of this height with Keep Sidebar Open.
+#[derive(Clone, Copy)]
+enum SidebarTop {
+    Pad(f32),
+    Floating(f32),
+}
+
+/// The sidebar's column: the address, the favourites, the space's tabs and
+/// the footer (`tabs/Sidebar.tsx`), in the window or peeking in over it.
+fn sidebar_column(
+    model: &Entity<WindowModel>,
+    width: f32,
+    top: SidebarTop,
+    address: Option<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Div {
+    let has_spaces = model.read(cx).state().active_space.is_some();
+    let inner = width - SIDE_PADDING;
+    let new_tab = model.clone();
+    let under_tabs = move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+        if event.click_count() == 2 {
+            new_tab.update(cx, |model, cx| model.open_new_tab(cx));
+        }
+    };
+    let list_model = model.clone();
+    let column = div().relative().w(pt(width)).h_full();
+    let column = match top {
+        SidebarTop::Pad(header) => column.pt(pt(header)),
+        SidebarTop::Floating(header) => {
+            let keep = model.clone();
+            column.child(
+                div().h(pt(header)).flex().flex_row().items_center().justify_end().px(pt(Space::Sm.value())).child(
+                    IconButton::new("peek-keep-open", "Keep sidebar open", "sidebar.left")
+                        .tip(Some(TooltipSpec::new("Keep sidebar open").keys(["⌘", "S"])))
+                        .on_click(move |_, _, cx| {
+                            keep.update(cx, |model, cx| {
+                                model.end_peek(cx);
+                                model.command("sidebar", cx);
+                            });
+                        }),
+                ),
+            )
+        }
+    };
+    column
+        .pad_x(Space::Sm)
+        .flex()
+        .flex_col()
+        .gap_t(Space::Hair)
+        .children(address.map(|address| div().pad_bottom(Space::Sm).flex().child(address)))
+        .children(crate::favourites::favourite_grid(model, inner, window, cx).map(|grid| {
+            // As in Ardia, a dashed rule closes the favourites.
+            div().flex().flex_col().gap_t(Space::Sm).child(grid).child(DashedRule::new().inset(Space::Xs))
+        }))
+        .child(div().flex_1().min_h_0().child(crate::slide::space_slide(
+            "sidebar-slide",
+            model,
+            inner,
+            has_spaces,
+            move |slide, window, cx| {
+                // Spaces, as in Arc: the space's heading over its tabs, which slide with two fingers.
+                div()
+                    .relative()
+                    .left(pt(slide.x))
+                    .opacity(slide.opacity)
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(crate::spaces::space_heading(&list_model, window, cx))
+                    .child(div().id("tab-list").flex_shrink(1.0).min_h_0().overflow_y_scroll().child(crate::sidebar::tab_list(
+                        &list_model,
+                        window,
+                        cx,
+                    )))
+                    .child(div().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(&list_model, window, cx)))
+                    // Double-clicking the empty space under the tabs opens a new one, as in Arc.
+                    .child(div().id("under-tabs").flex_1().on_click(under_tabs))
+                    .into_any_element()
+            },
+            window,
+            cx,
+        )))
+        .child(div().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(model, inner, window, cx)))
+}
+
+/// The hidden tabs, as in Dia and Arc: a thin strip at the edge the pointer
+/// reaches (thinner where the screen stops it) brings them in, over the
+/// page in a floating card of the shell's colour, on the sidebar's spring.
+/// They stay while the pointer is on them or within a little of them, and
+/// slide away a moment after it leaves; Keep Sidebar Open keeps them.
+#[allow(clippy::too_many_arguments, reason = "the peek's facts, each read once")]
+fn tabs_peek(
+    model: &Entity<WindowModel>,
+    top: bool,
+    sidebar_width: f32,
+    header: f32,
+    chrome: &merlin_theme::chrome::SiteChrome,
+    address: Option<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (peeking, edges) = {
+        let state = model.read(cx).state();
+        (state.peeking, state.screen_edges)
+    };
+    let reduce = theme(cx).reduce_motion;
+    let at_edge = if top { edges.1 } else { edges.0 };
+    let edge = if at_edge { geometry::EDGE_STRIP } else { geometry::EDGE_STRIP_WIDE };
+    // In and out on the same spring, so leaving keeps the feel of arriving; it doesn't overshoot on the way out.
+    let raw = use_spring("tabs-peek", spring::SIDEBAR, if peeking { 1.0 } else { 0.0 }, reduce, window, cx) as f32;
+    let progress = if peeking { raw } else { raw.max(0.0) };
+    let mut layer = div().absolute().inset_0();
+    if !peeking {
+        let reach = model.clone();
+        layer = layer.child(
+            div()
+                .id("peek-edge")
+                .absolute()
+                .top_0()
+                .left_0()
+                .map(|strip| if top { strip.right_0().h(pt(edge)) } else { strip.bottom_0().w(pt(edge)) })
+                .on_hover(move |over, _, cx| {
+                    if *over {
+                        reach.update(cx, |model, cx| model.peek(cx));
+                    }
+                }),
+        );
+    }
+    if !peeking && progress <= 0.002 {
+        return layer.into_any_element();
+    }
+    let watch = model.clone();
+    let hover = move |over: &bool, _: &mut Window, cx: &mut App| {
+        watch.update(cx, |model, cx| if *over { model.peek(cx) } else { model.unpeek(cx) });
+    };
+    let inset = Space::Xs.value() + Space::Hair.value();
+    let card = || {
+        div().child(
+            Panel::new()
+                .fill(Role::SidebarFallback)
+                .radius(Radius::Window)
+                .elevation(Elevation::Popover)
+                .border(Some(Role::ContentBorder))
+                .absolute()
+                .inset_0(),
+        )
+    };
+    let area = if top {
+        let width = f32::from(window.viewport_size().width) - inset * 2.0;
+        let shift = -(geometry::STRIP + geometry::STRIP_PEEK_TOP * 2.0) * (1.0 - progress);
+        div()
+            .id("strip-peek")
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(pt(shift))
+            .h(pt(geometry::STRIP + geometry::STRIP_PEEK_TOP + geometry::PEEK_SLACK))
+            .on_hover(hover)
+            .child(
+                card()
+                    .absolute()
+                    .top(pt(geometry::STRIP_PEEK_TOP))
+                    .left(pt(inset))
+                    .w(pt(width))
+                    .h(pt(geometry::STRIP))
+                    .child(crate::strip::tab_strip(model, chrome, width, true, window, cx)),
+            )
+    } else {
+        let shift = -(sidebar_width + inset * 2.0) * (1.0 - progress);
+        div()
+            .id("sidebar-peek")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(pt(shift))
+            .w(pt(sidebar_width + inset + geometry::PEEK_SLACK))
+            .on_hover(hover)
+            .child(card().absolute().top(pt(inset)).bottom(pt(inset)).left(pt(inset)).w(pt(sidebar_width)).child(sidebar_column(
+                model,
+                sidebar_width,
+                SidebarTop::Floating(header),
+                address,
+                window,
+                cx,
+            )))
+    };
+    layer.child(area).into_any_element()
 }

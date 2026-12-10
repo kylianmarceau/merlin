@@ -87,8 +87,8 @@ goes into phase 7's engine-change batch instead.
   traffic lights on the toolbar's line, the front tab's title). On the
   GPUI build `test_tabs`, `test_interface`, `test_keys`, `test_hints`,
   `test_crash`, `test_private` and `test_session` pass 43 of 44.
-- [ ] 3.1 Pop-up windows, the private window label, WorkspaceTint, peek
-  and the inactive fade.
+- [ ] 3.1 Pop-up windows, the private window label, WorkspaceTint, the
+  link peek card and the inactive fade.
 - [x] 3.2 The sidebar: tab rows with icons and their tones, groups,
   splits, favourite tiles and folders, New Tab, and the footer.
 - [x] 3.2 Hover cards, the tab and group menus, the tab strip with its
@@ -112,7 +112,9 @@ goes into phase 7's engine-change batch instead.
   move to a window of their own. The regression set passes 36 of 36.
 - [x] 3.2 The folder pop-over; a folder's Rename and Ungroup now find it.
   The regression set with `test_groups` and `test_peek` passes 45 of 45.
-- [ ] 3.2 A new tile's pop; the media player, sidebar bookmarks and peek.
+- [x] 3.2 The hidden tabs peeking in from the window's edge, beside or on
+  top. The regression set with `test_groups` and `test_peek` passes 45 of 45.
+- [ ] 3.2 A new tile's pop; the media player and sidebar bookmarks.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

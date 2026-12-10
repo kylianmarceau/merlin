@@ -226,6 +226,9 @@ static void WatchOpeningDrag(NSString* path) {
 //   find LABEL     "X Y W H" of the control with that accessible label
 //   hover LABEL MS the pointer rests on that control's middle for MS ms, then
 //                  leaves the window
+//   move X Y       (GPUI) the pointer rests at that point; at -1 -1 it leaves
+//   drag X1 Y1 X2 Y2 [MS] (GPUI) a press carried from one point to another,
+//                  held there MS ms before it lets go
 //   texts          every piece of text drawn, one per line (a tooltip's too)
 //   snap H PATH    the window's top H points, drawn into a PNG at PATH
 // X and Y are points from the window's top left. The answer goes in <file>.result.
@@ -401,6 +404,13 @@ static void WatchPointer(NSString* path) {
           MoveGpuiPointer(root, window, NSMakePoint(-100000, -100000));
         });
       }
+    } else if (gpui && [verb isEqualToString:@"move"]) {
+      // The pointer brought to a point and left there, as a hand rests it
+      // (at the window's edge, say); "move -1 -1" takes it out of the window.
+      NSPoint point = at();
+      BOOL away = words[1].doubleValue < 0 && words[2].doubleValue < 0;
+      MoveTestPointer(away ? NSMakePoint(-100000, -100000) : [window convertPointToScreen:point], away ? 0 : window.windowNumber);
+      MoveGpuiPointer(root, window, away ? NSMakePoint(-100000, -100000) : point);
     } else if (gpui && [verb isEqualToString:@"click"]) {
       // A press GPUI's view gets as a background window's first click would.
       // The pointer gets there first, as a hand's would: GPUI presses what

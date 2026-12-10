@@ -35,6 +35,7 @@ use merlin_ui::menu::context_menu;
 use merlin_ui::motion::{use_eased, use_presence, use_spring};
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
+use merlin_ui::surface::{Elevation, Panel};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::hover_card::with_hover_card;
@@ -99,7 +100,16 @@ fn tab_label(tab: &Tab, title: &str) -> String {
 }
 
 /// The strip, `width` wide, across the top of the window.
-pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The strip; `floating` is it peeking in over the page with the tabs
+/// hidden: no toolbar to join, so the active tab is a pill, and no chip.
+pub fn tab_strip(
+    model: &Entity<WindowModel>,
+    chrome: &SiteChrome,
+    width: f32,
+    floating: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let theme = theme(cx);
     let state = model.read(cx);
     let Some(snapshot) = state.snapshot().cloned() else { return div().into_any_element() };
@@ -110,7 +120,7 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
     let memory = window.use_keyed_state("strip-memory", cx, |_, _| Memory::default());
     let remembered = *memory.read(cx);
     // The space showing sits at the end, before downloads.
-    let chip = crate::spaces::space_chip_width(model, window, cx);
+    let chip = if floating { 0.0 } else { crate::spaces::space_chip_width(model, window, cx) };
     let chip_room = if chip > 0.0 { chip + space::XS * 2.0 } else { 0.0 };
     let room =
         (width - LEFT - RIGHT - geometry::CONTROL - chip_room - if private { geometry::ICON_SMALL + space::SM } else { 0.0 })
@@ -139,10 +149,15 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
     };
     let (slots, place) = drag_slots(&full, &layout, drag.as_ref(), &METRICS);
     model.update(cx, |model, _| model.strip_drawn(layout.clone(), METRICS, place));
-    let joined_item = layout.open.iter().find(|i| i.holds(active_id.as_deref()));
+    let joined_item = layout.open.iter().find(|i| !floating && i.holds(active_id.as_deref()));
     let joined = joined_item.and_then(|i| item_slot(i, &slots));
-    let drawn =
-        Drawn { slots: &slots, drag: drag.as_ref(), lifted: lifted.as_ref(), joined_key: joined_item.map(|i| i.key.as_str()) };
+    let drawn = Drawn {
+        slots: &slots,
+        drag: drag.as_ref(),
+        lifted: lifted.as_ref(),
+        joined_key: joined_item.map(|i| i.key.as_str()),
+        floating,
+    };
     let site = theme.with_roles(&chrome.roles);
     let tabs = tabs_drawn(model, &layout, &drawn, active_id.as_deref(), joined, chrome, &site, &theme, window, cx);
     let plus_x = if layout.scrolls { layout.lane } else { layout.end } + METRICS.gap;
@@ -216,7 +231,7 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
                     model,
                     room,
                     // Crowded tabs scroll sideways under two fingers themselves, so then the swipe is theirs.
-                    has_spaces && !layout.scrolls && drag.is_none(),
+                    has_spaces && !layout.scrolls && drag.is_none() && !floating,
                     move |slide, _, _| {
                         div()
                             .absolute()
@@ -233,7 +248,9 @@ pub fn tab_strip(model: &Entity<WindowModel>, chrome: &SiteChrome, width: f32, w
                     cx,
                 )))
                 .children(
-                    crate::spaces::space_chip(model, window, cx)
+                    (!floating)
+                        .then(|| crate::spaces::space_chip(model, window, cx))
+                        .flatten()
                         .map(|chip| div().h(pt(geometry::STRIP)).flex().items_center().mx(pt(space::XS)).child(chip)),
                 )
                 .child(div().flex().items_center().child(crate::footer::downloads_button(model, cx))),
@@ -250,6 +267,7 @@ struct Drawn<'a> {
     lifted: Option<&'a StripItem>,
     /// The item on the joined shape.
     joined_key: Option<&'a str>,
+    floating: bool,
 }
 
 #[allow(clippy::too_many_arguments, reason = "the strip's facts, each read once")]
@@ -316,6 +334,7 @@ fn tabs_drawn(
                 split_side: split && i > 0,
                 drag_fill: fill,
                 lifted: dragging.is_some_and(|d| d.out && d.tab_id == tab.id),
+                pill: drawn.floating && active,
             };
             layer = layer.child(strip_tab(model, tab, slot, active, &marks, look, window, cx));
         }
@@ -436,6 +455,8 @@ struct Marks<'a> {
     drag_fill: Option<gpui::Hsla>,
     /// Pulled out of the tabs: it fades while the page shows where it can go.
     lifted: bool,
+    /// The active tab drawn as a white pill, when there is no toolbar for it to join.
+    pill: bool,
 }
 
 #[allow(clippy::too_many_arguments, reason = "a tab's facts, each read once")]
@@ -541,6 +562,17 @@ fn strip_tab(
         .size_full()
         .opacity(there as f32)
         .when_some(marks.drag_fill, |view, fill| view.child(face(face_inset).bg(fill)))
+        .when(marks.pill && !pinned && !dragging, |view| {
+            view.child(
+                Panel::new()
+                    .fill(Role::TabActive)
+                    .radius(Radius::Tab)
+                    .elevation(Elevation::Tab)
+                    .border(Some(Role::TabActiveBorder))
+                    .absolute()
+                    .inset_0(),
+            )
+        })
         .when(pinned && active && !dragging, |view| {
             view.child(
                 face(geometry::STRIP_PIN_INSET)

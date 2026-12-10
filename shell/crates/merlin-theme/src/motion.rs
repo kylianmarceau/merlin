@@ -33,6 +33,8 @@ pub mod duration {
     /// A hover card stays this long after the pointer leaves its tab, so
     /// the pointer can cross to it.
     pub const HOVER_CARD_CLOSE: Duration = ms(200);
+    /// How long peeking tabs stay once the pointer leaves them.
+    pub const PEEK_CLOSE: Duration = ms(200);
     /// A press this long on Back or Forward shows the history.
     pub const HOLD_MENU: Duration = ms(450);
     /// How long a command result or error shows in the status line.
