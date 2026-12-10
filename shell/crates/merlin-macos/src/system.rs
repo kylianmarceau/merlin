@@ -121,6 +121,13 @@ pub fn haptic(kind: Haptic) {
     }
 }
 
+/// macOS draws Liquid Glass (`LiquidGlass.available` in `ShellGlass.swift`):
+/// macOS 26 and later, where `NSGlassEffectView` exists.
+pub fn liquid_glass() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| AnyClass::get(c"NSGlassEffectView").is_some())
+}
+
 /// The release this app is (`MerlinVersion` in its Info.plist), or `None`
 /// for a development build.
 pub fn release_version() -> Option<String> {

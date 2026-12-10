@@ -1,11 +1,12 @@
 //! What colours the window's shell, under the tabs (`BrowserWindow.tsx`'s
-//! `ShellTint` and `ui/WorkspaceTint.tsx`): the base tint, or a site's own
-//! shell colour; under that tint the space's gradient and texture; and over
-//! both, while the window isn't in front, an opaque lighter cover.
+//! `ShellTint` and `ui/WorkspaceTint.tsx`): with Glass the desktop through
+//! the sidebar's vibrancy; over it the base tint, or a site's own shell
+//! colour; under that tint the space's gradient and texture; and over all
+//! of them, while the window isn't in front, an opaque lighter cover.
 
 use gpui::{
-    AnyElement, App, Bounds, PathBuilder, Pixels, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
-    prelude::*,
+    AnyElement, App, Bounds, PathBuilder, Pixels, VisualEffectBlending, VisualEffectMaterial, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, point, prelude::*, visual_effect,
 };
 use merlin_state::workspace_theme::{WorkspaceTheme, stretched_ramp};
 use merlin_theme::Role;
@@ -28,6 +29,8 @@ pub fn shell_backdrop(
     div()
         .absolute()
         .inset_0()
+        // Glass lets the desktop through the shell; Classic is solid.
+        .when(theme.glass.translucent, |layers| layers.child(vibrancy(VisualEffectBlending::BehindWindow)))
         .child(div().absolute().inset_0().bg(color(tint)).children(space.map(|space| {
             canvas(|_, _, _| {}, move |bounds, (), window, _| paint_workspace(&space, bounds, window)).absolute().inset_0()
         })))
@@ -35,6 +38,11 @@ pub fn shell_backdrop(
             layers.child(div().absolute().inset_0().bg(color(theme.colors.get(Role::ShellInactive))).opacity(inactive as f32))
         })
         .into_any_element()
+}
+
+/// The sidebar's material, filling its parent.
+pub fn vibrancy(blending: VisualEffectBlending) -> impl IntoElement {
+    visual_effect(VisualEffectMaterial::Sidebar).blending(blending).absolute().inset_0()
 }
 
 /// The space's gradient, one to three colours at its angle, and its texture's lines.

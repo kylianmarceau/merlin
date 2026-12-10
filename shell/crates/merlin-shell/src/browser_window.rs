@@ -20,7 +20,7 @@ use merlin_protocol::vocabulary::ShellReport;
 use merlin_protocol::{Call, EngineEvent, Tab, TabEngine};
 use merlin_theme::Role;
 use merlin_theme::motion::{presence, spring};
-use merlin_theme::tokens::geometry;
+use merlin_theme::tokens::{geometry, radius};
 use merlin_ui::button::IconButton;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
 use merlin_ui::motion::{use_eased, use_presence, use_spring};
@@ -851,6 +851,7 @@ impl Render for BrowserWindow {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.render_content(window, cx))) {
                 Ok(content) => {
                     self.report_ready(window, cx);
+                    let content = self.space_glass(content, cx);
                     return merlin_ui::dismiss::window_root(content, window, cx).into_any_element();
                 }
                 Err(payload) => {
@@ -864,6 +865,27 @@ impl Render for BrowserWindow {
 }
 
 impl BrowserWindow {
+    /// The window's glass in the colour of the space it shows, when that
+    /// space has its own (`useGlassLook(spaceColor)` in `App.tsx`). Pop-overs
+    /// and tooltips, drawn over the window, keep the workspace colour.
+    fn space_glass(&self, content: gpui::AnyElement, cx: &App) -> gpui::AnyElement {
+        let prefs = crate::prefs::get(cx);
+        let space = self.model.read(cx).state().active_space.clone();
+        let colour = space
+            .and_then(|id| prefs.spaces.iter().find(|s| s.id == id))
+            .and_then(|s| s.theme.as_ref())
+            .and_then(|t| t.stops.first().cloned());
+        let Some(colour) = colour else { return content };
+        let glass = crate::look::glass_for(&prefs, Some(&colour));
+        let current = merlin_ui::style::theme(cx);
+        if current.glass == glass {
+            return content;
+        }
+        let mut scoped = (*current).clone();
+        scoped.glass = glass;
+        merlin_ui::style::ThemeScope::new(scoped, content).into_any_element()
+    }
+
     fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.model.read(cx).state().fail_in_render {
             self.model.update(cx, |model, cx| model.update_state(cx, |state| state.fail_in_render = false));
@@ -1303,16 +1325,30 @@ fn tabs_peek(
         watch.update(cx, |model, cx| if *over { model.peek(cx) } else { model.unpeek(cx) });
     };
     let inset = Space::Xs.value() + Space::Hair.value();
+    // A floating card in the shell's glass and colour (`FloatingShell`).
+    let look = merlin_ui::style::theme(cx);
+    let tint = merlin_theme::chrome::shell_tint_for(look.colors.get(Role::ShellTint), &look.glass);
+    let translucent = look.glass.translucent;
     let card = || {
-        div().child(
-            Panel::new()
-                .fill(Role::SidebarFallback)
-                .radius(Radius::Window)
-                .elevation(Elevation::Popover)
-                .border(Some(Role::ContentBorder))
-                .absolute()
-                .inset_0(),
-        )
+        div()
+            .child(
+                Panel::new()
+                    .fill(Role::SidebarFallback)
+                    .radius(Radius::Window)
+                    .elevation(Elevation::Popover)
+                    .border(Some(Role::ContentBorder))
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(pt(radius::WINDOW))
+                    .overflow_hidden()
+                    .when(translucent, |cover| cover.child(crate::shell_tint::vibrancy(gpui::VisualEffectBlending::WithinWindow)))
+                    .child(div().absolute().inset_0().bg(merlin_ui::style::color(tint))),
+            )
     };
     let area = if top {
         let width = f32::from(window.viewport_size().width) - inset * 2.0;

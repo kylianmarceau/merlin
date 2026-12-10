@@ -1,14 +1,19 @@
 //! The theme every window draws with: Merlin's appearance from the latest
-//! snapshot, resolved against macOS's dark mode and its accessibility
-//! display options, and redrawn when any of them changes.
+//! snapshot and the glass from Settings › Appearance, resolved against
+//! macOS's dark mode and its accessibility display options, and redrawn
+//! when any of them changes.
 
 use gpui::{App, Global, WindowAppearance};
 use merlin_macos::root::Appearance as RootAppearance;
 use merlin_macos::system::{self, DisplayOptions};
 use merlin_protocol::Appearance;
 use merlin_protocol::vocabulary::AppearanceMode;
+use merlin_state::ShellPrefs;
 use merlin_theme::Theme;
-use merlin_theme::chrome::classic_look;
+use merlin_theme::chrome::GlassLook;
+use merlin_theme::color::Rgba;
+
+use crate::prefs::Prefs;
 
 #[derive(Default)]
 struct Look {
@@ -28,7 +33,21 @@ pub fn install(cx: &mut App) {
             refresh(cx);
         });
     });
+    cx.observe_global::<Prefs>(refresh).detach();
     refresh(cx);
+}
+
+/// The glass a window draws with (`useGlassLook`); `space_color` is the
+/// colour of the space it shows, if that space has its own.
+pub fn glass_for(prefs: &ShellPrefs, space_color: Option<&str>) -> GlassLook {
+    let choice = merlin_state::glass::glass_look(prefs, system::liquid_glass(), space_color);
+    GlassLook {
+        on: choice.on,
+        translucent: choice.translucent,
+        tint: choice.tint,
+        transparency: choice.transparency,
+        workspace_color: choice.workspace_color.as_deref().and_then(Rgba::parse),
+    }
 }
 
 /// Merlin's appearance, from a snapshot.
@@ -47,20 +66,18 @@ pub fn system_appearance_changed(cx: &mut App) {
 }
 
 /// The theme for `appearance` under these system settings.
-fn resolve(appearance: Option<Appearance>, system_dark: bool, options: DisplayOptions) -> Theme {
+fn resolve(appearance: Option<Appearance>, system_dark: bool, options: DisplayOptions, glass: GlassLook) -> Theme {
     let fallback = Theme::default();
     let appearance =
         appearance.unwrap_or(Appearance { mode: AppearanceMode::System, accent: fallback.accent, reduce_motion: false });
-    // Glass follows Settings › Appearance once settings reach the shell;
-    // until then windows are Classic, which is also what Reduce
-    // Transparency asks for.
-    Theme::resolve(&appearance, system_dark, options.reduce_motion, classic_look())
+    Theme::resolve(&appearance, system_dark, options.reduce_motion, glass)
 }
 
 fn refresh(cx: &mut App) {
     let Some(look) = cx.try_global::<Look>() else { return };
     let system_dark = matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
-    let theme = resolve(look.appearance, system_dark, look.options);
+    let glass = glass_for(&crate::prefs::get(cx), None);
+    let theme = resolve(look.appearance, system_dark, look.options, glass);
     let root = match look.appearance.map(|a| a.mode) {
         Some(AppearanceMode::Light) => RootAppearance::Light,
         Some(AppearanceMode::Dark) => RootAppearance::Dark,

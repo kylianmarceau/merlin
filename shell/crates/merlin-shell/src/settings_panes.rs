@@ -19,8 +19,8 @@ use gpui::{ElementId, FontWeight, MouseButton};
 use merlin_protocol::calls::Call;
 use merlin_protocol::vocabulary::{AppearanceAccent as Accent, AppearanceMode};
 use merlin_state::prefs::{
-    AddressBarPlace, BarSize, BookmarksBarWhen, CommandBarPlace, NewTabPosition, PAGE_FRAME, SIDEBAR_WIDTH, ScrollBars, TabGlow,
-    ToolbarColor,
+    AddressBarPlace, BarSize, BookmarksBarWhen, CommandBarPlace, GLASS_DEFAULTS, InterfaceStyle, NewTabPosition, PAGE_FRAME,
+    SIDEBAR_WIDTH, ScrollBars, TabGlow, ToolbarColor,
 };
 use merlin_state::workspace_theme::{MOST_STOPS, TEXTURES, WorkspaceTheme, to_hex, to_hsl};
 use merlin_theme::Theme;
@@ -534,20 +534,39 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
         )
         .child(div().flex().flex_row().flex_wrap().gap(pt(space::XS)).children(tiles))
         .into_any_element();
+    // Liquid Glass needs macOS 26: before it the style isn't offered.
+    let liquid = merlin_macos::system::liquid_glass();
+    let styles = liquid.then(|| interface_styles(prefs.interface_style, window, cx));
+    let galleries = div().flex().flex_row().flex_wrap().gap(pt(space::SM)).child(gallery).children(styles).into_any_element();
+    let mut rows = vec![galleries];
+    if liquid && prefs.interface_style == InterfaceStyle::Glass {
+        rows.push(percent_row(
+            pane,
+            "Transparency",
+            prefs.glass_transparency,
+            Some(GLASS_DEFAULTS.1),
+            |v, cx| crate::prefs::set(cx, SimpleKey::glass_transparency, |p| p.glass_transparency = v),
+            cx,
+        ));
+        rows.push(toggle_row(pane, "Tint glass with the space colour", None, prefs.glass_tint_with_theme, false, |on, cx| {
+            crate::prefs::set(cx, SimpleKey::glass_tint_with_theme, |p| p.glass_tint_with_theme = on)
+        }));
+        if prefs.glass_tint_with_theme {
+            rows.push(percent_row(
+                pane,
+                "Tint amount",
+                prefs.glass_tint_amount,
+                None,
+                |v, cx| crate::prefs::set(cx, SimpleKey::glass_tint_amount, |p| p.glass_tint_amount = v),
+                cx,
+            ));
+        }
+    }
     let model = pane.model.clone();
-    parts.push(pane.group(
-        "appearance",
-        Some("Appearance"),
-        None,
-        vec![
-            gallery,
-            toggle_row(pane, "Reduce motion", None, look.reduce_motion, false, move |on, cx| {
-                set_look(&model, cx, |a| a.reduce_motion = on)
-            }),
-        ],
-        window,
-        cx,
-    ));
+    rows.push(toggle_row(pane, "Reduce motion", None, look.reduce_motion, false, move |on, cx| {
+        set_look(&model, cx, |a| a.reduce_motion = on)
+    }));
+    parts.push(pane.group("appearance", Some("Appearance"), None, rows, window, cx));
 
     let address = if top {
         FormRow::new(row_id("Address Bar"), "Address Bar")
@@ -1052,6 +1071,85 @@ fn swatch(accent: Accent, selected: bool, choose: impl Fn(&mut App) + 'static, t
         )
         .child(text(label, TextVariant::Label, Some(if selected { Role::TextPrimary } else { Role::TextSecondary }), theme))
         .on_click(move |_, _, cx| choose(cx))
+        .into_any_element()
+}
+
+/// Interface style: Classic's solid panels or Glass, each as a disc of its
+/// material (`PreviewGroup` in `AppearancePane.tsx`).
+fn interface_styles(chosen: InterfaceStyle, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = theme(cx).settings();
+    let tiles: Vec<AnyElement> = [(InterfaceStyle::Classic, "Classic"), (InterfaceStyle::Glass, "Glass")]
+        .into_iter()
+        .map(|(style, title)| {
+            let glass = style == InterfaceStyle::Glass;
+            let disc = div()
+                .size(pt(settings_geometry::MATERIAL))
+                .rounded(pt(radius::PILL))
+                .bg(color(if glass { settings_art::GLASS } else { settings_art::CLASSIC }))
+                .border(pt(geometry::HAIRLINE))
+                .border_color(color(if glass { settings_art::GLASS_EDGE } else { theme.colors.get(Role::SurfaceSheet) }))
+                .into_any_element();
+            preview_tile(
+                title,
+                chosen == style,
+                Some(disc),
+                move |cx| crate::prefs::set(cx, SimpleKey::interface_style, |p| p.interface_style = style),
+                window,
+                cx,
+            )
+        })
+        .collect();
+    div()
+        .id("settings-interface-style")
+        .role(gpui::Role::RadioGroup)
+        .aria_label("Interface style")
+        .flex()
+        .flex_col()
+        .gap(pt(space::XS))
+        .py(pt(space::MD))
+        .child(
+            div().ml(pt(space::XS)).child(
+                text("Interface style", TextVariant::Label, Some(Role::TextSecondary), &theme)
+                    .font_weight(FontWeight(font::weight::SEMIBOLD)),
+            ),
+        )
+        .child(div().flex().flex_row().flex_wrap().gap(pt(space::XS)).children(tiles))
+        .into_any_element()
+}
+
+/// A share from 0 to 100% on a slider (`AmountRow`); with `reset`, a press
+/// on the amount puts the default back.
+fn percent_row(
+    pane: &Pane,
+    title: &'static str,
+    value: f64,
+    reset: Option<f64>,
+    set: impl Fn(f64, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let theme = theme(cx).settings();
+    let percent = format!("{}%", (value * 100.0).round());
+    let set = Rc::new(set);
+    let slide = set.clone();
+    let slider = Slider::new(
+        ElementId::Name(format!("settings-amount-{title}").into()),
+        title,
+        value,
+        format!("{} percent", (value * 100.0).round()),
+    )
+    .on_change(move |v, _, cx| slide((v * 100.0).round() / 100.0, cx));
+    let amount =
+        text(percent, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight(font::weight::REGULAR));
+    let amount = div()
+        .id(ElementId::Name(format!("settings-amount-reset-{title}").into()))
+        .min_w(pt(space::XL + space::MD))
+        .flex()
+        .justify_end()
+        .child(amount)
+        .when_some(reset, |amount, reset| amount.on_click(move |_, _, cx| set(reset, cx)));
+    FormRow::new(row_id(title), title)
+        .lit(pane.lit(title))
+        .control(div().flex().flex_row().items_center().gap(pt(space::MD)).child(slider).child(amount))
         .into_any_element()
 }
 

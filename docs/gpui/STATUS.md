@@ -185,7 +185,12 @@ goes into phase 7's engine-change batch instead.
 - [x] 3.7 The General section, with checking for updates (3.10).
 - [x] 3.7 The Appearance section and the space colour editor.
 - [x] 3.7 The App Icon choices.
-- [ ] 3.7 Appearance's interface style and glass rows (with glass windows).
+- [x] 3.7 Appearance's interface style and glass rows, with glass windows:
+  the theme's glass follows Settings (`look.rs`, `glass_for`), each window
+  takes its space's colour, and Glass shows the desktop through the
+  shell's sidebar vibrancy and the peeking tabs' card. `test_appearance`
+  on the GPUI build; the regression set with the new tests passes 155 of
+  155.
 - [x] 3.7 The version in About and in Settings' sidebar (3.10).
 - [x] 3.8 WebKit tabs: WebKit's Swift built into a `MerlinNative` static
   library (D8) and shown in the page slot; `state/webkit.ts` ported to
