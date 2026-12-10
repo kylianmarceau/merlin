@@ -17,6 +17,12 @@ public func merlinFilmNew(_ context: UnsafeMutableRawPointer?, _ event: MerlinFi
   film.onFinished = { send("finished") }
   film.onContinue = { send("continue") }
   film.onToggleMute = { send("toggleMute") }
+  // The setup journey scrolls under the film: GPUI's view sorts the wheel
+  // out by where the pointer is.
+  film.onScroll = { [weak film] event in
+    guard let content = film?.window?.contentView, let gpui = gpuiView(in: content) else { return }
+    gpui.scrollWheel(with: event)
+  }
   return Unmanaged.passRetained(film).toOpaque()
 }
 
@@ -29,6 +35,15 @@ public func merlinFilmSet(_ film: UnsafeMutableRawPointer?, _ inView: Bool, _ so
   view.soundEnabled = sound
 }
 
+/// The window's GPUI view, which its native views sit beside.
+private func gpuiView(in root: NSView) -> NSView? {
+  if NSStringFromClass(type(of: root)) == "GPUIView" { return root }
+  for child in root.subviews {
+    if let found = gpuiView(in: child) { return found }
+  }
+  return nil
+}
+
 /// Silences the film's events and lets go of the caller's reference.
 @_cdecl("merlin_film_release")
 public func merlinFilmRelease(_ film: UnsafeMutableRawPointer?) {
@@ -37,4 +52,5 @@ public func merlinFilmRelease(_ film: UnsafeMutableRawPointer?) {
   view.onFinished = nil
   view.onContinue = nil
   view.onToggleMute = nil
+  view.onScroll = nil
 }

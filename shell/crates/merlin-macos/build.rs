@@ -1,13 +1,14 @@
 //! Builds libMerlinNative.a, the Swift the GPUI shell keeps (decision D8 of
 //! docs/GPUI_PORT_PLAN.md): WebKit's pages from packages/webkit/macos, the
-//! first-run film from packages/shell/macos, and the C interface in
+//! first-run film and setup's macOS side from packages/shell/macos and
+//! packages/engine/macos, and the C interface in
 //! shell/native. Linked whole, so Chromium finds its
 //! Objective-C classes (MerlinWebKitData) by name.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SOURCES: [&str; 8] = [
+const SOURCES: [&str; 11] = [
     "../../../packages/webkit/macos/WebKitPages.swift",
     "../../../packages/webkit/macos/WebKitPictureInPicture.swift",
     "../../../packages/webkit/macos/WebKitIconCache.swift",
@@ -16,6 +17,9 @@ const SOURCES: [&str; 8] = [
     "../../../packages/shell/macos/FlightCanvas.swift",
     "../../../packages/shell/macos/FlightRenderer.swift",
     "../../native/FilmBridge.swift",
+    "../../../packages/shell/macos/SetupSystem.swift",
+    "../../../packages/engine/macos/SetupImport.swift",
+    "../../native/SetupBridge.swift",
 ];
 
 /// The oldest macOS Merlin runs on (`LSMinimumSystemVersion`).
@@ -74,4 +78,7 @@ fn main() {
     {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
+    // SetupImport reads other browsers' databases and Safari's compressed tabs.
+    println!("cargo:rustc-link-lib=sqlite3");
+    println!("cargo:rustc-link-lib=compression");
 }

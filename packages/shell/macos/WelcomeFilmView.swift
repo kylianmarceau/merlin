@@ -16,6 +16,9 @@ final class WelcomeFilmView: NSView {
   var onFinished: (() -> Void)?
   var onContinue: (() -> Void)?
   var onToggleMute: (() -> Void)?
+  /// Takes the wheel when the host's scroll view isn't an ancestor (GPUI's
+  /// window keeps its native views beside its own); nil passes it up.
+  var onScroll: ((NSEvent) -> Void)?
   var inView = true {
     didSet { if inView != oldValue { updateVisibility() } }
   }
@@ -35,6 +38,10 @@ final class WelcomeFilmView: NSView {
   private var due = 0.0
   private var remaining = FlightRenderer.duration
   private var finished = false
+
+  override func scrollWheel(with event: NSEvent) {
+    if let onScroll { onScroll(event) } else { super.scrollWheel(with: event) }
+  }
 
   override func layout() {
     super.layout()
