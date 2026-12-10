@@ -500,7 +500,12 @@ static void WatchPointer(NSString* path) {
         @"backspace": @[[NSString stringWithFormat:@"%C", (unichar)127], @51],
       };
       NSArray* key = keys[name];
-      if (!key) {
+      if (!key && command && name.length == 1) {
+        // A ⌘ letter is a menu's key equivalent, as AppKit would send it
+        // to the main menu before the window.
+        NSEvent* event = KeyEvent(window, name, 0, NSEventModifierFlagCommand);
+        if (![NSApp.mainMenu performKeyEquivalent:event] && ![root performKeyEquivalent:event]) [root keyDown:event];
+      } else if (!key) {
         result = @"unknown key";
       } else {
         NSEvent* event = KeyEvent(window, key[0], [key[1] unsignedShortValue], command ? NSEventModifierFlagCommand : 0);

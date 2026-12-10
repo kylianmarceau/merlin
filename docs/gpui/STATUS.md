@@ -164,6 +164,15 @@ goes into phase 7's engine-change batch instead.
   `test_signin` and the GPUI half of `test_prompt_layout` pass, with the
   regression set (113 of 113).
 - [ ] 3.5 `test_prompt_layout`'s WebKit case needs WebKit tabs (3.8).
+- [x] 3.6 Downloads, extensions and the Library: the downloads popover
+  with Finder's icons and the flight into its button, the extensions
+  popover and an extension's own popup, and the Library's history (by
+  day, folded, searched a page at a time), bookmarks (folders, search,
+  moves, the editor, New Folder) and every download. `test_downloads`
+  and the regression set pass 133 of 133 on the GPUI build.
+- [ ] 3.6 Dragging a download row out as a file (`FileDragArea`).
+- [ ] 3.6 Check the extensions popover and an extension's popup with a
+  real extension installed.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

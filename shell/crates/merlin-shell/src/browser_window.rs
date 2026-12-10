@@ -65,6 +65,8 @@ pub struct BrowserWindow {
     new_tab: crate::new_tab_popup::NewTabPopup,
     /// The browser's current question.
     prompt: crate::prompt::PromptView,
+    /// History, bookmarks and downloads.
+    library: crate::library::Library,
     editing: bool,
     /// The address field's text as last typed, and whether that was a deletion.
     address_text: String,
@@ -120,6 +122,7 @@ impl BrowserWindow {
         let start = crate::start_page::StartPage::new(cx);
         let new_tab = crate::new_tab_popup::NewTabPopup::new(cx);
         let prompt = crate::prompt::PromptView::new(cx);
+        let library = crate::library::Library::new(cx);
         let subscriptions = vec![
             cx.subscribe_in(&address, window, Self::on_address_event),
             cx.subscribe_in(&naming.field, window, |this, _, event, _, cx| this.naming.on_event(&this.model, event, cx)),
@@ -131,6 +134,19 @@ impl BrowserWindow {
                 this.prompt.on_input_event(&this.model, event, window, cx)
             }),
             cx.subscribe_in(&prompt.secret, window, |this, _, event, _, cx| this.prompt.on_secret_event(&this.model, event, cx)),
+            cx.subscribe_in(&library.history_field, window, |this, _, event, _, cx| {
+                this.library.on_search(&this.model, crate::library::SearchField::History, event, cx)
+            }),
+            cx.subscribe_in(&library.bookmarks_field, window, |this, _, event, _, cx| {
+                this.library.on_search(&this.model, crate::library::SearchField::Bookmarks, event, cx)
+            }),
+            cx.subscribe_in(&library.downloads_field, window, |this, _, event, _, cx| {
+                this.library.on_search(&this.model, crate::library::SearchField::Downloads, event, cx)
+            }),
+            cx.subscribe_in(&library.name_field, window, |this, _, event, _, cx| this.library.on_editor(&this.model, event, cx)),
+            cx.subscribe_in(&library.address_field, window, |this, _, event, _, cx| {
+                this.library.on_editor(&this.model, event, cx)
+            }),
             cx.subscribe_in(&palette.command, window, |this, _, event, _, cx| {
                 this.palette.on_command_event(&this.model, event, cx)
             }),
@@ -162,6 +178,7 @@ impl BrowserWindow {
             start,
             new_tab,
             prompt,
+            library,
             editing: false,
             address_text: String::new(),
             deleting: false,
@@ -1042,6 +1059,7 @@ impl BrowserWindow {
             .child(card)
             .children(strip)
             .children(peek)
+            .child(self.library.render(&self.model.clone(), window, cx))
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
             .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
             .child(crate::favourites::folder_popover(&self.model, window, cx))

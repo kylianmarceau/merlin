@@ -23,6 +23,7 @@ mod footer;
 mod gpui_app;
 mod host;
 mod hover_card;
+mod library;
 mod look;
 mod media_player;
 mod model;

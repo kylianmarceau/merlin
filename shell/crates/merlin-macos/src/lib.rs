@@ -9,6 +9,7 @@
 //!
 //! Everything here runs on the main thread, Chromium's UI thread.
 
+pub mod dates;
 pub mod defaults;
 pub mod files;
 pub mod input;
