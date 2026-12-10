@@ -19,6 +19,7 @@ mod gpui_app;
 mod host;
 mod hover_card;
 mod look;
+mod media_player;
 mod model;
 mod naming;
 mod page_area;

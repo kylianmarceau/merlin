@@ -36,6 +36,10 @@ pub struct WindowModel {
     /// they were read for, so a star anywhere reads them again.
     pub(crate) bar_bookmarks: Option<Vec<merlin_protocol::BookmarkItem>>,
     pub(crate) bar_marks: Option<String>,
+    /// Tabs whose player was put away, and whether each tab played when
+    /// last looked at, so a dismissal ends when that tab plays again.
+    pub(crate) media_dismissed: std::collections::BTreeSet<String>,
+    pub(crate) media_was: std::collections::BTreeMap<String, bool>,
     /// Which space shows, and the tabs that join it.
     spaces: SpaceManager,
     /// Rows of the sidebar's list being dragged.
@@ -73,6 +77,8 @@ impl WindowModel {
                 peek_close: None,
                 bar_bookmarks: None,
                 bar_marks: None,
+                media_dismissed: std::collections::BTreeSet::new(),
+                media_was: std::collections::BTreeMap::new(),
                 spaces: SpaceManager::default(),
                 row_drags: crate::row_drag::RowDrags::default(),
                 tile_drags: crate::tile_drag::TileDrags::default(),

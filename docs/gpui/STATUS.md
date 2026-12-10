@@ -126,7 +126,7 @@ goes into phase 7's engine-change batch instead.
 - [x] 3.2 A new tile's pop.
 - [x] 3.2 Sidebar bookmarks. The regression set with `test_shell_api`
   passes 55 of 55.
-- [ ] 3.2 The media player.
+- [x] 3.2 The media player. The regression set passes 45 of 45.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

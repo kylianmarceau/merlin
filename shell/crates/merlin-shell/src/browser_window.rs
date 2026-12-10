@@ -980,6 +980,7 @@ fn sidebar_column(
             window,
             cx,
         )))
+        .children(crate::media_player::media_player(model, window, cx).map(|player| div().pad_bottom(Space::Sm).child(player)))
         .child(div().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(model, inner, window, cx)))
 }
 
