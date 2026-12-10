@@ -646,6 +646,7 @@ impl BrowserWindow {
             .children(strip)
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
             .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
+            .child(crate::favourites::folder_popover(&self.model, window, cx))
             .children(self.naming.render(&self.model.clone(), window, cx));
         content.into_any_element()
     }

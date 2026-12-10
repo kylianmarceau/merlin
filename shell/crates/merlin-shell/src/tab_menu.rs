@@ -6,15 +6,18 @@ use gpui::{Context, SharedString};
 use merlin_protocol::Call;
 use merlin_protocol::vocabulary::SplitSide;
 use merlin_state::favourite_folders::{FavouriteFolder, favourite_folder_key, leave_folder, ungroup_folder};
+use merlin_state::geometry::Rect;
 use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::spaces::SPACE_ICONS;
 use merlin_state::store::GroupDialog;
+use merlin_state::store::OpenFolder;
 use merlin_state::tab_looks::{TabLook, with_look};
 use merlin_state::tab_menu::{
     Entry, GroupChoice, SpaceChoice, TabChoice, TabMenuFacts, folder_menu as folder_entries, group_choice, group_menu,
     tab_choice, tab_menu,
 };
 use merlin_ui::menu::{MenuItem, show_menu};
+use merlin_ui::popover::Frame;
 
 use crate::model::WindowModel;
 use crate::prefs;
@@ -109,6 +112,22 @@ impl WindowModel {
         (site_prefs(&prefs::get(cx), session.as_deref()).favourite_folders, session)
     }
 
+    /// Opens a favourite folder in a pop-over under its tile at `anchor`.
+    pub fn open_favourite_folder(&mut self, folder_id: String, anchor: Frame, cx: &mut Context<Self>) {
+        self.close_hover_card(cx);
+        let anchor = Rect::new(f64::from(anchor.x), f64::from(anchor.y), f64::from(anchor.width), f64::from(anchor.height));
+        self.update_state(cx, |state| {
+            state.open_folder = Some(OpenFolder { folder_id, anchor });
+            state.popover = None;
+        });
+    }
+
+    pub fn close_favourite_folder(&mut self, cx: &mut Context<Self>) {
+        if self.state().open_folder.is_some() {
+            self.update_state(cx, |state| state.open_folder = None);
+        }
+    }
+
     /// A folder tile's own menu: rename it, or put its favourites back as
     /// tiles of their own.
     pub fn folder_menu(&mut self, folder_id: String, cx: &mut Context<Self>) {
@@ -120,6 +139,7 @@ impl WindowModel {
                 let _ = this.update(cx, |model, cx| match choice.as_deref() {
                     Some("rename") => model.name_group(GroupDialog::RenameFolder { folder_id: folder_id.clone() }, cx),
                     Some("ungroup") => {
+                        model.close_favourite_folder(cx);
                         let (folders, session) = model.folders(cx);
                         prefs::set_favourite_folders(cx, ungroup_folder(&folders, &folder_id), session.as_deref());
                     }

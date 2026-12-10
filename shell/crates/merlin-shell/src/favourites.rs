@@ -4,7 +4,7 @@
 //! across. A tile lights almost to white under the pointer, deeper while
 //! pressed, and the chosen one takes its site's colour with a ring of it.
 //! A tile is dragged to move it, or onto another to make a folder
-//! (`tile_drag`); opening folders comes later.
+//! (`tile_drag`); a folder opens in a pop-over under its tile.
 
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 use merlin_protocol::Tab;
-use merlin_state::favourite_folders::{GridItem, favourite_folder_key, grid_items};
+use merlin_state::favourite_folders::{GridItem, favourite_folder_key, folder_title, grid_items};
 use merlin_state::favourite_grid::{GridShape, GridZone, columns_for, grid_height, slot_origin, tile_width};
 use merlin_state::format::tab_title;
 use merlin_state::pinned::away_from_home;
@@ -28,10 +28,10 @@ use merlin_ui::button::frame_probe;
 use merlin_ui::favicon::Favicon;
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::use_spring;
-use merlin_ui::popover::Frame;
+use merlin_ui::popover::{Frame, Placement, Popover};
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
-use merlin_ui::surface::{Elevation, Panel};
+use merlin_ui::surface::{Elevation, Level, Panel, layer};
 
 use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
@@ -99,9 +99,10 @@ pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Wind
                 let chosen = active.as_deref() == Some(tab.id.as_str());
                 favourite_tile(model, tab, chosen, away, tile, prefs.selected_tab_glow, window, cx)
             }
-            GridItem::Folder { id, tabs, .. } => {
+            // The folder's own ID, not its slot's, which its menu and pop-over go by.
+            GridItem::Folder { folder, tabs, .. } => {
                 let chosen = tabs.iter().find(|t| active.as_deref() == Some(t.id.as_str())).cloned();
-                folder_tile(model, id, tabs, chosen.as_ref(), tile, window, cx)
+                folder_tile(model, &folder.id, tabs, chosen.as_ref(), tile, window, cx)
             }
         };
         let dragged = moving.as_ref().filter(|m| m.id == *id);
@@ -440,6 +441,18 @@ fn folder_tile(
                 .child(div().w(pt(grid)).flex().flex_row().flex_wrap().gap(pt(Space::Hair.value())).children(icons))
                 .children(unread.map(|unread| unread_badge(unread, grid, &theme))),
         );
+    // Where the tile is, for the pop-over to open under.
+    let frame = window.use_keyed_state(SharedString::from(format!("folder-frame-{id}")), cx, |_, _| Frame::default());
+    let (seen, opened) = (frame.clone(), frame);
+    let (open_model, open_id) = (model.clone(), id.to_owned());
+    let tile = tile
+        .child(frame_probe(std::rc::Rc::new(move |at: Frame, _: &mut Window, cx: &mut App| {
+            seen.update(cx, |frame, _| *frame = at);
+        })))
+        .on_click(move |_, _, cx| {
+            let anchor = *opened.read(cx);
+            open_model.update(cx, |model, cx| model.open_favourite_folder(open_id.clone(), anchor, cx));
+        });
     let (menu_model, folder) = (model.clone(), id.to_owned());
     context_menu(interaction.wire(tile, true), move |_, cx| {
         menu_model.update(cx, |model, cx| {
@@ -448,4 +461,99 @@ fn folder_tile(
         });
     })
     .into_any_element()
+}
+
+/// The most tiles across an open folder.
+const FOLDER_COLUMNS: usize = 3;
+
+/// A favourite folder opened under its tile (`tabs/FolderPopover.tsx`), as
+/// in Ardia: its name, then its tiles, which work as they do in the grid
+/// (press, hover card, menu with Remove from Folder). Choosing one of its
+/// tabs closes it; so does ungrouping it, or its going down to one tab.
+pub fn folder_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let prefs = crate::prefs::get(cx);
+    let (open, bounds, item, active) = {
+        let model = model.read(cx);
+        let state = model.state();
+        let open = state.open_folder.clone();
+        let bounds = (state.window_size.0 as f32, state.window_size.1 as f32);
+        let active = model.snapshot().and_then(|s| s.active_tab_id.clone());
+        let item = open.as_ref().and_then(|open| {
+            let snapshot = model.snapshot()?;
+            let pinned: Vec<Arc<Tab>> = snapshot.tabs.iter().filter(|t| t.pinned).cloned().collect();
+            let data = state.engine_snapshot.as_ref().and_then(|s| s.data.clone());
+            let (folders, _) = model.folders(cx);
+            let homes = &state.pinned_homes;
+            grid_items(
+                &pinned,
+                |t| favourite_folder_key(homes.get(&t.id).map_or(t.url.as_str(), |h| h.url.as_str()), data.as_deref()),
+                &folders,
+            )
+            .into_iter()
+            .find_map(|item| match item {
+                GridItem::Folder { folder, tabs, .. } if folder.id == open.folder_id => Some((folder, tabs)),
+                _ => None,
+            })
+        });
+        (open, bounds, item, active)
+    };
+    // The tab that was showing when it opened: choosing another closes it.
+    let first = window.use_keyed_state("folder-popover-first", cx, |_, _| (None::<String>, None::<String>));
+    let opened_on = open.as_ref().map(|o| o.folder_id.clone());
+    let first_active = first.update(cx, |first, _| {
+        if first.0 != opened_on {
+            *first = (opened_on.clone(), active.clone());
+        }
+        first.1.clone()
+    });
+    if open.is_some() && (item.is_none() || active != first_active) {
+        let model = model.clone();
+        cx.defer(move |cx| model.update(cx, |model, cx| model.close_favourite_folder(cx)));
+    }
+    let kept = merlin_ui::motion::use_latest("folder-popover-kept", item.clone(), window, cx);
+    let anchor = open.as_ref().map(|o| Frame {
+        x: o.anchor.x as f32,
+        y: o.anchor.y as f32,
+        width: o.anchor.width as f32,
+        height: o.anchor.height as f32,
+    });
+    let closing = model.clone();
+    let mut popover =
+        Popover::new("folder-popover", "Folder", open.is_some() && item.is_some(), anchor, bounds, move |_, _, cx| {
+            closing.update(cx, |model, cx| model.close_favourite_folder(cx));
+        })
+        .placement(Placement::BelowStart)
+        .width(geometry::POPOVER);
+    if let Some((folder, tabs)) = kept {
+        let theme = theme(cx);
+        let columns = FOLDER_COLUMNS.min(columns_for(tabs.len(), None));
+        let inner = f64::from(geometry::POPOVER - Space::Md.value() * 2.0);
+        let tile = tile_width(inner, columns, f64::from(TILE_GAP)) as f32;
+        let homes = model.read(cx).state().pinned_homes.clone();
+        let tiles: Vec<AnyElement> = tabs
+            .iter()
+            .map(|tab| {
+                let away = away_from_home(tab, homes.get(&tab.id));
+                let chosen = active.as_deref() == Some(tab.id.as_str());
+                favourite_tile(model, tab, chosen, away, tile, prefs.selected_tab_glow, window, cx)
+            })
+            .collect();
+        popover = popover.child(
+            div()
+                .px(pt(Space::Md.value()))
+                .pb(pt(Space::Sm.value()))
+                .flex()
+                .flex_col()
+                .gap(pt(Space::Sm.value()))
+                .child(
+                    text(folder_title(&folder, tabs.len()), TextVariant::Label, Some(Role::TextSecondary), &theme)
+                        .weight(Weight::Semibold)
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap(),
+                )
+                .child(div().flex().flex_row().flex_wrap().gap(pt(TILE_GAP)).children(tiles)),
+        );
+    }
+    layer(Level::Popover, popover).into_any_element()
 }
