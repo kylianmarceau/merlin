@@ -170,6 +170,7 @@ goes into phase 7's engine-change batch instead.
   day, folded, searched a page at a time), bookmarks (folders, search,
   moves, the editor, New Folder) and every download. `test_downloads`
   and the regression set pass 133 of 133 on the GPUI build.
+- [x] 3.6 The bookmarks bar over the page (`BookmarksBar.tsx`).
 - [ ] 3.6 Dragging a download row out as a file (`FileDragArea`).
 - [ ] 3.6 Check the extensions popover and an extension's popup with a
   real extension installed.

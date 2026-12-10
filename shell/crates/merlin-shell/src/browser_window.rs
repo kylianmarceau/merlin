@@ -981,6 +981,9 @@ impl BrowserWindow {
             .children(find)
             .children(crate::swipe_arrow::swipe_arrow(&self.model, window, cx));
         let status = (!fullscreen).then(|| status_line(&self.model, cx)).flatten();
+        let on_start = active_tab.as_ref().is_some_and(|tab| crate::start_page::on_start_page(tab));
+        let bookmarks_bar = crate::bookmarks_bar::shows(&prefs, on_start, fullscreen)
+            .then(|| crate::bookmarks_bar::bookmarks_bar(&self.model, crate::bookmarks_bar::large(&prefs), window, cx));
         let card = div()
             .flex_1()
             .flex()
@@ -1000,6 +1003,7 @@ impl BrowserWindow {
                 .flex_col()
                 .overflow_hidden()
                 .children(toolbar)
+                .children(bookmarks_bar)
                 .child(page_area)
                 .children(status),
         );

@@ -11,6 +11,7 @@
 mod actions;
 mod address;
 mod address_field;
+mod bookmarks_bar;
 mod browser_window;
 mod chrome;
 mod downloads;
