@@ -23,9 +23,13 @@ def liquid_glass() -> bool:
     return int(platform.mac_ver()[0].split(".")[0] or 0) >= 26
 
 
-def saved_style() -> Optional[str]:
-    read = subprocess.run(["defaults", "read", E2E_BUNDLE_ID, "MerlinShell.interfaceStyle"], capture_output=True, text=True)
+def saved(key: str) -> Optional[str]:
+    read = subprocess.run(["defaults", "read", E2E_BUNDLE_ID, f"MerlinShell.{key}"], capture_output=True, text=True)
     return read.stdout.strip() if read.returncode == 0 else None
+
+
+def saved_style() -> Optional[str]:
+    return saved("interfaceStyle")
 
 
 @unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
@@ -80,6 +84,20 @@ class AppearanceTest(MerlinTestCase):
         # Glass is the default, which is never written.
         self.wait(lambda: saved_style() in (None, "glass"), "Glass to be saved")
         self.wait(lambda: self.shown("Transparency"), "the glass rows to come back")
+
+    def test_voiceover_steps_the_transparency(self) -> None:
+        if self.pointer("key cmd-,") == "unknown":
+            self.skipTest("the harness types keys only in the GPUI shell")
+        self.press("Appearance")
+        self.wait(lambda: self.shown("Transparency"), "the Transparency row")
+        # From the default, half: a step is a tenth.
+        self.pointer("increment Transparency")
+        self.wait(lambda: saved("glassTransparency") == "0.6", "a step up to be saved")
+        self.pointer("decrement Transparency")
+        # The default again, which is never written.
+        self.wait(lambda: saved("glassTransparency") in (None, "0.5"), "a step down to be saved")
+        self.pointer("decrement Transparency")
+        self.wait(lambda: saved("glassTransparency") == "0.4", "another step down to be saved")
 
 
 if __name__ == "__main__":

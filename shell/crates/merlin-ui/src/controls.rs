@@ -577,7 +577,19 @@ impl RenderOnce for Slider {
         let current = self.value;
         let on_key = change.clone();
         let on_drag = change.clone();
+        let (on_increment, on_decrement) = (change.clone(), change.clone());
         slider
+            // VoiceOver's increment and decrement step it as the arrow keys do.
+            .on_a11y_action(gpui::accesskit::Action::Increment, move |_, window, cx| {
+                if let Some(next) = stepped_value(current, true, false) {
+                    on_increment(next, window, cx);
+                }
+            })
+            .on_a11y_action(gpui::accesskit::Action::Decrement, move |_, window, cx| {
+                if let Some(next) = stepped_value(current, false, false) {
+                    on_decrement(next, window, cx);
+                }
+            })
             .on_mouse_down(gpui::MouseButton::Left, {
                 // A press on the track jumps there; a drag then moves from it.
                 move |event, window, cx| {

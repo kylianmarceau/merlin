@@ -226,13 +226,23 @@ impl WindowModel {
             destructive: false,
             symbol: Some(symbol.to_owned().into()),
         };
-        let items = vec![
+        let mut items = vec![
             action("command", "Command Menu", "command"),
             action("library", "Library", "books.vertical"),
             action("settings", "Settings…", "gearshape"),
-            MenuItem::Separator,
-            action("saved", "Saved Spaces…", "square.stack"),
         ];
+        // A release waiting: it opens Settings' updates.
+        if let Some(release) = crate::updates::state(cx).update {
+            items.push(MenuItem::Action {
+                id: "updates".into(),
+                title: format!("{} Available…", release.name).into(),
+                enabled: true,
+                checked: false,
+                destructive: false,
+                symbol: None,
+            });
+        }
+        items.extend([MenuItem::Separator, action("saved", "Saved Spaces…", "square.stack")]);
         let this = cx.weak_entity();
         show_menu(
             items,
@@ -243,6 +253,7 @@ impl WindowModel {
                     }
                     Some("library") => model.open_panel(Panel::History, cx),
                     Some("settings") => model.open_panel(Panel::Settings, cx),
+                    Some("updates") => model.open_panel(Panel::Updates, cx),
                     Some("saved") => {
                         model.command("space", cx);
                     }

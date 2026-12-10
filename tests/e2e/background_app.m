@@ -262,6 +262,7 @@ static void WatchOpeningDrag(NSString* path) {
 //   key NAME       (GPUI) one key: up, down, tab, return, escape or backspace,
 //                  "cmd-" before it for ⌘
 //   texts          every piece of text drawn, one per line (a tooltip's too)
+//   increment LABEL, decrement LABEL (GPUI) VoiceOver's step on that control
 //   unlabelled     (GPUI) each control VoiceOver would speak without a name,
 //                  as "<role> X Y W H" a line, or none
 //   dragged        the files the last drag out of the window carried, one
@@ -643,6 +644,16 @@ static void WatchPointer(NSString* path) {
         NSEvent* event = KeyEvent(window, key[0], [key[1] unsignedShortValue], command ? NSEventModifierFlagCommand : 0);
         // ⌘ keys reach a view as key equivalents first, as AppKit sends them.
         if (!command || ![root performKeyEquivalent:event]) [root keyDown:event];
+      }
+    } else if (gpui && ([verb isEqualToString:@"increment"] || [verb isEqualToString:@"decrement"])) {
+      // VoiceOver's increment or decrement on the control with that label.
+      id element = AxFind(root, rest, 0);
+      if (!element) {
+        result = @"none";
+      } else if ([verb isEqualToString:@"increment"]) {
+        [element accessibilityPerformIncrement];
+      } else {
+        [element accessibilityPerformDecrement];
       }
     } else if (gpui && [verb isEqualToString:@"unlabelled"]) {
       NSMutableArray<NSString*>* found = [NSMutableArray array];
