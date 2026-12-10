@@ -19,6 +19,7 @@ pub mod button;
 pub mod controls;
 pub mod dismiss;
 pub mod editing;
+pub mod fade;
 pub mod favicon;
 pub mod feedback;
 pub mod field;

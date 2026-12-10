@@ -66,8 +66,10 @@ goes into phase 7's engine-change batch instead.
 - [x] `merlin-ui`: text, panels, glass, popovers, menus, dialogs, sheets,
   tooltips, list rows, loading bar, feedback, theme scopes, gestures and a
   text field with macOS's editing keys, undo and marked text.
-- [ ] `merlin-ui`: Fade (needs an alpha mask GPUI lacks; with the tabs in
-  3.3), WorkspaceTint (with the window frame in 3.1).
+- [x] `merlin-ui`: Fade (`fade.rs`): GPUI has no alpha mask, so the line
+  is shaped and its last glyphs drawn more and more transparent, which
+  holds over glass; the media player's lines and the gallery use it.
+  WorkspaceTint came with the window frame in 3.1.
 - [ ] Text field on Japanese, Chinese and dead-key layouts, by hand.
 - [x] Recovery (D6) and test hooks (D7): e2e `test_interface` 3/3 on the
   GPUI build.

@@ -270,6 +270,24 @@ impl RenderOnce for Column {
             .fill(Role::WindowBackground, &theme)
             .child(text(format!("{:?}", self.mode), TextVariant::Headline, None, &theme))
             .child(section("Type", &theme, type_styles))
+            .child(section(
+                "Fade",
+                &theme,
+                vec![row(vec![
+                    div()
+                        .w(pt(geometry::SLIDER))
+                        .type_style(TextVariant::Body)
+                        .tone(Role::TextPrimary, &theme)
+                        .child(crate::fade::fade_text("A track title far too long to fit"))
+                        .into_any_element(),
+                    div()
+                        .w(pt(geometry::SLIDER))
+                        .type_style(TextVariant::Body)
+                        .tone(Role::TextPrimary, &theme)
+                        .child(crate::fade::fade_text("Short"))
+                        .into_any_element(),
+                ])],
+            ))
             .child(section("Buttons", &theme, vec![row(buttons), row(sizes), row(icon_buttons)]))
             .child(section("Controls", &theme, controls))
             .child(section("Rows and surfaces", &theme, vec![row(vec![menu, bubble])]))

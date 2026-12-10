@@ -19,7 +19,7 @@ use merlin_theme::tokens::geometry;
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::favicon::Favicon;
 use merlin_ui::motion::{use_eased, use_latest, use_presence};
-use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, theme};
 use merlin_ui::surface::{CONTROL_GLASS_STRENGTH, Panel, glass_fill};
 use merlin_ui::tooltip::TooltipSpec;
 
@@ -103,10 +103,20 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
+                // Both lines fade at the end rather than being cut.
                 .child(
-                    text(title, TextVariant::Body, Some(Role::TabTextActive), &theme).weight(Weight::Medium).whitespace_nowrap(),
+                    div()
+                        .type_style(TextVariant::Body)
+                        .weight(Weight::Medium)
+                        .tone(Role::TabTextActive, &theme)
+                        .child(merlin_ui::fade::fade_text(title)),
                 )
-                .child(text(detail, TextVariant::Caption, Some(Role::TextSecondary), &theme).whitespace_nowrap()),
+                .child(
+                    div()
+                        .type_style(TextVariant::Caption)
+                        .tone(Role::TextSecondary, &theme)
+                        .child(merlin_ui::fade::fade_text(detail)),
+                ),
         )
         .on_click(move |_, _, cx| {
             back.update(cx, |model, cx| {
