@@ -727,3 +727,88 @@ mod tests {
         assert_eq!(phase.sample(end, false), (LoadingBar { fill: 2.0, opacity: 0.0, comet: 1.0 }, false));
     }
 }
+
+/// Where a flying icon is (`flyTo`): it rises from `from` and grows in,
+/// then curves into `to`, shrinking and fading as it lands. With reduced
+/// motion it only fades in and out where it started. Gives (x, y, scale,
+/// opacity) `elapsed` in, and whether it has landed.
+pub fn flight_at(elapsed: Duration, from: (f64, f64), to: (f64, f64), reduce: bool) -> ((f64, f64, f64, f64), bool) {
+    use merlin_theme::motion::flight;
+    if reduce {
+        let fade = [Segment::new(1.0, duration::BASE, curve::ENTER), Segment::new(0.0, duration::SLOW, curve::EXIT)];
+        let (opacity, done) = sequence(0.0, &fade, elapsed);
+        return ((from.0, from.1, flight::START_SCALE, opacity), done);
+    }
+    let (rise, travel) = (duration::FLY_RISE, duration::FLY_TRAVEL);
+    let (x, _) =
+        sequence(from.0, &[Segment::new(from.0, rise, Curve::Linear), Segment::new(to.0, travel, Curve::CubicOut)], elapsed);
+    let (y, _) = sequence(
+        from.1,
+        &[Segment::new(from.1 - flight::LIFT, rise, curve::ENTER), Segment::new(to.1, travel, Curve::CubicIn)],
+        elapsed,
+    );
+    let (scale, _) = sequence(
+        flight::START_SCALE,
+        &[Segment::new(1.0, rise, Curve::BackOut(2.0)), Segment::new(flight::LAND_SCALE, travel, Curve::QuadIn)],
+        elapsed,
+    );
+    let (opacity, done) = sequence(
+        0.0,
+        &[
+            Segment::new(1.0, rise, curve::ENTER),
+            Segment::new(1.0, travel - duration::FAST, Curve::Linear),
+            Segment::new(0.0, duration::FAST, curve::EXIT),
+        ],
+        elapsed,
+    );
+    ((x, y, scale, opacity), done)
+}
+
+/// A control's scale as something lands in it (`useNudge`): each time
+/// `count` grows it swells and springs back. Still with reduced motion.
+pub fn use_nudge(id: impl Into<ElementId>, count: u64, reduce: bool, window: &mut Window, cx: &mut App) -> f64 {
+    const SWELL: f64 = 1.22;
+    let state = window.use_keyed_state(id, cx, |_, _| (count, None::<Instant>, SpringValue::at(spring::GENTLE, 1.0)));
+    let (value, moving) = state.update(cx, |(last, swelling, back), _| {
+        if count > *last && !reduce {
+            *swelling = Some(Instant::now());
+        }
+        *last = count;
+        let half = duration::FLY_LAND / 2;
+        if let Some(start) = *swelling {
+            let elapsed = start.elapsed();
+            if elapsed < half {
+                return (1.0 + (SWELL - 1.0) * curve::ENTER.ease(elapsed.as_secs_f64() / half.as_secs_f64()), true);
+            }
+            *swelling = None;
+            back.jump(SWELL);
+            back.aim(1.0);
+        }
+        (back.tick(Instant::now()), back.moving())
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    value
+}
+
+#[cfg(test)]
+mod flight_tests {
+    use super::*;
+
+    #[test]
+    fn a_flight_rises_then_lands_on_its_target() {
+        let from = (100.0, 100.0);
+        let to = (10.0, 300.0);
+        let ((_, y, _, _), _) = flight_at(duration::FLY_RISE, from, to, false);
+        assert!(y < from.1, "it rose");
+        let ((x, y, scale, opacity), done) = flight_at(duration::FLY_RISE + duration::FLY_TRAVEL, from, to, false);
+        assert!(done);
+        assert_eq!((x, y), to);
+        assert_eq!(opacity, 0.0);
+        assert!(scale < 1.0);
+        let ((x, y, _, _), done) = flight_at(duration::BASE, from, to, true);
+        assert_eq!((x, y), from);
+        assert!(!done);
+    }
+}

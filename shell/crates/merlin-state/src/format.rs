@@ -159,11 +159,10 @@ pub fn file_extension(name: &str) -> String {
     }
 }
 
-/// The downloads panel's second line, as in Ardia: the size of a finished
-/// file, progress while it arrives, otherwise what happened. Chromium's
-/// detail adds the site ("165 MB · example.com"), which the panel leaves out.
-pub fn download_line(d: &Download) -> String {
-    let status = d.status.clone().unwrap_or_else(|| {
+/// What a download is doing: Chromium's own word for it (progress, paused,
+/// done, failed, cancelled, removed or dangerous), or one from its state.
+pub fn download_status(d: &Download) -> String {
+    d.status.clone().unwrap_or_else(|| {
         match d.state {
             DownloadState::Complete => "done",
             DownloadState::Interrupted => "failed",
@@ -171,7 +170,14 @@ pub fn download_line(d: &Download) -> String {
             DownloadState::Progress => "progress",
         }
         .to_owned()
-    });
+    })
+}
+
+/// The downloads panel's second line, as in Ardia: the size of a finished
+/// file, progress while it arrives, otherwise what happened. Chromium's
+/// detail adds the site ("165 MB · example.com"), which the panel leaves out.
+pub fn download_line(d: &Download) -> String {
+    let status = download_status(d);
     let size = format_bytes(if d.total > 0.0 { d.total } else { d.received });
     let host = d.url.as_deref().map(display_host).unwrap_or_default();
     let parts: Vec<&str> =

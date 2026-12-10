@@ -253,7 +253,7 @@ pub fn tab_strip(
                         .flatten()
                         .map(|chip| div().h(pt(geometry::STRIP)).flex().items_center().mx(pt(space::XS)).child(chip)),
                 )
-                .child(div().flex().items_center().child(crate::footer::downloads_button(model, cx))),
+                .child(div().flex().items_center().child(crate::footer::downloads_button(model, window, cx))),
         )
         .into_any_element()
 }

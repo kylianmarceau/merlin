@@ -44,6 +44,13 @@ pub fn picture(name: &'static str, bytes: &'static [u8], ink: Option<Rgba>, cx: 
     image
 }
 
+/// A drawn bitmap (BGRA, straight alpha, as the platform draws them) as
+/// an image GPUI can show.
+pub fn bitmap(width: u32, height: u32, bgra: Vec<u8>) -> Option<Arc<RenderImage>> {
+    let pixels = image::RgbaImage::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(pixels), 1))))
+}
+
 /// The picture as an element, fitted into its box.
 pub fn picture_element(image: Arc<RenderImage>) -> impl IntoElement + Styled {
     img(ImageSource::Render(image)).object_fit(ObjectFit::Contain)

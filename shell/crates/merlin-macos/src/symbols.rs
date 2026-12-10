@@ -61,32 +61,36 @@ pub fn render_symbol(name: &str, point_size: f64, weight: SymbolWeight, rgba: [f
         let size: NSSize = image.size();
         let width = (size.width * scale).ceil().max(1.0) as usize;
         let height = (size.height * scale).ceil().max(1.0) as usize;
-        let mut pixels = vec![0u8; width * height * 4];
-
-        // SAFETY: kCGColorSpaceSRGB is an immutable CFString static.
-        let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
-        let info = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0;
-        // SAFETY: `pixels` holds `height` rows of `width * 4` bytes and
-        // outlives the context, which is dropped at the end of this closure
-        // before `pixels` is read.
-        let context =
-            unsafe { CGBitmapContextCreate(pixels.as_mut_ptr().cast(), width, height, 8, width * 4, Some(&space), info) }?;
-        let graphics = NSGraphicsContext::graphicsContextWithCGContext_flipped(&context, false);
-        let previous = NSGraphicsContext::currentContext();
-        NSGraphicsContext::setCurrentContext(Some(&graphics));
-        let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width as f64, height as f64));
-        image.drawInRect(rect);
-        // The symbol is a template: colour it by filling over its own alpha.
-        NSColor::colorWithSRGBRed_green_blue_alpha(rgba[0], rgba[1], rgba[2], rgba[3]).set();
-        NSRectFillUsingOperation(rect, NSCompositingOperation::SourceAtop);
-        graphics.flushGraphics();
-        NSGraphicsContext::setCurrentContext(previous.as_deref());
-        drop(graphics);
-        drop(context);
-
-        unpremultiply(&mut pixels);
+        let pixels = draw_image(&image, width, height, Some(rgba))?;
         Some(SymbolBitmap { width: width as u32, height: height as u32, scale: scale as f32, bgra: pixels })
     })
+}
+
+/// Draws `image` into `width` by `height` straight-alpha BGRA pixels; a
+/// template symbol is coloured `tint` by filling over its own alpha.
+pub(crate) fn draw_image(image: &NSImage, width: usize, height: usize, tint: Option<[f64; 4]>) -> Option<Vec<u8>> {
+    let mut pixels = vec![0u8; width * height * 4];
+    // SAFETY: kCGColorSpaceSRGB is an immutable CFString static.
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    let info = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0;
+    // SAFETY: `pixels` holds `height` rows of `width * 4` bytes and
+    // outlives the context, which is dropped below before `pixels` is read.
+    let context = unsafe { CGBitmapContextCreate(pixels.as_mut_ptr().cast(), width, height, 8, width * 4, Some(&space), info) }?;
+    let graphics = NSGraphicsContext::graphicsContextWithCGContext_flipped(&context, false);
+    let previous = NSGraphicsContext::currentContext();
+    NSGraphicsContext::setCurrentContext(Some(&graphics));
+    let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width as f64, height as f64));
+    image.drawInRect(rect);
+    if let Some(rgba) = tint {
+        NSColor::colorWithSRGBRed_green_blue_alpha(rgba[0], rgba[1], rgba[2], rgba[3]).set();
+        NSRectFillUsingOperation(rect, NSCompositingOperation::SourceAtop);
+    }
+    graphics.flushGraphics();
+    NSGraphicsContext::setCurrentContext(previous.as_deref());
+    drop(graphics);
+    drop(context);
+    unpremultiply(&mut pixels);
+    Some(pixels)
 }
 
 /// Premultiplied BGRA to straight BGRA.

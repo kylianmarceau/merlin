@@ -10,6 +10,7 @@
 //! Everything here runs on the main thread, Chromium's UI thread.
 
 pub mod defaults;
+pub mod files;
 pub mod input;
 pub mod menus;
 pub mod page;

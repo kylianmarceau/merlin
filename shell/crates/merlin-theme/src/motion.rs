@@ -159,6 +159,10 @@ pub enum Curve {
     CubicOut,
     /// `Easing.in(Easing.quad)`.
     QuadIn,
+    /// `Easing.in(Easing.cubic)`.
+    CubicIn,
+    /// `Easing.out(Easing.back(s))`: past the end by a little, then back.
+    BackOut(f64),
     /// `Easing.inOut(Easing.sin)`.
     SinInOut,
 }
@@ -193,6 +197,11 @@ impl Curve {
             Self::ExpoOut => 1.0 - 2f64.powf(10.0 * ((1.0 - t) - 1.0)),
             Self::CubicOut => 1.0 - (1.0 - t).powi(3),
             Self::QuadIn => t * t,
+            Self::CubicIn => t * t * t,
+            Self::BackOut(s) => {
+                let u = 1.0 - t;
+                1.0 - u * u * ((s + 1.0) * u - s)
+            }
             Self::SinInOut => {
                 let sin = |x: f64| 1.0 - (x * std::f64::consts::PI / 2.0).cos();
                 if t < 0.5 { sin(t * 2.0) / 2.0 } else { 1.0 - sin((1.0 - t) * 2.0) / 2.0 }
@@ -558,6 +567,15 @@ pub fn interpolate(input: &[f64], output: &[f64], share: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn back_out_overshoots_then_lands_and_cubic_in_starts_slowly() {
+        let back = Curve::BackOut(2.0);
+        assert_eq!(back.ease(0.0), 0.0);
+        assert!((back.ease(1.0) - 1.0).abs() < 1e-12);
+        assert!((1..20).any(|i| back.ease(f64::from(i) / 20.0) > 1.0), "it goes past the end");
+        assert_eq!(Curve::CubicIn.ease(0.5), 0.125);
+    }
 
     #[test]
     fn a_rubber_band_follows_inside_its_limits_and_gives_less_past_them() {

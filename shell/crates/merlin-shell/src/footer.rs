@@ -26,9 +26,12 @@ fn anchor(model: &Entity<WindowModel>, name: AnchorName) -> impl Fn(Frame, &mut 
 
 /// Recent downloads. While files arrive a ring around the arrow fills with
 /// their progress (circling until their size is known), with a count when
-/// there are several; it fills completely as the last one finishes.
-pub(crate) fn downloads_button(model: &Entity<WindowModel>, cx: &mut App) -> AnyElement {
+/// there are several; it fills completely as the last one finishes. A new
+/// download's icon flies into the button, which nudges as it lands.
+pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
+    let landings = model.read(cx).state().download_landings;
+    let nudge = merlin_ui::motion::use_nudge("downloads-nudge", landings, theme.reduce_motion, window, cx);
     let state = model.read(cx);
     let selected = state.state().popover == Some(PopoverName::Downloads);
     let running: Vec<_> = state
@@ -75,6 +78,7 @@ pub(crate) fn downloads_button(model: &Entity<WindowModel>, cx: &mut App) -> Any
                 &theme,
             )))
         })
+        .when(nudge != 1.0, |slot| slot.scale(nudge as f32))
         .into_any_element()
 }
 
@@ -109,7 +113,7 @@ pub fn sidebar_footer(model: &Entity<WindowModel>, width: f32, window: &mut Wind
             .flex_row()
             .items_center()
             .gap(pt(Space::Hair.value()))
-            .child(downloads_button(model, cx))
+            .child(downloads_button(model, window, cx))
             .child(extensions_button(model, cx))
             .child(switcher)
             .children(crate::spaces::new_space_button(model, cx))
@@ -129,7 +133,7 @@ pub fn sidebar_footer(model: &Entity<WindowModel>, width: f32, window: &mut Wind
         .flex_row()
         .items_center()
         .gap(pt(Space::Hair.value()))
-        .child(downloads_button(model, cx))
+        .child(downloads_button(model, window, cx))
         .child(div().flex_1())
         .child(extensions_button(model, cx))
         .child(IconButton::new("footer-command", "Command menu", "command").tip(Some(menu_tip)).on_click(on(|model, cx| {

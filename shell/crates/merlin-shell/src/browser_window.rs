@@ -47,6 +47,10 @@ pub struct BrowserWindow {
     /// The peeked page's holder and view, and whether its page is in it.
     peek_holder: PageHolder,
     peek_page: Option<NativeView>,
+    /// An extension's popup page, in its popover.
+    popup_holder: PageHolder,
+    popup_page: Option<NativeView>,
+    popup_attached: bool,
     peek_attached: bool,
     address: Entity<TextField>,
     /// The naming dialog's field.
@@ -105,6 +109,8 @@ impl BrowserWindow {
         };
         let peek_holder = PageHolder::new();
         let peek_page = peek_holder.native_view(window, cx).ok();
+        let popup_holder = PageHolder::new();
+        let popup_page = popup_holder.native_view(window, cx).ok();
         let model = WindowModel::new(window_id.clone(), cx);
         let address =
             cx.new(|cx| TextField::new("Search or enter an address", cx).with_label("Address and search").handing_keys());
@@ -145,6 +151,9 @@ impl BrowserWindow {
             attached: None,
             peek_holder,
             peek_page,
+            popup_holder,
+            popup_page,
+            popup_attached: false,
             peek_attached: false,
             address,
             naming,
@@ -314,6 +323,34 @@ impl BrowserWindow {
         } else if self.peek_holder.in_window() && engine.attach_page(&self.window_id, "peek", self.peek_holder.raw()).is_some() {
             self.peek_holder.fit();
             self.peek_attached = true;
+        }
+    }
+
+    /// An extension's popup; its page goes in once the popover is drawn.
+    fn extension_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.model.read(cx).snapshot().is_some_and(|s| s.extension_popup.is_some());
+        if open != self.popup_attached {
+            cx.on_next_frame(window, |this, _, cx| this.sync_popup(cx));
+        }
+        crate::extensions::extension_popup(&self.model, self.popup_page.clone(), window, cx)
+    }
+
+    /// Puts an extension's popup page in its popover, once the popover is
+    /// in the window, and takes it out when the popup closes.
+    fn sync_popup(&mut self, cx: &mut Context<Self>) {
+        let open = self.model.read(cx).snapshot().is_some_and(|s| s.extension_popup.is_some());
+        if open == self.popup_attached {
+            return;
+        }
+        let Some(engine) = merlin_abi::engine() else { return };
+        if !open {
+            engine.detach_page(&self.window_id, "extension-popup", self.popup_holder.raw());
+            self.popup_attached = false;
+        } else if self.popup_holder.in_window()
+            && engine.attach_page(&self.window_id, "extension-popup", self.popup_holder.raw()).is_some()
+        {
+            self.popup_holder.fit();
+            self.popup_attached = true;
         }
     }
 
@@ -1008,6 +1045,9 @@ impl BrowserWindow {
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
             .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
             .child(crate::favourites::folder_popover(&self.model, window, cx))
+            .child(crate::downloads::downloads_popover(&self.model, window, cx))
+            .child(crate::extensions::extensions_popover(&self.model, window, cx))
+            .child(self.extension_popup(window, cx))
             .child(crate::suggestions::suggestions(
                 &self.model,
                 cx.listener(|this, index: &usize, window, cx| this.open_suggestion(*index, window, cx)),
@@ -1018,7 +1058,8 @@ impl BrowserWindow {
             .children(self.naming.render(&self.model.clone(), window, cx))
             .children(self.palette.render(&self.model.clone(), window, cx))
             .children(self.new_tab.render(&self.model.clone(), window, cx))
-            .children(self.prompt.render(&self.model.clone(), window, cx));
+            .children(self.prompt.render(&self.model.clone(), window, cx))
+            .children(crate::downloads::download_flights(&self.model, window, cx));
         content.into_any_element()
     }
 }
