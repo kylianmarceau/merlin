@@ -29,12 +29,31 @@ The shell is its own Cargo workspace in `shell/`:
 
 Only `merlin-abi` and `merlin-macos` contain `unsafe` code.
 
+## The Swift that stays
+
+Some native code already worked and isn't React, so it stays Swift for
+now, built into one static library (`MerlinNative`, from `shell/native`
+by `merlin-macos/build.rs`) and reached through `@_cdecl` C functions.
+Its views are hosted as native views in the GPUI window:
+
+- WebKit pages and picture in picture (`WebKitBridge.swift`);
+- browser import and setup's macOS helpers (`SetupBridge.swift`);
+- the update installer (`UpdateBridge.swift`);
+- the Metal and AVPlayer onboarding film (`FilmBridge.swift`);
+- the Dock tile plug-in, a separate bundle macOS loads.
+
+Porting them to Rust with `objc2` is optional, one at a time, each with
+its e2e modules passing.
+
 ## Building
 
 ```sh
-cd shell
-cargo build --release -p merlin-shell
-cargo test --workspace
+scripts/build_gpui_shell.sh        # shell/target/release/MerlinShell.app
+python3 scripts/assemble_app.py \
+  --engine-app ~/chromium/src/out/Release/Merlin.app \
+  --shell-app shell/target/release/MerlinShell.app \
+  --output apps/browser/build/assembled/Merlin.app
+(cd shell && cargo test --workspace)
 ```
 
 The shell pins its toolchain (`shell/rust-toolchain.toml`). GPUI compiles

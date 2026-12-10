@@ -2,7 +2,7 @@ import AppKit
 
 // First-run setup's macOS side for the GPUI shell (SetupSystem.swift in
 // packages/shell/macos, SetupImport.swift in packages/engine/macos), as C
-// functions (decision D8 of docs/GPUI_PORT_PLAN.md). Rust calls them on the
+// functions ("The Swift that stays" in docs/gpui/README.md). Rust calls them on the
 // main thread. A function that answers calls `answer` once, on the main
 // thread, with the caller's context.
 

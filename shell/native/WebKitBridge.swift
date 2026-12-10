@@ -1,8 +1,8 @@
 import AppKit
 
 // The GPUI shell's way into WebKitPages (packages/webkit/macos), the Swift
-// that shows the sites Chromium can't play (decision D8 of
-// docs/GPUI_PORT_PLAN.md). Rust calls these C functions on the main thread;
+// that shows the sites Chromium can't play ("The Swift that stays" in
+// docs/gpui/README.md). Rust calls these C functions on the main thread;
 // WebKit's events come back through one listener as a name and a JSON body,
 // as the React shell's module sends them. Built with WebKitPages.swift and
 // its neighbours into libMerlinNative.a by merlin-macos's build script.

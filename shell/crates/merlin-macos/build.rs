@@ -1,5 +1,5 @@
-//! Builds libMerlinNative.a, the Swift the GPUI shell keeps (decision D8 of
-//! docs/GPUI_PORT_PLAN.md): WebKit's pages from packages/webkit/macos, the
+//! Builds libMerlinNative.a, the Swift the GPUI shell keeps ("The Swift that stays" in
+//! docs/gpui/README.md): WebKit's pages from packages/webkit/macos, the
 //! first-run film and setup's macOS side from packages/shell/macos and
 //! packages/engine/macos, and the C interface in
 //! shell/native. Linked whole, so Chromium finds its

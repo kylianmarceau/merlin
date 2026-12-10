@@ -29,6 +29,16 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            shell
+
+      # GPUI compiles its Metal shaders with Xcode's Metal toolchain, which
+      # the runner's Xcode doesn't include. The shell's Rust version comes
+      # from shell/rust-toolchain.toml, which rustup installs on first use.
+      - name: Install the Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
 
       - uses: actions/setup-python@v5
         with:
@@ -56,10 +66,11 @@ jobs:
           key: verify-patches-${{ hashFiles('UPSTREAM_PIN') }}-${{ github.run_id }}
           restore-keys: verify-patches-${{ hashFiles('UPSTREAM_PIN') }}-
 
-      # cargo fmt, clippy and test; pnpm ui:check and ui:test; the Python
-      # tool tests (assembly, notices, vocabulary, upstream checker);
-      # page-script, visual-identity and filter-integrity checks; and
-      # verify_patches.sh against the pinned Chromium tag.
+      # cargo fmt, clippy and test, at the root and in shell/; pnpm
+      # ui:check and ui:test; the Python tool tests (assembly, notices,
+      # vocabulary, upstream checker); page-script, visual-identity and
+      # filter-integrity checks; and verify_patches.sh against the pinned
+      # Chromium tag.
       - name: scripts/check.sh
         run: VERIFY_PATCHES_CACHE="$HOME/.cache/merlin-verify-patches" scripts/check.sh
 
