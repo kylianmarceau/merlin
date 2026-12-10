@@ -127,6 +127,10 @@ goes into phase 7's engine-change batch instead.
 - [x] 3.2 Sidebar bookmarks. The regression set with `test_shell_api`
   passes 55 of 55.
 - [x] 3.2 The media player. The regression set passes 45 of 45.
+- [ ] 3.1 and 3.2 The plan's checks before an area is ticked: light and
+  dark, Reduce Motion, VoiceOver labels and keyboard-only use in both tab
+  layouts and private windows; and rows drawn only where they show, so
+  the sidebar and strip stay smooth with hundreds of tabs.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It
