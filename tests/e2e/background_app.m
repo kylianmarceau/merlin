@@ -311,7 +311,7 @@ static NSRect AxFrame(id element, NSWindow* window) {
 
 // A mouse event at `inWindow`, as the window server would send it.
 static NSEvent* PointerEvent(NSEventType kind, NSWindow* window, NSPoint inWindow) {
-  BOOL down = kind == NSEventTypeLeftMouseDown;
+  BOOL down = kind == NSEventTypeLeftMouseDown || kind == NSEventTypeLeftMouseDragged;
   return [NSEvent mouseEventWithType:kind location:inWindow modifierFlags:0
                            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
                              context:nil eventNumber:0 clickCount:kind == NSEventTypeMouseMoved ? 0 : 1
@@ -409,6 +409,22 @@ static void WatchPointer(NSString* path) {
       MoveGpuiPointer(root, window, point);
       [root mouseDown:PointerEvent(NSEventTypeLeftMouseDown, window, point)];
       [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
+    } else if (gpui && [verb isEqualToString:@"drag"] && words.count == 5) {
+      // A press at one point carried to another over a fifth of a second, as
+      // a hand drags: the moves come a frame apart, after this answers.
+      NSPoint from = at();
+      CGFloat x = words[3].doubleValue, y = words[4].doubleValue;
+      NSPoint to = [content convertPoint:NSMakePoint(x, NSHeight(content.bounds) - y) toView:nil];
+      MoveGpuiPointer(root, window, from);
+      [root mouseDown:PointerEvent(NSEventTypeLeftMouseDown, window, from)];
+      const int steps = 12;
+      for (int step = 1; step <= steps; step++) {
+        NSPoint point = NSMakePoint(from.x + (to.x - from.x) * step / steps, from.y + (to.y - from.y) * step / steps);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(step * 16 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+          [root mouseDragged:PointerEvent(NSEventTypeLeftMouseDragged, window, point)];
+          if (step == steps) [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
+        });
+      }
     } else if (gpui && [verb isEqualToString:@"texts"]) {
       NSMutableArray<NSString*>* texts = [NSMutableArray array];
       AxTexts(root, texts, 0);

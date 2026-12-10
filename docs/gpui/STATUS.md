@@ -102,8 +102,9 @@ goes into phase 7's engine-change batch instead.
   with its hint. On the GPUI build the regression set (`test_tab_strip`,
   `test_workspaces`, `test_space_data`, `test_private`, `test_tabs`,
   `test_interface`, `test_session`) passes 36 of 36.
-- [ ] 3.2 Dragging rows, tiles and strip tabs; the resize edge, the media
-  player, sidebar bookmarks, the folder pop-over and peek.
+- [x] 3.2 The sidebar's resize edge.
+- [ ] 3.2 Dragging rows, tiles and strip tabs; the media player, sidebar
+  bookmarks, the folder pop-over and peek.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

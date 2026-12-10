@@ -567,6 +567,7 @@ impl BrowserWindow {
                 }
             });
             div()
+                .relative()
                 .w(pt(prefs.sidebar_width as f32))
                 .h_full()
                 .pt(pt(sidebar_header))
@@ -620,6 +621,7 @@ impl BrowserWindow {
                     window,
                     cx,
                 )))
+                .child(crate::resize_edge::resize_edge(sidebar_header, window, cx))
         });
         let strip = (tabs_shown && top).then(|| {
             let width = f32::from(window.viewport_size().width);

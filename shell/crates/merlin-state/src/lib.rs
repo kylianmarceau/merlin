@@ -22,6 +22,7 @@ pub mod private_site_prefs;
 pub mod prompts;
 pub mod recovery;
 pub mod security;
+pub mod sidebar_edge;
 pub mod space_manager;
 pub mod space_menu;
 pub mod spaces;

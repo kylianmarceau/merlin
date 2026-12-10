@@ -24,6 +24,7 @@ mod page_area;
 mod platform;
 mod prefs;
 mod recovery;
+mod resize_edge;
 mod sidebar;
 mod slide;
 mod spaces;
