@@ -266,6 +266,11 @@ static void WatchOpeningDrag(NSString* path) {
 //   increment LABEL, decrement LABEL (GPUI) VoiceOver's step on that control
 //   unlabelled     (GPUI) each control VoiceOver would speak without a name,
 //                  as "<role> X Y W H" a line, or none
+//   pick TITLE     the next pop-up menu chooses the item with that title
+//                  (in a submenu too); without one it closes unchosen
+//   menu           the last pop-up menu, an item a line: "✓ " when ticked,
+//                  " (off)" when disabled, " [symbol]" with an image,
+//                  "-" a separator, submenus indented two spaces; or none
 //   dragged        the files the last drag out of the window carried, one
 //                  path per line, or none; the drag itself is declined
 //   snap H PATH    the window's top H points, drawn into a PNG at PATH
@@ -282,7 +287,44 @@ static NSInteger TestPointerWindow = 0;
 // pointer, which is someone else's.
 static NSMutableArray<NSString*>* DraggedFiles = nil;
 
+// The last pop-up menu, as the "menu" verb lists it, and the item the next
+// one chooses ("pick"). The menu is never tracked on screen: that would
+// wait on the real pointer.
+static NSMutableArray<NSString*>* ShownMenu = nil;
+static NSString* MenuPick = nil;
+
+static NSMenuItem* DescribeMenu(NSMenu* menu, NSString* indent, NSString* pick) {
+  NSMenuItem* found = nil;
+  for (NSMenuItem* item in menu.itemArray) {
+    if (item.isSeparatorItem) {
+      [ShownMenu addObject:[indent stringByAppendingString:@"-"]];
+      continue;
+    }
+    NSMutableString* line = [NSMutableString stringWithString:indent];
+    if (item.state == NSControlStateValueOn) [line appendString:@"✓ "];
+    [line appendString:item.title];
+    if (!item.isEnabled) [line appendString:@" (off)"];
+    if (item.image) [line appendString:@" [symbol]"];
+    [ShownMenu addObject:line];
+    if (!found && pick && item.isEnabled && !item.hasSubmenu && [item.title isEqualToString:pick]) found = item;
+    if (item.hasSubmenu) {
+      NSMenuItem* inner = DescribeMenu(item.submenu, [indent stringByAppendingString:@"  "], pick);
+      found = found ?: inner;
+    }
+  }
+  return found;
+}
+
 static void InstallTestPointer(void) {
+  method_setImplementation(class_getInstanceMethod(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:)),
+      imp_implementationWithBlock(^BOOL(NSMenu* self, NSMenuItem* item, NSPoint location, NSView* view) {
+        ShownMenu = [NSMutableArray array];
+        NSMenuItem* chosen = DescribeMenu(self, @"", MenuPick);
+        MenuPick = nil;
+        if (!chosen) return NO;
+        [chosen.menu performActionForItemAtIndex:[chosen.menu indexOfItem:chosen]];
+        return YES;
+      }));
   SEL drag = @selector(beginDraggingSessionWithItems:event:source:);
   method_setImplementation(class_getInstanceMethod(NSView.class, drag),
       imp_implementationWithBlock(^id(id self, NSArray<NSDraggingItem*>* items, NSEvent* event, id source) {
@@ -729,6 +771,11 @@ static void WatchPointer(NSString* path) {
       NSBitmapImageRep* bitmap = [content bitmapImageRepForCachingDisplayInRect:rect];
       [content cacheDisplayInRect:rect toBitmapImageRep:bitmap];
       [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:out atomically:YES];
+    } else if ([verb isEqualToString:@"menu"]) {
+      result = ShownMenu.count ? [ShownMenu componentsJoinedByString:@"\n"] : @"none";
+      ShownMenu = nil;
+    } else if ([verb isEqualToString:@"pick"]) {
+      MenuPick = rest;
     } else if ([verb isEqualToString:@"dragged"]) {
       result = DraggedFiles.count ? [DraggedFiles componentsJoinedByString:@"\n"] : @"none";
       DraggedFiles = nil;
