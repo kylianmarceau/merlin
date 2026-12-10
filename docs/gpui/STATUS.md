@@ -192,8 +192,9 @@ goes into phase 7's engine-change batch instead.
   commands, the address field, Clear Browsing Data and a space's data),
   with a WebKit page over each side of a split that shows WebKit.
   `test_webkit`, `test_prompt_layout` and `test_auto_pip` (with
-  `MERLIN_E2E_PIP=1`) pass 42 of 42 on the GPUI build, and the
-  regression set 140 of 140.
+  `MERLIN_E2E_PIP=1`) pass 42 of 42 on the GPUI build. The regression
+  set passed 139 with 1 skip (`test_open_and_show_a_finished_file`, which
+  needs `MERLIN_E2E_DESKTOP=1`) on the build before the split pages.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It
