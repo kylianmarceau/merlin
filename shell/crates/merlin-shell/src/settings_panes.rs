@@ -14,7 +14,27 @@ use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::settings::tilde;
 use merlin_theme::Role;
 use merlin_theme::tokens::{geometry, radius, space};
-use merlin_ui::button::{Button, ButtonVariant};
+use std::rc::Rc;
+
+use gpui::{ElementId, FontWeight, MouseButton};
+use merlin_protocol::calls::Call;
+use merlin_protocol::vocabulary::{AppearanceAccent as Accent, AppearanceMode};
+use merlin_state::prefs::{
+    AddressBarPlace, BarSize, BookmarksBarWhen, CommandBarPlace, NewTabPosition, PAGE_FRAME, SIDEBAR_WIDTH, ScrollBars, TabGlow,
+    ToolbarColor,
+};
+use merlin_state::workspace_theme::{MOST_STOPS, TEXTURES, WorkspaceTheme, to_hex, to_hsl};
+use merlin_theme::Theme;
+use merlin_theme::color::Rgba;
+use merlin_theme::palette::{ACCENTS, accent_label, accent_swatch};
+use merlin_theme::tokens::{font, settings_art, settings_geometry, setup_geometry};
+use merlin_ui::artwork::{picture, picture_element};
+use merlin_ui::button::{Button, ButtonSize, ButtonVariant};
+use merlin_ui::controls::{PopUp, Slider};
+use merlin_ui::press::Interaction;
+use merlin_ui::style::{TextVariant, color, text};
+
+use crate::model::WindowModel;
 use merlin_ui::controls::Segment;
 use merlin_ui::feedback::{NoticeTone, notice, shake};
 use merlin_ui::field::{Field, TextField};
@@ -449,8 +469,865 @@ fn command_line(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement {
     pane.group("command-line", Some("Command line"), None, rows, window, cx)
 }
 
-pub fn appearance(_pane: &Pane, _window: &mut Window, _cx: &mut App) -> Vec<AnyElement> {
-    Vec::new()
+/// Settings › Appearance (`AppearancePane.tsx`): the colour scheme and
+/// Reduce Motion, the toolbar, tabs, bookmarks, the page frame, the
+/// selected tab's glow, scroll bars, the space colour and its gradient.
+/// The interface style and its glass rows come with glass windows.
+pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    let prefs = crate::prefs::get(cx);
+    let Some(look) = pane.model.read(cx).snapshot().map(|s| s.appearance) else { return Vec::new() };
+    let p = pane.prefs.clone();
+    let top = p.as_ref().is_some_and(|p| p.tabs == "top");
+    let mut parts = Vec::new();
+
+    let schemes = [
+        (AppearanceMode::System, "Auto", SCHEME_ART[0]),
+        (AppearanceMode::Light, "Light", SCHEME_ART[1]),
+        (AppearanceMode::Dark, "Dark", SCHEME_ART[2]),
+    ];
+    let tiles: Vec<AnyElement> = schemes
+        .iter()
+        .map(|(mode, title, (name, bytes))| {
+            let (model, mode) = (pane.model.clone(), *mode);
+            let art = picture(name, bytes, None, cx).map(|image| {
+                picture_element(image)
+                    .w(pt(settings_geometry::MINI_WINDOW))
+                    .h(pt(settings_geometry::MINI_HEIGHT))
+                    .into_any_element()
+            });
+            preview_tile(title, look.mode == mode, art, move |cx| set_look(&model, cx, |a| a.mode = mode), window, cx)
+        })
+        .collect();
+    let theme = theme(cx).settings();
+    let gallery = div()
+        .id("settings-colour-scheme")
+        .role(gpui::Role::RadioGroup)
+        .aria_label("Colour scheme")
+        .flex()
+        .flex_col()
+        .gap(pt(space::XS))
+        .py(pt(space::MD))
+        .child(
+            div().ml(pt(space::XS)).child(
+                text("Colour scheme", TextVariant::Label, Some(Role::TextSecondary), &theme)
+                    .font_weight(FontWeight(font::weight::SEMIBOLD)),
+            ),
+        )
+        .child(div().flex().flex_row().flex_wrap().gap(pt(space::XS)).children(tiles))
+        .into_any_element();
+    let model = pane.model.clone();
+    parts.push(pane.group(
+        "appearance",
+        Some("Appearance"),
+        None,
+        vec![
+            gallery,
+            toggle_row(pane, "Reduce motion", None, look.reduce_motion, false, move |on, cx| {
+                set_look(&model, cx, |a| a.reduce_motion = on)
+            }),
+        ],
+        window,
+        cx,
+    ));
+
+    let address = if top {
+        FormRow::new(row_id("Address Bar"), "Address Bar")
+            .lit(pane.lit("Address Bar"))
+            .detail("Top tabs keep the address in the toolbar.")
+            .control(text("Toolbar", TextVariant::Body, Some(Role::TextSecondary), &theme))
+            .into_any_element()
+    } else {
+        segmented_row(
+            pane,
+            "Address Bar",
+            "Address bar",
+            Some("Hiding the sidebar moves the address into the toolbar.".into()),
+            false,
+            prefs.address_bar,
+            vec![
+                Segment::new(AddressBarPlace::Toolbar, "Toolbar").icon("rectangle.topthird.inset.filled"),
+                Segment::new(AddressBarPlace::Sidebar, "Sidebar").icon("sidebar.left"),
+            ],
+            move |place, cx| crate::prefs::set(cx, SimpleKey::address_bar, |p| p.address_bar = place),
+        )
+    };
+    parts.push(pane.group(
+        "toolbar",
+        Some("Toolbar"),
+        None,
+        vec![
+            address,
+            popup_row(
+                pane,
+                "⌘L opens the command bar",
+                Some("Choose where to edit the address with ⌘L.".into()),
+                prefs.command_bar_placement.as_str(),
+                &options::<CommandBarPlace>(&["At the address", "In the centre"]),
+                false,
+                shell_choice(SimpleKey::command_bar_placement, |p, v| p.command_bar_placement = v),
+            ),
+            toggle_row(
+                pane,
+                "Compact toolbar",
+                None,
+                prefs.compact_toolbar,
+                false,
+                shell(SimpleKey::compact_toolbar, |p, on| p.compact_toolbar = on),
+            ),
+        ],
+        window,
+        cx,
+    ));
+
+    let mut tabs = Vec::new();
+    if let Some(p) = &p {
+        let (data, model) = (pane.data.clone(), pane.model.clone());
+        tabs.push(segmented_row(
+            pane,
+            "Tab position",
+            "Tab position",
+            Some("Press ⌘S to show or hide your tabs.".into()),
+            false,
+            p.tabs.clone(),
+            vec![
+                Segment::new("side".to_owned(), "Sidebar").icon("sidebar.left"),
+                Segment::new("top".to_owned(), "Top").icon("rectangle.topthird.inset.filled"),
+            ],
+            move |value, cx| set(&data, &model, PreferenceKey::Tabs, serde_json::json!(value), cx),
+        ));
+    }
+    tabs.push(segmented_row(
+        pane,
+        "Site colour",
+        "Site colour",
+        Some(if top {
+            "The active tab and toolbar take the site's colour. Match continues the top of the page; Soft and Vivid use the site's brand colour. New tabs stay white."
+        } else {
+            "The toolbar takes the site's colour, as can the window. Match continues the top of the page; Soft and Vivid use the site's brand colour. New tabs stay white."
+        }
+        .into()),
+        true,
+        prefs.toolbar_color,
+        ToolbarColor::ALL.iter().zip(["Match", "Soft", "Vivid", "Space", "White"]).map(|(c, l)| Segment::new(*c, l)).collect(),
+        move |value, cx| crate::prefs::set(cx, SimpleKey::toolbar_color, |p| p.toolbar_color = value),
+    ));
+    if !matches!(prefs.toolbar_color, ToolbarColor::White | ToolbarColor::Workspace) {
+        tabs.push(toggle_row(
+            pane,
+            "Tint the window with the site colour",
+            Some("The space around the page follows the site's colour in Light and Dark mode.".into()),
+            prefs.shell_follows_site,
+            false,
+            shell(SimpleKey::shell_follows_site, |p, on| p.shell_follows_site = on),
+        ));
+    }
+    tabs.push(toggle_row(
+        pane,
+        "Open new tabs as a pop-up",
+        Some("Search over the current page; the tab opens once you choose where to go.".into()),
+        prefs.new_tab_popup,
+        false,
+        shell(SimpleKey::new_tab_popup, |p, on| p.new_tab_popup = on),
+    ));
+    tabs.push(toggle_row(
+        pane,
+        "Quiet New Tab",
+        Some("Keep the artwork and search card still when a new tab opens.".into()),
+        prefs.quiet_new_tab,
+        false,
+        shell(SimpleKey::quiet_new_tab, |p, on| p.quiet_new_tab = on),
+    ));
+    tabs.push(segmented_row(
+        pane,
+        "New tabs open",
+        "New tabs open",
+        Some("Choose where a new blank tab lands. Links you open keep their place.".into()),
+        false,
+        prefs.new_tab_position,
+        NewTabPosition::ALL.iter().zip(["Last", "First", "After current"]).map(|(c, l)| Segment::new(*c, l)).collect(),
+        move |value, cx| crate::prefs::set(cx, SimpleKey::new_tab_position, |p| p.new_tab_position = value),
+    ));
+    tabs.push(toggle_row(
+        pane,
+        "Favorite tiles adapt to the sidebar",
+        None,
+        prefs.adaptive_favorites,
+        false,
+        shell(SimpleKey::adaptive_favorites, |p, on| p.adaptive_favorites = on),
+    ));
+    tabs.push(toggle_row(
+        pane,
+        "Hide toolbar while scrolling",
+        Some("Applies when the toolbar contains the address. Scroll up or press ⌘L to show it again.".into()),
+        prefs.hide_toolbar_on_scroll,
+        false,
+        shell(SimpleKey::hide_toolbar_on_scroll, |p, on| p.hide_toolbar_on_scroll = on),
+    ));
+    if !top && prefs.sidebar_width != SIDEBAR_WIDTH.2 {
+        tabs.push(
+            FormRow::new(row_id("Sidebar width"), "Sidebar width")
+                .lit(pane.lit("Sidebar width"))
+                .detail(format!("{} points. Drag the sidebar's edge to change it.", prefs.sidebar_width.round()))
+                .control(
+                    Button::new("settings-sidebar-width", "Reset").size(ButtonSize::Small).on_click(|_, _, cx| {
+                        crate::prefs::set(cx, SimpleKey::sidebar_width, |p| p.sidebar_width = SIDEBAR_WIDTH.2)
+                    }),
+                )
+                .into_any_element(),
+        );
+    }
+    if let Some(p) = &p {
+        let zooms: Vec<(String, String)> =
+            p.zoom_choices.iter().filter(|z| (75.0..=150.0).contains(*z)).map(|z| (format!("{z}"), format!("{z}%"))).collect();
+        let zoom_options: Vec<(&str, &str)> = zooms.iter().map(|(v, t)| (v.as_str(), t.as_str())).collect();
+        let (data, model) = (pane.data.clone(), pane.model.clone());
+        tabs.push(popup_row(pane, "Default page zoom", None, &format!("{}", p.zoom), &zoom_options, false, move |value, cx| {
+            if let Ok(zoom) = value.parse::<f64>() {
+                set(&data, &model, PreferenceKey::Zoom, serde_json::json!(zoom), cx);
+            }
+        }));
+    }
+    parts.push(pane.group("tabs", Some("Tabs"), None, tabs, window, cx));
+
+    let mut bookmarks = vec![toggle_row(
+        pane,
+        "Show bookmarks",
+        Some("Off hides the bookmark star, the bookmarks bar, the sidebar's Bookmarks and the Bookmarks menu. Your bookmarks stay.".into()),
+        prefs.show_bookmarks,
+        false,
+        shell(SimpleKey::show_bookmarks, |p, on| p.show_bookmarks = on),
+    )];
+    if prefs.show_bookmarks {
+        bookmarks.push(segmented_row(
+            pane,
+            "Bookmarks bar",
+            "Bookmarks bar",
+            Some("The Bookmarks bar folder over the page, where the star saves. New Tab only shows it on new tabs and the start page.".into()),
+            false,
+            prefs.bookmarks_bar,
+            BookmarksBarWhen::ALL.iter().zip(["Always", "New Tab only", "Never"]).map(|(c, l)| Segment::new(*c, l)).collect(),
+            move |value, cx| crate::prefs::set(cx, SimpleKey::bookmarks_bar, |p| p.bookmarks_bar = value),
+        ));
+        if !top {
+            bookmarks.push(toggle_row(
+                pane,
+                "Bookmarks in the sidebar",
+                Some("The Bookmarks bar folder under your pinned tabs.".into()),
+                prefs.sidebar_bookmarks,
+                false,
+                shell(SimpleKey::sidebar_bookmarks, |p, on| p.sidebar_bookmarks = on),
+            ));
+        }
+        if prefs.bookmarks_bar != BookmarksBarWhen::Never {
+            bookmarks.push(popup_row(
+                pane,
+                "Size",
+                Some("Large makes the bar, its icons and its text bigger.".into()),
+                prefs.bookmarks_bar_size.as_str(),
+                &options::<BarSize>(&["Default", "Large"]),
+                false,
+                shell_choice(SimpleKey::bookmarks_bar_size, |p, v| p.bookmarks_bar_size = v),
+            ));
+        }
+    }
+    parts.push(pane.group("bookmarks", Some("Bookmarks"), None, bookmarks, window, cx));
+
+    let mut frame = vec![toggle_row(
+        pane,
+        "Borderless mode",
+        Some("Remove the page frame and rounded corners. Turn off to restore your frame thickness.".into()),
+        prefs.borderless_mode,
+        false,
+        shell(SimpleKey::borderless_mode, |p, on| p.borderless_mode = on),
+    )];
+    if !prefs.borderless_mode {
+        let amount = if prefs.page_frame > 0.0 { format!("{} pt", prefs.page_frame) } else { "None".to_owned() };
+        let spoken = if prefs.page_frame > 0.0 { format!("{} points", prefs.page_frame) } else { "None".to_owned() };
+        frame.push(
+            FormRow::new(row_id("Frame around the page"), "Frame around the page")
+                .lit(pane.lit("Frame around the page"))
+                .detail(format!(
+                    "The room between the page and the window's edges. At 0 the page goes edge to edge with square corners; {} pt is the default.",
+                    PAGE_FRAME.2
+                ))
+                .control(amount_control(
+                    Slider::new("settings-page-frame", "Frame around the page", prefs.page_frame / PAGE_FRAME.1, spoken).on_change(
+                        |v, _, cx| {
+                            let frame = (v * PAGE_FRAME.1).round();
+                            crate::prefs::set(cx, SimpleKey::page_frame, |p| p.page_frame = frame)
+                        },
+                    ),
+                    amount,
+                    &theme,
+                ))
+                .into_any_element(),
+        );
+    }
+    frame.push(toggle_row(
+        pane,
+        "Zero in full screen",
+        Some("In macOS full screen the page goes edge to edge with square corners, whatever the frame above is set to.".into()),
+        prefs.page_frame_zero_in_full_screen,
+        prefs.borderless_mode,
+        |on, cx| {
+            crate::prefs::set(cx, SimpleKey::page_frame_zero_in_full_screen, |p| p.page_frame_zero_in_full_screen = on);
+            if on {
+                crate::prefs::set(cx, SimpleKey::page_frame_zero_when_tabs_hidden, |p| p.page_frame_zero_when_tabs_hidden = true);
+            }
+        },
+    ));
+    frame.push(toggle_row(
+        pane,
+        "Zero in full screen when tabs are hidden",
+        Some("In macOS full screen with the tabs hidden (⌘S), the page goes edge to edge. Show the tabs, or leave full screen, and the frame comes back.".into()),
+        prefs.page_frame_zero_in_full_screen || prefs.page_frame_zero_when_tabs_hidden,
+        prefs.borderless_mode || prefs.page_frame_zero_in_full_screen,
+        shell(SimpleKey::page_frame_zero_when_tabs_hidden, |p, on| p.page_frame_zero_when_tabs_hidden = on),
+    ));
+    parts.push(pane.group("page-frame", Some("Page Frame"), None, frame, window, cx));
+
+    parts.push(pane.group(
+        "selected-tab",
+        Some("Selected Tab"),
+        None,
+        vec![popup_row(
+            pane,
+            "Glow around the selected tab",
+            Some("The soft light around the selected tab in the sidebar.".into()),
+            prefs.selected_tab_glow.as_str(),
+            &options::<TabGlow>(&["Full", "Soft", "Off"]),
+            false,
+            shell_choice(SimpleKey::selected_tab_glow, |p, v| p.selected_tab_glow = v),
+        )],
+        window,
+        cx,
+    ));
+    parts.push(pane.group(
+        "scroll-bars",
+        Some("Scroll Bars"),
+        None,
+        vec![popup_row(
+            pane,
+            "Scroll bars",
+            Some("Follow macOS uses System Settings › Appearance › Show scroll bars. Thin shows slim scroll bars over the page only while you scroll, even with a mouse.".into()),
+            prefs.page_scroll_bars.as_str(),
+            &options::<ScrollBars>(&["Follow macOS", "Thin"]),
+            false,
+            shell_choice(SimpleKey::page_scroll_bars, |p, v| p.page_scroll_bars = v),
+        )],
+        window,
+        cx,
+    ));
+
+    let model = pane.model.clone();
+    let swatches = div()
+        .id("settings-space-colour")
+        .role(gpui::Role::RadioGroup)
+        .aria_label("Space colour")
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap_y(pt(space::MD))
+        .children(ACCENTS.iter().map(|accent| {
+            let (model, accent) = (model.clone(), *accent);
+            swatch(accent, look.accent == accent, move |cx| set_look(&model, cx, |a| a.accent = accent), &theme)
+        }));
+    parts.push(pane.group(
+        "window-colour",
+        Some("Window colour"),
+        None,
+        vec![
+            FormRow::new(row_id("Space colour"), "Space colour")
+                .lit(pane.lit("Space colour"))
+                .stacked(true)
+                .detail("Colours highlights in both modes and tints the window in Light mode, for spaces without a colour of their own.")
+                .control(swatches)
+                .into_any_element(),
+        ],
+        window,
+        cx,
+    ));
+    parts.push(gradient(pane, &prefs, look, window, cx));
+    parts
+}
+
+/// The colour-scheme pictures.
+const SCHEME_ART: [(&str, &[u8]); 3] = [
+    ("settings-scheme-system", include_bytes!("../../../../apps/browser/src/components/settings/art/system.png")),
+    ("settings-scheme-light", include_bytes!("../../../../apps/browser/src/components/settings/art/light.png")),
+    ("settings-scheme-dark", include_bytes!("../../../../apps/browser/src/components/settings/art/dark.png")),
+];
+const WALLPAPER: &[u8] = include_bytes!("../../../../apps/browser/src/components/settings/art/wallpaper.png");
+const HUE_WHEEL: &[u8] = include_bytes!("../../../../apps/browser/src/components/settings/hue-wheel.png");
+
+/// Changes Merlin's appearance (scheme, accent, Reduce Motion) in Chromium,
+/// which every window then shows.
+fn set_look(model: &Entity<WindowModel>, cx: &mut App, edit: impl FnOnce(&mut merlin_protocol::Appearance)) {
+    let Some(mut look) = model.read(cx).snapshot().map(|s| s.appearance) else { return };
+    edit(&mut look);
+    model.update(cx, |model, cx| {
+        model.run(Call::AppearanceSet(look), cx);
+    });
+}
+
+/// A picture to choose (`PreviewTile`): the wallpaper behind it, a ring
+/// when chosen or hovered, its title under it.
+fn preview_tile(
+    title: &'static str,
+    selected: bool,
+    art: Option<AnyElement>,
+    choose: impl Fn(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let theme = theme(cx).settings();
+    let id = ElementId::Name(format!("settings-preview-{title}").into());
+    let interaction = Interaction::of(&id, window, cx);
+    let ring = if selected {
+        Role::Accent
+    } else if interaction.hovered(cx) {
+        Role::BorderDefault
+    } else {
+        Role::FillTransparent
+    };
+    let wallpaper = picture("settings-wallpaper", WALLPAPER, None, cx).map(|image| {
+        gpui::img(gpui::ImageSource::Render(image))
+            .object_fit(gpui::ObjectFit::Fill)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .into_any_element()
+    });
+    let tile = div()
+        .id(id)
+        .role(gpui::Role::RadioButton)
+        .aria_label(title)
+        .aria_selected(selected)
+        .w(pt(settings_geometry::PREVIEW))
+        .flex()
+        .flex_col()
+        .gap(pt(space::XS))
+        .child(
+            div()
+                .p(pt(space::HAIR))
+                .border(pt(geometry::FOCUS_RING))
+                .border_color(color(theme.colors.get(ring)))
+                .rounded(pt(radius::PANEL))
+                .child(
+                    div()
+                        .relative()
+                        .h(pt(settings_geometry::PREVIEW_HEIGHT))
+                        .rounded(pt(radius::CARD))
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .children(wallpaper)
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(pt(radius::CARD))
+                                .border(pt(geometry::HAIRLINE))
+                                .border_color(color(settings_art::PREVIEW_EDGE)),
+                        )
+                        .children(art),
+                ),
+        )
+        .child(
+            div().flex().justify_center().child(
+                text(title, TextVariant::Caption, Some(if selected { Role::TextPrimary } else { Role::TextSecondary }), &theme)
+                    .font_weight(FontWeight(if selected { font::weight::SEMIBOLD } else { font::weight::MEDIUM })),
+            ),
+        )
+        .on_click(move |_, _, cx| choose(cx));
+    interaction.wire(tile, true).into_any_element()
+}
+
+/// A space colour to choose (`Swatch`): its fill with its accent as a dot.
+fn swatch(accent: Accent, selected: bool, choose: impl Fn(&mut App) + 'static, theme: &Theme) -> AnyElement {
+    let (fill, base) = accent_swatch(theme.mode, accent);
+    let label = accent_label(accent);
+    div()
+        .id(ElementId::Name(format!("settings-swatch-{label}").into()))
+        .role(gpui::Role::RadioButton)
+        .aria_label(label)
+        .aria_selected(selected)
+        .flex_basis(gpui::relative(0.2))
+        .min_w(pt(space::HUGE + space::MD))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(pt(space::XS + space::HAIR))
+        .child(
+            div()
+                .p(pt(space::HAIR))
+                .rounded(pt(radius::PILL))
+                .border(pt(geometry::FOCUS_RING))
+                .border_color(color(theme.colors.get(if selected { Role::Accent } else { Role::FillTransparent })))
+                .child(
+                    div()
+                        .size(pt(geometry::SWATCH))
+                        .rounded(pt(radius::PILL))
+                        .bg(color(fill))
+                        .flex()
+                        .items_end()
+                        .justify_end()
+                        .child(
+                            div()
+                                .size(pt(geometry::DOT + space::HAIR))
+                                .rounded(pt(radius::PILL))
+                                .bg(color(base))
+                                .border(pt(geometry::HAIRLINE))
+                                .border_color(color(theme.colors.get(Role::ContentBackground))),
+                        ),
+                ),
+        )
+        .child(text(label, TextVariant::Label, Some(if selected { Role::TextPrimary } else { Role::TextSecondary }), theme))
+        .on_click(move |_, _, cx| choose(cx))
+        .into_any_element()
+}
+
+/// A slider with its amount beside it (`AmountRow`).
+fn amount_control(slider: Slider, amount: String, theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(pt(space::MD))
+        .child(slider)
+        .child(div().min_w(pt(space::XL + space::MD)).flex().justify_end().child(
+            text(amount, TextVariant::Label, Some(Role::TextSecondary), theme).font_weight(FontWeight(font::weight::REGULAR)),
+        ))
+        .into_any_element()
+}
+
+/// The gradient over the window (`WorkspaceColourEditor`, `ThemeEditor`):
+/// the showing space's own, or Appearance's in a window without spaces.
+fn gradient(pane: &Pane, prefs: &ShellPrefs, look: merlin_protocol::Appearance, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = theme(cx).settings();
+    let active_id = pane.model.read(cx).state().active_space.clone();
+    let active = active_id.as_ref().and_then(|id| prefs.spaces.iter().find(|s| &s.id == id)).cloned();
+    let current = match &active {
+        Some(space) => space.theme.clone().or_else(|| prefs.workspace_theme.clone()),
+        None => prefs.workspace_theme.clone(),
+    };
+    let title = active.as_ref().map_or_else(|| "Window gradient".to_owned(), |s| format!("{} gradient", s.name));
+    let model = pane.model.clone();
+    let space_id = active.map(|s| s.id);
+    let apply: ApplyTheme = Rc::new(move |value, cx| match &space_id {
+        Some(id) => {
+            let id = id.clone();
+            model.update(cx, |model, cx| model.with_spaces(cx, |manager, facts| manager.update(facts, &id, |s| s.theme = value)));
+        }
+        None => crate::prefs::set(cx, SimpleKey::workspace_theme, |p| p.workspace_theme = value),
+    });
+    let chosen = window.use_keyed_state("settings-gradient-stop", cx, |_, _| 0usize);
+    let fill = |accent: Accent| accent_swatch(theme.mode, accent).0.to_hex();
+
+    let model = pane.model.clone();
+    let accents = div()
+        .id("settings-gradient-accents")
+        .role(gpui::Role::RadioGroup)
+        .aria_label("Space colour")
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(pt(space::SM))
+        .children(ACCENTS.iter().map(|accent| {
+            let accent = *accent;
+            let on = current.is_none() && look.accent == accent;
+            let (model, apply) = (model.clone(), apply.clone());
+            div()
+                .id(ElementId::Name(format!("settings-gradient-accent-{}", accent_label(accent)).into()))
+                .role(gpui::Role::RadioButton)
+                .aria_label(accent_label(accent))
+                .aria_selected(on)
+                .size(pt(geometry::SWATCH))
+                .rounded(pt(radius::PILL))
+                .flex()
+                .items_center()
+                .justify_center()
+                .border(pt(if on { geometry::FOCUS_RING } else { geometry::HAIRLINE }))
+                .border_color(color(theme.colors.get(if on { Role::Accent } else { Role::BorderSubtle })))
+                .bg(color(accent_swatch(theme.mode, accent).0))
+                .when(on, |d| {
+                    d.child(icon("checkmark", Role::TextPrimary, IconSize::Small, IconWeight::Semibold, &theme, window, cx))
+                })
+                .on_click(move |_, _, cx| {
+                    set_look(&model, cx, |a| a.accent = accent);
+                    apply(None, cx);
+                })
+        }));
+    let mut rows: Vec<AnyElement> = vec![accents.into_any_element()];
+    match current {
+        None => {
+            let (apply, chosen, start) = (apply.clone(), chosen.clone(), fill(look.accent));
+            rows.push(
+                div()
+                    .flex()
+                    .child(Button::new("settings-gradient-customize", "Customize colour…").size(ButtonSize::Small).on_click(
+                        move |_, _, cx| {
+                            chosen.update(cx, |c, _| *c = 0);
+                            apply(Some(WorkspaceTheme::new(start.clone())), cx);
+                        },
+                    ))
+                    .into_any_element(),
+            );
+        }
+        Some(gradient) => {
+            let stop = (*chosen.read(cx)).min(gradient.stops.len().saturating_sub(1));
+            let (hue, saturation, lightness) = to_hsl(&gradient.stops[stop]);
+            let stops = gradient.stops.iter().enumerate().map(|(index, hex)| {
+                let chosen = chosen.clone();
+                let on = index == stop;
+                div()
+                    .id(ElementId::Name(format!("settings-gradient-stop-{index}").into()))
+                    .role(gpui::Role::Button)
+                    .aria_label(SharedString::from(format!("Colour stop {}", index + 1)))
+                    .aria_selected(on)
+                    .size(pt(geometry::CONTROL))
+                    .rounded(pt(radius::PILL))
+                    .bg(color(Rgba::parse_opaque_hex(hex).unwrap_or(Rgba::hex(0))))
+                    .border(pt(if on { geometry::FOCUS_RING } else { geometry::HAIRLINE }))
+                    .border_color(color(theme.colors.get(if on { Role::FocusRing } else { Role::BorderSubtle })))
+                    .on_click(move |_, _, cx| {
+                        chosen.update(cx, |c, cx| {
+                            *c = index;
+                            cx.notify();
+                        })
+                    })
+            });
+            let (add_apply, add_theme, add_chosen, ocean) =
+                (apply.clone(), gradient.clone(), chosen.clone(), fill(Accent::Ocean));
+            let (remove_apply, remove_theme, remove_chosen) = (apply.clone(), gradient.clone(), chosen.clone());
+            let reset_apply = apply.clone();
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(pt(space::SM))
+                    .children(stops)
+                    .child(
+                        Button::new("settings-gradient-add", "Add colour")
+                            .size(ButtonSize::Small)
+                            .disabled(gradient.stops.len() >= MOST_STOPS)
+                            .on_click(move |_, _, cx| {
+                                add_chosen.update(cx, |c, _| *c = add_theme.stops.len());
+                                add_apply(Some(add_theme.with_added(ocean.clone())), cx);
+                            }),
+                    )
+                    .child(
+                        Button::new("settings-gradient-remove", "Remove")
+                            .size(ButtonSize::Small)
+                            .variant(ButtonVariant::Ghost)
+                            .disabled(gradient.stops.len() <= 1)
+                            .on_click(move |_, _, cx| {
+                                remove_chosen.update(cx, |c, _| *c = stop.saturating_sub(1));
+                                remove_apply(Some(remove_theme.without(stop)), cx);
+                            }),
+                    )
+                    .child(
+                        Button::new("settings-gradient-reset", "Reset")
+                            .size(ButtonSize::Small)
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(move |_, _, cx| reset_apply(None, cx)),
+                    )
+                    .into_any_element(),
+            );
+            let edit = {
+                let (apply, gradient) = (apply.clone(), gradient.clone());
+                Rc::new(move |hue: f64, saturation: f64, lightness: f64, cx: &mut App| {
+                    apply(Some(gradient.with_stop(stop, to_hex(hue, saturation, lightness))), cx)
+                })
+            };
+            let wheel_edit = edit.clone();
+            let wheel = colour_wheel(&gradient.stops[stop], move |h, s, cx| wheel_edit(h, s, lightness, cx), window, cx);
+            let (e1, e2, e3) = (edit.clone(), edit.clone(), edit.clone());
+            let sliders = div()
+                .flex_1()
+                .min_w(pt(geometry::PREVIEW_SIDEBAR))
+                .flex()
+                .flex_col()
+                .gap(pt(space::XS))
+                .child(editor_slider(
+                    "Hue",
+                    hue / 360.0,
+                    format!("{}°", hue.round()),
+                    move |v, cx| e1(v * 360.0, if saturation > 0.0 { saturation } else { 0.55 }, lightness, cx),
+                    &theme,
+                ))
+                .child(editor_slider(
+                    "Saturation",
+                    saturation,
+                    percent(saturation),
+                    move |v, cx| e2(hue, v, lightness, cx),
+                    &theme,
+                ))
+                .child(editor_slider(
+                    "Lightness",
+                    lightness,
+                    percent(lightness),
+                    move |v, cx| e3(hue, saturation, v, cx),
+                    &theme,
+                ));
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(pt(space::MD))
+                    .py(pt(space::XS))
+                    .child(wheel)
+                    .child(sliders)
+                    .into_any_element(),
+            );
+            let field = |name: &'static str, value: f64, display: String, set: fn(&mut WorkspaceTheme, f64)| {
+                let (apply, gradient) = (apply.clone(), gradient.clone());
+                editor_slider(
+                    name,
+                    value,
+                    display,
+                    move |v, cx| {
+                        let mut next = gradient.clone();
+                        set(&mut next, v);
+                        apply(Some(next), cx);
+                    },
+                    &theme,
+                )
+            };
+            rows.push(
+                field("Intensity", gradient.intensity, percent(gradient.intensity), |t, v| t.intensity = v).into_any_element(),
+            );
+            rows.push(
+                field("Pass-through blur", gradient.translucency, percent(gradient.translucency), |t, v| t.translucency = v)
+                    .into_any_element(),
+            );
+            rows.push(field("Noise", gradient.noise, percent(gradient.noise), |t, v| t.noise = v).into_any_element());
+            let texture_titles: Vec<(String, String)> =
+                TEXTURES.iter().map(|t| ((*t).to_owned(), format!("{}{}", t[..1].to_uppercase(), &t[1..]))).collect();
+            let (apply_texture, texture_theme) = (apply.clone(), gradient.clone());
+            rows.push(
+                div()
+                    .flex()
+                    .child(
+                        PopUp::new(
+                            "settings-gradient-texture",
+                            "Texture",
+                            gradient.texture.clone(),
+                            texture_titles.into_iter().map(|(v, t)| (SharedString::from(v), SharedString::from(t))).collect(),
+                        )
+                        .on_change(move |value, _, cx| {
+                            let mut next = texture_theme.clone();
+                            next.texture = value.to_string();
+                            apply_texture(Some(next), cx);
+                        }),
+                    )
+                    .into_any_element(),
+            );
+            rows.push(
+                field("Direction", gradient.angle / 360.0, format!("{}°", gradient.angle), |t, v| t.angle = (v * 360.0).round())
+                    .into_any_element(),
+            );
+        }
+    }
+    let body = div().flex().flex_col().gap(pt(space::SM)).py(pt(space::MD)).children(rows).into_any_element();
+    pane.group("gradient", Some(title.as_str()), None, vec![body], window, cx)
+}
+
+/// Sets the gradient: the space's own, or the window's.
+type ApplyTheme = Rc<dyn Fn(Option<WorkspaceTheme>, &mut App)>;
+
+fn percent(value: f64) -> String {
+    format!("{}%", (value * 100.0).round())
+}
+
+/// A labelled slider in the gradient editor.
+fn editor_slider(
+    label: &'static str,
+    value: f64,
+    display: String,
+    change: impl Fn(f64, &mut App) + 'static,
+    theme: &Theme,
+) -> impl IntoElement {
+    div()
+        .min_h(pt(geometry::CONTROL))
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .child(text(label, TextVariant::Label, None, theme))
+        .child(
+            Slider::new(ElementId::Name(format!("settings-gradient-{label}").into()), label, value, display)
+                .on_change(move |v, _, cx| change(v, cx)),
+        )
+}
+
+/// The hue and saturation wheel: pressing or dragging on it picks the
+/// colour at the pointer, the hue by angle and the saturation by distance.
+fn colour_wheel(hex: &str, pick: impl Fn(f64, f64, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = theme(cx).settings();
+    let size = setup_geometry::COLOUR_WHEEL;
+    let half = size / 2.0;
+    let (hue, saturation, _) = to_hsl(hex);
+    let bounds = window.use_keyed_state("settings-wheel-bounds", cx, |_, _| gpui::Bounds::<gpui::Pixels>::default());
+    let dragging = window.use_keyed_state("settings-wheel-drag", cx, |_, _| false);
+    let pick = Rc::new(pick);
+    let at = {
+        let bounds = bounds.clone();
+        let pick = pick.clone();
+        move |position: gpui::Point<gpui::Pixels>, cx: &mut App| {
+            let b = *bounds.read(cx);
+            let radius = f32::from(b.size.width) / 2.0;
+            if radius <= 0.0 {
+                return;
+            }
+            let x = f64::from(f32::from(position.x - b.origin.x) - radius);
+            let y = f64::from(f32::from(position.y - b.origin.y) - radius);
+            pick((y.atan2(x).to_degrees() + 360.0) % 360.0, (x.hypot(y) / f64::from(radius)).min(1.0), cx);
+        }
+    };
+    let (down, moved) = (at.clone(), at);
+    let (start, drag, stop, stop_out) = (dragging.clone(), dragging.clone(), dragging.clone(), dragging);
+    let record = bounds.clone();
+    let wheel = picture("settings-hue-wheel", HUE_WHEEL, None, cx)
+        .map(|image| picture_element(image).absolute().inset_0().size_full().into_any_element());
+    let knob = (hue.to_radians(), saturation);
+    let marker = div()
+        .absolute()
+        .left(pt(half + half * (knob.1 * knob.0.cos()) as f32 - space::SM))
+        .top(pt(half + half * (knob.1 * knob.0.sin()) as f32 - space::SM))
+        .size(pt(space::LG))
+        .rounded(pt(radius::PILL))
+        .bg(color(Rgba::parse_opaque_hex(hex).unwrap_or(Rgba::hex(0))))
+        .border(pt(geometry::FOCUS_RING))
+        .border_color(color(theme.colors.get(Role::FillThumb)));
+    div()
+        .id("settings-colour-wheel")
+        .role(gpui::Role::Slider)
+        .aria_label("Colour")
+        .relative()
+        .size(pt(size))
+        .flex_none()
+        .children(wheel)
+        .child(marker)
+        .child(gpui::canvas(move |b, _, cx| record.update(cx, |r, _| *r = b), |_, _, _, _| {}).absolute().inset_0())
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            start.update(cx, |d, _| *d = true);
+            down(event.position, cx);
+        })
+        .on_mouse_move(move |event: &gpui::MouseMoveEvent, _, cx| {
+            if *drag.read(cx) && event.pressed_button == Some(MouseButton::Left) {
+                moved(event.position, cx);
+            }
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| stop.update(cx, |d, _| *d = false))
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| stop_out.update(cx, |d, _| *d = false))
+        .into_any_element()
 }
 
 /// The config file in an editor (`ConfigEditor`): Save and Reload names

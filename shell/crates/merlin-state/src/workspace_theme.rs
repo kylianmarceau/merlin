@@ -121,8 +121,92 @@ pub fn stretched_ramp(angle: f64, width: f64, height: f64) -> (f64, f64, f64) {
     (turned.to_degrees().rem_euclid(360.0), 0.5 - span / 2.0, 0.5 + span / 2.0)
 }
 
+/// `#rrggbb` from a hue in degrees and saturation and lightness from 0 to 1
+/// (`ThemeEditor.tsx`'s `toHex`).
+pub fn to_hex(hue: f64, saturation: f64, lightness: f64) -> String {
+    let a = saturation * lightness.min(1.0 - lightness);
+    let component = |n: f64| {
+        let k = (n + hue / 30.0).rem_euclid(12.0);
+        let channel = lightness - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
+        (255.0 * channel).round().clamp(0.0, 255.0) as u8
+    };
+    format!("#{:02x}{:02x}{:02x}", component(0.0), component(8.0), component(4.0))
+}
+
+/// A colour's hue in degrees, and saturation and lightness from 0 to 1.
+pub fn to_hsl(hex: &str) -> (f64, f64, f64) {
+    let channel = |i: usize| hex.get(i..i + 2).and_then(|c| u8::from_str_radix(c, 16).ok()).unwrap_or(0) as f64 / 255.0;
+    let (r, g, b) = (channel(1), channel(3), channel(5));
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let lightness = (max + min) / 2.0;
+    let sector = if delta == 0.0 {
+        0.0
+    } else if max == r {
+        (g - b) / delta
+    } else if max == g {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    let saturation = if delta == 0.0 { 0.0 } else { delta / (1.0 - (2.0 * lightness - 1.0).abs()) };
+    ((sector * 60.0 + 360.0) % 360.0, saturation, lightness)
+}
+
+/// The most colours a gradient takes.
+pub const MOST_STOPS: usize = 3;
+
+impl WorkspaceTheme {
+    /// Stop `index` changed to `color`.
+    pub fn with_stop(&self, index: usize, color: String) -> Self {
+        let mut next = self.clone();
+        if let Some(stop) = next.stops.get_mut(index) {
+            *stop = color;
+        }
+        next
+    }
+
+    /// Another colour at the end, while there is room.
+    pub fn with_added(&self, color: String) -> Self {
+        let mut next = self.clone();
+        if next.stops.len() < MOST_STOPS {
+            next.stops.push(color);
+        }
+        next
+    }
+
+    /// Stop `index` taken away, keeping at least one.
+    pub fn without(&self, index: usize) -> Self {
+        let mut next = self.clone();
+        if next.stops.len() > 1 && index < next.stops.len() {
+            next.stops.remove(index);
+        }
+        next
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn colours_survive_a_trip_through_hsl() {
+        for hex in ["#ff0000", "#3a7bd5", "#808080", "#000000", "#ffffff", "#1d2531"] {
+            let (h, s, l) = super::to_hsl(hex);
+            assert_eq!(super::to_hex(h, s, l), hex);
+        }
+        assert_eq!(super::to_hsl("#00ff00"), (120.0, 1.0, 0.5));
+    }
+
+    #[test]
+    fn a_gradient_keeps_one_to_three_colours() {
+        let one = super::WorkspaceTheme::new("#112233");
+        assert_eq!(one.without(0).stops, ["#112233"]);
+        let three = one.with_added("#445566".into()).with_added("#778899".into());
+        assert_eq!(three.with_added("#000000".into()).stops.len(), 3);
+        assert_eq!(three.without(1).stops, ["#112233", "#778899"]);
+        assert_eq!(three.with_stop(2, "#ffffff".into()).stops[2], "#ffffff");
+    }
+
     use super::*;
     use serde_json::json;
 

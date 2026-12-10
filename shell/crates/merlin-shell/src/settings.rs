@@ -657,12 +657,6 @@ impl Pane {
         .into_any_element()
     }
 
-    // Serves Appearance, ported next.
-    #[allow(dead_code)]
-    pub fn set(&self, key: PreferenceKey, value: serde_json::Value, cx: &mut App) {
-        set(&self.data, &self.model, key, value, cx);
-    }
-
     pub fn setter(&self, key: PreferenceKey) -> impl Fn(bool, &mut App) + 'static {
         let (data, model) = (self.data.clone(), self.model.clone());
         move |on, cx| set(&data, &model, key, serde_json::Value::Bool(on), cx)

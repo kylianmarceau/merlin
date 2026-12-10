@@ -428,6 +428,19 @@ static void WatchPointer(NSString* path) {
         NSRect frame = AxFrame(element, window);
         result = [NSString stringWithFormat:@"%g %g %g %g", NSMinX(frame), NSMinY(frame), NSWidth(frame), NSHeight(frame)];
       }
+    } else if (gpui && [verb isEqualToString:@"scroll"] && words.count == 4) {
+      // "scroll X Y DY": a trackpad's scroll of DY points at a place, as
+      // the window under the pointer gets it (a negative DY scrolls down).
+      NSPoint screen = [window convertPointToScreen:at()];
+      CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+      CGEventRef cg = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, (int32_t)words[3].intValue);
+      CGEventSetLocation(cg, CGPointMake(screen.x, top - screen.y));
+      CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointer, window.windowNumber);
+      CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, window.windowNumber);
+      NSEvent* event = [NSEvent eventWithCGEvent:cg];
+      CFRelease(cg);
+      MoveGpuiPointer(root, window, at());
+      [root scrollWheel:event];
     } else if (gpui && [verb isEqualToString:@"state"]) {
       // A control's value as VoiceOver reads it: a switch's 0 or 1.
       id element = AxFind(root, rest, 0);
