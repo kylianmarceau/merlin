@@ -6,6 +6,7 @@
 //! A tile is dragged to move it, or onto another to make a folder
 //! (`tile_drag`); a folder opens in a pop-over under its tile.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{
@@ -27,7 +28,7 @@ use merlin_theme::{Mode, Role, Theme};
 use merlin_ui::button::frame_probe;
 use merlin_ui::favicon::Favicon;
 use merlin_ui::menu::context_menu;
-use merlin_ui::motion::use_spring;
+use merlin_ui::motion::{use_arrival, use_spring};
 use merlin_ui::popover::{Frame, Placement, Popover};
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
@@ -42,6 +43,9 @@ pub const TILE_GAP: f32 = Space::Xs.value() + Space::Hair.value();
 /// The tiles, or `None` with no pinned tabs.
 pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let prefs = crate::prefs::get(cx);
+    // Tiles there when the grid first showed don't pop; a tab pinned since
+    // does, the first one too: the grid keeps what it has shown while empty.
+    let known = window.use_keyed_state("favourite-grid-known", cx, |_, _| None::<HashSet<String>>);
     let state = model.read(cx);
     let snapshot = state.snapshot()?.clone();
     let pinned: Vec<Arc<Tab>> = snapshot.tabs.iter().filter(|t| t.pinned).cloned().collect();
@@ -52,6 +56,9 @@ pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Wind
         .clone()
         .and_then(|(id, at)| Some((snapshot.tabs.iter().find(|t| t.id == id && !t.pinned)?.clone(), at)));
     if pinned.is_empty() && incoming.is_none() {
+        known.update(cx, |seen, _| {
+            seen.get_or_insert_with(HashSet::new);
+        });
         return None;
     }
     let homes = state.state().pinned_homes.clone();
@@ -83,12 +90,20 @@ pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Wind
     model.update(cx, |model, _| model.tile_grid(items.clone(), shape));
     let active = snapshot.active_tab_id.clone();
     let reduce = theme(cx).reduce_motion;
+    let fresh = {
+        let seen = known.read(cx);
+        let fresh: HashSet<String> =
+            order.iter().filter(|id| seen.as_ref().is_some_and(|seen| !seen.contains(id.as_str()))).cloned().collect();
+        fresh
+    };
+    known.update(cx, |seen, _| seen.get_or_insert_with(HashSet::new).extend(order.iter().cloned()));
     let mut cells: Vec<AnyElement> = Vec::new();
     for (index, id) in order.iter().enumerate() {
         if id == INCOMING {
             let Some((tab, _)) = &incoming else { continue };
             let content = incoming_tile(model, tab, cx);
-            cells.push(cell(id, index, None, false, false, false, shape, content, reduce, window, cx));
+            let marks = Marks { fresh: fresh.contains(id), ..Marks::default() };
+            cells.push(cell(id, index, None, marks, shape, content, reduce, window, cx));
             continue;
         }
         let Some(item) = items.iter().find(|i| i.id() == id) else { continue };
@@ -109,7 +124,8 @@ pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Wind
         let slot = dragged.map_or(index, |m| m.from);
         let offset = dragged.map(|m| (m.dx, m.dy));
         let solid = dragged.is_some() && merge.is_some();
-        cells.push(cell(id, slot, offset, dragged.is_some(), solid, ring, shape, content, reduce, window, cx));
+        let marks = Marks { lifted: dragged.is_some(), solid, ring, fresh: fresh.contains(id) };
+        cells.push(cell(id, slot, offset, marks, shape, content, reduce, window, cx));
     }
     let height = grid_height(count, shape.tile.1, shape.gap, columns) as f32;
     Some(
@@ -126,6 +142,18 @@ pub fn favourite_grid(model: &Entity<WindowModel>, width: f32, window: &mut Wind
 /// The slot a row dragged in from the list would take.
 const INCOMING: &str = "incoming";
 
+/// How a slot's tile is drawn.
+#[derive(Clone, Copy, Default)]
+struct Marks {
+    /// Dragged: it casts a shadow, solid while it rests on another tile.
+    lifted: bool,
+    solid: bool,
+    /// Another tile rests on this one.
+    ring: bool,
+    /// New since the grid first showed: it pops in.
+    fresh: bool,
+}
+
 /// One slot of the grid. Its tile springs to the slot when the tiles
 /// reflow, and follows the pointer, lifted, while it is dragged.
 #[allow(clippy::too_many_arguments, reason = "a slot's facts, each read once")]
@@ -133,9 +161,7 @@ fn cell(
     id: &str,
     index: usize,
     offset: Option<(f32, f32)>,
-    lifted: bool,
-    solid: bool,
-    ring: bool,
+    marks: Marks,
     shape: GridShape,
     content: AnyElement,
     reduce: bool,
@@ -149,13 +175,16 @@ fn cell(
     // A lifted tile follows the pointer at once; the others spring.
     let follow = reduce || offset.is_some();
     let x = use_spring((key.clone(), "x"), spring::SNAPPY, x + f64::from(dx), follow, window, cx) as f32;
-    let y = use_spring((key, "y"), spring::SNAPPY, y + f64::from(dy), follow, window, cx) as f32;
+    let y = use_spring((key.clone(), "y"), spring::SNAPPY, y + f64::from(dy), follow, window, cx) as f32;
+    let arrival = use_arrival((key, "arrival"), marks.fresh, reduce, window, cx) as f32;
+    let Marks { lifted, solid, ring, .. } = marks;
     let cell = div()
         .absolute()
         .left(pt(x))
         .top(pt(y))
         .w(pt(shape.tile.0 as f32))
         .h(pt(shape.tile.1 as f32))
+        .when(arrival != 1.0, |cell| cell.scale(arrival))
         // A lifted tile casts a shadow; like a row, it holds its size rather than scaling.
         .when(lifted, |cell| {
             cell.child(

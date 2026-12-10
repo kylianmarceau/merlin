@@ -78,6 +78,26 @@ pub fn use_spring(id: impl Into<ElementId>, spring: Spring, target: f64, reduce:
     value
 }
 
+/// The scale of something new as it first shows (`useArrival`): from a
+/// little smaller up to full size on the pop spring when `fresh`, else
+/// full size. Only its first frame decides; with `reduce` it is full size.
+pub fn use_arrival(id: impl Into<ElementId>, fresh: bool, reduce: bool, window: &mut Window, cx: &mut App) -> f64 {
+    let start = if fresh && !reduce { merlin_theme::motion::APPEAR_FROM } else { 1.0 };
+    let state = window.use_keyed_state(id, cx, |_, _| SpringValue::at(spring::pop(), start));
+    let (value, moving) = state.update(cx, |value, _| {
+        if reduce {
+            value.jump(1.0);
+        } else {
+            value.aim(1.0);
+        }
+        (value.tick(Instant::now()), value.moving())
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    value
+}
+
 /// A value eased along a curve over a set time (`Animated.timing`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tween {

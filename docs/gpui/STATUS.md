@@ -123,7 +123,8 @@ goes into phase 7's engine-change batch instead.
   The regression set with `test_groups` and `test_peek` passes 45 of 45.
 - [x] 3.2 The hidden tabs peeking in from the window's edge, beside or on
   top. The regression set with `test_groups` and `test_peek` passes 45 of 45.
-- [ ] 3.2 A new tile's pop; the media player and sidebar bookmarks.
+- [x] 3.2 A new tile's pop.
+- [ ] 3.2 The media player and sidebar bookmarks.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It
