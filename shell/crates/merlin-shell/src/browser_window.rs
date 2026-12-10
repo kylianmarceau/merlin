@@ -1126,18 +1126,35 @@ impl BrowserWindow {
                 merlin_state::workspace_theme::space_theme(&prefs.spaces, space.as_deref(), prefs.workspace_theme.as_ref());
             crate::shell_tint::shell_backdrop(&chrome, theme, inactive, window, cx)
         });
+        // While a sheet is open VoiceOver reads only the sheet, as behind a
+        // modal (`accessibilityElementsHidden={sheetOpen}`).
+        let sheet_open = {
+            use merlin_state::store::Panel as Sheet;
+            matches!(
+                self.model.read(cx).state().panel,
+                Some(Sheet::Updates | Sheet::Settings | Sheet::History | Sheet::Bookmarks | Sheet::Downloads)
+            )
+        };
+        let shell_layer = div()
+            .id("shell-layer")
+            .relative()
+            .size_full()
+            .flex()
+            .map(|layer| if top { layer.flex_col() } else { layer.flex_row() })
+            .aria_hidden(sheet_open)
+            .children(backdrop)
+            .when(shell, |layer| layer.child(merlin_ui::gesture::drag_region("shell-drag").absolute().inset_0()))
+            .children(sidebar)
+            .child(card)
+            .children(strip)
+            .children(peek);
         let content = div()
             .relative()
             .size_full()
             .flex()
             .map(|root| if top { root.flex_col() } else { root.flex_row() })
             .fill(if shell { Role::SidebarFallback } else { Role::ContentBackground }, &theme)
-            .children(backdrop)
-            .when(shell, |root| root.child(merlin_ui::gesture::drag_region("shell-drag").absolute().inset_0()))
-            .children(sidebar)
-            .child(card)
-            .children(strip)
-            .children(peek)
+            .child(shell_layer)
             .child(self.library.render(&self.model.clone(), window, cx))
             .child(self.settings.render(&self.model.clone(), window, cx))
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))

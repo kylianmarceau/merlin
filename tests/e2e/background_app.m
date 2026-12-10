@@ -262,6 +262,8 @@ static void WatchOpeningDrag(NSString* path) {
 //   key NAME       (GPUI) one key: up, down, tab, return, escape or backspace,
 //                  "cmd-" before it for ⌘
 //   texts          every piece of text drawn, one per line (a tooltip's too)
+//   unlabelled     (GPUI) each control VoiceOver would speak without a name,
+//                  as "<role> X Y W H" a line, or none
 //   dragged        the files the last drag out of the window carried, one
 //                  path per line, or none; the drag itself is declined
 //   snap H PATH    the window's top H points, drawn into a PNG at PATH
@@ -351,6 +353,31 @@ static void AxTexts(id element, NSMutableArray<NSString*>* out, int depth) {
       if (words) [out addObject:words];
     }
     AxTexts(child, out, depth + 1);
+  }
+}
+
+// Controls VoiceOver would speak without a name: no label of their own
+// and no text inside. Each as "<role> X Y W H" in `out`.
+static NSRect AxFrame(id element, NSWindow* window);
+static void AxUnlabelled(id element, NSWindow* window, NSMutableArray<NSString*>* out, int depth) {
+  if (depth > 64) return;
+  static NSSet<NSString*>* controls;
+  if (!controls) {
+    controls = [NSSet setWithArray:@[ NSAccessibilityButtonRole, NSAccessibilityCheckBoxRole, NSAccessibilityRadioButtonRole,
+                                      NSAccessibilityPopUpButtonRole, NSAccessibilitySliderRole, NSAccessibilityTextFieldRole,
+                                      NSAccessibilityMenuButtonRole, NSAccessibilityLinkRole ]];
+  }
+  for (id child in AxChildren(element)) {
+    if ([controls containsObject:[child accessibilityRole]] && !AxName(child)) {
+      NSMutableArray<NSString*>* inside = [NSMutableArray array];
+      AxTexts(child, inside, depth + 1);
+      if (!inside.count) {
+        NSRect frame = AxFrame(child, window);
+        [out addObject:[NSString stringWithFormat:@"%@ %g %g %g %g", [child accessibilityRole], NSMinX(frame), NSMinY(frame),
+                                                  NSWidth(frame), NSHeight(frame)]];
+      }
+    }
+    AxUnlabelled(child, window, out, depth + 1);
   }
 }
 
@@ -617,6 +644,10 @@ static void WatchPointer(NSString* path) {
         // ⌘ keys reach a view as key equivalents first, as AppKit sends them.
         if (!command || ![root performKeyEquivalent:event]) [root keyDown:event];
       }
+    } else if (gpui && [verb isEqualToString:@"unlabelled"]) {
+      NSMutableArray<NSString*>* found = [NSMutableArray array];
+      AxUnlabelled(root, window, found, 0);
+      result = found.count ? [found componentsJoinedByString:@"\n"] : @"none";
     } else if (gpui && [verb isEqualToString:@"texts"]) {
       NSMutableArray<NSString*>* texts = [NSMutableArray array];
       AxTexts(root, texts, 0);

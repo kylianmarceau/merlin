@@ -1465,6 +1465,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Leave this element and everything inside it out of the accessibility
+    /// tree, as content behind a modal sheet is (`aria-hidden`).
+    fn aria_hidden(mut self, hidden: bool) -> Self {
+        self.interactivity().a11y_hidden = hidden;
+        self
+    }
+
     /// Set the selected state for this element.
     fn aria_selected(mut self, selected: bool) -> Self {
         self.interactivity().aria.selected = Some(selected);
@@ -2040,6 +2047,10 @@ impl Element for Div {
         !self.interactivity.click_listeners.is_empty()
     }
 
+    fn a11y_hidden(&self) -> bool {
+        self.interactivity.a11y_hidden
+    }
+
     fn a11y_role(&self) -> Option<accesskit::Role> {
         // Nodes with `GenericContainer` should never be reported to accesskit.
         // Equivalent to an HTML div with no role.
@@ -2338,6 +2349,7 @@ pub struct Interactivity {
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
     pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
     pub(crate) report_active_descendant_focus: bool,
+    pub(crate) a11y_hidden: bool,
     pub(crate) override_role: Option<accesskit::Role>,
     pub(crate) aria: AriaProperties,
 
@@ -4389,6 +4401,10 @@ where
 
     fn a11y_clickable(&self) -> bool {
         self.element.a11y_clickable()
+    }
+
+    fn a11y_hidden(&self) -> bool {
+        self.element.a11y_hidden()
     }
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {

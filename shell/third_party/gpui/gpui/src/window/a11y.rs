@@ -418,6 +418,10 @@ pub(crate) struct A11yNodeBuilder {
     /// pattern, which allows a focused container to act as if a descendant is
     /// focused.
     active_descendant: Option<NodeId>,
+    /// How many elements being prepainted hide their subtrees
+    /// ([`Element::a11y_hidden`](crate::Element::a11y_hidden)): while any do,
+    /// no node is added.
+    pub(crate) hidden: usize,
     #[cfg(debug_assertions)]
     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
 }
@@ -431,6 +435,7 @@ impl A11yNodeBuilder {
             seen_ids: FxHashSet::default(),
             focus: None,
             active_descendant: None,
+            hidden: 0,
             #[cfg(debug_assertions)]
             node_info: FxHashMap::default(),
         }
@@ -462,7 +467,7 @@ impl A11yNodeBuilder {
     ///
     /// Returns `true` if the node was successfully pushed.
     pub(crate) fn push(&mut self, id: NodeId, node: accesskit::Node) -> bool {
-        if !self.can_push(id) {
+        if self.hidden > 0 || !self.can_push(id) {
             return false;
         }
 
@@ -480,7 +485,7 @@ impl A11yNodeBuilder {
     ///
     /// Returns `true` if the node was successfully pushed.
     pub(crate) fn push_leaf(&mut self, id: NodeId, node: accesskit::Node) -> bool {
-        if !self.can_push(id) {
+        if self.hidden > 0 || !self.can_push(id) {
             return false;
         }
 
@@ -511,6 +516,7 @@ impl A11yNodeBuilder {
         self.ids_stack.clear();
         self.nodes_stack.clear();
         self.seen_ids.clear();
+        self.hidden = 0;
         #[cfg(debug_assertions)]
         self.node_info.clear();
         let mut root_node = accesskit::Node::new(accesskit::Role::Window);

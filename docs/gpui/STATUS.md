@@ -131,9 +131,16 @@ goes into phase 7's engine-change batch instead.
   strip stay smooth with hundreds of tabs (`merlin_state::visible_rows`):
   with 400 tabs a window's frame takes 3.1 ms at the median, down from
   6.1 ms with every row drawn. `test_long_lists` on the GPUI build.
-- [ ] 3.1 and 3.2 The plan's checks before an area is ticked: light and
-  dark, Reduce Motion, VoiceOver labels and keyboard-only use in both tab
-  layouts and private windows.
+- [x] 3.1 and 3.2 The plan's checks before an area is ticked. VoiceOver:
+  `test_accessibility` finds no control without a name in either tab
+  layout, a pop-over, every Settings section, the Library and a private
+  window, and the window behind an open sheet is hidden from it, as in
+  React (`aria_hidden`, a GPUI edit in UPSTREAM.md). Keyboard-only use:
+  `test_keys`, `test_hints`, `test_input`, `test_editor` and
+  `test_address` drive the shell by keys alone. Light and dark, Glass and
+  Classic: scratch windows captured in each. Reduce Motion: Settings'
+  round trip, and every animation reads `theme.reduce_motion`. The
+  regression set with the new tests passes 159 of 159.
 - [x] 3.3 The address field: the sidebar's pill and the toolbar's field
   with the site and breadcrumb at rest, the whole address, bookmark and
   copy link under the pointer, the security badge, loading bar and Insert

@@ -31,6 +31,7 @@ newest first:
 
 | Date | From | Change |
 |---|---|---|
+| 2026-12-10 | Merlin | `aria_hidden` (`Element::a11y_hidden`): an element and its subtree left out of the accessibility tree, as the window behind a modal sheet is |
 | 2026-12-09 | Merlin | `frame_tap::set_draw_hidden_windows`: a test instance's windows keep drawing while hidden or occluded, as the frame tap's do, so the e2e suite can see them draw behind other apps' windows |
 
 To update: copy `third_party/gpui` from a newer Ardia commit, record it

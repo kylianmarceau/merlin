@@ -120,6 +120,12 @@ pub trait Element: 'static + Sized {
         false
     }
 
+    /// Whether this element and everything inside it are left out of the
+    /// accessibility tree, as content behind a modal sheet is (`aria-hidden`).
+    fn a11y_hidden(&self) -> bool {
+        false
+    }
+
     /// Write accessibility properties to the given node.
     /// Called only when `a11y_role()` returns `Some`.
     ///
@@ -453,6 +459,10 @@ impl<E: Element> Drawable<E> {
 
                 let bounds = window.layout_bounds(layout_id);
                 let mut pushed_a11y_node = false;
+                let hides_a11y = window.a11y.is_active() && self.element.a11y_hidden();
+                if hides_a11y {
+                    window.a11y.nodes.hidden += 1;
+                }
                 if window.a11y.is_active() {
                     if let Some(global_id) = global_id.as_ref() {
                         if let Some(role) = self.element.a11y_role() {
@@ -537,6 +547,9 @@ impl<E: Element> Drawable<E> {
                             .a11y_synthetic_children(&mut prepaint, &mut builder);
                     }
                     window.a11y.nodes.pop();
+                }
+                if hides_a11y {
+                    window.a11y.nodes.hidden -= 1;
                 }
 
                 if global_id.is_some() {
