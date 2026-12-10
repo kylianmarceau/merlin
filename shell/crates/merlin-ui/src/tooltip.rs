@@ -135,7 +135,14 @@ pub fn with_tooltip(
     let record = bounds.clone();
     let enter_id = id.clone();
     let press_id = id.clone();
-    element
+    // The pointer is watched by a layer over the element, not the element
+    // itself: an element has one hover listener, and the control's own
+    // (its press interaction's) must keep working. The layer doesn't take
+    // the pointer from the element beneath.
+    let watch = div()
+        .id((id.clone(), "tooltip-hover"))
+        .absolute()
+        .inset_0()
         .child(canvas(move |b, _, _| record.set(Some(b)), |_, (), _, _| {}).absolute().inset_0())
         .on_hover(move |over, window, cx| {
             if *over {
@@ -150,11 +157,11 @@ pub fn with_tooltip(
                 with_gate(window, cx, |gate, at| gate.leave(&enter_id, at));
             }
             window.refresh();
-        })
-        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-            with_gate(window, cx, |gate, at| gate.press(press_id.clone(), at));
-            window.refresh();
-        })
+        });
+    element.child(watch).on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+        with_gate(window, cx, |gate, at| gate.press(press_id.clone(), at));
+        window.refresh();
+    })
 }
 
 use gpui::Div;
