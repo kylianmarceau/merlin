@@ -181,7 +181,8 @@ goes into phase 7's engine-change batch instead.
 - [x] 3.7 The Config File section, with a multi-line text field.
 - [x] 3.7 The General section (checking for updates comes with 3.10).
 - [x] 3.7 The Appearance section and the space colour editor.
-- [ ] 3.7 Appearance's interface style and glass rows (with glass windows) and the App Icon choices.
+- [x] 3.7 The App Icon choices.
+- [ ] 3.7 Appearance's interface style and glass rows (with glass windows).
 - [ ] 3.7 The version in About and the sidebar comes with updates (3.10).
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI

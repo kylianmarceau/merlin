@@ -162,3 +162,77 @@ pub fn choose_save_file(name: &str) -> Option<String> {
         }
     })
 }
+
+/// Where a bundled resource is, if the app has it.
+pub fn resource_path(name: &str, kind: &str) -> Option<String> {
+    autoreleasepool(|_| {
+        let (name, kind) = (NSString::from_str(name), NSString::from_str(kind));
+        // SAFETY: The main bundle's `pathForResource:ofType:` takes two
+        // strings and returns a path or nil, checked before it is read.
+        unsafe {
+            let bundle: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
+            let path: *mut NSString = msg_send![bundle, pathForResource: &*name, ofType: &*kind];
+            path.as_ref().map(|p| p.to_string())
+        }
+    })
+}
+
+/// macOS's icon style (System Settings › Appearance), when one is set.
+pub fn icon_style() -> Option<String> {
+    let key = NSString::from_str("AppleIconAppearanceTheme");
+    autoreleasepool(|_| {
+        // SAFETY: Reads a string from the standard user defaults, nil checked.
+        unsafe {
+            let defaults: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];
+            let value: *mut NSString = msg_send![defaults, stringForKey: &*key];
+            value.as_ref().map(|v| v.to_string())
+        }
+    })
+}
+
+/// Shows the picture at `path` as Merlin's icon in the Dock and the app
+/// switcher, or the bundle's own icon with `None`.
+pub fn set_dock_icon(path: Option<&str>) {
+    autoreleasepool(|_| {
+        // SAFETY: The image is made from a file path (nil when it can't be
+        // read, which shows the bundle's icon) and handed to the shared
+        // application, which retains it.
+        unsafe {
+            let image: *mut AnyObject = match path {
+                Some(path) => {
+                    let path = NSString::from_str(path);
+                    let made: *mut AnyObject = msg_send![class!(NSImage), alloc];
+                    msg_send![made, initWithContentsOfFile: &*path]
+                }
+                None => std::ptr::null_mut(),
+            };
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let () = msg_send![app, setApplicationIconImage: image];
+            if !image.is_null() {
+                let () = msg_send![image, release];
+            }
+        }
+    })
+}
+
+/// Tells the Dock tile plug-in the icon changed, so the Dock keeps it
+/// after Merlin quits (`<bundle id>.AppIconChanged`).
+pub fn announce_app_icon(id: &str) {
+    autoreleasepool(|_| {
+        let icon_key = NSString::from_str("icon");
+        let icon = NSString::from_str(id);
+        // SAFETY: The main bundle's identifier is a string or nil (checked);
+        // the notification's name, its user info dictionary and the default
+        // distributed centre are Foundation objects alive for the call.
+        unsafe {
+            let bundle: *mut AnyObject = msg_send![class!(NSBundle), mainBundle];
+            let bundle_id: *mut NSString = msg_send![bundle, bundleIdentifier];
+            let Some(bundle_id) = bundle_id.as_ref() else { return };
+            let name = NSString::from_str(&format!("{bundle_id}.AppIconChanged"));
+            let info: *mut AnyObject = msg_send![class!(NSDictionary), dictionaryWithObject: &*icon, forKey: &*icon_key];
+            let center: *mut AnyObject = msg_send![class!(NSDistributedNotificationCenter), defaultCenter];
+            let nothing: *mut AnyObject = std::ptr::null_mut();
+            let () = msg_send![center, postNotificationName: &*name, object: nothing, userInfo: info, deliverImmediately: true];
+        }
+    })
+}

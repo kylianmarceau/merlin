@@ -11,6 +11,7 @@
 mod actions;
 mod address;
 mod address_field;
+mod app_icon;
 mod bookmarks_bar;
 mod browser_window;
 mod chrome;

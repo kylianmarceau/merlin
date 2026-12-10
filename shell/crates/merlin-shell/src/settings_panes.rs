@@ -6,6 +6,7 @@ use merlin_macos::services::{LoginItem, choose_save_file, is_default_browser, lo
 use merlin_protocol::Request;
 use merlin_protocol::validate::Answer;
 use merlin_protocol::vocabulary::{BooleanOption, PreferenceKey};
+use merlin_state::app_icons::VARIANTS;
 use merlin_state::bookmarks::{ExportOutcome, export_status};
 use merlin_state::prefs::{
     Choice, ExternalLinks, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours, UpdateChannel,
@@ -848,7 +849,55 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
         cx,
     ));
     parts.push(gradient(pane, &prefs, look, window, cx));
+    parts.extend(app_icons(pane, window, cx));
     parts
+}
+
+/// The app icon (`AppIconSection`), shown in the Dock and the app switcher.
+fn app_icons(pane: &Pane, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let current = crate::app_icon::current();
+    let tiles: Vec<AnyElement> = VARIANTS
+        .iter()
+        .filter_map(|(id, name)| {
+            let path = crate::app_icon::picture(id)?;
+            let data = pane.data.clone();
+            let art = gpui::img(std::path::PathBuf::from(path)).size(pt(geometry::APP_ICON)).into_any_element();
+            Some(preview_tile(
+                name,
+                *id == current,
+                Some(art),
+                move |cx| {
+                    crate::app_icon::set(id);
+                    data.update(cx, |_, cx| cx.notify());
+                },
+                window,
+                cx,
+            ))
+        })
+        .collect();
+    if tiles.len() < 2 {
+        return None;
+    }
+    let icons = div()
+        .id("settings-app-icons")
+        .role(gpui::Role::RadioGroup)
+        .aria_label("App icon")
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap_x(pt(space::SM))
+        .gap_y(pt(space::MD))
+        .py(pt(space::MD))
+        .children(tiles)
+        .into_any_element();
+    Some(pane.group(
+        "app-icon",
+        Some("App Icon"),
+        Some("Shown in the Dock and the app switcher. The Dock keeps it after you quit.".into()),
+        vec![icons],
+        window,
+        cx,
+    ))
 }
 
 /// The colour-scheme pictures.

@@ -3,6 +3,7 @@
 //! tested without a window. Chromium stays the authority on browser state;
 //! nothing here is kept in its place.
 
+pub mod app_icons;
 pub mod bookmarks;
 pub mod clear_data;
 pub mod drags;

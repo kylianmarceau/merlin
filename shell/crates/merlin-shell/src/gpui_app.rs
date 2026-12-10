@@ -53,6 +53,7 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         cx.set_global(Windows::default());
         crate::prefs::install(cx);
         crate::look::install(cx);
+        crate::app_icon::restore();
         on_launch(cx);
         if std::env::var_os("MERLIN_GPUI_GALLERY").is_some_and(|v| v == "1") {
             open_gallery(cx);
