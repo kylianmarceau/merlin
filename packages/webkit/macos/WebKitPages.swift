@@ -5,13 +5,21 @@ import WebKit
 
 /// Every tab's WebKit page, by the tab's ID, and how they are configured.
 /// Main thread only.
+/// A view that shows a tab's WebKit page: the React shell's page view or
+/// the GPUI shell's MerlinWebKitHost.
+protocol WebKitPageHost: NSView {
+  var tabID: String { get }
+  /// Shows the tab's page, if it has one now.
+  func bind()
+}
+
 final class WebKitPages {
   static let shared = WebKitPages()
 
   var emit: ((String, [String: Any]) -> Void)?
   /// Views that may be waiting for a page that doesn't exist yet: the shell
   /// asks for a page and lays out its view in the same update.
-  let hosts = NSHashTable<MerlinWebKitPageView>.weakObjects()
+  let hosts = NSHashTable<NSView>.weakObjects()
   private var pages: [String: WebKitPage] = [:]
   private struct SleepingPage {
     let url: URL
@@ -270,7 +278,7 @@ final class WebKitPages {
 
   private func seen(_ page: WebKitPage) -> Bool {
     let view = page.webView
-    guard let window = view.window, window.isVisible, view.superview is MerlinWebKitPageView else { return false }
+    guard let window = view.window, window.isVisible, view.superview is WebKitPageHost else { return false }
     return windowSight.object(forKey: window)?.boolValue ?? !window.isMiniaturized
   }
 
@@ -378,7 +386,7 @@ final class WebKitPages {
     page.webView.requestMediaPlaybackState { [weak self, weak page] playback in
       guard let self, let page, self.pages[tabId] === page,
             page.webView.url?.absoluteString == expectedURL, let url = page.webView.url,
-            page.permitsSleep, playback == .none, !(page.webView.superview is MerlinWebKitPageView),
+            page.permitsSleep, playback == .none, !(page.webView.superview is WebKitPageHost),
             self.requestingPiP !== page, self.floated !== page, self.settlingPiP !== page, self.pendingPiP !== page,
             let interaction = page.webView.interactionState else { return completion(false) }
       let record = SleepingPage(url: url, data: page.data, ephemeral: page.ephemeral, interaction: interaction)
@@ -407,7 +415,7 @@ final class WebKitPages {
     } else {
       page.load(target)
     }
-    for host in hosts.allObjects where host.tabID == tabId { host.bind() }
+    for case let host as WebKitPageHost in hosts.allObjects where host.tabID == tabId { host.bind() }
   }
 
   func close(tabId: String) {

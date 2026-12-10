@@ -77,7 +77,7 @@ public final class MerlinWebKitModule: Module {
 /// addSubview alone. Taken out of the window, WebKit drops the layer that
 /// shows protected (FairPlay) video, and Netflix comes back black with its
 /// sound still playing. Ardia keeps its WebKit pages in the window too.
-final class MerlinWebKitPageView: ExpoView {
+final class MerlinWebKitPageView: ExpoView, WebKitPageHost {
   var tabID = ""
   var active = false
   private weak var shown: MerlinWKWebView?
