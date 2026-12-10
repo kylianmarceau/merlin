@@ -1,0 +1,50 @@
+//! Bundled pictures drawn in a colour: template masks (the start page's
+//! falcon, the Go button's prompt) whose alpha is the shape, tinted as
+//! React Native's `tintColor` tints them, or drawn as they are.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{App, Global, ImageSource, IntoElement, ObjectFit, RenderImage, Styled, StyledImage, img};
+use image::Frame;
+use merlin_theme::Rgba;
+use smallvec::SmallVec;
+
+type Key = (&'static str, Option<[u8; 4]>);
+
+#[derive(Default)]
+struct Pictures {
+    images: HashMap<Key, Option<Arc<RenderImage>>>,
+}
+
+impl Global for Pictures {}
+
+/// The picture `bytes` (a PNG), named `name`, in `ink` when given: every
+/// pixel takes the ink's colour and keeps its own alpha.
+pub fn picture(name: &'static str, bytes: &'static [u8], ink: Option<Rgba>, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let key = (name, ink.map(|c| [c.r, c.g, c.b, (c.a * 255.0) as u8]));
+    let pictures = cx.default_global::<Pictures>();
+    if let Some(image) = pictures.images.get(&key) {
+        return image.clone();
+    }
+    let image = image::load_from_memory(bytes).ok().map(|decoded| {
+        let mut pixels = decoded.to_rgba8();
+        for pixel in pixels.pixels_mut() {
+            let [r, g, b, a] = pixel.0;
+            // GPUI draws BGRA.
+            pixel.0 = match ink {
+                Some(ink) => [ink.b, ink.g, ink.r, (f32::from(a) * ink.a) as u8],
+                None => [b, g, r, a],
+            };
+        }
+        Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(pixels), 1)))
+    });
+    // A handful of pictures in a few colours each: kept as long as the app runs.
+    pictures.images.insert(key, image.clone());
+    image
+}
+
+/// The picture as an element, fitted into its box.
+pub fn picture_element(image: Arc<RenderImage>) -> impl IntoElement + Styled {
+    img(ImageSource::Render(image)).object_fit(ObjectFit::Contain)
+}

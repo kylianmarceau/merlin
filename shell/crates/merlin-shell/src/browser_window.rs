@@ -55,6 +55,10 @@ pub struct BrowserWindow {
     find: crate::find_bar::FindBar,
     /// The command bar's and Run a Command's fields.
     palette: crate::palette::Palette,
+    /// The new tab page's search field.
+    start: crate::start_page::StartPage,
+    /// The new-tab pop-up's field.
+    new_tab: crate::new_tab_popup::NewTabPopup,
     editing: bool,
     /// The address field's text as last typed, and whether that was a deletion.
     address_text: String,
@@ -105,11 +109,15 @@ impl BrowserWindow {
         let naming = crate::naming::Naming::new(cx);
         let find = crate::find_bar::FindBar::new(cx);
         let palette = crate::palette::Palette::new(cx);
+        let start = crate::start_page::StartPage::new(cx);
+        let new_tab = crate::new_tab_popup::NewTabPopup::new(cx);
         let subscriptions = vec![
             cx.subscribe_in(&address, window, Self::on_address_event),
             cx.subscribe_in(&naming.field, window, |this, _, event, _, cx| this.naming.on_event(&this.model, event, cx)),
             cx.subscribe_in(&find.field, window, |this, _, event, _, cx| this.find.on_event(&this.model, event, cx)),
             cx.subscribe_in(&palette.field, window, |this, _, event, _, cx| this.palette.on_field_event(&this.model, event, cx)),
+            cx.subscribe_in(&start.search.field, window, |this, _, event, _, cx| this.start.on_event(&this.model, event, cx)),
+            cx.subscribe_in(&new_tab.search.field, window, |this, _, event, _, cx| this.new_tab.on_event(&this.model, event, cx)),
             cx.subscribe_in(&palette.command, window, |this, _, event, _, cx| {
                 this.palette.on_command_event(&this.model, event, cx)
             }),
@@ -135,6 +143,8 @@ impl BrowserWindow {
             naming,
             find,
             palette,
+            start,
+            new_tab,
             editing: false,
             address_text: String::new(),
             deleting: false,
@@ -229,7 +239,15 @@ impl BrowserWindow {
         self.sync_peek(cx);
         if focus != self.address_focus {
             self.address_focus = focus;
-            self.edit_address(window, cx);
+            // A new-tab pop-up takes it instead, and on a start page the
+            // page's own field does, as it draws.
+            let popup = matches!(
+                self.model.read(cx).state().panel,
+                Some(merlin_state::store::Panel::NewTab | merlin_state::store::Panel::Location)
+            );
+            if !popup && !self.active_tab(cx).is_some_and(|tab| crate::start_page::on_start_page(&tab)) {
+                self.edit_address(window, cx);
+            }
         }
         if revert != self.address_revert {
             self.address_revert = revert;
@@ -882,8 +900,23 @@ impl BrowserWindow {
         let page = self.page.clone().map(|page| page.into_any_element());
         let model = self.model.clone();
         let find = self.find.render(&model, window, cx);
-        let page_area =
-            div().relative().flex_1().flex().flex_col().child(page_area(&self.model, page, window, cx)).children(find);
+        let on_go: crate::address_field::OnEdit = {
+            let me = cx.entity().downgrade();
+            std::rc::Rc::new(move |_, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.start.search.submit(&this.model, false, cx);
+                });
+            })
+        };
+        let start = self.start.render(&model, on_go, window, cx);
+        let page_area = div()
+            .relative()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(page_area(&self.model, page, window, cx))
+            .children(start)
+            .children(find);
         let status = (!fullscreen).then(|| status_line(&self.model, cx)).flatten();
         let card = div()
             .flex_1()
@@ -974,7 +1007,8 @@ impl BrowserWindow {
             ))
             .children(self.peek_overlay(window, cx))
             .children(self.naming.render(&self.model.clone(), window, cx))
-            .children(self.palette.render(&self.model.clone(), window, cx));
+            .children(self.palette.render(&self.model.clone(), window, cx))
+            .children(self.new_tab.render(&self.model.clone(), window, cx));
         content.into_any_element()
     }
 }

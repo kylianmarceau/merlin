@@ -130,6 +130,48 @@ pub fn use_pop<S: Clone + PartialEq + 'static>(
     value
 }
 
+/// The new tab page's search card as the page opens (`useSettle`): from
+/// 99% on a slow, soft spring, fading in over 150 ms. Still with `reduce`.
+/// Its (opacity, scale).
+pub fn use_settle(id: impl Into<ElementId>, reduce: bool, window: &mut Window, cx: &mut App) -> (f64, f64) {
+    let state = window.use_keyed_state(id, cx, |_, _| {
+        let mut fade = Tween::at(if reduce { 1.0 } else { 0.0 });
+        fade.aim(1.0, duration::BASE, curve::ENTER);
+        (fade, SpringValue::at(spring::settle(), if reduce { 1.0 } else { merlin_theme::motion::SETTLE_FROM }))
+    });
+    let (opacity, scale, moving) = state.update(cx, |(fade, size), _| {
+        size.aim(1.0);
+        let now = Instant::now();
+        let opacity = fade.tick(now);
+        let scale = size.tick(now);
+        (opacity, scale, fade.moving() || size.moving())
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    (opacity, scale)
+}
+
+/// A slow one-way drift from 0 to 1 over `length` (`useStartDrift`),
+/// starting again from 0 whenever `still` changes; 0 while still.
+pub fn use_drift(id: impl Into<ElementId>, still: bool, length: Duration, window: &mut Window, cx: &mut App) -> f64 {
+    let state = window.use_keyed_state(id, cx, |_, _| (!still, Tween::at(0.0)));
+    let (value, moving) = state.update(cx, |(was_still, tween), _| {
+        if *was_still != still {
+            *was_still = still;
+            *tween = Tween::at(0.0);
+            if !still {
+                tween.aim(1.0, length, curve::SINE_IN_OUT);
+            }
+        }
+        (tween.tick(Instant::now()), tween.moving())
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    value
+}
+
 /// A value eased along a curve over a set time (`Animated.timing`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tween {

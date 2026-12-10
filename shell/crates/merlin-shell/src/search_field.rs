@@ -1,0 +1,192 @@
+//! A search-or-address field with Chromium's suggestions shown in place,
+//! as the toolbar's address field has them under it (`omnibox/useSearch.ts`):
+//! the start page's field and the new-tab pop-up's.
+
+use gpui::{AnyElement, App, AppContext as _, Entity, IntoElement, Window};
+use merlin_protocol::SuggestionKind;
+use merlin_state::format::display_host;
+use merlin_state::omnibox::{SearchOwner, search_rows, suggestion_detail};
+use merlin_theme::Role;
+use merlin_theme::motion::duration;
+use merlin_ui::field::{FieldEvent, FieldKey, TextField};
+use merlin_ui::icon::{IconSize, IconWeight, icon};
+use merlin_ui::motion::use_since;
+use merlin_ui::overlay::PopupRow;
+use merlin_ui::style::theme;
+
+use crate::model::WindowModel;
+
+/// What the owner of the field is to do after an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchOutcome {
+    Nothing,
+    /// Something opened.
+    Opened,
+    /// Escape was pressed.
+    Escape,
+}
+
+pub struct SearchField {
+    pub field: Entity<TextField>,
+    /// The text as last typed, to tell a deletion.
+    typed: String,
+    /// What it started with: the page's address in the ⌘L pop-up.
+    initial: String,
+}
+
+impl std::fmt::Debug for SearchField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SearchField").field("typed", &self.typed).finish_non_exhaustive()
+    }
+}
+
+fn opened(opened: bool) -> SearchOutcome {
+    if opened { SearchOutcome::Opened } else { SearchOutcome::Nothing }
+}
+
+fn kind_icon(kind: SuggestionKind) -> &'static str {
+    match kind {
+        SuggestionKind::Search => "magnifyingglass",
+        SuggestionKind::Url => "globe",
+        SuggestionKind::Tab => "square.on.square",
+    }
+}
+
+impl SearchField {
+    pub fn new(label: &'static str, cx: &mut App) -> Self {
+        let field = cx.new(|cx| TextField::new(label, cx).with_label(label).handing_keys());
+        Self { field, typed: String::new(), initial: String::new() }
+    }
+
+    /// Something to search for or go to has been typed.
+    pub fn typing(&self) -> bool {
+        !self.typed.trim().is_empty()
+    }
+
+    /// Something other than what it started with has been typed.
+    pub fn edited(&self) -> bool {
+        self.typed != self.initial
+    }
+
+    /// Starts again with `text`, selected so typing replaces it.
+    pub fn start_with(&mut self, text: String, model: &Entity<WindowModel>, cx: &mut App) {
+        self.typed = text.clone();
+        self.initial = text.clone();
+        self.field.update(cx, |field, cx| field.set_text(text, cx));
+        model.update(cx, |model, cx| model.stop_suggesting(cx));
+    }
+
+    /// Empties the field and stops its suggestions.
+    pub fn reset(&mut self, model: &Entity<WindowModel>, cx: &mut App) {
+        self.typed.clear();
+        self.initial.clear();
+        self.field.update(cx, |field, cx| field.set_text("", cx));
+        model.update(cx, |model, cx| model.stop_suggesting(cx));
+    }
+
+    /// Opens the highlighted suggestion, or what was typed. The row is
+    /// opened by index: this field shows no inline completion, so sending
+    /// the text would never match Chromium's default and would search
+    /// "youtu" instead of opening youtube.com.
+    pub fn submit(&mut self, model: &Entity<WindowModel>, new_tab: bool, cx: &mut App) -> bool {
+        if !self.typing() {
+            return false;
+        }
+        let chosen = search_rows(model.read(cx).state().omnibox.as_ref(), &self.typed).chosen;
+        let typed = self.typed.clone();
+        model.update(cx, |model, cx| {
+            if chosen >= 0 {
+                model.open_suggestion(chosen as usize, new_tab, cx);
+            } else {
+                model.submit_address(typed, new_tab, cx);
+            }
+        });
+        true
+    }
+
+    pub fn on_event(&mut self, model: &Entity<WindowModel>, event: &FieldEvent, cx: &mut App) -> SearchOutcome {
+        match event {
+            FieldEvent::Changed => {
+                let next = self.field.read(cx).text().to_owned();
+                let deleting = next.len() < self.typed.len();
+                self.typed = next.clone();
+                model.update(cx, |model, cx| {
+                    if next.trim().is_empty() {
+                        model.stop_suggesting(cx);
+                    } else {
+                        model.suggest(&next, deleting, SearchOwner::Search, None, cx);
+                    }
+                });
+                SearchOutcome::Nothing
+            }
+            FieldEvent::Key(FieldKey::Down) => {
+                model.update(cx, |model, cx| model.move_suggestion(1, cx));
+                SearchOutcome::Nothing
+            }
+            FieldEvent::Key(FieldKey::Up) => {
+                model.update(cx, |model, cx| model.move_suggestion(-1, cx));
+                SearchOutcome::Nothing
+            }
+            FieldEvent::Submit => opened(self.submit(model, false, cx)),
+            FieldEvent::Key(FieldKey::CommandReturn) => opened(self.submit(model, true, cx)),
+            FieldEvent::Cancel => SearchOutcome::Escape,
+            _ => SearchOutcome::Nothing,
+        }
+    }
+
+    /// The suggestions for what is typed, as pop-up rows. Rows of an older
+    /// query stay until this text's arrive and can't be chosen; they grey
+    /// out only if the answer is slow, or the list would flash on every
+    /// keystroke.
+    pub fn rows(
+        &self,
+        id: &'static str,
+        model: &Entity<WindowModel>,
+        on_open: impl Fn(usize, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let omnibox = model.read(cx).state().omnibox.clone();
+        let rows = search_rows(omnibox.as_ref(), &self.typed);
+        let since =
+            use_since(gpui::ElementId::Name(format!("{id}-pending").into()), rows.pending, false, window, cx).unwrap_or_default();
+        let stale = rows.pending && since >= duration::STALE_ROWS;
+        if rows.pending && !stale {
+            window.request_animation_frame();
+        }
+        let selected = rows.selected(stale);
+        let pending = rows.pending;
+        let on_open = std::rc::Rc::new(on_open);
+        let theme = theme(cx);
+        rows.items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let lit = selected == index as isize;
+                let open = on_open.clone();
+                let leading = icon(
+                    kind_icon(item.kind),
+                    if lit { Role::PaletteSelectedText } else { Role::IconSecondary },
+                    IconSize::Small,
+                    IconWeight::Regular,
+                    &theme,
+                    window,
+                    cx,
+                );
+                let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
+                let mut row =
+                    PopupRow::new(gpui::ElementId::Name(format!("{id}-{index}").into()), title, lit, move |_, window, cx| {
+                        if !pending {
+                            open(index, window, cx);
+                        }
+                    })
+                    .leading(leading)
+                    .disabled(stale);
+                if let Some(detail) = suggestion_detail(item, &display_host(&item.url)) {
+                    row = row.detail(detail);
+                }
+                row.into_any_element()
+            })
+            .collect()
+    }
+}

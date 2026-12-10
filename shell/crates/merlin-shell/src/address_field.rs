@@ -122,8 +122,12 @@ impl AddressField {
             div()
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .child(
-                    text("Search or enter an address", TextVariant::Body, Some(Role::TextSecondary), theme).whitespace_nowrap(),
+                    text("Search or enter an address", TextVariant::Body, Some(Role::TextSecondary), theme)
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap(),
                 )
                 .into_any_element()
         } else {
@@ -174,14 +178,17 @@ impl AddressField {
         let edit = self.on_edit.clone();
         let label: SharedString = "Address and search".into();
         let middle =
-            div().id(key("text")).flex_1().min_w_0().h_full().flex().items_center().child(middle).when(!self.editing, |m| {
-                // At rest it reads to VoiceOver as the field it becomes, with the address.
-                m.role(gpui::Role::TextInput)
-                    .aria_label(label.clone())
-                    .aria_value(SharedString::from(url.to_owned()))
-                    .aria_pressable()
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| edit(window, cx))
-            });
+            div().id(key("text")).flex_1().min_w_0().overflow_hidden().h_full().flex().items_center().child(middle).when(
+                !self.editing,
+                |m| {
+                    // At rest it reads to VoiceOver as the field it becomes, with the address.
+                    m.role(gpui::Role::TextInput)
+                        .aria_label(label.clone())
+                        .aria_value(SharedString::from(url.to_owned()))
+                        .aria_pressable()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| edit(window, cx))
+                },
+            );
 
         // The completion's site gives way first when the field is narrow.
         let completion = (!self.completion.is_empty())
@@ -290,6 +297,8 @@ impl AddressField {
             .id(self.id)
             .relative()
             .flex_1()
+            .min_w_0()
+            .when(self.shell, |f| f.w_full())
             .flex()
             .flex_row()
             .items_center()

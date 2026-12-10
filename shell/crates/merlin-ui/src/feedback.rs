@@ -286,6 +286,12 @@ fn paint_glow(bounds: Bounds<Pixels>, ink: Hsla, window: &mut Window) {
     }
 }
 
+/// A radial wash of `ink` filling its box, clear at the edge (the
+/// `glow` gradient kind). Never takes a click.
+pub fn glow(ink: Hsla) -> impl IntoElement + Styled {
+    canvas(|_, _, _| {}, move |bounds, (), window, _| paint_glow(bounds, ink, window))
+}
+
 /// A soft light behind the new tab page's search card in the workspace
 /// colour, dimming slowly once, as Dia's area light does. Never takes a
 /// click.

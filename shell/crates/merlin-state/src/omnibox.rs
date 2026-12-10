@@ -152,6 +152,55 @@ pub fn row_highlighted(omnibox: Option<&Omnibox>, index: usize, default: bool, s
     o.selected == index as isize || (o.selected == -1 && index == 0 && default)
 }
 
+/// The suggestions of a search field that shows them in place (the start
+/// page's and the new-tab pop-up's, `useSearch.ts`): only for its own
+/// query of exactly this text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SearchRows<'a> {
+    pub items: &'a [Suggestion],
+    /// Rows of an older query, kept until this text's arrive: they can't be chosen.
+    pub pending: bool,
+    /// The row Return opens; -1 for what was typed. A default top row is
+    /// chosen until another is.
+    pub chosen: isize,
+}
+
+pub fn search_rows<'a>(omnibox: Option<&'a Omnibox>, text: &str) -> SearchRows<'a> {
+    let mine = omnibox.filter(|o| !text.trim().is_empty() && o.owner == SearchOwner::Search && o.text == text);
+    let Some(mine) = mine else {
+        return SearchRows { items: &[], pending: false, chosen: -1 };
+    };
+    let pending = current_suggestions(Some(mine)).is_empty();
+    let top_default = mine.items.first().is_some_and(|i| i.default);
+    let chosen = if pending {
+        -1
+    } else if mine.selected >= 0 {
+        mine.selected
+    } else if top_default {
+        0
+    } else {
+        -1
+    };
+    SearchRows { items: &mine.items, pending, chosen }
+}
+
+impl SearchRows<'_> {
+    /// The row shown highlighted: while older rows still look current
+    /// (not yet `stale`), so does their highlight.
+    pub fn selected(&self, stale: bool) -> isize {
+        if self.pending && !stale { if self.items.first().is_some_and(|i| i.default) { 0 } else { -1 } } else { self.chosen }
+    }
+}
+
+/// What choosing a suggestion does, under its title.
+pub fn suggestion_detail(item: &Suggestion, host: &str) -> Option<String> {
+    match item.kind {
+        SuggestionKind::Tab => Some("Switch to tab".into()),
+        SuggestionKind::Search => Some("Search".into()),
+        SuggestionKind::Url => [item.detail.as_str(), host].into_iter().find(|s| !s.is_empty()).map(str::to_owned),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +346,49 @@ mod tests {
         let pending = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube()]), Step::Text("q2", "yout")]);
         assert!(row_highlighted(pending.as_ref(), 0, true, false));
         assert!(!row_highlighted(pending.as_ref(), 0, true, true));
+    }
+
+    fn searched(steps: Vec<Step>) -> Option<Omnibox> {
+        let mut omnibox: Option<Omnibox> = None;
+        for step in steps {
+            omnibox = match step {
+                Step::Text(id, text) => Some(start_query(omnibox.as_ref(), id, text, SearchOwner::Search, None)),
+                Step::Rows(id, rows) => accept_results(omnibox.as_ref(), id, rows).or(omnibox),
+            };
+        }
+        omnibox
+    }
+
+    #[test]
+    fn a_search_field_shows_only_its_own_query_for_this_text() {
+        let o = searched(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube(), search()])]);
+        let rows = search_rows(o.as_ref(), "you");
+        assert_eq!(rows.items.len(), 2);
+        assert_eq!((rows.pending, rows.chosen), (false, 0));
+        assert!(search_rows(o.as_ref(), "yo").items.is_empty());
+        let address = typed(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube()])]);
+        assert!(search_rows(address.as_ref(), "you").items.is_empty());
+    }
+
+    #[test]
+    fn older_rows_keep_their_highlight_until_they_grey() {
+        let o = searched(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube(), search()]), Step::Text("q2", "yout")]);
+        let rows = search_rows(o.as_ref(), "yout");
+        assert!(rows.pending);
+        assert_eq!(rows.chosen, -1);
+        assert_eq!(rows.selected(false), 0);
+        assert_eq!(rows.selected(true), -1);
+        let moved =
+            move_selection(searched(vec![Step::Text("q1", "you"), Step::Rows("q1", vec![youtube(), search()])]).as_ref(), 1);
+        assert_eq!(search_rows(moved.as_ref(), "you").chosen, 1);
+    }
+
+    #[test]
+    fn a_rows_detail_says_what_choosing_it_does() {
+        assert_eq!(suggestion_detail(&search(), "search.test").as_deref(), Some("Search"));
+        assert_eq!(suggestion_detail(&youtube(), "youtube.com").as_deref(), Some("youtube.com"));
+        let tab = Suggestion { kind: SuggestionKind::Tab, ..youtube() };
+        assert_eq!(suggestion_detail(&tab, "").as_deref(), Some("Switch to tab"));
+        assert_eq!(suggestion_detail(&row(""), ""), None);
     }
 }

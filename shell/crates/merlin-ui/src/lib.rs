@@ -14,6 +14,7 @@ macro_rules! debug_fields {
     };
 }
 
+pub mod artwork;
 pub mod button;
 pub mod controls;
 pub mod dismiss;

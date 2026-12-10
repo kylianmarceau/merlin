@@ -179,6 +179,8 @@ pub mod curve {
     pub const LINEAR: Curve = Curve::Linear;
     /// Dia's exponential ease-out.
     pub const EXPO_OUT: Curve = Curve::ExpoOut;
+    /// `Easing.inOut(Easing.sin)`: the start page's slow drift.
+    pub const SINE_IN_OUT: Curve = Curve::Bezier(0.37, 0.0, 0.63, 1.0);
 }
 
 impl Curve {
