@@ -160,6 +160,12 @@ pub struct TextField {
     refused: bool,
     /// A password: it shows a bullet for each character and never copies.
     secure: bool,
+    /// Several lines (the config file): Return starts a new line, Up and
+    /// Down move between lines, and the field grows to fit.
+    multiline: bool,
+    /// Each drawn line, with where it starts in the text, when multiline.
+    last_lines: Vec<(usize, ShapedLine)>,
+    last_line_height: Pixels,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled left to keep the caret in view.
@@ -188,6 +194,9 @@ impl TextField {
             hands_keys: false,
             refused: false,
             secure: false,
+            multiline: false,
+            last_lines: Vec::new(),
+            last_line_height: px(0.0),
             editable: true,
             last_layout: None,
             last_bounds: None,
@@ -244,6 +253,66 @@ impl TextField {
         self.last_layout.as_ref().filter(|layout| layout.text.as_ref() == self.shown().as_ref())
     }
 
+    /// Changes what shows while the field is empty.
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            cx.notify();
+        }
+    }
+
+    /// A field of several lines.
+    pub fn multiline(mut self, multiline: bool) -> Self {
+        self.multiline = multiline;
+        self
+    }
+
+    pub fn is_multiline(&self) -> bool {
+        self.multiline
+    }
+
+    /// The line `index` is on, by the last drawing.
+    fn line_at(&self, index: usize) -> usize {
+        self.last_lines.iter().rposition(|(start, _)| *start <= index).unwrap_or(0)
+    }
+
+    /// Up or Down a line, keeping the caret's place across.
+    fn vertical(&mut self, down: bool, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.last_lines.is_empty() {
+            return;
+        }
+        let cursor = self.buffer.cursor();
+        let line = self.line_at(cursor);
+        let (start, shaped) = &self.last_lines[line];
+        let x = shaped.x_for_index(cursor - start);
+        let target = match (down, line) {
+            (false, 0) => 0,
+            (true, l) if l + 1 >= self.last_lines.len() => self.buffer.text().len(),
+            _ => {
+                let (start, shaped) = &self.last_lines[if down { line + 1 } else { line - 1 }];
+                start + shaped.closest_index_for_x(x).min(shaped.text.len())
+            }
+        };
+        if extend {
+            self.buffer.select_to(target);
+        } else {
+            self.buffer.move_to(target);
+        }
+        self.touched(window, cx);
+    }
+
+    /// The start or end of the caret's line, when multiline.
+    fn line_edge(&self, end: bool) -> usize {
+        let text = self.buffer.text();
+        let cursor = self.buffer.cursor();
+        if end {
+            text[cursor..].find('\n').map_or(text.len(), |i| cursor + i)
+        } else {
+            text[..cursor].rfind('\n').map_or(0, |i| i + 1)
+        }
+    }
+
     /// Up, Down and Tab go to the owner as [`FieldEvent::Key`].
     pub fn handing_keys(mut self) -> Self {
         self.hands_keys = true;
@@ -251,8 +320,10 @@ impl TextField {
     }
 
     pub fn set_editable(&mut self, editable: bool, cx: &mut Context<Self>) {
-        self.editable = editable;
-        cx.notify();
+        if self.editable != editable {
+            self.editable = editable;
+            cx.notify();
+        }
     }
 
     /// The field's text.
@@ -346,13 +417,30 @@ impl TextField {
     }
 
     fn go(&mut self, motion: Motion, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.buffer.motion(motion, extend);
+        if self.multiline && matches!(motion, Motion::LineStart | Motion::LineEnd) {
+            let edge = self.line_edge(motion == Motion::LineEnd);
+            if extend {
+                self.buffer.select_to(edge);
+            } else {
+                self.buffer.move_to(edge);
+            }
+        } else {
+            self.buffer.motion(motion, extend);
+        }
         self.touched(window, cx);
     }
 
     fn erase(&mut self, motion: Motion, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editable {
             return;
+        }
+        if self.multiline && matches!(motion, Motion::LineStart | Motion::LineEnd) {
+            let (cursor, edge) = (self.buffer.cursor(), self.line_edge(motion == Motion::LineEnd));
+            if cursor == edge {
+                return window.play_system_bell();
+            }
+            self.buffer.replace(Some(cursor.min(edge)..cursor.max(edge)), "");
+            return self.changed(window, cx);
         }
         if self.buffer.delete(motion) {
             self.changed(window, cx);
@@ -362,6 +450,9 @@ impl TextField {
     }
 
     fn hand(&mut self, key: FieldKey, motion: Motion, window: &mut Window, cx: &mut Context<Self>) {
+        if self.multiline && matches!(key, FieldKey::Up | FieldKey::Down) {
+            return self.vertical(key == FieldKey::Down, false, window, cx);
+        }
         if self.hands_keys {
             cx.emit(FieldEvent::Key(key));
         } else {
@@ -398,6 +489,15 @@ impl TextField {
     }
 
     fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+        if self.multiline {
+            let Some(bounds) = self.last_bounds.as_ref() else { return 0 };
+            if self.last_lines.is_empty() || self.last_line_height <= px(0.0) {
+                return 0;
+            }
+            let row = ((position.y - bounds.top()) / self.last_line_height).floor().max(0.0) as usize;
+            let (start, line) = &self.last_lines[row.min(self.last_lines.len() - 1)];
+            return start + line.closest_index_for_x(position.x - bounds.left()).min(line.text.len());
+        }
         let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref()) else { return 0 };
         if self.buffer.text().is_empty() {
             return 0;
@@ -468,7 +568,10 @@ action_handlers! {
         }
     };
     ShowCharacterPalette => |_this, window, _cx| window.show_character_palette();
-    Submit => |_this, _window, cx| cx.emit(FieldEvent::Submit);
+    Submit => |this, window, cx| {
+        if !this.multiline { return cx.emit(FieldEvent::Submit) }
+        if this.editable && this.buffer.insert("\n") { this.changed(window, cx) }
+    };
     SubmitAlternate => |this, _window, cx| {
         cx.emit(if this.hands_keys { FieldEvent::Key(FieldKey::CommandReturn) } else { FieldEvent::Submit })
     };
@@ -569,6 +672,17 @@ impl EntityInputHandler for TextField {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if self.multiline {
+            let range = self.buffer.range_from_utf16(&range_utf16);
+            let row = self.line_at(range.start);
+            let (start, line) = self.last_lines.get(row)?;
+            let top = bounds.top() + self.last_line_height * row as f32;
+            let end = range.end.min(start + line.text.len());
+            return Some(Bounds::from_corners(
+                point(bounds.left() + line.x_for_index(range.start - start), top),
+                point(bounds.left() + line.x_for_index(end - start), top + self.last_line_height),
+            ));
+        }
         let layout = self.current_layout()?;
         let range = self.buffer.range_from_utf16(&range_utf16);
         let left = bounds.left() - self.scroll_x;
@@ -595,6 +709,10 @@ impl EntityInputHandler for TextField {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         let local = self.last_bounds?.localize(&point)?;
+        if self.multiline {
+            let bounds = self.last_bounds?;
+            return Some(self.buffer.offset_to_utf16(self.index_for_mouse_position(local + bounds.origin)));
+        }
         let layout = self.current_layout()?;
         Some(self.buffer.offset_to_utf16(self.text_index(layout.closest_index_for_x(local.x + self.scroll_x))))
     }
@@ -609,6 +727,74 @@ struct PrepaintState {
     origin_x: Pixels,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
+    /// A multiline field's lines, with where each starts, and its selection.
+    lines: Vec<(usize, ShapedLine)>,
+    washes: Vec<PaintQuad>,
+}
+
+/// Where each line of `text` starts.
+fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect()
+}
+
+impl TextElement {
+    /// A multiline field: each line shaped on its own, the selection lit
+    /// line by line, the caret on its line. Long lines are clipped.
+    fn prepaint_lines(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> PrepaintState {
+        let theme = theme(cx);
+        let input = self.input.read(cx);
+        let text = input.buffer.text().to_owned();
+        let selection = input.buffer.selection();
+        let cursor = input.buffer.cursor();
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = window.line_height();
+        let (display, ink) = if text.is_empty() {
+            (input.placeholder.to_string(), color(theme.colors.get(Role::TextTertiary)))
+        } else {
+            (text.clone(), color(theme.colors.get(Role::TextPrimary)))
+        };
+        let starts = line_starts(&display);
+        let mut lines = Vec::new();
+        let mut washes = Vec::new();
+        let mut caret = None;
+        for (row, start) in starts.iter().enumerate() {
+            let end = starts.get(row + 1).map_or(display.len(), |next| next - 1);
+            let piece = SharedString::from(display[*start..end].to_owned());
+            let run = TextRun {
+                len: piece.len(),
+                font: style.font(),
+                color: ink,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let shaped = window.text_system().shape_line(piece, font_size, &[run], None);
+            let top = bounds.top() + line_height * row as f32;
+            if !text.is_empty() && !selection.is_empty() && selection.start <= end && selection.end > *start {
+                let from = selection.start.max(*start) - start;
+                let to = selection.end.min(end) - start;
+                // A selected line break shows as a little room after the line.
+                let tail = if selection.end > end { pt(geometry::CARET * 3.0) } else { px(0.0) };
+                washes.push(fill(
+                    Bounds::from_corners(
+                        point(bounds.left() + shaped.x_for_index(from), top),
+                        point(bounds.left() + shaped.x_for_index(to) + tail, top + line_height),
+                    ),
+                    color(theme.colors.get(Role::TextSelection)),
+                ));
+            }
+            if selection.is_empty() && cursor >= *start && cursor <= end && caret.is_none() {
+                let x = if text.is_empty() { px(0.0) } else { shaped.x_for_index(cursor - start) };
+                caret = Some(fill(
+                    Bounds::new(point(bounds.left() + x, top), size(pt(geometry::CARET), line_height)),
+                    color(theme.colors.get(Role::TextPrimary)),
+                ));
+            }
+            lines.push((*start, shaped));
+        }
+        PrepaintState { line: None, origin_x: bounds.left(), cursor: caret, selection: None, lines, washes }
+    }
 }
 
 impl Element for TextElement {
@@ -632,7 +818,9 @@ impl Element for TextElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
+        let input = self.input.read(cx);
+        let lines = if input.multiline { input.buffer.text().split('\n').count().max(1) } else { 1 };
+        style.size.height = (window.line_height() * lines as f32).into();
         (window.request_layout(style, [], cx), ())
     }
 
@@ -645,6 +833,9 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        if self.input.read(cx).multiline {
+            return self.prepaint_lines(bounds, window, cx);
+        }
         let theme = theme(cx);
         let input = self.input.read(cx);
         let content = input.shown();
@@ -714,7 +905,7 @@ impl Element for TextElement {
             (Some(wash), None)
         };
         self.input.update(cx, |input, _| input.scroll_x = scroll_x);
-        PrepaintState { line: Some(line), origin_x, cursor, selection }
+        PrepaintState { line: Some(line), origin_x, cursor, selection, lines: Vec::new(), washes: Vec::new() }
     }
 
     fn paint(
@@ -732,6 +923,33 @@ impl Element for TextElement {
             (input.focus_handle.clone(), input.caret_on)
         };
         window.handle_input(&focus_handle, ElementInputHandler::new(bounds, self.input.clone()), cx);
+        if prepaint.line.is_none() {
+            let line_height = window.line_height();
+            let lines = std::mem::take(&mut prepaint.lines);
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                for wash in prepaint.washes.drain(..) {
+                    window.paint_quad(wash);
+                }
+                for (row, (_, line)) in lines.iter().enumerate() {
+                    let top = bounds.top() + line_height * row as f32;
+                    let _ = line.paint(point(bounds.left(), top), line_height, gpui::TextAlign::Left, None, window, cx);
+                }
+                if focus_handle.is_focused(window)
+                    && caret_on
+                    && let Some(cursor) = prepaint.cursor.take()
+                {
+                    window.paint_quad(cursor);
+                }
+            });
+            let shown_text = self.input.read(cx).buffer.text().is_empty();
+            self.input.update(cx, |input, _| {
+                // The placeholder's lines say nothing about the text's.
+                input.last_lines = if shown_text { lines.into_iter().take(1).collect() } else { lines };
+                input.last_line_height = line_height;
+                input.last_bounds = Some(bounds);
+            });
+            return;
+        }
         let Some(line) = prepaint.line.take() else { return };
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             if let Some(selection) = prepaint.selection.take() {
@@ -814,13 +1032,19 @@ pub struct Field {
     size: FieldSize,
     mono: bool,
     pill: bool,
+    min_height: Option<f32>,
 }
 
-debug_fields!(Field { input, icon, size, mono, pill });
+debug_fields!(Field { input, icon, size, mono, pill, min_height });
 
 impl Field {
     pub fn new(input: Entity<TextField>) -> Self {
-        Self { input, icon: None, trailing: None, size: FieldSize::Regular, mono: false, pill: false }
+        Self { input, icon: None, trailing: None, size: FieldSize::Regular, mono: false, pill: false, min_height: None }
+    }
+    /// At least this tall (a multiline field's room), in points.
+    pub fn min_height(mut self, points: f32) -> Self {
+        self.min_height = Some(points);
+        self
     }
     pub fn icon(mut self, symbol: impl Into<SharedString>) -> Self {
         self.icon = Some(symbol.into());
@@ -859,12 +1083,14 @@ impl RenderOnce for Field {
             geometry::CONTROL_LARGE
         };
         let focus = field.focus_handle.clone();
+        let multiline = field.multiline;
         div()
             .flex()
             .flex_row()
-            .items_center()
+            .when(!multiline, |frame| frame.items_center())
+            .when(multiline, |frame| frame.items_start().py(pt(Space::Sm.value())))
             .gap_t(Space::Sm)
-            .min_h(pt(height))
+            .min_h(pt(self.min_height.unwrap_or(height).max(height)))
             .pad_x(Space::Md)
             .radius(if self.pill { Radius::Pill } else { Radius::Field })
             .fill(if focused { Role::FillFieldFocus } else { Role::FillField }, &theme)
@@ -898,6 +1124,12 @@ impl RenderOnce for Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_line_starts_after_a_break() {
+        assert_eq!(line_starts(""), [0]);
+        assert_eq!(line_starts("a\nbc\n"), [0, 2, 5]);
+    }
 
     #[test]
     fn the_caret_blinks_at_the_system_rate() {

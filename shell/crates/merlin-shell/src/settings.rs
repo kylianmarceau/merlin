@@ -57,8 +57,6 @@ const ART: [(Section, &str, &[u8]); 9] = [
 ];
 
 /// What Settings has read and is doing. Fresh each time it opens.
-// The config fields serve the Config File section, ported next.
-#[allow(dead_code)]
 #[derive(Default)]
 pub struct SettingsData {
     pub history: History,
@@ -83,6 +81,8 @@ pub struct SettingsData {
     pub config_refused: usize,
 
     pub sleeping: Option<(usize, usize, f64)>,
+    /// The preferences are to be read again (the config file changed).
+    pub reload_prefs: bool,
 }
 
 pub type Data = Entity<SettingsData>;
@@ -212,7 +212,6 @@ fn load_workspaces(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
 }
 
 /// Reads the config file again, putting it in the editor.
-#[allow(dead_code)]
 pub fn load_config(data: &Data, model: &Entity<WindowModel>, field: &Entity<TextField>, cx: &mut App) {
     let answer = model.read(cx).engine().clone().request(&Request::SettingsConfig {}, cx);
     let (data, field) = (data.clone(), field.clone());
@@ -253,7 +252,7 @@ impl SettingsView {
         Self {
             open: false,
             search_field: cx.new(|cx| TextField::new("Search Settings", cx).with_label("Search Settings")),
-            config_field: cx.new(|cx| TextField::new("", cx).with_label("Config file")),
+            config_field: cx.new(|cx| TextField::new("", cx).with_label("Config file").multiline(true)),
             data: cx.new(|_| SettingsData::default()),
         }
     }
@@ -278,6 +277,10 @@ impl SettingsView {
             load_prefs(&self.data, model, cx);
         }
         self.open = open;
+        if open && self.data.read(cx).reload_prefs {
+            self.data.update(cx, |d, _| d.reload_prefs = false);
+            load_prefs(&self.data, model, cx);
+        }
         let base = theme(cx);
         let scoped = base.settings();
         let height = f32::from(window.viewport_size().height);
