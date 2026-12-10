@@ -83,7 +83,7 @@ From the repository root:
 pnpm ui:check
 pnpm ui:test
 python3 scripts/apply_patches.py --check
-python3 scripts/test_react_assembly.py
+python3 scripts/test_assembly.py
 ```
 
 The ABI headers under `packages/engine/include/` are canonical. Run
@@ -132,7 +132,7 @@ pnpm 10.28.2 and CocoaPods. The React shell requires macOS 14 or later.
 3. Assemble the two products into a **fresh** output path:
 
    ```sh
-   python3 scripts/assemble_react_app.py \
+   python3 scripts/assemble_app.py --shell react \
      --engine-app "$HOME/chromium/src/out/Release/Merlin.app" \
      --shell-app apps/browser/build/native/Build/Products/Release/MerlinShell.app \
      --output apps/browser/build/assembled/Merlin.app

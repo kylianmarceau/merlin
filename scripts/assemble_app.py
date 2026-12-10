@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Assemble already-built Chromium and shell products; never build them.
 
-The shell is the React Native host (--shell react, the default) or the GPUI
-shell (--shell gpui, scripts/build_gpui_shell.sh).
+The shell is the GPUI shell (--shell gpui, the default,
+scripts/build_gpui_shell.sh) or, until it is retired, the React Native host
+(--shell react, scripts/build_react_shell.sh).
 
 The Chromium app is the base so its helpers, framework versions, URL handlers,
 icons and permission usage strings survive. Only the browser executable is
@@ -49,7 +50,7 @@ def require_early_allocator(executable, framework):
                   for line in output.splitlines() if line.startswith('\t')), None)
     expected = '@executable_path/../Frameworks/Merlin Framework.framework/Libraries/libaperitif.dylib'
     if first != expected:
-        raise ValueError('React host must load Chromium’s allocator bootstrap before its other dependencies')
+        raise ValueError('The shell must load Chromium’s allocator bootstrap before its other dependencies')
 
 
 REPO = Path(__file__).resolve().parent.parent
@@ -92,7 +93,7 @@ def merge_directory(source, destination):
         subprocess.run(['ditto', str(item), str(target)], check=True)
 
 
-def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=False, shell='react'):
+def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=False, shell='gpui'):
     if destination.exists() or destination.is_symlink():
         raise ValueError(f'Destination already exists: {destination}. Choose a fresh output directory.')
     for source in (engine_app, shell_app):
@@ -101,7 +102,7 @@ def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=F
     engine_info = plist(engine_app / 'Contents/Info.plist')
     shell_info = plist(shell_app / 'Contents/Info.plist')
     if engine_info['CFBundleIdentifier'] != shell_info['CFBundleIdentifier']:
-        raise ValueError('Chromium and React host bundle identifiers must match')
+        raise ValueError('Chromium and shell bundle identifiers must match')
     framework = engine_app / 'Contents/Frameworks/Merlin Framework.framework/Merlin Framework'
     executable = shell_app / 'Contents/MacOS' / shell_info['CFBundleExecutable']
     problems = product_problems(engine_app, shell_app)
@@ -177,8 +178,8 @@ def main():
     parser.add_argument('--engine-app', type=Path, required=True)
     parser.add_argument('--shell-app', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--shell', choices=sorted(SHELL_BUILDS), default='react',
-                        help='which shell --shell-app is (default: react)')
+    parser.add_argument('--shell', choices=sorted(SHELL_BUILDS), default='gpui',
+                        help='which shell --shell-app is (default: gpui)')
     parser.add_argument('--check-only', action='store_true')
     parser.add_argument('--allow-stale', action='store_true',
                         help='assemble even if either product was built from other sources; '
@@ -188,7 +189,7 @@ def main():
         assemble(args.engine_app.resolve(), args.shell_app.resolve(), args.output.resolve(), args.check_only,
                  args.allow_stale, args.shell)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-        parser.exit(1, f'assemble_react_app: {error}\n')
+        parser.exit(1, f'assemble_app: {error}\n')
 
 
 if __name__ == '__main__':

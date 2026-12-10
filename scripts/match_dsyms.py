@@ -72,7 +72,7 @@ def main():
     if missing:
         parser.exit(1, 'match_dsyms: no dSYM matches these packaged binaries, so their crash reports could '
                        'not be symbolized:\n  ' + '\n  '.join(missing) +
-                    '\nRebuild them with symbols (scripts/build_react_shell.sh makes the shell\'s), '
+                    '\nRebuild them with symbols (scripts/build_gpui_shell.sh makes the shell\'s), '
                     'or pass the dSYM with MERLIN_SHELL_DSYM.\n')
     if args.copy_to:
         args.copy_to.mkdir(parents=True, exist_ok=True)

@@ -25,7 +25,7 @@ Every run starts by naming the app it tests: its path, the Mach-O UUIDs of the
 host executable and `Merlin Framework`, the commit it was assembled from and
 the checkout's commit. Quote that header when reporting a result.
 
-`scripts/assemble_react_app.py` records `sourceCommit` and `sourceChanges` (a
+`scripts/assemble_app.py` records `sourceCommit` and `sourceChanges` (a
 digest of uncommitted changes to the product sources: `overlay`, `patches`,
 `apps/browser`, `packages`, `tools` and the lockfiles) in the app's
 `Contents/Resources/merlin-shell-build.json`. The runner refuses an app whose

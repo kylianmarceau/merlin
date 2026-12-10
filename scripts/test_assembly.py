@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from assemble_react_app import assemble
+from assemble_app import assemble
 from source_state import mismatch, source_state
 
 
@@ -38,20 +38,18 @@ class AssemblyTest(unittest.TestCase):
         (framework / 'Libraries').symlink_to('Versions/Current/Libraries')
         (framework / 'Libraries/libaperitif.dylib').write_text('startup library')
         (framework / 'Versions/157/Helpers/fixture').write_text('helper')
-        (self.shell / 'Contents/Frameworks/hermes.framework').mkdir()
-        (self.shell / 'Contents/Resources/main.jsbundle').write_text('bundle')
         (self.engine / 'Contents/Resources/app.icns').write_text('icon')
         # Symbol validation is independent of filesystem assembly and requires
         # real built Mach-O products. Keep it mocked so tests never compile.
-        symbols = patch('assemble_react_app.require_symbols')
+        symbols = patch('assemble_app.require_symbols')
         symbols.start()
         self.addCleanup(symbols.stop)
-        dependencies = patch('assemble_react_app.subprocess.check_output',
+        dependencies = patch('assemble_app.subprocess.check_output',
             return_value='host:\n\t@executable_path/../Frameworks/Merlin Framework.framework/'
                          'Libraries/libaperitif.dylib (compatibility version 1.0.0, current version 1.0.0)\n')
         self.dependencies = dependencies.start()
         self.addCleanup(dependencies.stop)
-        state = patch('assemble_react_app.source_state',
+        state = patch('assemble_app.source_state',
                       return_value={'sourceCommit': 'c' * 40, 'sourceChanges': None})
         state.start()
         self.addCleanup(state.stop)
@@ -59,7 +57,7 @@ class AssemblyTest(unittest.TestCase):
         self.stamps = {product: {'product': product, 'sourceCommit': 'c' * 40, 'sourceChanges': None,
                                  'uuids': [f'{product.upper()}-UUID']} for product in ('engine', 'shell')}
         self.stamp_problems = {'engine': None, 'shell': None}
-        stamps = patch('assemble_react_app.read_stamp',
+        stamps = patch('assemble_app.read_stamp',
                        side_effect=lambda app, product: (self.stamps[product], self.stamp_problems[product]))
         stamps.start()
         self.addCleanup(stamps.stop)
@@ -113,21 +111,33 @@ class AssemblyTest(unittest.TestCase):
         self.assertEqual((self.output / 'Contents/PlugIns/MerlinDockTile.plugin/Contents/MacOS/MerlinDockTile')
                          .read_text(), 'plug-in')
 
-    def test_gpui_shell_needs_no_javascript_bundle(self):
+    def react_host(self):
+        (self.shell / 'Contents/Frameworks/hermes.framework').mkdir()
+        (self.shell / 'Contents/Resources/main.jsbundle').write_text('bundle')
+
+    def test_the_gpui_shell_is_the_default_and_needs_no_javascript_bundle(self):
         import json
-        import shutil
-        shutil.rmtree(self.shell / 'Contents/Frameworks/hermes.framework')
-        (self.shell / 'Contents/Resources/main.jsbundle').unlink()
-        with self.assertRaisesRegex(ValueError, 'main.jsbundle'):
-            assemble(self.engine, self.shell, self.output)
-        assemble(self.engine, self.shell, self.output, shell='gpui')
+        assemble(self.engine, self.shell, self.output)
         manifest = json.loads((self.output / 'Contents/Resources/merlin-shell-build.json').read_text())
         self.assertEqual(manifest['architecture'], 'gpui')
         self.assertEqual((self.output / 'Contents/MacOS/Merlin').read_text(), 'MerlinShell')
 
+    def test_the_react_host_needs_its_bundle_and_hermes(self):
+        import json
+        with self.assertRaisesRegex(ValueError, 'main.jsbundle'):
+            assemble(self.engine, self.shell, self.output, shell='react')
+        (self.shell / 'Contents/Resources/main.jsbundle').write_text('bundle')
+        with self.assertRaisesRegex(ValueError, 'Hermes'):
+            assemble(self.engine, self.shell, self.output, shell='react')
+        (self.shell / 'Contents/Frameworks/hermes.framework').mkdir()
+        assemble(self.engine, self.shell, self.output, shell='react')
+        manifest = json.loads((self.output / 'Contents/Resources/merlin-shell-build.json').read_text())
+        self.assertEqual(manifest['architecture'], 'react-native-macos')
+
     def test_the_react_host_is_not_taken_for_the_gpui_shell(self):
+        self.react_host()
         with self.assertRaisesRegex(ValueError, 'React host'):
-            assemble(self.engine, self.shell, self.output, shell='gpui')
+            assemble(self.engine, self.shell, self.output)
         self.assertFalse(self.output.exists())
 
     def test_collision_leaves_no_partial_output(self):
@@ -170,9 +180,9 @@ class AssemblyTest(unittest.TestCase):
             self.assertNotIn('MerlinBuild', plistlib.load(stream))
 
     def test_a_product_from_another_commit_is_rejected(self):
-        import assemble_react_app
+        import assemble_app
         self.stamps['engine']['sourceCommit'] = 'a' * 40
-        with patch.object(assemble_react_app, 'product_mismatch', wraps=assemble_react_app.product_mismatch), \
+        with patch.object(assemble_app, 'product_mismatch', wraps=assemble_app.product_mismatch), \
                 patch('source_state.same_products', return_value=False):
             with self.assertRaisesRegex(ValueError, 'engine does not match this checkout: it was built from commit '
                                                     'aaaaaaaaaaaa, and its sources have changed since'):
@@ -188,7 +198,8 @@ class AssemblyTest(unittest.TestCase):
 
     def test_a_product_rebuilt_after_its_stamp_is_rejected(self):
         self.stamp_problems['shell'] = 'it was rebuilt after it was stamped (its binary UUID changed)'
-        with self.assertRaisesRegex(ValueError, 'React host does not match this checkout: it was rebuilt'):
+        with self.assertRaisesRegex(ValueError, 'GPUI shell does not match this checkout: it was rebuilt.*'
+                                    'build_gpui_shell.sh'):
             assemble(self.engine, self.shell, self.output)
 
     def test_allow_stale_assembles_but_e2e_refuses_the_result(self):

@@ -2,7 +2,7 @@
 # Explicit, maintainer-run build of the GPUI shell (shell/). Does not rebuild
 # Chromium. Writes MerlinShell.app beside Cargo's output, with the resources,
 # Dock tile plug-in and CLI the React host carried, and stamps it for
-# scripts/assemble_react_app.py --shell gpui.
+# scripts/assemble_app.py.
 #
 #   scripts/build_gpui_shell.sh              # release
 #   PROFILE=dev scripts/build_gpui_shell.sh  # unoptimized, for debugging
@@ -71,4 +71,4 @@ xcrun dsymutil "$APP/Contents/Helpers/merlin" -o "$(dirname "$APP")/merlin.dSYM"
 # What the shell was built from, checked by assembly (scripts/lib/build_stamp.py).
 python3 scripts/stamp_build.py shell "$APP" --since "$snapshot"
 echo "GPUI shell: $APP"
-echo "Next: scripts/assemble_react_app.py --shell gpui --shell-app \"$APP\" ..."
+echo "Next: scripts/assemble_app.py --shell-app \"$APP\" ..."

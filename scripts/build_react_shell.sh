@@ -67,4 +67,4 @@ xcrun dsymutil "$APP/Contents/Helpers/merlin" -o "$(dirname "$APP")/merlin.dSYM"
 # What the host was built from, checked by assembly (scripts/lib/build_stamp.py).
 python3 scripts/stamp_build.py shell "$APP" --since "$snapshot"
 echo "React host: $APP"
-echo "Next: assemble it with the rebuilt Chromium app using scripts/assemble_react_app.py."
+echo "Next: assemble it with the rebuilt Chromium app using scripts/assemble_app.py --shell react."

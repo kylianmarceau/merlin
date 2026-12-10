@@ -129,7 +129,7 @@ def describe_and_verify(app: Path, allow_other: bool) -> list[str]:
     if problem:
         if not allow_other:
             raise OtherBuild(f"Refusing to test {app}: {problem}. Reassemble it from this checkout "
-                             "(scripts/assemble_react_app.py), or pass --allow-other-build "
+                             "(scripts/assemble_app.py), or pass --allow-other-build "
                              "(MERLIN_E2E_ALLOW_OTHER_BUILD=1) to test it anyway.")
         lines.append(f"WARNING:   testing another build: {problem}")
     return lines

@@ -54,7 +54,7 @@ possible. Every gate's runs are added below.
 ### Gate 1, 2026-12-09, on battery (`reports/gpui/gate1-gpui-short`)
 
 The phase 1 spike (commit `c2c31a7`, assembled with
-`scripts/assemble_react_app.py --shell gpui`) on the same engine build,
+`scripts/assemble_app.py --shell gpui`) on the same engine build,
 measured with the same release suite and one warm launch:
 
 ```sh
