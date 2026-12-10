@@ -41,7 +41,7 @@ pub(crate) fn menu_item(entry: Entry) -> MenuItem {
 
 impl WindowModel {
     /// The key a favourite is kept under in folders.
-    fn favourite_key(&self, tab_id: &str) -> Option<String> {
+    pub(crate) fn favourite_key(&self, tab_id: &str) -> Option<String> {
         let tab = self.snapshot()?.tabs.iter().find(|t| t.id == tab_id)?.clone();
         let state = self.state();
         let url = state.pinned_homes.get(tab_id).map_or(tab.url.as_str(), |home| home.url.as_str()).to_owned();

@@ -31,6 +31,28 @@ impl GridItem {
     }
 }
 
+impl GridItem {
+    /// The tabs in the slot.
+    pub fn tabs(&self) -> Vec<Arc<Tab>> {
+        match self {
+            Self::Tab { tab, .. } => vec![tab.clone()],
+            Self::Folder { tabs, .. } => tabs.clone(),
+        }
+    }
+}
+
+/// Where tab `tab_id` lands among the pinned tabs when slot `id` moves to
+/// `index`: the engine counts pinned tabs, not slots, and a folder holds
+/// several.
+pub fn flat_index(items: &[GridItem], id: &str, index: usize, tab_id: &str) -> Option<usize> {
+    let ids: Vec<String> = items.iter().map(|i| i.id().to_owned()).collect();
+    crate::favourite_grid::place_at(&ids, id, index)
+        .iter()
+        .filter_map(|slot| items.iter().find(|i| i.id() == slot))
+        .flat_map(GridItem::tabs)
+        .position(|t| t.id == tab_id)
+}
+
 /// A favourite's key, with its space data for spaces that keep their own.
 pub fn favourite_folder_key(url: &str, data: Option<&str>) -> String {
     match data {
@@ -207,6 +229,17 @@ mod tests {
         assert_eq!(items.iter().map(GridItem::id).collect::<Vec<_>>(), ["a", "folder:f", "c"]);
         let GridItem::Folder { tabs, .. } = &items[1] else { panic!() };
         assert_eq!(tabs.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["b", "d"]);
+    }
+
+    #[test]
+    fn a_tile_moved_past_a_folder_lands_after_all_of_its_tabs() {
+        let pinned =
+            [tab("a", "https://a.test/"), tab("b", "https://b.test/"), tab("c", "https://c.test/"), tab("d", "https://d.test/")];
+        // Slots: a, folder:f (b, c), d.
+        let items = grid_items(&pinned, key, &[folder("f", "", &["https://b.test", "https://c.test"])]);
+        assert_eq!(flat_index(&items, "a", 1, "a"), Some(2));
+        assert_eq!(flat_index(&items, "d", 0, "d"), Some(0));
+        assert_eq!(flat_index(&items, "a", 2, "a"), Some(3));
     }
 
     #[test]

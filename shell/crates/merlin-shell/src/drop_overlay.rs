@@ -180,7 +180,7 @@ fn drop_zone(
     let key = ElementId::from(SharedString::from(format!("drop-zone-{tab_id}-{side:?}")));
     let rect = zone_rect(pane, side, stage, pointer_x);
     let mut spring_to =
-        |part: &'static str, to: f64| use_spring((key.clone(), part), spring::slide(), to, reduce, window, cx) as f32;
+        |part: &'static str, to: f64| use_spring((key.clone(), part), spring::SNAPPY, to, reduce, window, cx) as f32;
     let (x, y, w, h) = (spring_to("x", rect.x), spring_to("y", rect.y), spring_to("w", rect.width), spring_to("h", rect.height));
     let active = stage == ZoneStage::Active;
     let glow = use_eased((key.clone(), "glow"), active, reduce, window, cx);

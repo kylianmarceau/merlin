@@ -34,6 +34,7 @@ pub struct WindowModel {
     spaces: SpaceManager,
     /// Rows of the sidebar's list being dragged.
     pub(crate) row_drags: crate::row_drag::RowDrags,
+    pub(crate) tile_drags: crate::tile_drag::TileDrags,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -64,6 +65,7 @@ impl WindowModel {
                 card_timer: None,
                 spaces: SpaceManager::default(),
                 row_drags: crate::row_drag::RowDrags::default(),
+                tile_drags: crate::tile_drag::TileDrags::default(),
                 _subscriptions: subscriptions,
             }
         })

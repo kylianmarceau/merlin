@@ -81,6 +81,8 @@ pub fn tab_row(
                 // Held and moved, the row is dragged instead (`row_drag`).
                 model.press_row(tab_id.clone(), f32::from(event.position.x), f32::from(event.position.y));
                 model.activate_tab(tab_id.clone(), cx);
+                // Drawn again so the list follows the pointer from here, even on the active row.
+                cx.notify();
             });
         })
         .child(Favicon::new(tab.clone(), url, tone).busy(tab.loading && !active).badges(true))

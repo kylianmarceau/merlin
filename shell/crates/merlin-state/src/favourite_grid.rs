@@ -67,9 +67,69 @@ pub fn before_id_for(order: &[String], index: usize, first_open_id: Option<&str>
     order.get(index + 1).cloned().or_else(|| first_open_id.map(Into::into))
 }
 
+/// How near a tile's middle, as a share of its size, a dragged tile must
+/// rest to make a folder, and to keep it.
+pub const FOLDER_BAND_ENTER: f64 = 0.25;
+pub const FOLDER_BAND_HELD: f64 = 0.4;
+
+/// The grid as laid out, for working out where a dragged tile is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridShape {
+    pub columns: usize,
+    /// A tile's width and height.
+    pub tile: (f64, f64),
+    pub gap: f64,
+    pub width: f64,
+    pub adaptive: bool,
+}
+
+impl GridShape {
+    /// The middle, from the grid's corner, of the tile dragged from slot
+    /// `from` by (dx, dy).
+    pub fn dragged_middle(&self, from: usize, dx: f64, dy: f64) -> (f64, f64) {
+        let (x, y) = slot_origin(from, self.columns, self.tile, self.gap);
+        (x + self.tile.0 / 2.0 + dx, y + self.tile.1 / 2.0 + dy)
+    }
+
+    /// The slot nearest (x, y) among `count`.
+    pub fn slot_at(&self, x: f64, y: f64, count: usize) -> usize {
+        slot_at(x, y, count, self.width, self.tile.1, self.gap, self.adaptive)
+    }
+
+    /// The other slot whose middle (x, y) rests on, with the tiles in their
+    /// places: a dragged tile let go there makes a folder with it. Nearer
+    /// is needed to reach it than to keep it (`merging`).
+    pub fn merge_target<'a>(&self, ids: &'a [String], x: f64, y: f64, dragged: &str, merging: Option<&str>) -> Option<&'a str> {
+        let slot = self.slot_at(x, y, ids.len());
+        let target = ids.get(slot).filter(|id| *id != dragged)?;
+        let (ox, oy) = slot_origin(slot, self.columns, self.tile, self.gap);
+        let band = if merging == Some(target.as_str()) { FOLDER_BAND_HELD } else { FOLDER_BAND_ENTER };
+        let near =
+            (x - ox - self.tile.0 / 2.0).abs() <= self.tile.0 * band && (y - oy - self.tile.1 / 2.0).abs() <= self.tile.1 * band;
+        near.then_some(target.as_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dragged_tile_takes_the_slot_under_it_and_rests_on_a_tile_near_its_middle() {
+        let shape = GridShape { columns: 3, tile: (60.0, 41.0), gap: 6.0, width: 192.0, adaptive: false };
+        let ids: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        // From the first slot, a tile's width and a gap right: the second slot's middle.
+        let (x, y) = shape.dragged_middle(0, 66.0, 0.0);
+        assert_eq!(shape.slot_at(x, y, 3), 1);
+        assert_eq!(shape.merge_target(&ids, x, y, "a", None), Some("b"));
+        // Off its middle by a third of a tile: too far to reach it, near enough to keep it.
+        let (x, y) = shape.dragged_middle(0, 66.0 + 20.0, 0.0);
+        assert_eq!(shape.merge_target(&ids, x, y, "a", None), None);
+        assert_eq!(shape.merge_target(&ids, x, y, "a", Some("b")), Some("b"));
+        // Over its own slot, nothing.
+        let (x, y) = shape.dragged_middle(0, 0.0, 0.0);
+        assert_eq!(shape.merge_target(&ids, x, y, "a", None), None);
+    }
 
     #[test]
     fn one_or_two_favourites_share_the_whole_row_and_past_four_they_wrap_in_fours() {
