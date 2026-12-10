@@ -215,6 +215,9 @@ impl WindowModel {
                 self.reload_tab(tab_id, cx);
             }
             TabChoice::Sleep => {
+                if crate::webkit::sleep_from_menu(&tab_id, cx) {
+                    return;
+                }
                 self.run(Call::TabsSleep { tab_id }, cx);
             }
             TabChoice::KeepAwake(awake) => {

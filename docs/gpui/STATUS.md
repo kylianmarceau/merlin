@@ -143,7 +143,7 @@ goes into phase 7's engine-change batch instead.
   `test_input`, `test_editor`, `test_shell_api` and the regression set
   pass 97 of 97.
 - [x] 3.3 The address field's waiting-request chip (with prompts, 3.5).
-- [ ] 3.3 WebKit's engine badge and menu (3.8).
+- [x] 3.3 WebKit's engine badge and menu (3.8).
 - [x] 3.4 The start page (the falcon in the space colour over the frosted
   search card, its drifting fields, grain and area light, suggestions in
   place, Go, Jump to a tab or file, the window's other pages or the
@@ -163,7 +163,7 @@ goes into phase 7's engine-change batch instead.
   Don't ask again, and refusals under the question. `test_prompts`,
   `test_signin` and the GPUI half of `test_prompt_layout` pass, with the
   regression set (113 of 113).
-- [ ] 3.5 `test_prompt_layout`'s WebKit case needs WebKit tabs (3.8).
+- [x] 3.5 `test_prompt_layout`'s WebKit case passes on the GPUI build.
 - [x] 3.6 Downloads, extensions and the Library: the downloads popover
   with Finder's icons and the flight into its button, the extensions
   popover and an extension's own popup, and the Library's history (by
@@ -184,6 +184,16 @@ goes into phase 7's engine-change batch instead.
 - [x] 3.7 The App Icon choices.
 - [ ] 3.7 Appearance's interface style and glass rows (with glass windows).
 - [ ] 3.7 The version in About and the sidebar comes with updates (3.10).
+- [x] 3.8 WebKit tabs: WebKit's Swift built into a `MerlinNative` static
+  library (D8) and shown in the page slot; `state/webkit.ts` ported to
+  `merlin-shell/src/webkit.rs` over `merlin_state::webkit_model`
+  (routing, leaving Chromium's page, restore, sleep and Memory Saver,
+  private sessions, icons, pop-ups, downloads handed to Chromium, page
+  commands, the address field, Clear Browsing Data and a space's data),
+  with a WebKit page over each side of a split that shows WebKit.
+  `test_webkit`, `test_prompt_layout` and `test_auto_pip` (with
+  `MERLIN_E2E_PIP=1`) pass 42 of 42 on the GPUI build, and the
+  regression set 140 of 140.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

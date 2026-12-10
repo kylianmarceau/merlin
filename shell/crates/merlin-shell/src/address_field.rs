@@ -282,6 +282,26 @@ impl AddressField {
                 );
             }
         }
+        if !self.editing && !start && webkit {
+            let menu = model.clone();
+            let anchor = model.clone();
+            trailing.push(
+                IconButton::new(key("engine"), "Shown in WebKit. Show site controls and engine options", "safari")
+                    .size(IconButtonSize::Small)
+                    .tone(Role::SiteSecure)
+                    .on_frame(move |frame: Frame, _, cx| {
+                        let rect = merlin_state::geometry::Rect {
+                            x: frame.x.into(),
+                            y: frame.y.into(),
+                            width: frame.width.into(),
+                            height: frame.height.into(),
+                        };
+                        anchor.update(cx, |model, cx| model.set_anchor(AnchorName::Site, rect, cx));
+                    })
+                    .on_click(move |_, _, cx| menu.update(cx, crate::webkit::engine_menu))
+                    .into_any_element(),
+            );
+        }
         if !self.editing && !start && !webkit {
             let badge = security_badge(tab.as_ref().and_then(|t| t.security));
             let site = model.clone();

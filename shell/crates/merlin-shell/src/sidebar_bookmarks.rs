@@ -94,6 +94,9 @@ impl WindowModel {
     pub fn open_bookmark(&mut self, url: String, new_tab: bool, cx: &mut Context<Self>) {
         match self.active_tab().map(|t| t.id.clone()) {
             Some(tab_id) if !new_tab => {
+                if self.webkit_takes(Some(&url), false, cx) {
+                    return;
+                }
                 self.run(Call::NavigationOpen { tab_id, text: url }, cx);
             }
             _ => {

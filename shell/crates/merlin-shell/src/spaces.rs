@@ -188,7 +188,14 @@ impl WindowModel {
                 let spaces = prefs::get(cx).spaces.clone();
                 match result {
                     Ok(_) => {
-                        // WebKit's copy of the data waits for WebKit pages (Phase 3.8).
+                        // WebKit's copy goes too; its failure is only a notice.
+                        let model = cx.entity().downgrade();
+                        crate::webkit::remove_data(&data, move |error| {
+                            let Some(error) = error else { return };
+                            crate::gpui_app::later(move |cx| {
+                                let _ = model.update(cx, |model, cx| model.show_message(&error, true, cx));
+                            });
+                        });
                         let folders = forget_data_folders(&prefs::get(cx).favourite_folders, &data);
                         prefs::set_favourite_folders(cx, folders, None);
                         prefs::set_spaces(cx, spaces.into_iter().filter(|s| s.id != space).collect(), None);

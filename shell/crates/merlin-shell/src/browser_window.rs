@@ -17,7 +17,7 @@ use merlin_macos::page::PageHolder;
 use merlin_macos::root::HostWindow;
 use merlin_macos::window_state::{WindowFacts, WindowWatch};
 use merlin_protocol::vocabulary::ShellReport;
-use merlin_protocol::{Call, EngineEvent, Tab};
+use merlin_protocol::{Call, EngineEvent, Tab, TabEngine};
 use merlin_theme::Role;
 use merlin_theme::motion::{presence, spring};
 use merlin_theme::tokens::geometry;
@@ -50,6 +50,10 @@ pub struct BrowserWindow {
     /// An extension's popup page, in its popover.
     popup_holder: PageHolder,
     popup_page: Option<NativeView>,
+    /// Where the WebKit pages show: the active tab's, or each side's of a
+    /// split that shows WebKit.
+    webkit_hosts: [merlin_macos::webkit::WebKitHost; 2],
+    webkit_pages: [Option<NativeView>; 2],
     popup_attached: bool,
     peek_attached: bool,
     address: Entity<TextField>,
@@ -114,7 +118,10 @@ impl BrowserWindow {
         let peek_page = peek_holder.native_view(window, cx).ok();
         let popup_holder = PageHolder::new();
         let popup_page = popup_holder.native_view(window, cx).ok();
+        let webkit_hosts = [merlin_macos::webkit::WebKitHost::new(), merlin_macos::webkit::WebKitHost::new()];
+        let webkit_pages = [webkit_hosts[0].native_view(window, cx).ok(), webkit_hosts[1].native_view(window, cx).ok()];
         let model = WindowModel::new(window_id.clone(), cx);
+        model.update(cx, crate::webkit::attach);
         let address =
             cx.new(|cx| TextField::new("Search or enter an address", cx).with_label("Address and search").handing_keys());
         let naming = crate::naming::Naming::new(cx);
@@ -175,6 +182,8 @@ impl BrowserWindow {
             peek_page,
             popup_holder,
             popup_page,
+            webkit_hosts,
+            webkit_pages,
             popup_attached: false,
             peek_attached: false,
             address,
@@ -566,7 +575,7 @@ impl BrowserWindow {
                     ))
                     .when(loading, |bar| bar.child(text("Loading…", TextVariant::Caption, None, &theme)))
             });
-        let page = self.page.clone().map(|page| page.into_any_element());
+        let page = self.pages(cx);
         div()
             .relative()
             .size_full()
@@ -591,6 +600,10 @@ impl BrowserWindow {
     fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = &self.page {
             window.focus(&page.focus_handle(cx), cx);
+        }
+        let active = self.model.read(cx).active_tab().map(|t| t.id.clone());
+        if active.is_some_and(|id| crate::webkit::focus(&id, cx)) {
+            return;
         }
         self.run(Call::PageFocus {}, cx);
     }
@@ -966,7 +979,7 @@ impl BrowserWindow {
                 cx,
             ))
         });
-        let page = self.page.clone().map(|page| page.into_any_element());
+        let page = self.pages(cx);
         let model = self.model.clone();
         let find = self.find.render(&model, window, cx);
         let on_go: crate::address_field::OnEdit = {
@@ -1308,4 +1321,36 @@ fn tabs_peek(
             )))
     };
     layer.child(area).into_any_element()
+}
+
+impl BrowserWindow {
+    /// The page slot's pages: Chromium's, which draws a split's two sides
+    /// itself, and WebKit's for each side that shows WebKit
+    /// (`state/webkit.ts`); the focused side's takes the keys.
+    fn pages(&self, cx: &mut Context<Self>) -> crate::page_area::Pages {
+        let model = self.model.read(cx);
+        let snapshot = model.snapshot().cloned();
+        let active = snapshot.as_ref().and_then(|s| s.active_tab_id.clone());
+        let split = snapshot
+            .as_ref()
+            .and_then(|s| s.split.clone())
+            .filter(|split| split.tabs.len() == 2 && active.as_ref().is_some_and(|id| split.tabs.contains(id)));
+        let sides: Vec<String> = split.as_ref().map_or_else(|| active.iter().cloned().collect(), |s| s.tabs.clone());
+        let shows_webkit = |id: &str| {
+            snapshot.as_ref().is_some_and(|s| s.tabs.iter().any(|t| t.id == id && t.engine == Some(TabEngine::Webkit)))
+        };
+        let mut webkit = Vec::new();
+        for (index, host) in self.webkit_hosts.iter().enumerate() {
+            let side = sides.get(index).filter(|id| shows_webkit(id));
+            host.show(side.map_or("", String::as_str), side.is_some() && side == active.as_ref());
+            if index < sides.len() {
+                webkit.push(side.and_then(|_| self.webkit_pages[index].clone()).map(|page| page.into_any_element()));
+            }
+        }
+        crate::page_area::Pages {
+            chromium: self.page.clone().map(|page| page.into_any_element()),
+            webkit,
+            split: split.map(|s| (s.layout, s.ratio)),
+        }
+    }
 }

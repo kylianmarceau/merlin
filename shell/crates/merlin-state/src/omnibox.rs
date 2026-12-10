@@ -130,6 +130,21 @@ pub fn address_enter(omnibox: Option<&Omnibox>, text: &str, prefer_search: bool)
     AddressEnter::Enter { query_id: omnibox.map(|o| o.query_id.clone()) }
 }
 
+/// A typed address that is plainly a web address ("https://…"), else
+/// `None`: only Chromium can tell what the rest means.
+pub fn address_url(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    let lower = trimmed.get(..8).unwrap_or(trimmed).to_ascii_lowercase();
+    let rest = if lower.starts_with("https://") {
+        &trimmed[8..]
+    } else if lower.starts_with("http://") {
+        &trimmed[7..]
+    } else {
+        return None;
+    };
+    (!rest.is_empty() && !rest.chars().any(char::is_whitespace)).then_some(trimmed)
+}
+
 /// "scheme://" at the start, as `/^[a-z][a-z0-9+.-]*:\/\//i`.
 fn typed_scheme(text: &str) -> bool {
     let Some((scheme, _)) = text.split_once("://") else {
@@ -203,6 +218,17 @@ pub fn suggestion_detail(item: &Suggestion, host: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_plain_web_addresses_are_addresses() {
+        use super::address_url;
+        assert_eq!(address_url("  https://video.test/a?b  "), Some("https://video.test/a?b"));
+        assert_eq!(address_url("HTTP://x.test"), Some("HTTP://x.test"));
+        assert_eq!(address_url("https://"), None);
+        assert_eq!(address_url("https://a b"), None);
+        assert_eq!(address_url("video.test"), None);
+        assert_eq!(address_url("ftp://x.test"), None);
+    }
+
     use super::*;
 
     fn row(url: &str) -> Suggestion {

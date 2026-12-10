@@ -90,21 +90,33 @@ impl WindowModel {
 
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(tab_id) = self.active_id() else { return false };
+        if crate::webkit::run_page_command(&tab_id, "back", cx) {
+            return true;
+        }
         self.run(Call::NavigationBack { tab_id }, cx)
     }
 
     pub fn forward(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(tab_id) = self.active_id() else { return false };
+        if crate::webkit::run_page_command(&tab_id, "forward", cx) {
+            return true;
+        }
         self.run(Call::NavigationForward { tab_id }, cx)
     }
 
     pub fn reload_tab(&mut self, tab_id: String, cx: &mut Context<Self>) -> bool {
+        if crate::webkit::run_page_command(&tab_id, "reload", cx) {
+            return true;
+        }
         self.run(Call::NavigationReload { tab_id }, cx)
     }
 
     pub fn reload_or_stop(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.active_tab().cloned() else { return false };
         let tab_id = tab.id.clone();
+        if crate::webkit::run_page_command(&tab_id, if tab.loading { "stop" } else { "reload" }, cx) {
+            return true;
+        }
         self.run(if tab.loading { Call::NavigationStop { tab_id } } else { Call::NavigationReload { tab_id } }, cx)
     }
 
@@ -275,6 +287,9 @@ impl WindowModel {
     /// A pinned tab goes back to the page it was pinned on.
     pub fn return_to_pinned_page(&mut self, tab_id: String, cx: &mut Context<Self>) -> bool {
         let Some(home) = self.state().pinned_homes.get(&tab_id).cloned() else { return false };
+        if crate::webkit::navigate(self, &tab_id, Some(&home.url), cx) {
+            return true;
+        }
         self.run(Call::NavigationOpen { tab_id, text: home.url }, cx)
     }
 }

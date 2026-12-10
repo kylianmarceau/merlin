@@ -118,6 +118,7 @@ impl ShellHost for Shell {
         merlin_macos::root::release_root(root);
         if let Some(window_id) = window_id.filter(|_| gpui_app::booted()) {
             gpui_app::later(move |cx| {
+                crate::webkit::detach(&window_id, cx);
                 let Some((handle, _)) = cx.global_mut::<Windows>().0.remove(&window_id) else {
                     return;
                 };
@@ -136,10 +137,8 @@ impl ShellHost for Shell {
         // starts with the first window.
     }
 
-    fn clear_webkit_data(&self, _json: &str, done: WebKitDataReply) {
-        // No WebKit pages yet (phase 3.8), so no WebKit data to clear, as a
-        // React host built without the WebKit module answered.
-        done.finish(None);
+    fn clear_webkit_data(&self, json: &str, done: WebKitDataReply) {
+        merlin_macos::webkit::clear(json, move |error| done.finish(error.as_deref()));
     }
 
     fn reload(&self, reason: &str) {

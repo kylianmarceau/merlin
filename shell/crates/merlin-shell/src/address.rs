@@ -5,7 +5,9 @@
 
 use gpui::Context;
 use merlin_protocol::Call;
-use merlin_state::omnibox::{AddressEnter, SearchOwner, address_enter, move_selection, start_query, suggestion_choice};
+use merlin_state::omnibox::{
+    AddressEnter, SearchOwner, address_enter, address_url, current_suggestions, move_selection, start_query, suggestion_choice,
+};
 use merlin_state::prefs::SearchPreference;
 
 use crate::model::WindowModel;
@@ -40,6 +42,14 @@ impl WindowModel {
         }
     }
 
+    /// Where typed text or a suggestion goes in the active tab when it shows
+    /// WebKit: true when WebKit loaded it, false when Chromium should (the
+    /// tab then leaves WebKit). `url` is `None` when only Chromium can tell.
+    pub(crate) fn webkit_takes(&mut self, url: Option<&str>, new_tab: bool, cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.active_tab().map(|t| t.id.clone()) else { return false };
+        !new_tab && crate::webkit::navigate(self, &tab_id, url, cx)
+    }
+
     /// Opens row `index` of the latest query's rows. A greyed row, from an
     /// older query, opens nothing. Chromium is sent the row's query, index
     /// and address, and opens it only if its list still has that match there.
@@ -48,6 +58,9 @@ impl WindowModel {
             return false;
         };
         self.update_state(cx, |state| state.omnibox = None);
+        if self.webkit_takes(Some(&choice.url), new_tab, cx) {
+            return true;
+        }
         self.run(Call::OmniboxOpen { query_id: choice.query_id, index: choice.index as i64, url: choice.url, new_tab }, cx)
     }
 
@@ -59,7 +72,16 @@ impl WindowModel {
         match address_enter(omnibox.as_ref(), &text, prefer_search) {
             AddressEnter::Open(choice) => self
                 .run(Call::OmniboxOpen { query_id: choice.query_id, index: choice.index as i64, url: choice.url, new_tab }, cx),
-            AddressEnter::Enter { query_id } => self.run(Call::OmniboxEnter { query_id, text, new_tab }, cx),
+            AddressEnter::Enter { query_id } => {
+                // Enter takes the default suggestion, as Chromium does;
+                // without one only Chromium knows.
+                let top = current_suggestions(omnibox.as_ref()).first().filter(|top| top.default).map(|top| top.url.clone());
+                let url = top.or_else(|| address_url(&text).map(str::to_owned));
+                if self.webkit_takes(url.as_deref(), new_tab, cx) {
+                    return true;
+                }
+                self.run(Call::OmniboxEnter { query_id, text, new_tab }, cx)
+            }
         }
     }
 }

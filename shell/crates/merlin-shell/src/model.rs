@@ -61,10 +61,12 @@ impl WindowModel {
     pub fn new(window_id: String, cx: &mut gpui::App) -> Entity<Self> {
         cx.new(|cx| {
             let subscriptions = vec![cx.observe_global::<Prefs>(|this: &mut Self, cx| {
-                // The spaces or the tabs' looks may have changed what shows.
+                // The spaces or the tabs' looks may have changed what shows;
+                // so may the sites chosen for WebKit.
                 this.store.refresh_overlay(&prefs::get(cx));
                 cx.notify();
                 this.sync_spaces(cx);
+                crate::webkit::reconcile(this, cx);
             })];
             Self {
                 engine: Engine::new(window_id.clone()),
@@ -101,6 +103,16 @@ impl WindowModel {
 
     pub fn engine(&self) -> &Rc<Engine> {
         &self.engine
+    }
+
+    pub(crate) fn store_mut(&mut self) -> &mut BrowserStore {
+        &mut self.store
+    }
+
+    /// Shows a notice under the page.
+    pub fn show_message(&mut self, text: &str, is_error: bool, cx: &mut Context<Self>) {
+        self.store.show_status_message(text, is_error);
+        cx.notify();
     }
 
     /// What the window shows.
@@ -154,6 +166,9 @@ impl WindowModel {
                 cx.notify();
                 self.sync_spaces(cx);
                 self.finish_joining(cx);
+                if accepted {
+                    crate::webkit::reconcile(self, cx);
+                }
                 accepted
             }
             Ok(_) => false,
@@ -178,8 +193,13 @@ impl WindowModel {
         if self.engine.receive(&event) {
             return;
         }
+        let before = self.store.state.engine_snapshot.clone();
         let effects = self.store.handle_event(event, &prefs::get(cx));
         cx.notify();
+        let after = &self.store.state.engine_snapshot;
+        if !matches!((&before, after), (Some(b), Some(a)) if Arc::ptr_eq(b, a)) && after.is_some() {
+            crate::webkit::reconcile(self, cx);
+        }
         for effect in effects {
             self.run_effect(effect, cx);
         }

@@ -54,6 +54,7 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         crate::prefs::install(cx);
         crate::look::install(cx);
         crate::app_icon::restore();
+        crate::webkit::install(cx);
         on_launch(cx);
         if std::env::var_os("MERLIN_GPUI_GALLERY").is_some_and(|v| v == "1") {
             open_gallery(cx);

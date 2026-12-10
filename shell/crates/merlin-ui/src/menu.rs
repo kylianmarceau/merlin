@@ -38,6 +38,17 @@ impl MenuItem {
         }
     }
 
+    /// The same item, greyed when `on` is false.
+    pub fn enabled(self, on: bool) -> Self {
+        match self {
+            Self::Action { id, title, checked, destructive, symbol, .. } => {
+                Self::Action { id, title, enabled: on, checked, destructive, symbol }
+            }
+            Self::Submenu { title, children, symbol, .. } => Self::Submenu { title, children, enabled: on, symbol },
+            Self::Separator => Self::Separator,
+        }
+    }
+
     /// The same item with an SF Symbol.
     pub fn symbol(self, name: impl Into<SharedString>) -> Self {
         let name = Some(name.into());

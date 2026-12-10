@@ -57,5 +57,6 @@ mod tab_menu;
 mod tile_drag;
 mod toolbar;
 mod trace;
+mod webkit;
 
 merlin_abi::shell_main!(host::Shell::new());
