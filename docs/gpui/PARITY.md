@@ -126,6 +126,11 @@ paths on `main`.
   the pointer leaves the window; macOS takes the file over from there.
   React's row handed the file to macOS after a 4-point move, so the system
   drag image showed inside the window too.
+- **Faded edges of scrolled content** are cut instead: the tab strip's
+  lane where more tabs lie beyond, and the top of a dialog's scrolled
+  body. React's `Fade` masked whole views; GPUI has no alpha mask, so
+  `merlin-ui`'s Fade fades a line of text's own glyphs (tab titles, the
+  media player), which can't reach icons and fills.
 - **Spinner** is the progress ring turning, rather than AppKit's
   `NSProgressIndicator`.
 - **Gradients** with more than two stops and radial ones (the loading bar's

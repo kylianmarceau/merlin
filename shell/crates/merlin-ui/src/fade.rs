@@ -32,12 +32,32 @@ pub fn fade_alpha(x: f32, width: f32, length: f32) -> f32 {
 #[derive(Debug)]
 pub struct FadeText {
     text: SharedString,
+    /// The fade's least and greatest length when it is a third of the room
+    /// (a strip tab's title); `None`: always [`FADE_LENGTH`].
+    scaled: Option<(f32, f32)>,
 }
 
 /// A line of `text` filling its container's width, faded at the end when
 /// it doesn't fit.
 pub fn fade_text(text: impl Into<SharedString>) -> FadeText {
-    FadeText { text: text.into() }
+    FadeText { text: text.into(), scaled: None }
+}
+
+impl FadeText {
+    /// Fades over a third of the room, kept between `least` and `most`,
+    /// as a strip tab's title does.
+    pub fn scaled(mut self, least: f32, most: f32) -> Self {
+        self.scaled = Some((least, most));
+        self
+    }
+}
+
+/// How long the fade is in a line `width` wide.
+pub fn fade_length(width: f32, scaled: Option<(f32, f32)>) -> f32 {
+    match scaled {
+        Some((least, most)) => (width / 3.0).clamp(least, most),
+        None => FADE_LENGTH,
+    }
 }
 
 impl Element for FadeText {
@@ -87,11 +107,12 @@ impl Element for FadeText {
         }
         // Each character's opacity by where its middle falls; neighbours
         // with the same opacity share a run.
+        let length = fade_length(width, self.scaled);
         let mut runs: Vec<(usize, f32)> = Vec::new();
         for (start, ch) in self.text.char_indices() {
             let end = start + ch.len_utf8();
             let middle = (f32::from(line.x_for_index(start)) + f32::from(line.x_for_index(end))) / 2.0;
-            let alpha = fade_alpha(middle, width, FADE_LENGTH);
+            let alpha = fade_alpha(middle, width, length);
             match runs.last_mut() {
                 Some((len, last)) if *last == alpha => *len += end - start,
                 _ => runs.push((end - start, alpha)),
@@ -142,6 +163,14 @@ mod tests {
         assert_eq!(fade_alpha(100.0, 100.0, 18.0), 0.0);
         assert_eq!(fade_alpha(130.0, 100.0, 18.0), 0.0);
         assert!(fade_alpha(85.0, 100.0, 18.0) > fade_alpha(95.0, 100.0, 18.0));
+    }
+
+    #[test]
+    fn a_strip_title_fades_over_a_third_of_its_room_within_bounds() {
+        assert_eq!(fade_length(45.0, Some((8.0, 24.0))), 15.0);
+        assert_eq!(fade_length(12.0, Some((8.0, 24.0))), 8.0);
+        assert_eq!(fade_length(300.0, Some((8.0, 24.0))), 24.0);
+        assert_eq!(fade_length(300.0, None), FADE_LENGTH);
     }
 
     #[test]

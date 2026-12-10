@@ -542,7 +542,10 @@ fn strip_tab(
                     .type_style(TextVariant::Body)
                     .when(active, |title| title.weight(Weight::Medium))
                     .tone(if active { Role::TabTextActive } else { Role::TabText }, theme)
-                    .child(title.clone()),
+                    .child(
+                        merlin_ui::fade::fade_text(title.clone())
+                            .scaled(geometry::STRIP_TITLE_FADE_MIN, geometry::STRIP_TITLE_FADE_MAX),
+                    ),
             )
         });
     let sound_button = show_sound.then(|| {

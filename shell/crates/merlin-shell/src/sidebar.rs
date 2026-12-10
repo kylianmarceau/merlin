@@ -105,7 +105,7 @@ pub fn tab_row(
                     },
                     &theme,
                 )
-                .child(title.clone()),
+                .child(merlin_ui::fade::fade_text(title.clone())),
         );
     let sound_button = sound.then(|| {
         let (press, tab_id) = (model.clone(), tab.id.clone());
