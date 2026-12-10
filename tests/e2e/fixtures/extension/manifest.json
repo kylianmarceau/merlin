@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Merlin Test Extension",
+  "version": "1.0",
+  "description": "A toolbar popup for the extensions tests.",
+  "action": { "default_popup": "popup.html", "default_title": "Merlin Test Extension" }
+}

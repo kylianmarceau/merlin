@@ -171,9 +171,12 @@ goes into phase 7's engine-change batch instead.
   moves, the editor, New Folder) and every download. `test_downloads`
   and the regression set pass 133 of 133 on the GPUI build.
 - [x] 3.6 The bookmarks bar over the page (`BookmarksBar.tsx`).
-- [ ] 3.6 Dragging a download row out as a file (`FileDragArea`).
-- [ ] 3.6 Check the extensions popover and an extension's popup with a
-  real extension installed.
+- [x] 3.6 Dragging a download row out as a file (`FileDragArea`):
+  `PopoverRow::with_press` puts GPUI's `on_drag` and its external file
+  payload on the row's own press; `test_downloads.DownloadDragTest`
+  catches the hand-off to AppKit in background_app.m (`dragged`).
+- [x] 3.6 Check the extensions popover and an extension's popup with a
+  real extension installed: `test_extensions`, on both builds.
 - [x] 3.7 The Settings sheet: its sections, search, Back and Forward, and
   About, Privacy (with Clear Browsing Data), Blocking, Performance,
   Extensions, Spaces and Keys. `test_config` and the regression set pass

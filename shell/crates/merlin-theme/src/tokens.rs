@@ -152,6 +152,8 @@ pub mod geometry {
     pub const PANEL_SEPARATOR_GAP: f32 = 5.0;
     pub const DOWNLOAD_ROW: f32 = 40.0;
     pub const FILE_ICON: f32 = 24.0;
+    /// A file dragged out of a row, as Finder shows it.
+    pub const FILE_DRAG: f32 = 32.0;
     pub const ROW_BUTTON: f32 = 22.0;
     pub const ROW_GLYPH: f32 = 13.0;
     pub const CHEVRON: f32 = 9.0;

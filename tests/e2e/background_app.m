@@ -260,6 +260,8 @@ static void WatchOpeningDrag(NSString* path) {
 //   key NAME       (GPUI) one key: up, down, tab, return, escape or backspace,
 //                  "cmd-" before it for ⌘
 //   texts          every piece of text drawn, one per line (a tooltip's too)
+//   dragged        the files the last drag out of the window carried, one
+//                  path per line, or none; the drag itself is declined
 //   snap H PATH    the window's top H points, drawn into a PNG at PATH
 // X and Y are points from the window's top left. The answer goes in <file>.result.
 // The pointer is the instance's own: NSEvent's mouseLocation and the window
@@ -269,7 +271,22 @@ static void WatchOpeningDrag(NSString* path) {
 static NSPoint TestPointer = {-100000, -100000};
 static NSInteger TestPointerWindow = 0;
 
+// The files a drag out of the window would have handed to macOS. The test
+// instance never starts the drag itself: a session would wait on the real
+// pointer, which is someone else's.
+static NSMutableArray<NSString*>* DraggedFiles = nil;
+
 static void InstallTestPointer(void) {
+  SEL drag = @selector(beginDraggingSessionWithItems:event:source:);
+  method_setImplementation(class_getInstanceMethod(NSView.class, drag),
+      imp_implementationWithBlock(^id(id self, NSArray<NSDraggingItem*>* items, NSEvent* event, id source) {
+        DraggedFiles = [NSMutableArray array];
+        for (NSDraggingItem* item in items) {
+          id writer = item.item;
+          if ([writer isKindOfClass:NSURL.class] && [writer isFileURL]) [DraggedFiles addObject:[writer path]];
+        }
+        return nil;
+      }));
   method_setImplementation(class_getClassMethod(NSEvent.class, @selector(mouseLocation)),
       imp_implementationWithBlock(^NSPoint(id self) { return TestPointer; }));
   method_setImplementation(class_getClassMethod(NSEvent.class, @selector(pressedMouseButtons)),
@@ -656,6 +673,9 @@ static void WatchPointer(NSString* path) {
       NSBitmapImageRep* bitmap = [content bitmapImageRepForCachingDisplayInRect:rect];
       [content cacheDisplayInRect:rect toBitmapImageRep:bitmap];
       [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:out atomically:YES];
+    } else if ([verb isEqualToString:@"dragged"]) {
+      result = DraggedFiles.count ? [DraggedFiles componentsJoinedByString:@"\n"] : @"none";
+      DraggedFiles = nil;
     } else if ([verb isEqualToString:@"texts"]) {
       NSMutableArray<NSString*>* texts = [NSMutableArray array];
       CollectTexts(root, texts);

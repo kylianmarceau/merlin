@@ -103,6 +103,20 @@ fn row_button(
         .into_any_element()
 }
 
+/// A finished download being dragged: its file's icon follows the pointer
+/// until it leaves the window, where macOS carries the file on.
+#[derive(Clone, Debug)]
+struct DraggedFile {
+    path: std::path::PathBuf,
+    name: String,
+}
+
+impl Render for DraggedFile {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        file_icon(&self.name, geometry::FILE_DRAG, false, window, cx)
+    }
+}
+
 /// One download, as in Ardia's downloads panel: the file's icon, its name
 /// and one quiet line (its size once done), a thin progress bar while it
 /// arrives. Show in Finder appears on hover; everything else is in the
@@ -173,6 +187,18 @@ pub fn download_row(model: &Entity<WindowModel>, d: &Download, window: &mut Wind
     if done {
         let open = act(DownloadAction::Open);
         row = row.on_click(move |_, _, cx| open(cx));
+    }
+    // A finished file drags out of the window as Finder's would: to the
+    // desktop, Mail or a page's upload field.
+    if let Some(path) = d.path.clone().filter(|path| done && !path.is_empty()) {
+        let file = DraggedFile { path: path.into(), name: d.name.clone() };
+        row = row.with_press(move |press| {
+            press.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone())).external_drag_payload(|file: &DraggedFile, _, _| {
+                file.path.exists().then(|| {
+                    gpui::ExternalDragPayload::Files(gpui::FileDragPaths::new([(file.path.clone(), file.path.is_dir())]))
+                })
+            })
+        });
     }
     if running {
         let value = percent(d.received, d.total).map(|p| f64::from(p) / 100.0);

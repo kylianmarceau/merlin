@@ -298,7 +298,12 @@ pub struct PopoverRow {
     strike: bool,
     label: Option<SharedString>,
     on_click: Option<OnClick>,
+    with_press: Option<WithPress>,
 }
+
+/// More for a row's own pressable element, such as a drag: a press there
+/// never reaches the elements around the row.
+type WithPress = Box<dyn FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>>;
 
 debug_fields!(PopoverRow { id, title, detail, selected, wrap, strike });
 
@@ -319,6 +324,7 @@ impl PopoverRow {
             strike: false,
             label: None,
             on_click: None,
+            with_press: None,
         }
     }
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
@@ -362,6 +368,10 @@ impl PopoverRow {
     }
     pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
+        self
+    }
+    pub fn with_press(mut self, add: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> + 'static) -> Self {
+        self.with_press = Some(Box::new(add));
         self
     }
 }
@@ -426,7 +436,10 @@ impl RenderOnce for PopoverRow {
                 .aria_selected(self.selected)
                 .on_click(move |event, window, cx| handler(event, window, cx));
         }
-        row
+        match self.with_press {
+            Some(add) => add(row),
+            None => row,
+        }
     }
 }
 

@@ -888,7 +888,9 @@ impl BrowserWindow {
         }
         // A week into the default browser trial, Merlin asks once a normal
         // window opens.
-        if !self.trial_checked && let Some(snapshot) = self.model.read(cx).snapshot() {
+        if !self.trial_checked
+            && let Some(snapshot) = self.model.read(cx).snapshot()
+        {
             self.trial_checked = true;
             if !snapshot.private {
                 cx.defer(|_| merlin_macos::setup::check_default_trial());
