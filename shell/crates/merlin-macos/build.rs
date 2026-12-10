@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SOURCES: [&str; 11] = [
+const SOURCES: [&str; 13] = [
     "../../../packages/webkit/macos/WebKitPages.swift",
     "../../../packages/webkit/macos/WebKitPictureInPicture.swift",
     "../../../packages/webkit/macos/WebKitIconCache.swift",
@@ -20,6 +20,8 @@ const SOURCES: [&str; 11] = [
     "../../../packages/shell/macos/SetupSystem.swift",
     "../../../packages/engine/macos/SetupImport.swift",
     "../../native/SetupBridge.swift",
+    "../../../packages/shell/macos/ShellUpdate.swift",
+    "../../native/UpdateBridge.swift",
 ];
 
 /// The oldest macOS Merlin runs on (`LSMinimumSystemVersion`).
@@ -73,9 +75,18 @@ fn main() {
     let toolchain = Path::new(&swiftc_path).parent().and_then(Path::parent).expect("swiftc is in a toolchain's bin");
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     println!("cargo:rustc-link-search=native={}", toolchain.join("lib/swift/macosx").display());
-    for framework in
-        ["WebKit", "CryptoKit", "AppKit", "Foundation", "Metal", "MetalKit", "AVFoundation", "CoreMedia", "QuartzCore"]
-    {
+    for framework in [
+        "WebKit",
+        "CryptoKit",
+        "AppKit",
+        "Foundation",
+        "Metal",
+        "MetalKit",
+        "AVFoundation",
+        "CoreMedia",
+        "QuartzCore",
+        "Security",
+    ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
     // SetupImport reads other browsers' databases and Safari's compressed tabs.

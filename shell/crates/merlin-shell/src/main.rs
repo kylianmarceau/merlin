@@ -61,6 +61,7 @@ mod tab_menu;
 mod tile_drag;
 mod toolbar;
 mod trace;
+mod updates;
 mod webkit;
 mod welcome;
 

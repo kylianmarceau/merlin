@@ -156,6 +156,149 @@ pub fn newest_update(releases: &[Release], current: &str, channel: Channel) -> O
     })
 }
 
+/// How often automatic checks run while Merlin is open.
+pub const CHECK_EVERY_MS: u64 = 8 * 60 * 60 * 1000;
+
+/// Where checking and installing are (`state/updates.ts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Status {
+    #[default]
+    Idle,
+    Checking,
+    Current,
+    Available,
+    Failed,
+    Installing,
+}
+
+/// Settings › General › Updates, shared by every window. Automatic checks
+/// are opt-in; installing always starts from the button.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpdateState {
+    /// The running release, or `None` for a build not packaged as one.
+    pub version: Option<String>,
+    pub status: Status,
+    pub can_install: bool,
+    pub update: Option<Update>,
+    /// Milliseconds since the epoch of the last finished check, or 0.
+    pub last_check: u64,
+    pub error: Option<String>,
+    pub install_error: Option<String>,
+}
+
+/// What GitHub's answer to the release list says: the update a channel
+/// offers, or why the check failed.
+pub fn read_releases(status: u16, body: &str, current: &str, channel: Channel) -> Result<Option<Update>, String> {
+    if !(200..300).contains(&status) {
+        return Err(if status == 404 {
+            "No releases are published yet.".to_owned()
+        } else {
+            format!("GitHub answered {status}.")
+        });
+    }
+    let releases: Vec<Release> = serde_json::from_str(body).map_err(|_| "GitHub's answer couldn't be read.".to_owned())?;
+    Ok(newest_update(&releases, current, channel))
+}
+
+impl UpdateState {
+    pub fn new(version: Option<String>, can_install: bool) -> Self {
+        let can_install = version.is_some() && can_install;
+        Self { version, can_install, ..Self::default() }
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(self.status, Status::Checking | Status::Installing)
+    }
+
+    /// Starts a check; false when one can't start (a development build, or
+    /// already checking or installing).
+    pub fn begin_check(&mut self) -> bool {
+        if self.version.is_none() || self.busy() {
+            return false;
+        }
+        self.status = Status::Checking;
+        self.update = None;
+        self.error = None;
+        self.install_error = None;
+        true
+    }
+
+    pub fn finish_check(&mut self, found: Result<Option<Update>, String>, now: u64) {
+        self.last_check = now;
+        match found {
+            Ok(update) => {
+                self.status = if update.is_some() { Status::Available } else { Status::Current };
+                self.update = update;
+            }
+            Err(error) => {
+                self.status = Status::Failed;
+                self.error = Some(error);
+            }
+        }
+    }
+
+    /// The update the button can install, as (tag, running version).
+    pub fn installable(&self) -> Option<(String, String)> {
+        let update = self.update.as_ref().filter(|u| u.installable)?;
+        (self.status == Status::Available && self.can_install)
+            .then(|| (update.tag.clone(), self.version.clone().unwrap_or_default()))
+    }
+
+    /// Starts installing; the tag and running version when it can.
+    pub fn begin_install(&mut self) -> Option<(String, String)> {
+        let target = self.installable()?;
+        self.status = Status::Installing;
+        self.install_error = None;
+        Some(target)
+    }
+
+    pub fn install_failed(&mut self, error: String) {
+        self.status = Status::Available;
+        self.install_error = Some(error);
+    }
+
+    /// A new channel forgets what the old one found.
+    pub fn channel_changed(&mut self) {
+        if !self.busy() {
+            self.status = Status::Idle;
+            self.update = None;
+            self.error = None;
+            self.install_error = None;
+        }
+    }
+
+    /// An automatic check is due: the last was over eight hours ago.
+    pub fn due(&self, now: u64) -> bool {
+        now.saturating_sub(self.last_check) > CHECK_EVERY_MS
+    }
+
+    /// The row's title.
+    pub fn title(&self) -> String {
+        match &self.version {
+            Some(_) if self.status == Status::Current => "Merlin is up to date".to_owned(),
+            Some(version) => format!("Merlin {version}"),
+            None => "Merlin".to_owned(),
+        }
+    }
+
+    /// The row's detail; `when` writes a time as a date and time.
+    pub fn detail(&self, when: impl Fn(u64) -> String) -> String {
+        if self.version.is_none() {
+            return "Development build".to_owned();
+        }
+        match (self.status, &self.update) {
+            (Status::Current, _) if self.last_check > 0 => format!("Checked {}.", when(self.last_check)),
+            (Status::Installing, _) => "Preparing the update. Merlin will restart when it’s ready.".to_owned(),
+            (Status::Checking, _) => "Checking…".to_owned(),
+            (Status::Available, Some(update)) => format!("{} is available.", update.name),
+            (Status::Current, _) => "Merlin is up to date.".to_owned(),
+            (Status::Failed, _) => format!("Couldn’t check: {}", self.error.as_deref().unwrap_or_default()),
+            _ if self.last_check > 0 => format!("Last checked {}.", when(self.last_check)),
+            _ => "Not checked yet.".to_owned(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +361,64 @@ mod tests {
         let json = r#"[{"tag_name":"v0.3.0","name":null,"prerelease":false,"draft":false,"assets":[]}]"#;
         let releases: Vec<Release> = serde_json::from_str(json).unwrap();
         assert_eq!(newest_update(&releases, "0.2.0", Channel::Stable).unwrap().name, "Merlin 0.3.0");
+    }
+
+    fn update(installable: bool) -> Update {
+        Update { tag: "v1.1.0".into(), version: "1.1.0".into(), url: String::new(), name: "Merlin 1.1.0".into(), installable }
+    }
+
+    #[test]
+    fn a_check_reads_github_and_says_what_it_found() {
+        let mut state = UpdateState::new(Some("1.0.0".into()), true);
+        let when = |ms: u64| format!("at {ms}");
+        assert_eq!(state.detail(when), "Not checked yet.");
+        assert!(state.begin_check());
+        assert!(!state.begin_check(), "one check at a time");
+        assert_eq!(state.detail(when), "Checking…");
+        state.finish_check(Ok(Some(update(true))), 5);
+        assert_eq!(state.status, Status::Available);
+        assert_eq!(state.detail(when), "Merlin 1.1.0 is available.");
+        assert_eq!(state.installable(), Some(("v1.1.0".into(), "1.0.0".into())));
+        assert_eq!(state.begin_install(), Some(("v1.1.0".into(), "1.0.0".into())));
+        assert!(!state.begin_check(), "no check while installing");
+        state.install_failed("No room".into());
+        assert_eq!((state.status, state.install_error.as_deref()), (Status::Available, Some("No room")));
+        assert!(state.begin_check());
+        state.finish_check(Ok(None), 9);
+        assert_eq!((state.title(), state.detail(when)), ("Merlin is up to date".into(), "Checked at 9.".into()));
+        assert!(state.begin_check());
+        state.finish_check(Err("GitHub answered 500.".into()), 12);
+        assert_eq!(state.detail(when), "Couldn’t check: GitHub answered 500.");
+        state.channel_changed();
+        assert_eq!((state.status, state.detail(when)), (Status::Idle, "Last checked at 12.".into()));
+    }
+
+    #[test]
+    fn a_development_build_neither_checks_nor_installs() {
+        let mut state = UpdateState::new(None, true);
+        assert!(!state.can_install);
+        assert!(!state.begin_check());
+        assert_eq!((state.title(), state.detail(|_| String::new())), ("Merlin".into(), "Development build".into()));
+        let mut unsigned = UpdateState::new(Some("1.0.0".into()), false);
+        unsigned.finish_check(Ok(Some(update(true))), 1);
+        assert_eq!(unsigned.installable(), None);
+        let mut missing = UpdateState::new(Some("1.0.0".into()), true);
+        missing.finish_check(Ok(Some(update(false))), 1);
+        assert_eq!(missing.installable(), None);
+    }
+
+    #[test]
+    fn github_answers_become_updates_or_reasons() {
+        let body = r#"[{"tag_name":"v1.1.0","prerelease":false,"draft":false},{"tag_name":"v1.2.0-beta.1","prerelease":true,"draft":false}]"#;
+        assert_eq!(read_releases(200, body, "1.0.0", Channel::Stable).unwrap().map(|u| u.tag), Some("v1.1.0".into()));
+        assert_eq!(read_releases(200, body, "1.0.0", Channel::Beta).unwrap().map(|u| u.tag), Some("v1.2.0-beta.1".into()));
+        assert_eq!(read_releases(200, "[]", "1.0.0", Channel::Stable), Ok(None));
+        assert_eq!(read_releases(404, "", "1.0.0", Channel::Stable), Err("No releases are published yet.".into()));
+        assert_eq!(read_releases(503, "", "1.0.0", Channel::Stable), Err("GitHub answered 503.".into()));
+        assert!(read_releases(200, "<html>", "1.0.0", Channel::Stable).is_err());
+        let mut state = UpdateState::new(Some("1.0.0".into()), true);
+        state.last_check = 1;
+        assert!(state.due(CHECK_EVERY_MS + 2));
+        assert!(!state.due(CHECK_EVERY_MS));
     }
 }

@@ -8,9 +8,7 @@ use merlin_protocol::validate::Answer;
 use merlin_protocol::vocabulary::{BooleanOption, PreferenceKey};
 use merlin_state::app_icons::VARIANTS;
 use merlin_state::bookmarks::{ExportOutcome, export_status};
-use merlin_state::prefs::{
-    Choice, ExternalLinks, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours, UpdateChannel,
-};
+use merlin_state::prefs::{Choice, ExternalLinks, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours};
 use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::settings::tilde;
 use merlin_theme::Role;
@@ -289,44 +287,64 @@ pub fn general(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement
     parts
 }
 
-/// Merlin's version and its updates. Checking and installing come with
-/// updates (3.10); a development build has neither.
+/// Merlin's version and its updates: checking, installing, the release,
+/// automatic checks and the channel. A development build has neither.
 fn updates(pane: &Pane, prefs: &ShellPrefs, window: &mut Window, cx: &mut App) -> AnyElement {
-    let version = merlin_macos::system::release_version();
-    let ready = version.is_some();
-    let title = version.as_ref().map_or_else(|| "Merlin".to_owned(), |v| format!("Merlin {v}"));
-    let channel = merlin_state::updates::effective_channel(
-        match prefs.update_channel {
-            UpdateChannel::Auto => None,
-            UpdateChannel::Stable => Some(merlin_state::updates::Channel::Stable),
-            UpdateChannel::Beta => Some(merlin_state::updates::Channel::Beta),
-        },
-        version.as_deref(),
-    );
-    let channel = if channel == merlin_state::updates::Channel::Beta { "beta" } else { "stable" };
-    let rows = vec![
-        FormRow::new(row_id("Merlin"), title)
-            .detail(if ready { "Not checked yet." } else { "Development build" })
-            .control(Button::new("settings-check-updates", "Check Now").disabled(true))
-            .into_any_element(),
-        toggle_row(
-            pane,
-            "Check for updates automatically",
-            Some("Checks GitHub Releases every eight hours while Merlin is open.".into()),
-            ready && prefs.update_checks,
-            !ready,
-            shell(SimpleKey::update_checks, |p, on| p.update_checks = on),
-        ),
-        popup_row(
-            pane,
-            "Update channel",
-            Some("Beta gets every pre-release first. Switching back to Stable never offers an older version.".into()),
-            channel,
-            &[("stable", "Stable"), ("beta", "Beta")],
-            !ready,
-            shell_choice(SimpleKey::update_channel, |p, v| p.update_channel = v),
-        ),
-    ];
+    use merlin_state::updates::Status;
+    let state = crate::updates::state(cx);
+    let ready = state.version.is_some();
+    let installing = state.status == Status::Installing;
+    let busy = installing || state.status == Status::Checking;
+    let channel = if crate::updates::channel(cx) == merlin_state::updates::Channel::Beta { "beta" } else { "stable" };
+    let detail = state.detail(|ms| merlin_macos::dates::date_and_time(ms as f64));
+    let action = if state.installable().is_some() {
+        Button::new("settings-install-update", "Update and Restart")
+            .variant(ButtonVariant::Primary)
+            .on_click(|_, _, cx| crate::updates::install(cx))
+    } else {
+        Button::new("settings-check-updates", "Check Now").disabled(!ready || busy).on_click(|_, _, cx| crate::updates::check(cx))
+    };
+    let control = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(pt(space::SM))
+        .when(busy, |d| d.child(merlin_ui::feedback::spinner("settings-updates-spinner", true)))
+        .child(action);
+    let mut rows = vec![FormRow::new(row_id("Merlin"), state.title()).detail(detail).control(control).into_any_element()];
+    if let Some(error) = &state.install_error {
+        rows.push(notice("settings-update-error", NoticeTone::Error, error.clone(), window, cx).into_any_element());
+    }
+    if let Some(update) = state.update.as_ref().filter(|_| state.status == Status::Available) {
+        let (url, model) = (update.url.clone(), pane.model.clone());
+        rows.push(
+            FormRow::new(row_id("Release notes and disk image"), "Release notes and disk image")
+                .control(Button::new("settings-view-release", "View Release").on_click(move |_, _, cx| {
+                    model.update(cx, |model, cx| {
+                        model.new_tab(Some(url.clone()), cx);
+                        model.close_panel(cx);
+                    });
+                }))
+                .into_any_element(),
+        );
+    }
+    rows.push(toggle_row(
+        pane,
+        "Check for updates automatically",
+        Some("Checks GitHub Releases every eight hours while Merlin is open.".into()),
+        ready && prefs.update_checks,
+        !ready,
+        shell(SimpleKey::update_checks, |p, on| p.update_checks = on),
+    ));
+    rows.push(popup_row(
+        pane,
+        "Update channel",
+        Some("Beta gets every pre-release first. Switching back to Stable never offers an older version.".into()),
+        channel,
+        &[("stable", "Stable"), ("beta", "Beta")],
+        !ready || installing,
+        shell_choice(SimpleKey::update_channel, |p, v| p.update_channel = v),
+    ));
     pane.group("updates", None, None, rows, window, cx)
 }
 

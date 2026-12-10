@@ -58,6 +58,11 @@ pub fn long_day(ms: f64) -> String {
     format(ms, "EEEEMMMMd", true)
 }
 
+/// The date and time, as "12/10/2026, 9:41:07 AM" (`toLocaleString`).
+pub fn date_and_time(ms: f64) -> String {
+    format(ms, "yMdjmmss", true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

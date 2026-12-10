@@ -21,5 +21,6 @@ pub mod services;
 pub mod setup;
 pub mod symbols;
 pub mod system;
+pub mod update;
 pub mod webkit;
 pub mod window_state;

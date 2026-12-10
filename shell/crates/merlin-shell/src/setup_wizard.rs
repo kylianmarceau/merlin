@@ -751,7 +751,7 @@ impl SetupWizard {
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_millis() as u64 + 7 * 86_400_000)
                             .unwrap_or_default();
-                        merlin_macos::defaults::write("MerlinShell.defaultBrowserCheckIn", Some(&due.to_string()));
+                        merlin_macos::defaults::write("defaultBrowserCheckIn", Some(&due.to_string()));
                     }
                     if system.dock {
                         let (send, added) = futures::channel::oneshot::channel();

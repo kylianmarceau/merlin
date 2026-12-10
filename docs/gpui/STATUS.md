@@ -179,11 +179,11 @@ goes into phase 7's engine-change batch instead.
   Extensions, Spaces and Keys. `test_config` and the regression set pass
   138 of 138 on the GPUI build.
 - [x] 3.7 The Config File section, with a multi-line text field.
-- [x] 3.7 The General section (checking for updates comes with 3.10).
+- [x] 3.7 The General section, with checking for updates (3.10).
 - [x] 3.7 The Appearance section and the space colour editor.
 - [x] 3.7 The App Icon choices.
 - [ ] 3.7 Appearance's interface style and glass rows (with glass windows).
-- [ ] 3.7 The version in About and the sidebar comes with updates (3.10).
+- [x] 3.7 The version in About and in Settings' sidebar (3.10).
 - [x] 3.8 WebKit tabs: WebKit's Swift built into a `MerlinNative` static
   library (D8) and shown in the page slot; `state/webkit.ts` ported to
   `merlin-shell/src/webkit.rs` over `merlin_state::webkit_model`
@@ -203,6 +203,15 @@ goes into phase 7's engine-change batch instead.
   `merlin-state/src/setup.rs`; the welcome, the wizard, its pages, parts
   and preview in merlin-shell. `test_welcome` 8 of 8 and
   `test_onboarding_behaviors` 4 of 4 on the GPUI build.
+
+- [x] 3.10 Updates: the check against GitHub Releases, the channel,
+  automatic checks every eight hours and Update and Restart through
+  `ShellUpdate.swift`'s installer (now in merlin-macos's `MerlinNative`,
+  reached through `UpdateBridge.swift`); the rules in
+  `merlin-state/src/updates.rs` (`UpdateState`, `read_releases`).
+  `probe_release_upgrade` reopened the profile both ways between the
+  installed 0.5.36 React release and an ad-hoc signed GPUI copy marked
+  0.6.0-beta.1.
 
 `test_a_late_activation_after_a_tab_switch_does_nothing` fails on the GPUI
 build in some full runs (it passed 4 of 4 alone, and React passes it). It

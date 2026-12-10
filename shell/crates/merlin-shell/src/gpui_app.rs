@@ -56,6 +56,7 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         crate::app_icon::restore();
         crate::webkit::install(cx);
         merlin_macos::setup::install();
+        crate::updates::install_global(cx);
         // Setup's typeface.
         let plex = include_bytes!("../../../../packages/shell/macos/Onboarding/OnboardingFonts/IBMPlexMono-Medium.otf");
         if let Err(error) = cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(plex.as_slice())]) {

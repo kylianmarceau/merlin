@@ -1289,7 +1289,7 @@ fn category(
     interaction.wire(row, true).into_any_element()
 }
 
-/// The version of Merlin running, once updates know it (3.10).
+/// The version of Merlin running; `None` for a development build.
 fn release_version() -> Option<String> {
-    None
+    merlin_macos::system::release_version()
 }

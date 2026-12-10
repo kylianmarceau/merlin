@@ -94,6 +94,8 @@ pub struct BrowserWindow {
     mac_full_screen: bool,
     /// The first-run welcome, while the window shows it.
     pub(crate) welcome: crate::welcome::WelcomeState,
+    /// The default browser trial's check-in was asked for.
+    trial_checked: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -210,6 +212,7 @@ impl BrowserWindow {
             watch: None,
             mac_full_screen: false,
             welcome: crate::welcome::WelcomeState::default(),
+            trial_checked: false,
             _subscriptions: subscriptions,
         };
         let mut this = this;
@@ -882,6 +885,14 @@ impl BrowserWindow {
         }
         if self.model.read(cx).snapshot().is_some_and(|s| s.kind == Some(merlin_protocol::WindowKind::Popup)) {
             return self.popup_window(window, cx);
+        }
+        // A week into the default browser trial, Merlin asks once a normal
+        // window opens.
+        if !self.trial_checked && let Some(snapshot) = self.model.read(cx).snapshot() {
+            self.trial_checked = true;
+            if !snapshot.private {
+                cx.defer(|_| merlin_macos::setup::check_default_trial());
+            }
         }
         if let Some(stage) = crate::welcome::WelcomeState::stage(&self.model, cx) {
             let model = self.model.clone();
