@@ -183,6 +183,20 @@ where the shell draws, at every tenth of the run, and fails if the second
 half still grows by 8 MiB or more per hundred cycles. Its JSON lists every
 reading.
 
+## Key latency
+
+```bash
+scripts/run_e2e_tests.sh probe_keys
+```
+
+Twenty times, `background_app.m`'s `latency` hands `:` to the page as AppKit
+delivers a key, waits for a field the shell draws to take keys, hands it `x`
+and waits for `x` to show in the field. It prints the medians and p95s of
+both steps, timed on the main thread, and fails only if a press never reaches
+the field. The same code drives either shell: React's fields are AppKit text
+views, and GPUI's view answers for its focused field, as text input clients
+do.
+
 ## Limits
 
 - **The A key can't be sent.** Its macOS key code is 0, which DevTools reads

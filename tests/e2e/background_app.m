@@ -540,6 +540,76 @@ static void CollectTexts(NSView* view, NSMutableArray<NSString*>* out) {
   for (NSView* child in view.subviews) CollectTexts(child, out);
 }
 
+// The view holding the window's focused shell field, or nil when the
+// keyboard isn't in a field the shell draws. React's fields are AppKit text
+// views that become first responder; GPUI's view takes the window's keys
+// without becoming it, and answers for its focused field. Both answer as text
+// input clients do.
+static NSResponder<NSTextInputClient>* FocusedShellField(NSWindow* window) {
+  Class page = NSClassFromString(@"RenderWidgetHostViewCocoa");
+  for (id candidate in @[ window.firstResponder ?: NSNull.null, ShellRoot(window) ?: NSNull.null ]) {
+    if (candidate == NSNull.null || (page && [candidate isKindOfClass:page])) continue;
+    if (![candidate conformsToProtocol:@protocol(NSTextInputClient)]) continue;
+    NSResponder<NSTextInputClient>* client = candidate;
+    if (client.selectedRange.location != NSNotFound) return client;
+  }
+  return nil;
+}
+
+static NSString* FieldText(NSResponder<NSTextInputClient>* field) {
+  return [field attributedSubstringForProposedRange:NSMakeRange(0, 4096) actualRange:NULL].string ?: @"";
+}
+
+// latency: presses ':' at the page, as the keyboard would, then 'x' once a
+// field has the keyboard, and answers the milliseconds from ':' to the
+// field taking keys, and from 'x' to it showing in the field.
+static void MeasureKeyLatency(NSWindow* window, NSString* answer) {
+  NSEvent* (^key)(NSString*, unsigned short, NSEventModifierFlags) = ^(NSString* c, unsigned short code, NSEventModifierFlags flags) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+                           timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                             context:nil characters:c charactersIgnoringModifiers:c isARepeat:NO keyCode:code];
+  };
+  // The test window stays in the background: the window server sends it no
+  // keys, and the page view won't become first responder. The page is handed
+  // ':' itself, and 'x' goes to whatever has the keyboard then.
+  Class pageClass = NSClassFromString(@"RenderWidgetHostViewCocoa");
+  NSMutableArray<NSView*>* queue = [NSMutableArray arrayWithObject:window.contentView];
+  NSView* page = nil;
+  while (queue.count && !page) {
+    NSView* view = queue.firstObject;
+    [queue removeObjectAtIndex:0];
+    if (pageClass && [view isKindOfClass:pageClass] && !view.hiddenOrHasHiddenAncestor) page = view;
+    [queue addObjectsFromArray:view.subviews];
+  }
+  if (!page) {
+    [@"no page" writeToFile:answer atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    return;
+  }
+  const double start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+  __block double focused = 0, typedAt = 0;
+  __block NSResponder<NSTextInputClient>* field = nil;
+  [page keyDown:key(@":", 41, NSEventModifierFlagShift)];
+  dispatch_source_t poll = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  dispatch_source_set_timer(poll, DISPATCH_TIME_NOW, NSEC_PER_MSEC / 2, 0);
+  dispatch_source_set_event_handler(poll, ^{
+    const double now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+    if (!focused && (field = FocusedShellField(window))) {
+      focused = now;
+      [field keyDown:key(@"x", 7, 0)];
+    } else if (focused && [FieldText(field) containsString:@"x"]) {
+      typedAt = now;
+    }
+    if (typedAt || now - start > 5) {
+      dispatch_source_cancel(poll);
+      NSString* result = typedAt ? [NSString stringWithFormat:@"%.2f %.2f", (focused - start) * 1000, (typedAt - focused) * 1000]
+                                 : [NSString stringWithFormat:@"%@ (%@)", focused ? @"no text" : @"no field", NSStringFromClass([window.firstResponder class])];
+      [(field ?: window.firstResponder) keyDown:key([NSString stringWithFormat:@"%C", (unichar)27], 53, 0)];
+      [result writeToFile:answer atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+  });
+  dispatch_resume(poll);
+}
+
 static void WatchPointer(NSString* path) {
   InstallTestPointer();
   [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer* timer) {
@@ -783,10 +853,13 @@ static void WatchPointer(NSString* path) {
       NSMutableArray<NSString*>* texts = [NSMutableArray array];
       CollectTexts(root, texts);
       result = [texts componentsJoinedByString:@"\n"];
+    } else if ([verb isEqualToString:@"latency"]) {
+      MeasureKeyLatency(window, [path stringByAppendingString:@".result"]);
+      result = nil;  // answered once the field shows the key
     } else {
       result = @"unknown";
     }
-    [result writeToFile:[path stringByAppendingString:@".result"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if (result) [result writeToFile:[path stringByAppendingString:@".result"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
   }];
 }
 
