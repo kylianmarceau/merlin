@@ -286,3 +286,44 @@ reads from the trackpad and the harness can't make.
 - [x] `scripts/check.sh` runs `cargo fmt --check`, Clippy with warnings
   as errors and `cargo test` in `shell/` too; CI installs the Metal
   toolchain and caches both workspaces.
+
+**Gate 4**, what a script can show: on 2026-12-10 a clean checkout of
+6fa5b63 (a fresh worktree and Cargo target) built the shell with
+`scripts/build_gpui_shell.sh`, assembled it with `scripts/assemble_app.py`
+(no `--shell`) and packaged it with `scripts/package_mac.sh`, its source
+stamp clean. The packaged DMG's checksum matches, it holds the app,
+Applications, the read-me, licence, NOTICE, third-party notices (320
+crates) and build info, and the app is ad-hoc signed with the hardened
+runtime and passes `codesign --verify --deep --strict`. What's left is the
+person's part of
+[install-qualification.md](../install-qualification.md): a quarantined
+download on a fresh account, Open Anyway, replacing the previous version,
+permissions and macOS 14.
+
+## Phase 5: tests and the performance gate
+
+- [x] The full e2e suite on the packaged GPUI app: see Gate 3, run again
+  on the packaged build below.
+- [x] GPUI component tests (`merlin-ui/tests/components.rs`): the gallery
+  is drawn in GPUI's test window in light and dark with the accessibility
+  tree on, and no clickable goes unspoken; Toggle, Slider, Segmented and
+  Button are checked for their role, name and state, and that VoiceOver's
+  actions (press, increment, decrement) change them. They found two bugs:
+  a tooltip replaced its control's hover listener, so a space button or
+  Settings row with a tooltip never knew it was hovered (the tooltip now
+  watches the pointer on its own layer); and the gallery drew one text
+  field twice, one accessibility node in two places.
+- [x] The release checklist in `apps/browser/README.md` is the GPUI
+  shell's. Running it is the maintainer's.
+- [x] Soak (`tests/e2e/probe_soak.py`): each cycle opens five tabs,
+  switches through them, navigates one twice and closes the rest, over
+  twenty repeating addresses. On gpui104 the browser process went from
+  166 to 283 MiB over 1,800 cycles (9,000 tabs), about 5.6 MiB per hundred
+  cycles; the React 0.5.36 app grew 18.4 MiB per hundred over 600 cycles
+  (132 to 257 MiB). `vmmap` puts the GPUI app's growth in Chromium's
+  PartitionAlloc (VM tag 253), which the Rust shell's allocations share:
+  over 600 cycles it grew 50.9 MiB in the GPUI app and 53.0 MiB in the
+  React app, the same engine build. So the remaining growth is the
+  engine's, not the shell's; React's extra growth is its JavaScript heap.
+  The probe's gate (under 8 MiB per hundred cycles in the second half)
+  holds for the GPUI app and fails for React's.
