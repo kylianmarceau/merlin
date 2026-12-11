@@ -104,6 +104,8 @@ class ReleaseUpgrade(PasswordManagerCase):
                 return False
 
         self.wait(restored, "the restored page to load")
+        # DevTools context IDs may change every time the browser launches.
+        self.home_context = next(p["browserContextId"] for p in self.pages() if p["url"] == page)
         self.assertEqual(browser.eval("document.cookie"), "upgrade=kept")
         self.assertIn(page, saved_urls("bookmarks.search"))
         self.assertIn(page, saved_urls("history.search"))
