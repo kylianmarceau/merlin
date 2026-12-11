@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from merlin_e2e import E2E_BUNDLE_ID, ROOT, macho_uuids
+from merlin_e2e import E2E_BUNDLE_ID, ROOT, CdpError, macho_uuids
 from test_space_data import PasswordManagerCase
 
 
@@ -57,6 +57,22 @@ class ReleaseUpgrade(PasswordManagerCase):
 
     def test_existing_profile(self):
         browser = self.browser
+
+        # A Space with its own data, renamed: its record lives in the shell's
+        # user defaults (MerlinShell.spaces), which both shells read.
+        def catalog():
+            read = subprocess.run(["defaults", "read", E2E_BUNDLE_ID, "MerlinShell.spaces"],
+                                  capture_output=True, text=True)
+            return json.loads(read.stdout) if read.returncode == 0 else []
+
+        data, work, _ = self.show_work()
+        browser.command("space rename CarriedOver")
+        self.wait(lambda: any(s["name"] == "CarriedOver" and s.get("data") == data for s in catalog()),
+                  "the renamed Space's record")
+        browser.command("space close")
+        self.wait(lambda: any(s["name"] == "CarriedOver" and s.get("closed") for s in catalog()), "the closed Space")
+        self.wait(lambda: self.on_screen() == ["Default"], "Home on screen before the replacement")
+
         self.save_credential(browser.active_session(), "upgrade-fixture")
         page = browser.open("/page?upgrade-saved-article")
         browser.eval("document.cookie = 'upgrade=kept; max-age=3600'")
@@ -79,6 +95,15 @@ class ReleaseUpgrade(PasswordManagerCase):
 
         self.replace_test_app()
         self.assertEqual(browser.active_tab()["url"], page)
+
+        def restored():
+            # The restored page may still be swapping documents, which throws.
+            try:
+                return browser.eval("location.href + ' ' + document.readyState") == f"{page} complete"
+            except CdpError:
+                return False
+
+        self.wait(restored, "the restored page to load")
         self.assertEqual(browser.eval("document.cookie"), "upgrade=kept")
         self.assertIn(page, saved_urls("bookmarks.search"))
         self.assertIn(page, saved_urls("history.search"))
@@ -94,3 +119,10 @@ class ReleaseUpgrade(PasswordManagerCase):
         session = browser.active_session()
         self.load(session, self.manager_url)
         self.assertEqual(self.saved_users(session), ["upgrade-fixture"])
+        self.assertTrue(any(s["name"] == "CarriedOver" and s.get("data") == data for s in catalog()))
+        browser.command("space go CarriedOver")
+        self.wait(lambda: self.on_screen() == [data], "the Space reopened with its own data")
+        target = self.wait(lambda: next(iter(self.pages_with_other_data()), None), "the Space's page")
+        work = browser.cdp.session_for(target["targetId"])
+        self.load(work, browser.server.url("/page?work"))
+        self.assertEqual(self.cookie_in(work), "who=work")
