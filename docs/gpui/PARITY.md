@@ -160,3 +160,10 @@ paths on `main`.
   view: GPUI gives a shown native view the mouse, so the scroll document
   behind it never hears the wheel. The film's view forwards its wheel to
   the window, and setup scrolls from a window-wide wheel listener.
+- **The text caret rests** after ten seconds without focus changes, typing
+  or caret moves, and stays on, as GTK's does; in a window in the
+  background it shows nothing. AppKit's caret in React's fields blinks for
+  as long as the field has focus, cheaply, in its own layer. Each GPUI
+  blink redraws the window, which kept an idle New Tab at about 2.5% of a
+  core against React's 0.5%. (`CARET_BLINK_STOP`, `TextField`; the
+  `the_caret_blinks_then_rests` component test.)

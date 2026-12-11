@@ -4,15 +4,21 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::accesskit::{Action, Node, NodeId, Role as AxRole, Toggled, TreeUpdate};
-use gpui::{Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div};
+use gpui::{
+    AppContext as _, Context, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div,
+};
 use merlin_protocol::Appearance;
 use merlin_protocol::vocabulary::{AppearanceAccent, AppearanceMode};
 use merlin_theme::Theme;
 use merlin_theme::chrome::classic_look;
+use merlin_theme::motion::duration;
 use merlin_ui::button::Button;
 use merlin_ui::controls::{Segment, Segmented, Slider, Toggle};
+use merlin_ui::field::TextField;
 use merlin_ui::gallery::Gallery;
 
 fn install_theme(cx: &mut TestAppContext, mode: AppearanceMode) {
@@ -157,4 +163,47 @@ fn a_button_is_pressed_by_voiceover(cx: &mut TestAppContext) {
     assert_eq!(node.role(), AxRole::Button);
     act(cx, id, Action::Click);
     assert_eq!(*value.borrow(), 1);
+}
+
+/// A window holding one text field.
+struct FieldHost(gpui::Entity<TextField>);
+
+impl Render for FieldHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().p_4().child(self.0.clone())
+    }
+}
+
+/// How many times the field asks to be drawn again within `span`.
+fn redraws(cx: &mut VisualTestContext, field: &gpui::Entity<TextField>, span: Duration) -> usize {
+    let count = Rc::new(RefCell::new(0));
+    let counter = count.clone();
+    let _watch = cx.update(|_, cx| cx.observe(field, move |_, _| *counter.borrow_mut() += 1));
+    cx.executor().advance_clock(span);
+    cx.run_until_parked();
+    *count.borrow()
+}
+
+#[gpui::test]
+fn the_caret_blinks_then_rests(cx: &mut TestAppContext) {
+    install_theme(cx, AppearanceMode::Light);
+    let field = cx.new(|cx| TextField::new("Search or enter address", cx));
+    let shown = field.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| FieldHost(shown));
+    cx.update(|window, cx| {
+        window.activate_window();
+        window.focus(&field.focus_handle(cx), cx);
+    });
+    cx.run_until_parked();
+    let blink = duration::CARET_BLINK;
+    assert!(redraws(cx, &field, blink * 4) >= 3, "a focused field's caret blinks");
+    redraws(cx, &field, duration::CARET_BLINK_STOP);
+    assert_eq!(redraws(cx, &field, blink * 20), 0, "the caret rests, on, after a while");
+    // Typing wakes it.
+    cx.simulate_input("a");
+    assert!(redraws(cx, &field, blink * 4) >= 3, "typing starts the blink again");
+    // A window in the background shows a still caret, or none.
+    cx.deactivate_window();
+    redraws(cx, &field, blink);
+    assert_eq!(redraws(cx, &field, blink * 20), 0, "a background window's caret doesn't blink");
 }

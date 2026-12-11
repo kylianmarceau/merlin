@@ -402,11 +402,14 @@ impl TextField {
             return;
         }
         let this = cx.entity().downgrade();
+        let blinks = duration::CARET_BLINK_STOP.as_millis() / duration::CARET_BLINK.as_millis();
         self.blink = Some(window.spawn(cx, async move |cx| {
-            loop {
+            for blink in 1..=blinks {
                 cx.background_executor().timer(duration::CARET_BLINK).await;
+                // The last one leaves the caret on, until the field is
+                // touched again.
                 let alive = this.update(cx, |field, cx| {
-                    field.caret_on = !field.caret_on;
+                    field.caret_on = blink == blinks || !field.caret_on;
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -935,6 +938,7 @@ impl Element for TextElement {
                     let _ = line.paint(point(bounds.left(), top), line_height, gpui::TextAlign::Left, None, window, cx);
                 }
                 if focus_handle.is_focused(window)
+                    && window.is_window_active()
                     && caret_on
                     && let Some(cursor) = prepaint.cursor.take()
                 {
@@ -958,6 +962,7 @@ impl Element for TextElement {
             let _ =
                 line.paint(point(prepaint.origin_x, bounds.top()), window.line_height(), gpui::TextAlign::Left, None, window, cx);
             if focus_handle.is_focused(window)
+                && window.is_window_active()
                 && caret_on
                 && let Some(cursor) = prepaint.cursor.take()
             {
@@ -980,7 +985,8 @@ impl Render for TextField {
             self.was_focused = focused;
             cx.emit(if focused { FieldEvent::Focused } else { FieldEvent::Blurred });
         }
-        if focused {
+        // As in AppKit, a window in the background shows no caret.
+        if focused && window.is_window_active() {
             self.keep_blinking(window, cx);
         } else {
             self.blink = None;

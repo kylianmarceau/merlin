@@ -60,6 +60,10 @@ pub mod duration {
     /// How long the text caret stays on, then off, as it blinks; AppKit's
     /// for the React shell's fields.
     pub const CARET_BLINK: Duration = ms(530);
+    /// The caret stops blinking, and stays on, this long after the field was
+    /// last focused, typed in or moved through, as GTK's does: each blink
+    /// redraws the window, which an idle New Tab shouldn't spend energy on.
+    pub const CARET_BLINK_STOP: Duration = ms(10_000);
     /// Native prompts ignore answers for their first half second.
     pub const PROMPT_ARM: Duration = ms(550);
     /// The address glow waits for a lasting load, then sweeps out when it ends.
