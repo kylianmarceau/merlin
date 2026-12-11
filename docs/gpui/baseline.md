@@ -158,7 +158,7 @@ machine before Gate 5 is ticked.
 
 Memory at rest after the New Tab entrance (+56 MiB) and back at one tab
 after 100 (+38 MiB) are higher in the GPUI app; neither row has a target,
-and both are noted for Phase 8.
+and both are left to measure again with the second pair.
 
 **Key press to field** (`tests/e2e/probe_keys.py`, twenty presses, `:` at
 the page to the command field taking keys, then a key to it showing):
