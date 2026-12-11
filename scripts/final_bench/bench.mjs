@@ -910,7 +910,10 @@ async function suiteRelease(B) {
     }
     await d.launch({ profile: join(profile, "intro"), firstRun: true });
     await front(d.pid);
-    await sleep(25000); // The film and its idle GPU retirement have finished.
+    // The film and its idle GPU retirement have finished: the film ends about
+    // 14 s after launch and lets go of its renderer 10 s after it has rested,
+    // so 25 s raced the release (766 or 248 MiB for the same app).
+    await sleep(35000);
     await setFrontIfNeeded(true);
     await footprint("intro");
     await idle("intro-visible", 20);

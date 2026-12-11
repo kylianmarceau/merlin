@@ -102,3 +102,74 @@ shell now replaces the methods in Chromium's window class instead and
 never changes a window's class. Replaying the welcome-only bench, the
 spike crashed on quit in one of two runs before the change and in none of
 four after it.
+
+### Gate 5, 2026-12-11, AC power (`reports/gpui/gate5-rn`, `gate5-gpui`)
+
+The release suite, five launches, React 0.5.36 (`/Applications/Merlin.app`)
+then the packaged GPUI app (`dist/0.6.0-beta.1`, gpui104, the shell at
+commit `e765e9c`), back to back:
+
+```sh
+caffeinate -dimsu node scripts/final_bench/bench.mjs --suites release \
+  --browsers merlin --merlin <app> --out reports/gpui/gate5-<shell> --launches 5
+```
+
+macOS 27.2.1, AC power. React's first attempt (`gate5-rn-focusfail`) stopped
+when its window lost the front during an idle sample; the table uses its
+second, complete run, taken straight after the GPUI one.
+
+| Measurement | Must | 0.5.36 | GPUI |
+|---|---|---:|---:|
+| Warm launch to first window (median of 5) | ≤ baseline | 649 ms (p95 692) | 624 ms (p95 652) |
+| Warm launch, shell content from process start | | 551 ms | 537 ms |
+| Memory at rest, welcome screen | ≤ baseline | 247.8 MiB | 787.2 MiB, see below |
+| Memory at rest, after the New Tab entrance | | 171.2 MiB | 227.1 MiB |
+| Idle CPU, welcome screen visible | | 5.3% | 10.0%, see below |
+| Idle CPU after the New Tab entrance | ≤ baseline | 0.56% | 2.52%, fixed since |
+| Idle CPU, static page settled | | 0.21% | 0.15% |
+| Tab switch, request to second frame (ten tabs, median of 12) | ≤ baseline | 19 ms (p95 40) | 16 ms (p95 28) |
+| Memory with 10 tabs | | 527.6 MiB | 548.4 MiB |
+| Memory with 100 tabs | ≤ baseline + 1% | 2,362.5 MiB | 2,344.2 MiB |
+| Tab open to first paint (99 tabs, median) | | 65.9 ms (p95 85.6) | 65.5 ms (p95 68.5) |
+| Back to one tab, 5 minutes after closing 99 | | 304.1 MiB | 341.7 MiB |
+
+Launch, tab switching and 100 tabs meet their targets. Two Must rows
+didn't, and neither result stands as measured:
+
+- **Memory at rest on the welcome screen** is a race in the bench, the same
+  for both shells. The film ends about 14 s after launch and its Metal
+  renderer (about 460 MB) is let go 10 s after it comes to rest, so the
+  25 s the bench waited landed on the release: React's first attempt the
+  same morning read 766.3 MiB on the same step, and on repeated launches
+  both shells drop to about 185–205 MB between 20 and 25 s. The bench now
+  waits 35 s. The welcome screen's idle CPU is the same race (the film
+  still drawing).
+- **Idle CPU after the New Tab entrance** was the address field's caret:
+  each blink redrew the GPUI window, about 8 ms of main thread twice a
+  second, where AppKit's caret blinks in its own layer. The caret now
+  rests after ten seconds, as GTK's does, and a window in the background
+  shows none (`dead186`; PARITY, "The text caret rests"). The bench samples
+  20 s after the entrance, after the caret has come to rest.
+
+A second pair with these changes (gpui106) stopped both times when the
+benched window lost the front to the person using the Mac, as the bench
+requires the front for its idle samples. It is to be run again on an idle
+machine before Gate 5 is ticked.
+
+Memory at rest after the New Tab entrance (+56 MiB) and back at one tab
+after 100 (+38 MiB) are higher in the GPUI app; neither row has a target,
+and both are noted for Phase 8.
+
+**Key press to field** (`tests/e2e/probe_keys.py`, twenty presses, `:` at
+the page to the command field taking keys, then a key to it showing):
+
+| | 0.5.36 | GPUI (gpui106) |
+|---|---:|---:|
+| `:` to the field taking keys (median, p95) | 128.1 ms, 204.5 | 35.4 ms, 36.9 |
+| A key to showing in the field (median, p95) | 5.0 ms, 27.4 | 3.7 ms, 19.2 |
+
+No key went astray in either shell. Writing the probe found a crash in
+GPUI's text input (a NULL `actualRange` written through), fixed in
+`5964e04`.
+
+**Soak** (`tests/e2e/probe_soak.py`): see STATUS, Phase 5.
