@@ -347,3 +347,28 @@ permissions and macOS 14.
   with both changes, needs an idle Mac: the bench takes the front for its
   idle samples, and stopped both times it was tried while the Mac was in
   use.
+
+## Phase 6: beta
+
+- [ ] Ship the GPUI build as an ad-hoc signed GitHub prerelease. Ready for
+  the maintainer, not published:
+  - `dist/0.6.0-beta.1` packaged (as `MERLIN_PACKAGE_DEV=1`, ad hoc) from
+    commit `614b56e`, shell and engine sources clean;
+  - the notes, with how to go back, at the top of `docs/RELEASE_NOTES.md`,
+    and `docs/RELEASE.md` builds the GPUI shell;
+  - the packaged app passed 223 e2e tests (the 15 picture-in-picture and
+    desktop ones skipped while the Mac was in use) with one failure:
+    `test_a_swipe_over_the_strip_slides_too` timed out waiting for Work
+    to slide in, once; it passed in five runs of the module on its own;
+  - the packager's freshness check warns that Chromium 159.0.8154.34 lags
+    Mac Stable (160.0.8195.19), which the notes then open with.
+  Packaging with the release signing identity, uploading the draft and
+  publishing are the maintainer's (`docs/RELEASE.md`, "Every release").
+- [x] Going back: `tests/e2e/probe_release_upgrade.py` replaced 0.5.36 with
+  the packaged beta and the beta with 0.5.36, twice each way: bookmarks,
+  history, cookies, the config file, saved workspaces, a credential in the
+  test keychain, and a Space with its own data (its record in
+  `MerlinShell.spaces`, its cookies) all came through.
+- [ ] Fix beta reports, once there is a beta.
+
+**Gate 6** is the maintainer's approval.
