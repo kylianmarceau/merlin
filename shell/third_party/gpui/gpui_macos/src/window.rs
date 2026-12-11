@@ -5219,15 +5219,20 @@ extern "C" fn attributed_substring_for_proposed_range(
         let mut adjusted: Option<Range<usize>> = None;
 
         let selected_text = input_handler.text_for_range(range.clone(), &mut adjusted)?;
+        // AppKit may pass no `actual_range` (NSTextInputClient allows NULL).
         if let Some(adjusted) = adjusted
             && adjusted != range
+            && !actual_range.is_null()
         {
             unsafe { actual_range.write(NSRange::from(adjusted)) };
         }
+        // The caller doesn't own what this returns: autoreleased, as Cocoa's
+        // naming rules say, rather than leaked.
         unsafe {
             let string: *mut AnyObject = msg_send![class!(NSAttributedString), alloc];
             let string: *mut AnyObject =
                 msg_send![string, initWithString: ns_string(&selected_text)];
+            let string: *mut AnyObject = msg_send![string, autorelease];
             Some(string)
         }
     })
