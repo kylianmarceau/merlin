@@ -306,7 +306,9 @@ permissions and macOS 14.
   `package_mac.sh` (gpui104, commit e765e9c's shell, ad-hoc signed with
   the hardened runtime), its app copied out and run with
   `MERLIN_E2E_PIP=1 MERLIN_E2E_DESKTOP=1`: 223 tests in all 39 modules,
-  none failed or skipped.
+  none failed or skipped. Again on gpui106 (the caret and text input
+  fixes), assembled: 223 tests, all passing, the 15 picture-in-picture and
+  desktop tests skipped because the Mac was in use.
 - [x] GPUI component tests (`merlin-ui/tests/components.rs`): the gallery
   is drawn in GPUI's test window in light and dark with the accessibility
   tree on, and no clickable goes unspoken; Toggle, Slider, Segmented and
@@ -322,11 +324,26 @@ permissions and macOS 14.
   switches through them, navigates one twice and closes the rest, over
   twenty repeating addresses. On gpui104 the browser process went from
   166 to 283 MiB over 1,800 cycles (9,000 tabs), about 5.6 MiB per hundred
-  cycles; the React 0.5.36 app grew 18.4 MiB per hundred over 600 cycles
-  (132 to 257 MiB). `vmmap` puts the GPUI app's growth in Chromium's
+  cycles; the React 0.5.36 app grew 18.4 and 9.8 MiB per hundred in two
+  runs of 600 cycles (132 to 257 MiB in the first). `vmmap` puts the GPUI app's growth in Chromium's
   PartitionAlloc (VM tag 253), which the Rust shell's allocations share:
   over 600 cycles it grew 50.9 MiB in the GPUI app and 53.0 MiB in the
   React app, the same engine build. So the remaining growth is the
   engine's, not the shell's; React's extra growth is its JavaScript heap.
   The probe's gate (under 8 MiB per hundred cycles in the second half)
   holds for the GPUI app and fails for React's.
+- [x] Key press to field (`tests/e2e/probe_keys.py`): `:` at the page to
+  the command field taking keys, median 35 ms in the GPUI app against
+  128 ms in React's, and a key to showing in the field 3.7 ms against
+  5.0 ms. Writing it found a crash in GPUI's text input: AppKit may pass
+  no `actualRange`, and GPUI wrote through it (fixed, `docs/UPSTREAM.md`).
+- [ ] **Gate 5**, section 9's targets: the first back-to-back pair
+  (`docs/gpui/baseline.md`, "Gate 5") meets launch, tab switching and 100
+  tabs, and the key probe above. It failed two Must rows. Memory at rest
+  on the welcome screen was a race in the bench, which read the film's
+  renderer just as it was let go, in either shell; the bench now waits
+  35 s. Idle CPU after the New Tab entrance was the caret redrawing the
+  window twice a second; it now rests after ten seconds. The second pair,
+  with both changes, needs an idle Mac: the bench takes the front for its
+  idle samples, and stopped both times it was tried while the Mac was in
+  use.
