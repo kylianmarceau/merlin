@@ -170,6 +170,19 @@ profile. It checks the effective blocker settings and reports the browser
 process and total physical footprint across all identified app processes.
 The measurements use three samples per launch with automatic list updates off.
 
+## Soak
+
+```bash
+MERLIN_SOAK_CYCLES=600 scripts/run_e2e_tests.sh probe_soak
+```
+
+Each cycle opens five tabs, each with its own favicon, switches through
+them, navigates the first twice and closes the rest (60 cycles by default).
+After ten warm-up cycles it reads the browser process's physical footprint,
+where the shell draws, at every tenth of the run, and fails if the second
+half still grows by 8 MiB or more per hundred cycles. Its JSON lists every
+reading.
+
 ## Limits
 
 - **The A key can't be sent.** Its macOS key code is 0, which DevTools reads
