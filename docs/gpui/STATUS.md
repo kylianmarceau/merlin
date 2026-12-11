@@ -302,8 +302,11 @@ permissions and macOS 14.
 
 ## Phase 5: tests and the performance gate
 
-- [x] The full e2e suite on the packaged GPUI app: see Gate 3, run again
-  on the packaged build below.
+- [x] The full e2e suite on the packaged GPUI app: the DMG from
+  `package_mac.sh` (gpui104, commit e765e9c's shell, ad-hoc signed with
+  the hardened runtime), its app copied out and run with
+  `MERLIN_E2E_PIP=1 MERLIN_E2E_DESKTOP=1`: 223 tests in all 39 modules,
+  none failed or skipped.
 - [x] GPUI component tests (`merlin-ui/tests/components.rs`): the gallery
   is drawn in GPUI's test window in light and dark with the accessibility
   tree on, and no clickable goes unspoken; Toggle, Slider, Segmented and
