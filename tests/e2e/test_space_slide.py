@@ -94,11 +94,16 @@ class SpaceSlideTest(MerlinTestCase):
         self.wait(lambda: self.browser.snapshot()["modal"].get("tabLayout") == "top", "the tabs on top")
         self.wait(lambda: self.showing("Home"), "Home's chip")
         x, y, w, h = (float(v) for v in self.pointer("find Space Home").split())
+        # The strip is far wider than the sidebar, so a swipe as short as the
+        # sidebar's would switch only by its speed, which this harness's
+        # polled steps can't promise: go two fifths of the strip, which ends
+        # at the chip's right edge.
+        far = int((x + w) * 0.4)
         # Over the tabs, before the chip at the strip's end.
         x, y = x - 150, y + h / 2
-        self.swipe(x, y, 160)
+        self.swipe(x, y, far)
         self.wait(lambda: self.showing("Work") and not self.showing("Home"), "Work to slide in")
-        self.swipe(x, y, -160)
+        self.swipe(x, y, -far)
         self.wait(lambda: self.showing("Home") and not self.showing("Work"), "Home to slide back")
 
 
