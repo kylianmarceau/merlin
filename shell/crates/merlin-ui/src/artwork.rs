@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::{App, Global, ImageSource, IntoElement, ObjectFit, RenderImage, Styled, StyledImage, img};
+use gpui::{App, Global, ImageSource, IntoElement, ObjectFit, RenderImage, Styled, StyledImage, Window, img};
 use image::Frame;
 use merlin_theme::Rgba;
 use smallvec::SmallVec;
@@ -42,6 +42,28 @@ pub fn picture(name: &'static str, bytes: &'static [u8], ink: Option<Rgba>, cx: 
     // A handful of pictures in a few colours each: kept as long as the app runs.
     pictures.images.insert(key, image.clone());
     image
+}
+
+/// Lets go of the picture `name` in every colour, here and in the window's
+/// atlas, for a large picture no longer shown: drawing it again decodes it
+/// again.
+pub fn forget(name: &'static str, window: &mut Window, cx: &mut App) {
+    let Some(pictures) = cx.try_global::<Pictures>() else { return };
+    if !pictures.images.keys().any(|(n, _)| *n == name) {
+        return;
+    }
+    let pictures = cx.global_mut::<Pictures>();
+    let kept: Vec<_> = pictures.images.keys().filter(|(n, _)| *n == name).copied().collect();
+    for key in kept {
+        if let Some(Some(image)) = pictures.images.remove(&key) {
+            window.drop_image(image).ok();
+        }
+    }
+}
+
+/// Whether the picture `name` is held, in any colour.
+pub fn holds(name: &'static str, cx: &App) -> bool {
+    cx.try_global::<Pictures>().is_some_and(|p| p.images.keys().any(|(n, _)| *n == name))
 }
 
 /// A drawn bitmap (BGRA, straight alpha, as the platform draws them) as

@@ -1578,6 +1578,11 @@ impl Render for SetupWizard {
         if self.opening && !at_opening {
             self.enter(cx);
         }
+        // The poster is drawn only under the film's page: once that has
+        // scrolled away it goes, CPU and GPU copies (about 13 MB).
+        if !(self.opening && y < h) {
+            merlin_ui::artwork::forget("setup-flight-poster", window, cx);
+        }
         if let Some(film) = &self.film {
             let wanted = (at_opening, at_opening && !self.muted);
             if self.film_in_view != Some(wanted) {

@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::accesskit::{Action, Node, NodeId, Role as AxRole, Toggled, TreeUpdate};
@@ -206,4 +207,24 @@ fn the_caret_blinks_then_rests(cx: &mut TestAppContext) {
     cx.deactivate_window();
     redraws(cx, &field, blink);
     assert_eq!(redraws(cx, &field, blink * 20), 0, "a background window's caret doesn't blink");
+}
+
+#[gpui::test]
+fn a_forgotten_picture_is_let_go(cx: &mut TestAppContext) {
+    // A bundled picture, drawn as it is and in a colour.
+    const DOT: &[u8] = include_bytes!("../../../../apps/browser/src/components/start/merlin-prompt@2x.png");
+    let (_, cx) = cx.add_window_view(|_, cx| Gallery::new(cx));
+    cx.update(|window, cx| {
+        let plain = merlin_ui::artwork::picture("test-dot", DOT, None, cx).expect("the picture decodes");
+        let inked = merlin_ui::artwork::picture("test-dot", DOT, Some(merlin_theme::Rgba::hex(0xFF0000)), cx);
+        assert!(inked.is_some());
+        let again = merlin_ui::artwork::picture("test-dot", DOT, None, cx).expect("kept");
+        assert!(Arc::ptr_eq(&plain, &again), "a shown picture is decoded once");
+        assert!(merlin_ui::artwork::holds("test-dot", cx));
+        merlin_ui::artwork::forget("test-dot", window, cx);
+        assert!(!merlin_ui::artwork::holds("test-dot", cx), "forgetting lets go of every colour");
+        let fresh = merlin_ui::artwork::picture("test-dot", DOT, None, cx).expect("decoded again");
+        assert!(!Arc::ptr_eq(&plain, &fresh), "drawing it again decodes it again");
+        merlin_ui::artwork::forget("absent", window, cx);
+    });
 }
