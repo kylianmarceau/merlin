@@ -3016,6 +3016,15 @@ impl PlatformWindow for MacWindow {
                 "transaction_presents_handed_off": state.renderer.transaction_presents_handed_off(),
                 "unpresented_frames": state.unpresented_frames,
                 "layouts_held_for_present": state.layouts_held_for_present,
+                "drawables_parked": if state.drawable_parking.is_occlusion_parked() {
+                    "occlusion"
+                } else if state.drawable_parking.is_idle_parked() {
+                    "idle"
+                } else {
+                    "no"
+                },
+                "idle_park_scheduled": state.idle_park_scheduled,
+                "since_last_frame_ms": state.last_frame_at.elapsed().as_millis() as u64,
                 "deferred_presents_pending": state.deferred_presents.len(),
                 "deferred_presents_presented": state.deferred_presents.presented(),
                 "deferred_presents_superseded": state.deferred_presents.superseded(),

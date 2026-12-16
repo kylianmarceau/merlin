@@ -31,6 +31,7 @@ newest first:
 
 | Date | From | Change |
 |---|---|---|
+| 2026-12-16 | Merlin | The macOS window's `debug_state` also says whether its drawables are parked (for occlusion or idleness), whether an idle park is scheduled and how long since its last frame, so a benchmark can tell a window holding its full drawable pool at rest from one drawing |
 | 2026-12-11 | Merlin | `attributedSubstringForProposedRange:actualRange:` (macOS): no write through a NULL `actualRange`, which AppKit allows and which crashed the browser when the range asked for ran past the text; the string it returns is autoreleased instead of leaked |
 | 2026-12-10 | Merlin | `aria_hidden` (`Element::a11y_hidden`): an element and its subtree left out of the accessibility tree, as the window behind a modal sheet is |
 | 2026-12-09 | Merlin | `frame_tap::set_draw_hidden_windows`: a test instance's windows keep drawing while hidden or occluded, as the frame tap's do, so the e2e suite can see them draw behind other apps' windows |
