@@ -153,12 +153,16 @@ didn't, and neither result stands as measured:
 
 A second pair with these changes (gpui106) stopped both times when the
 benched window lost the front to the person using the Mac, as the bench
-requires the front for its idle samples. A third, on the packaged beta,
-waited for fifteen minutes without input and still lost the front at the
-first timed launch: the time without input had been spent watching a
-video. The next attempt also waits for no app to hold a video or audio
-assertion, and stops as soon as there is input. It is to be run again on
-an idle machine before Gate 5 is ticked.
+requires the front for its idle samples. Every attempt after that, on
+an idle Mac too, ended at the first timed launch in a beacon timeout: the
+window opened on `about:blank` and the interface never started. The
+bench's copy is signed with the hardened runtime and a new bundle ID every
+run, and it ran from `reports/` under Documents, where macOS held it
+reading its own bundle's fonts until someone answered a privacy prompt
+(its main thread sat in `getattrlist`; the same copy started at once from
+the temporary folder). The bench now keeps its copies and profiles in the
+temporary folder (`d3837ca`). The pair is to be run again on an idle
+machine before Gate 5 is ticked.
 
 Memory at rest after the New Tab entrance (+56 MiB) and back at one tab
 after 100 (+38 MiB) are higher in the GPUI app; neither row has a target,
