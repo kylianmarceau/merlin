@@ -203,6 +203,21 @@ against 135.8). The tab switch median is 1.5 ms over React's with a p95
 13 ms under it; the first pair had GPUI 3 ms ahead, so it is within the
 run-to-run spread, and is to be read again with the memory fix.
 
+### Gate 5, third pair, 2026-12-16 (`reports/gpui/gate5f-rn`, `gate5f-gpui`)
+
+The candidate with setup's poster let go (shell at `d6b0876`): warm launch
+719 against 654 ms, idle CPU after the New Tab entrance 0.56 against 0.55%,
+tab switch 20.5 (p95 26) against 18.5 ms (p95 28), 100 tabs 2,356 and 2,372
+against 2,317 and 2,326 MiB. Memory at rest is still over: 251.1 against
+271.1 MiB on the welcome screen, 172.6 against 221.1 MiB after the New Tab
+entrance, all of it in the browser process.
+
+GPUI's own window state at those readings (`MERLIN_BENCH_GPUI_STATE=1`)
+says the window had parked its drawables (1 by 1, idle, nothing pending),
+so the gap is not the drawable pool. It varies from run to run in the GPUI
+app alone: the New Tab reading has been 175, 176, 193, 220 and 221 MiB,
+where React's has stayed within 173 to 176.
+
 **Key press to field** (`tests/e2e/probe_keys.py`, twenty presses, `:` at
 the page to the command field taking keys, then a key to it showing):
 
