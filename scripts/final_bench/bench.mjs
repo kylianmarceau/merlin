@@ -38,7 +38,8 @@ const OUT = await realpath(resolve(args.out));
 // until someone answers a privacy prompt, and each run's copy has a new
 // bundle ID that has never been answered for. The same output folder keeps
 // the same work folder, so its template profiles are reused.
-const WORK = args.work ? resolve(args.work) : join(tmpdir(), "merlin-bench", OUT.replace(/[^\w.-]+/g, "_"));
+// Its real path, as the processes' command lines show it (/private/var...).
+const WORK = args.work ? resolve(args.work) : join(await realpath(tmpdir()), "merlin-bench", OUT.replace(/[^\w.-]+/g, "_"));
 await mkdir(WORK, { recursive: true });
 const ROUNDS = Number(args.rounds), LAUNCHES = Number(args.launches);
 const SUITES = new Set(args.suites.split(","));
