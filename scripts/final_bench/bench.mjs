@@ -929,7 +929,14 @@ async function suiteRelease(B) {
       const id = newId("launch"), trace = join(OUT, `startup-${pass}.log`);
       await writeFile(trace, "");
       const t0 = await d.launch({ url: cards(id), profile: runProfile, trace });
-      const fcp = await paint(id), windowAt = await d.windowAt;
+      const fcp = await paint(id).catch(async error => {
+        // Says what was running when the page never painted.
+        const procs = (await run("pgrep", ["-fl", B.app + "/"]).catch(() => ({ stdout: "" }))).stdout.trim();
+        log(`launch ${pass} never painted: pid ${d.pid}, window ${await d.windowAt}, ` +
+          `beacons ${JSON.stringify(beacons.filter(b => b.id === id))}, trace ${JSON.stringify(await readFile(trace, "utf8").catch(() => ""))}\n${procs}`);
+        throw error;
+      });
+      const windowAt = await d.windowAt;
       if (!windowAt) throw Error("No visible browser window recorded");
       const traceEnd = Date.now() + 15000;
       let appeared;
