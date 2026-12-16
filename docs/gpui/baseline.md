@@ -218,6 +218,19 @@ so the gap is not the drawable pool. It varies from run to run in the GPUI
 app alone: the New Tab reading has been 175, 176, 193, 220 and 221 MiB,
 where React's has stayed within 173 to 176.
 
+### Gate 5, fourth pair, 2026-12-17 (`reports/gpui/gate5g-rn`, `gate5g-gpui`)
+
+The candidate that flushes the transaction when it parks (`5064b0c`): warm
+launch 733 against 662 ms, idle CPU after the New Tab entrance 0.57 against
+0.55%, tab switch 23 (p95 28) against 20 ms (p95 27), 100 tabs 2,401 and
+2,410 against 2,351 and 2,359 MiB, 15 minutes after closing 99 tabs 394.5
+against 335.5 MiB. The welcome screen is now level, 250.2 against 252.0 MiB
+(browser process 193.8 against 195.5). The New Tab page is not: 189.5
+against 222.3 MiB, browser process 126.4 against 160.2. Short runs of the
+same candidate with GPUI's window state written every second read it at
+177.3 and 177.5 MiB, so the next runs check whether that writer is what
+let the window park.
+
 **Key press to field** (`tests/e2e/probe_keys.py`, twenty presses, `:` at
 the page to the command field taking keys, then a key to it showing):
 
