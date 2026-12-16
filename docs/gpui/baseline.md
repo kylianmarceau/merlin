@@ -153,8 +153,12 @@ didn't, and neither result stands as measured:
 
 A second pair with these changes (gpui106) stopped both times when the
 benched window lost the front to the person using the Mac, as the bench
-requires the front for its idle samples. It is to be run again on an idle
-machine before Gate 5 is ticked.
+requires the front for its idle samples. A third, on the packaged beta,
+waited for fifteen minutes without input and still lost the front at the
+first timed launch: the time without input had been spent watching a
+video. The next attempt also waits for no app to hold a video or audio
+assertion, and stops as soon as there is input. It is to be run again on
+an idle machine before Gate 5 is ticked.
 
 Memory at rest after the New Tab entrance (+56 MiB) and back at one tab
 after 100 (+38 MiB) are higher in the GPUI app; neither row has a target,

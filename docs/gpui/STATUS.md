@@ -359,7 +359,10 @@ permissions and macOS 14.
   - the packaged app passed 223 e2e tests (the 15 picture-in-picture and
     desktop ones skipped while the Mac was in use) with one failure:
     `test_a_swipe_over_the_strip_slides_too` timed out waiting for Work
-    to slide in, once; it passed in five runs of the module on its own;
+    to slide in, once. Its 160-point swipe is a sixth of the strip, so it
+    switched only by speed, which the harness's polled steps lose under
+    load; it now swipes two fifths of the strip and passed five runs, two
+    of them under CPU load;
   - the packager's freshness check warns that Chromium 159.0.8154.34 lags
     Mac Stable (160.0.8195.19), which the notes then open with.
   Packaging with the release signing identity, uploading the draft and
