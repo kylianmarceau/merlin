@@ -168,6 +168,41 @@ Memory at rest after the New Tab entrance (+56 MiB) and back at one tab
 after 100 (+38 MiB) are higher in the GPUI app; neither row has a target,
 and both are left to measure again with the second pair.
 
+### Gate 5, second pair, 2026-12-16, AC power (`reports/gpui/gate5e-rn`, `gate5e-gpui`)
+
+The same suite on an idle Mac, React 0.5.36 then the packaged beta
+(`dist/0.6.0-beta.1`, shell at `614b56e`, with the caret's rest), the
+bench at `f3c2b1b`:
+
+| Measurement | Must | 0.5.36 | GPUI |
+|---|---|---:|---:|
+| Warm launch to first window (median of 5) | ≤ baseline | 726 ms (p95 766) | 651 ms (p95 720) |
+| Warm launch, shell content from process start | | 578 ms | 543 ms |
+| Memory at rest, welcome screen | ≤ baseline | 251.9 MiB | 266.2 MiB |
+| Memory at rest, after the New Tab entrance | ≤ baseline | 173.6 MiB | 220.1 MiB |
+| Idle CPU, welcome screen visible | | 0.11% | 0.04% |
+| Idle CPU after the New Tab entrance | ≤ baseline | 0.56% | 0.52% |
+| Idle CPU, static page settled | | 0.23% | 0.22% |
+| Tab switch, request to second frame (ten tabs, median of 12) | ≤ baseline | 22.5 ms (p95 40) | 24 ms (p95 27) |
+| Memory with 10 tabs | | 529.5 MiB | 522.8 MiB |
+| Memory with 100 tabs (two cycles) | ≤ baseline + 1% | 2,357.1, 2,382.9 MiB | 2,305.5, 2,307.2 MiB |
+| Tab open to first paint (99 tabs, median) | | 62.7 ms (p95 82.6) | 65.4 ms (p95 66.3) |
+| Back to one tab, 15 minutes after closing 99 | | 366.1 MiB | 304.2 MiB |
+
+The welcome screen's race is gone (both near 250 MiB) and the caret's
+rest brought idle CPU after the New Tab entrance under React's. Launch and
+100 tabs meet their targets again.
+
+Memory at rest does not: the GPUI app holds 14 MiB more on the welcome
+screen and 46 MiB more after the New Tab entrance, as the first pair's
+56 MiB did. It is all in the browser process, where the shell lives
+(112.5 against 156.3 MiB on the New Tab page), and mostly while the window
+is on screen: with the window behind others the same page measured 102.7
+against 108.3 MiB. Once a page is showing, the gap is 10 MiB (126.0
+against 135.8). The tab switch median is 1.5 ms over React's with a p95
+13 ms under it; the first pair had GPUI 3 ms ahead, so it is within the
+run-to-run spread, and is to be read again with the memory fix.
+
 **Key press to field** (`tests/e2e/probe_keys.py`, twenty presses, `:` at
 the page to the command field taking keys, then a key to it showing):
 

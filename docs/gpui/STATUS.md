@@ -343,10 +343,12 @@ permissions and macOS 14.
   on the welcome screen was a race in the bench, which read the film's
   renderer just as it was let go, in either shell; the bench now waits
   35 s. Idle CPU after the New Tab entrance was the caret redrawing the
-  window twice a second; it now rests after ten seconds. The second pair,
-  with both changes, needs an idle Mac: the bench takes the front for its
-  idle samples, and stopped both times it was tried while the Mac was in
-  use.
+  window twice a second; it now rests after ten seconds. The second pair
+  (2026-12-16, after the bench was fixed to keep its copies out of
+  Documents) meets launch, idle CPU and 100 tabs, but memory at rest is
+  still over React's: 14 MiB on the welcome screen and 46 MiB after the
+  New Tab entrance, in the browser process and mostly while the window is
+  on screen. The tab switch median is within the run-to-run spread.
 
 ## Phase 6: beta
 
