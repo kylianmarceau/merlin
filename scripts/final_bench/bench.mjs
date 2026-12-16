@@ -939,6 +939,13 @@ async function suiteRelease(B) {
             "JSON.stringify(performance.getEntriesByType('paint').map(e => e.name))].join(' ')"),
           sleep(3000).then(() => "no answer")]).catch(e => String(e)));
         log(`tabs ${JSON.stringify(tabs)} states ${JSON.stringify(states)}`);
+        // MERLIN_BENCH_WINDOWS=<tool> lists the app's windows and keeps a picture of each.
+        if (process.env.MERLIN_BENCH_WINDOWS) {
+          const listed = (await run(process.env.MERLIN_BENCH_WINDOWS, [String(d.pid)]).catch(e => ({ stdout: String(e) }))).stdout.trim();
+          log(`windows\n${listed}`);
+          for (const line of listed.split("\n").filter(l => / onscreen true /.test(l)))
+            await run("screencapture", ["-x", "-o", "-l", line.split(" ")[0], join(OUT, `window-${line.split(" ")[0]}.png`)]).catch(() => {});
+        }
         log(`launch ${pass} never painted: pid ${d.pid}, window ${await d.windowAt}, ` +
           `beacons ${JSON.stringify(beacons.filter(b => b.id === id))}, trace ${JSON.stringify(await readFile(trace, "utf8").catch(() => ""))}\n${procs}`);
         throw error;
