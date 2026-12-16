@@ -15,7 +15,7 @@ import { createServer } from "node:http";
 import { createReadStream, statSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, writeFile, appendFile, rm, copyFile, access, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { CDP } from "../lib/cdp.mjs";
 
@@ -32,7 +32,13 @@ for (let i = 2; i < process.argv.length; i++) {
 if (!args.out) throw Error("--out DIR required");
 await mkdir(resolve(args.out), { recursive: true });
 const OUT = await realpath(resolve(args.out));
-const WORK = join(OUT, "work");
+// The browsers' copies, profiles and startup traces live outside the output
+// folder: macOS holds an app with the hardened runtime that reads a folder
+// under Documents (as the release suite's copy would, from its own bundle)
+// until someone answers a privacy prompt, and each run's copy has a new
+// bundle ID that has never been answered for. The same output folder keeps
+// the same work folder, so its template profiles are reused.
+const WORK = args.work ? resolve(args.work) : join(tmpdir(), "merlin-bench", OUT.replace(/[^\w.-]+/g, "_"));
 await mkdir(WORK, { recursive: true });
 const ROUNDS = Number(args.rounds), LAUNCHES = Number(args.launches);
 const SUITES = new Set(args.suites.split(","));
@@ -926,7 +932,7 @@ async function suiteRelease(B) {
     const launches = [], runProfile = join(profile, "normal");
     const missingShell = [];
     for (let pass = 0; pass <= LAUNCHES; pass++) {
-      const id = newId("launch"), trace = join(OUT, `startup-${pass}.log`);
+      const id = newId("launch"), trace = join(WORK, `startup-${pass}.log`);
       await writeFile(trace, "");
       const t0 = await d.launch({ url: cards(id), profile: runProfile, trace });
       const fcp = await paint(id).catch(async error => {
@@ -959,6 +965,7 @@ async function suiteRelease(B) {
         if (!appeared) await sleep(50);
       } while (!appeared && Date.now() < traceEnd);
       if (!appeared) missingShell.push(pass);
+      await copyFile(trace, join(OUT, `startup-${pass}.log`)).catch(() => {});
       const sample = { windowMs: windowAt - t0, fcpMs: fcp - t0, shellFromProcessStartMs: appeared ? Number(appeared[1]) : null };
       const tabs = await d.tabs();
       const target = tabs.find(tab => tab.url === cards(id));
