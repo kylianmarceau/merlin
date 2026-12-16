@@ -270,6 +270,8 @@ class Driver {
         await rm(join(profile, "ud", "DevToolsActivePort"), { force: true });
         argv.push(`--user-data-dir=${profile}/ud`, "--remote-debugging-port=0", ...fresh, "--window-size=1150,780");
         if (trace) env.push(`MERLIN_STARTUP_TRACE=${trace}`);
+        // MERLIN_BENCH_GPUI_STATE=1: the GPUI shell's account of its windows, kept beside each reading.
+        if (process.env.MERLIN_BENCH_GPUI_STATE === "1") env.push(`MERLIN_GPUI_STATE=${profile}/gpui-state.json`);
       } else argv.push(`--user-data-dir=${profile}/ud`, `--remote-debugging-port=${this.port}`, "--remote-allow-origins=*", ...CHROMIUM_FRESH);
       if (restore) argv.push("--restore-last-session");
     } else if (B.key === "brave") {
@@ -851,10 +853,13 @@ async function suiteRelease(B) {
       samples.push(await memory(B, d.pid));
     }
     await write("footprint", { label, ...data, medianMiB: median(samples.map(s => s.total_mb)), samples });
+    const tag = `${label}${data.tabs ? `-${data.tabs}` : ""}${data.cycle ? `-c${data.cycle}` : ""}`;
+    if (process.env.MERLIN_BENCH_GPUI_STATE === "1")
+      await copyFile(join(d.profile, "gpui-state.json"), join(OUT, `gpui-state-${tag}.json`)).catch(() => {});
     // MERLIN_BENCH_VMMAP=1 keeps the browser process's regions beside each reading.
     if (process.env.MERLIN_BENCH_VMMAP === "1") {
       const { stdout } = await run("vmmap", ["-summary", String(d.pid)], { maxBuffer: 1 << 24 }).catch(e => ({ stdout: String(e) }));
-      await writeFile(join(OUT, `vmmap-${label}${data.tabs ? `-${data.tabs}` : ""}${data.cycle ? `-c${data.cycle}` : ""}.txt`), stdout);
+      await writeFile(join(OUT, `vmmap-${tag}.txt`), stdout);
     }
   };
   // Record focus with the sample: an app hidden or covered by the tester can
