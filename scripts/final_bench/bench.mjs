@@ -932,6 +932,13 @@ async function suiteRelease(B) {
       const fcp = await paint(id).catch(async error => {
         // Says what was running when the page never painted.
         const procs = (await run("pgrep", ["-fl", B.app + "/"]).catch(() => ({ stdout: "" }))).stdout.trim();
+        const tabs = await Promise.race([d.tabs(), sleep(3000).then(() => "no answer")]).catch(e => String(e));
+        const states = [];
+        for (const tab of Array.isArray(tabs) ? tabs : []) states.push(await Promise.race([
+          d.eval(tab.id, "[location.href, document.readyState, document.visibilityState, document.hasFocus(), " +
+            "JSON.stringify(performance.getEntriesByType('paint').map(e => e.name))].join(' ')"),
+          sleep(3000).then(() => "no answer")]).catch(e => String(e)));
+        log(`tabs ${JSON.stringify(tabs)} states ${JSON.stringify(states)}`);
         log(`launch ${pass} never painted: pid ${d.pid}, window ${await d.windowAt}, ` +
           `beacons ${JSON.stringify(beacons.filter(b => b.id === id))}, trace ${JSON.stringify(await readFile(trace, "utf8").catch(() => ""))}\n${procs}`);
         throw error;
