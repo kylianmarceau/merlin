@@ -124,6 +124,7 @@ pub(super) fn park_layer(
     );
     if let Some(parked_size) = parking.park(current) {
         renderer.update_drawable_size(parked_size);
+        hand_over_now();
         parking.release_pool(instance_buffer_pool);
     }
 }
@@ -143,10 +144,20 @@ pub(super) fn park_layer_idle(
     );
     if let Some(parked_size) = parking.park_idle(current) {
         renderer.update_drawable_size(parked_size);
+        hand_over_now();
         parking.release_pool(instance_buffer_pool);
         return true;
     }
     false
+}
+
+/// Sends the new drawable size to the render server now. The pooled
+/// drawables of the old size go only once it has the change, which on an
+/// idle window, with nothing else to commit, came seconds later or not
+/// before the next frame: a parked New Tab window still held two or three
+/// full-window drawables (about 30 MB) when its memory was read.
+fn hand_over_now() {
+    objc2_quartz_core::CATransaction::flush();
 }
 
 pub(super) fn unpark_layer(parking: &mut DrawableParking, renderer: &mut Renderer) -> bool {
