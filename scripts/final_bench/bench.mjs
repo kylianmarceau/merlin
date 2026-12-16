@@ -851,6 +851,11 @@ async function suiteRelease(B) {
       samples.push(await memory(B, d.pid));
     }
     await write("footprint", { label, ...data, medianMiB: median(samples.map(s => s.total_mb)), samples });
+    // MERLIN_BENCH_VMMAP=1 keeps the browser process's regions beside each reading.
+    if (process.env.MERLIN_BENCH_VMMAP === "1") {
+      const { stdout } = await run("vmmap", ["-summary", String(d.pid)], { maxBuffer: 1 << 24 }).catch(e => ({ stdout: String(e) }));
+      await writeFile(join(OUT, `vmmap-${label}${data.tabs ? `-${data.tabs}` : ""}${data.cycle ? `-c${data.cycle}` : ""}.txt`), stdout);
+    }
   };
   // Record focus with the sample: an app hidden or covered by the tester can
   // suppress animation and give a misleading visible-window result.
