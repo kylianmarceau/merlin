@@ -63,6 +63,9 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
             log::error!("setup's typeface didn't load: {error:#}");
         }
         on_launch(cx);
+        if let Some(path) = std::env::var_os("MERLIN_GPUI_STATE") {
+            write_state_every_second(std::path::PathBuf::from(path), cx);
+        }
         if std::env::var_os("MERLIN_GPUI_GALLERY").is_some_and(|v| v == "1") {
             open_gallery(cx);
         }
@@ -161,4 +164,22 @@ fn deliver(cx: &mut App) {
             view.update(cx, |view, cx| view.handle_event(event, window, cx));
         });
     }
+}
+
+/// `MERLIN_GPUI_STATE=<file>`: GPUI's own account of its windows (their
+/// frames, drawables and presents), written once a second, so a benchmark
+/// can say why a window holds the memory it does.
+fn write_state_every_second(path: std::path::PathBuf, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(merlin_theme::motion::duration::STATE_REPORT).await;
+            let state = cx.update(|cx| cx.debug_state());
+            let text = serde_json::to_string_pretty(&state).unwrap_or_default();
+            let temporary = path.with_extension("tmp");
+            if std::fs::write(&temporary, text).is_ok() {
+                std::fs::rename(&temporary, &path).ok();
+            }
+        }
+    })
+    .detach();
 }

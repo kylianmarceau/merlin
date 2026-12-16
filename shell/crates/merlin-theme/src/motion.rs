@@ -64,6 +64,8 @@ pub mod duration {
     /// last focused, typed in or moved through, as GTK's does: each blink
     /// redraws the window, which an idle New Tab shouldn't spend energy on.
     pub const CARET_BLINK_STOP: Duration = ms(10_000);
+    /// How often `MERLIN_GPUI_STATE` writes GPUI's account of its windows.
+    pub const STATE_REPORT: Duration = ms(1000);
     /// Native prompts ignore answers for their first half second.
     pub const PROMPT_ARM: Duration = ms(550);
     /// The address glow waits for a lasting load, then sweeps out when it ends.
