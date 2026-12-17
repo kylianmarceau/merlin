@@ -917,6 +917,22 @@ impl MetalRenderer {
         self.drawn_surfaces.restore();
     }
 
+    /// Marks the sprite atlas volatile for a window parked for idleness
+    /// ([`MetalAtlas::park`]); drawing restores it.
+    pub fn park_atlas(&mut self) {
+        self.sprite_atlas.park();
+    }
+
+    /// Makes the sprite atlas ordinary again ([`MetalAtlas::unpark`]).
+    pub fn unpark_atlas(&mut self) {
+        self.sprite_atlas.unpark();
+    }
+
+    #[allow(missing_docs)]
+    pub fn atlas_parked(&self) -> bool {
+        self.sprite_atlas.is_parked()
+    }
+
     #[allow(missing_docs)]
     pub fn volatile_surfaces(&self) -> usize {
         self.drawn_surfaces.volatile()
@@ -934,7 +950,9 @@ impl MetalRenderer {
 
     #[allow(missing_docs)]
     pub fn drawable_count(&self) -> Option<usize> {
-        self.layer.as_ref().map(|layer| layer.maximumDrawableCount())
+        self.layer
+            .as_ref()
+            .map(|layer| layer.maximumDrawableCount())
     }
 
     pub fn update_drawable_size(&mut self, size: Size<DevicePixels>) {

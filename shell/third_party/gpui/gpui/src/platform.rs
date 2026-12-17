@@ -2030,6 +2030,14 @@ pub trait PlatformAtlas {
     ) -> Result<Option<AtlasTile>>;
     fn remove(&self, key: &AtlasKey);
 
+    /// Readies the atlas for a frame. True if its contents were lost since
+    /// the last frame (a platform may let the system take a parked window's
+    /// atlas), so the frame must draw every view again, not replay cached
+    /// tiles.
+    fn restore_for_frame(&self) -> bool {
+        false
+    }
+
     #[allow(missing_docs)]
     fn accepts_half_float_images(&self) -> bool {
         false

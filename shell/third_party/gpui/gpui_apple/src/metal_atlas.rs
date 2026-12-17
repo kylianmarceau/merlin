@@ -9,8 +9,8 @@ use gpui::{
 };
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::{
-    MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLStorageMode, MTLTexture,
-    MTLTextureDescriptor, MTLTextureUsage,
+    MTLDevice, MTLOrigin, MTLPixelFormat, MTLPurgeableState, MTLRegion, MTLResource, MTLSize,
+    MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use parking_lot::Mutex;
 use std::{
@@ -125,9 +125,36 @@ impl MetalAtlas {
             polychrome_textures: AtlasTextureList::default(),
             gpu_reads: Arc::default(),
             retired_tiles: VecDeque::new(),
+            parked: false,
+            lost_unseen: false,
             #[cfg(test)]
             retired_tiles_examined: 0,
         })))
+    }
+
+    /// Marks every texture volatile, for a window parked for idleness: the
+    /// system may then take their memory, which no longer counts against
+    /// the app. Any use of the atlas restores them first ([`Self::unpark`]).
+    pub(crate) fn park(&self) {
+        let mut state = self.0.lock();
+        if state.backend.parked {
+            return;
+        }
+        state.backend.parked = true;
+        state.backend.set_purgeable(MTLPurgeableState::Volatile);
+    }
+
+    /// Makes the textures [`Self::park`] marked ordinary again. If the
+    /// system emptied any, every tile is gone: the atlas starts again empty,
+    /// and the next frame must draw everything again rather than replay
+    /// cached tiles ([`PlatformAtlas::restore_for_frame`]).
+    pub(crate) fn unpark(&self) {
+        unpark_state(&mut self.0.lock());
+    }
+
+    #[allow(missing_docs)]
+    pub(crate) fn is_parked(&self) -> bool {
+        self.0.lock().backend.parked
     }
 
     pub(crate) fn gpu_reads(&self) -> Arc<AtlasGpuReads> {
@@ -151,7 +178,20 @@ impl MetalAtlas {
         &self,
         id: AtlasTextureId,
     ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
-        Some(self.0.lock().backend.texture(id)?.metal_texture.clone())
+        let mut state = self.0.lock();
+        unpark_state(&mut state);
+        Some(state.backend.texture(id)?.metal_texture.clone())
+    }
+}
+
+fn unpark_state(state: &mut AtlasState<MetalAtlasTextures>) {
+    if !state.backend.parked {
+        return;
+    }
+    state.backend.parked = false;
+    if state.backend.set_purgeable(MTLPurgeableState::NonVolatile) {
+        state.clear(|textures| textures.drop_every_texture());
+        state.backend.lost_unseen = true;
     }
 }
 
@@ -223,6 +263,10 @@ struct MetalAtlasTextures {
     polychrome_textures: AtlasTextureList<MetalAtlasTexture>,
     gpu_reads: Arc<AtlasGpuReads>,
     retired_tiles: VecDeque<(u64, AtlasTile)>,
+    /// Whether the textures are volatile ([`MetalAtlas::park`]).
+    parked: bool,
+    /// Whether the system emptied them and no frame has drawn since.
+    lost_unseen: bool,
     #[cfg(test)]
     retired_tiles_examined: usize,
 }
@@ -233,7 +277,15 @@ impl PlatformAtlas for MetalAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
-        self.0.lock().get_or_insert_with(key, build)
+        let mut state = self.0.lock();
+        unpark_state(&mut state);
+        state.get_or_insert_with(key, build)
+    }
+
+    fn restore_for_frame(&self) -> bool {
+        let mut state = self.0.lock();
+        unpark_state(&mut state);
+        std::mem::take(&mut state.backend.lost_unseen)
     }
 
     fn remove(&self, key: &AtlasKey) {
@@ -250,6 +302,27 @@ impl PlatformAtlas for MetalAtlas {
 }
 
 impl MetalAtlasTextures {
+    /// Sets every texture's purgeable state; true if any had been emptied.
+    fn set_purgeable(&mut self, state: MTLPurgeableState) -> bool {
+        let mut emptied = false;
+        for texture in self
+            .monochrome_textures
+            .textures
+            .iter()
+            .chain(self.polychrome_textures.textures.iter())
+            .flatten()
+        {
+            emptied |= texture.metal_texture.setPurgeableState(state) == MTLPurgeableState::Empty;
+        }
+        emptied
+    }
+
+    fn drop_every_texture(&mut self) {
+        self.monochrome_textures = AtlasTextureList::default();
+        self.polychrome_textures = AtlasTextureList::default();
+        self.retired_tiles.clear();
+    }
+
     fn insert_upload(
         &mut self,
         kind: AtlasTextureKind,

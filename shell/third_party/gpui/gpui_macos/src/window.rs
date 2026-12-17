@@ -3025,6 +3025,7 @@ impl PlatformWindow for MacWindow {
                 },
                 "idle_park_scheduled": state.idle_park_scheduled,
                 "volatile_surfaces": state.renderer.volatile_surfaces(),
+                "atlas_parked": state.renderer.atlas_parked(),
                 "refused_surfaces": state.renderer.refused_surfaces(),
                 "surfaces_drawn_before_park": state.renderer.surfaces_drawn_before_park(),
                 "maximum_drawable_count": state.renderer.drawable_count(),

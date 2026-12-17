@@ -2569,7 +2569,10 @@ impl Window {
                                 window
                                     .window_profiler
                                     .record_frame_signal(request_frame_options.signal_at);
-                                if force_render {
+                                // An atlas the system emptied while the window was
+                                // parked is drawn again from scratch too.
+                                let atlas_lost = window.sprite_atlas.restore_for_frame();
+                                if force_render || atlas_lost {
                                     // Bypass cached view reuse so we don't replay stale
                                     // atlas tile references after a GPU device recovery.
                                     window.force_render_epoch =
@@ -7112,27 +7115,33 @@ impl Window {
 
         let accepts_half_floats = self.sprite_atlas.accepts_half_float_images();
         let params = image_atlas_params(&data, frame_index, accepts_half_floats);
-        let Some(tile) = self.sprite_atlas.get_or_insert_with(params.into(), &mut || {
-            // An image without its pixels (`RenderImage::without_pixels`)
-            // that this atlas lacks is decoded again.
-            if let Some(reloaded) = data.reload() {
+        let Some(tile) = self
+            .sprite_atlas
+            .get_or_insert_with(params.into(), &mut || {
+                // An image without its pixels (`RenderImage::without_pixels`)
+                // that this atlas lacks is decoded again.
+                if let Some(reloaded) = data.reload() {
+                    let bytes = if accepts_half_floats {
+                        reloaded
+                            .as_bytes(frame_index)
+                            .map(|bytes| Cow::Owned(bytes.to_vec()))
+                    } else {
+                        reloaded
+                            .bgra8_bytes(frame_index)
+                            .map(|bytes| Cow::Owned(bytes.into_owned()))
+                    };
+                    return Ok(bytes.map(|bytes| (reloaded.size(frame_index), bytes)));
+                }
                 let bytes = if accepts_half_floats {
-                    reloaded.as_bytes(frame_index).map(|bytes| Cow::Owned(bytes.to_vec()))
+                    data.as_bytes(frame_index).map(Cow::Borrowed)
                 } else {
-                    reloaded.bgra8_bytes(frame_index).map(|bytes| Cow::Owned(bytes.into_owned()))
+                    data.bgra8_bytes(frame_index)
                 };
-                return Ok(bytes.map(|bytes| (reloaded.size(frame_index), bytes)));
-            }
-            let bytes = if accepts_half_floats {
-                data.as_bytes(frame_index).map(Cow::Borrowed)
-            } else {
-                data.bgra8_bytes(frame_index)
-            };
-            Ok(Some((
-                data.size(frame_index),
-                bytes.expect("It's the caller's job to pass a valid frame index"),
-            )))
-        })?
+                Ok(Some((
+                    data.size(frame_index),
+                    bytes.expect("It's the caller's job to pass a valid frame index"),
+                )))
+            })?
         else {
             return Ok(());
         };
