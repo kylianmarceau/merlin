@@ -419,3 +419,47 @@ permissions and macOS 14.
 
 **Gate 6** is the maintainer's approval. Met: the maintainer approved it
 on 2026-12-17, after the beta was published.
+
+## Phase 7: cutover and clean-up
+
+- [x] `rn-shell-final` tags `main` as it was (`c2ed952`), the last React
+  Native code; `gpui-shell` is merged into `main` (`f3b4d29`).
+- [x] The React Native app is deleted (`c4b7f85`): `apps/browser`'s source,
+  Metro, Babel and TypeScript configuration and its Xcode host and Pods;
+  the packages' TypeScript, podspecs, Expo configs and the Swift only React
+  Native used; `pnpm-patches/`, `pnpm-workspace.yaml` and every React, React
+  Native, Expo and Hermes dependency; `scripts/build_react_shell.sh` and
+  assembly's `--shell react`. The Swift D8 kept moved to `shell/native`
+  (`MerlinNative`, with the Dock tile and its `AppIcons.swift` in
+  `shell/native/docktile`), the app's resources to `shell/resources` and
+  the pictures compiled into the shell to `shell/assets` (`e064053`,
+  `ea82103`). NOTICE credits Ardia in the Rust ports, which now carry their
+  own notices.
+- [x] `check.sh` and CI no longer install or run pnpm, and the root
+  `package.json` has no `ui:*` scripts. Node only parses the benchmark and
+  page scripts; the product build needs none.
+- [x] The engine batch (`880662d`): the overlay's `merlin_react_*` files are
+  `merlin_shell_*`, `--merlin-react-shell` is `--merlin-shell` (in
+  `merlin_shell_bridge_mac.mm` and patch 0094), the patches that include
+  them follow, and the ABI headers moved to `shell/include`. Every patch
+  applies to 159.0.8154.34 (`verify_patches.sh`). Not rebuilt: the engine is
+  built from the maintainer's checkout, whose overlay link points there.
+  Until every engine in use is rebuilt, the shell passes both flag names;
+  each engine ignores the one it doesn't know. Drop `--merlin-react-shell`
+  from `merlin-abi/src/entry.rs` after the rebuild.
+- [x] The docs describe the GPUI shell (`a7c6e17`): `README.md`,
+  `docs/ARCHITECTURE.md`, `TESTING.md`, `RELEASE.md`, `UPSTREAM.md`,
+  `CAPABILITIES.md`, `tests/e2e/README.md`, the new `shell/README.md` (the
+  React app's README, with the release checklist) and `DESIGN.md`, now in
+  `shell/crates/merlin-ui`. `PRIVACY.md` named nothing React.
+
+**Gate 7:**
+- [x] `scripts/check.sh` passes at `a7c6e17` with no pnpm, and the product
+  build runs no Node.
+- [x] The full e2e suite passes on `main`'s shell (`a7c6e17`, assembled
+  with the engine built before the renames, hence `--allow-stale`): 223
+  tests, 15 picture-in-picture and desktop ones skipped. The assembled app
+  has no Hermes, JavaScript bundle or React file.
+- [ ] A stable release ships: the maintainer's, after rebuilding the engine
+  from `main` (`scripts/apply_overlay.sh`, `scripts/build_release.sh`), which
+  the renamed overlay needs.
