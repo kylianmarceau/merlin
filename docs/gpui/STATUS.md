@@ -51,8 +51,9 @@ goes into phase 7's engine-change batch instead.
   import, the media player, formatting, security badges, prompts, clear
   data, icons and tab groups.
 - [x] `merlin-state`: the space manager.
-- [ ] `merlin-state`: the rest of `actions.ts`, as the features that need
-  it are ported.
+- [x] `merlin-state`: the rest of `actions.ts`, as the features that need
+  it are ported. Every feature in [PARITY.md](PARITY.md) is ported, so no
+  action is left waiting on one.
 - [x] `merlin-macos`: user defaults, SF Symbols, native pop-up menus.
 - [x] `merlin-macos`: root view appearance, accessibility display options
   and their changes, haptics, the release version, panics caught at the
