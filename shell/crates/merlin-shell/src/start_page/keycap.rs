@@ -1,0 +1,146 @@
+//! Two porcelain keys. Their rims stay put while the faces travel, so
+//! typing never shifts the surrounding page or the hit target.
+
+use gpui::{
+    AnyElement, App, CursorStyle, Entity, Focusable, ImageSource, Img, MouseButton, ObjectFit, Window, div, img, prelude::*,
+};
+use merlin_theme::tokens::{font, keycap as key};
+use merlin_ui::artwork::picture;
+use merlin_ui::field::TextField;
+use merlin_ui::press::Interaction;
+use merlin_ui::style::{Tokens, Weight, pt};
+
+use crate::address_field::OnEdit;
+
+// Transparent 2× layers rendered from the Keycap study, with the input
+// omitted. At full size the two keys are 478×84 and 88×84, 8 points apart.
+type Art = (&'static str, &'static [u8]);
+const SPACE_BASE: Art = ("keycap-space-base", include_bytes!("art/keycap/space-base.png"));
+const SPACE_FACE: Art = ("keycap-space-face", include_bytes!("art/keycap/space-face.png"));
+const GO_BASE: Art = ("keycap-go-base", include_bytes!("art/keycap/go-base.png"));
+const FALCON: Art = ("keycap-falcon", include_bytes!("art/keycap/go-falcon.png"));
+const RETURN: Art = ("keycap-return", include_bytes!("art/keycap/go-return.png"));
+const LOUPE: Art = ("keycap-loupe", include_bytes!("art/keycap/loupe.png"));
+
+pub(super) fn height(width: f32) -> f32 {
+    (width * key::HEIGHT / key::WIDTH).round().clamp(key::MIN_HEIGHT, key::HEIGHT)
+}
+
+fn layer((name, bytes): Art, cx: &mut App) -> Option<Img> {
+    picture(name, bytes, None, cx).map(|image| img(ImageSource::Render(image)).object_fit(ObjectFit::Fill))
+}
+
+// The base art has room on each side for its shadow. Keep that bleed
+// outside the key so the full visible face remains clickable.
+fn base(art: Art, width: f32, natural_width: f32, scale: f32, cx: &mut App) -> Option<Img> {
+    let bleed = key::BLEED_SIDE * width / natural_width;
+    layer(art, cx).map(|image| {
+        image
+            .absolute()
+            .top(pt(-key::BLEED_TOP * scale))
+            .left(pt(-bleed))
+            .w(pt(width + 2.0 * bleed))
+            .h(pt(key::BASE_HEIGHT * scale))
+    })
+}
+
+pub(super) fn render(
+    field: &Entity<TextField>,
+    ready: bool,
+    on_go: OnEdit,
+    width: f32,
+    press: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let h = height(width);
+    let scale = h / key::HEIGHT;
+    let go_width = (key::GO_WIDTH * scale).round();
+    let space_width = (width - go_width - (key::KEY_GAP * scale).round()).max(0.0);
+    let compact = width < key::COMPACT_WIDTH;
+    let font_size = (key::TYPE_SIZE * scale).round().max(font::size::CALLOUT);
+    let inset = if compact { key::COMPACT_INSET } else { (key::INSET * scale).round() };
+    let focus = field.focus_handle(cx);
+    let search_focus = focus.clone();
+    let space = div()
+        .id("keycap-space")
+        .group("keycap-space")
+        .relative()
+        .flex_none()
+        .w(pt(space_width))
+        .h(pt(h))
+        .cursor(CursorStyle::IBeam)
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&search_focus, cx))
+        .children(base(SPACE_BASE, space_width, key::SPACE_WIDTH, scale, cx))
+        .child(
+            div()
+                .id("keycap-surface")
+                .absolute()
+                .left_0()
+                .top(pt(key::TYPE_TRAVEL * scale * press))
+                .group_active("keycap-space", |face| face.top(pt(key::PRESS_TRAVEL * scale)))
+                .size_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .px(pt(inset))
+                .pb(pt(key::FACE_BOTTOM * scale))
+                .gap(pt(key::LOUPE_GAP * scale))
+                .children(layer(SPACE_FACE, cx).map(|image| image.absolute().inset_0().size_full()))
+                .when(!compact, |face| {
+                    face.children(layer(LOUPE, cx).map(|image| image.flex_none().size(pt(key::LOUPE * scale))))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_size(pt(font_size))
+                        .weight(Weight::Medium)
+                        .line_height(pt(font_size + key::LEADING))
+                        .child(field.clone()),
+                ),
+        );
+
+    let id = gpui::ElementId::from("start-go");
+    let interaction = Interaction::of(&id, window, cx);
+    let travel = if interaction.pressed(cx) {
+        key::PRESS_TRAVEL
+    } else if ready && interaction.hovered(cx) {
+        key::HOVER_TRAVEL
+    } else {
+        0.0
+    };
+    let go = div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label("Go")
+        .aria_disabled(!ready)
+        .relative()
+        .flex_none()
+        .w(pt(go_width))
+        .h(pt(h))
+        .when(ready, |key| key.cursor_pointer())
+        .children(base(GO_BASE, go_width, key::GO_WIDTH, scale, cx))
+        .children(
+            layer(if ready { RETURN } else { FALCON }, cx)
+                .map(|image| image.absolute().left_0().top(pt(travel * scale)).size_full()),
+        )
+        .on_click(move |_, window, cx| {
+            if ready {
+                on_go(window, cx);
+            } else {
+                window.focus(&focus, cx);
+            }
+        });
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .justify_between()
+        .w(pt(width))
+        .h(pt(h))
+        .child(space)
+        .child(interaction.wire(go, ready))
+        .into_any_element()
+}

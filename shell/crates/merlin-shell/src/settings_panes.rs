@@ -19,8 +19,8 @@ use gpui::{ElementId, FontWeight, MouseButton};
 use merlin_protocol::calls::Call;
 use merlin_protocol::vocabulary::{AppearanceAccent as Accent, AppearanceMode};
 use merlin_state::prefs::{
-    AddressBarPlace, BarSize, BookmarksBarWhen, CommandBarPlace, GLASS_DEFAULTS, InterfaceStyle, NewTabPosition, PAGE_FRAME,
-    SIDEBAR_WIDTH, ScrollBars, TabGlow, ToolbarColor,
+    AddressBarPlace, BarSize, BookmarksBarWhen, CommandBarPlace, GLASS_DEFAULTS, InterfaceStyle, NewTabDesign, NewTabPosition,
+    PAGE_FRAME, SIDEBAR_WIDTH, ScrollBars, TabGlow, ToolbarColor,
 };
 use merlin_state::workspace_theme::{MOST_STOPS, TEXTURES, WorkspaceTheme, to_hex, to_hsl};
 use merlin_theme::Theme;
@@ -512,7 +512,8 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
     // (`wideGallery`), with a rule between; the row's width is measured
     // as it is drawn.
     let wide = window.use_keyed_state("settings-gallery-wide", cx, |_, _| true);
-    let expand = liquid && *wide.read(cx);
+    let wide_gallery = *wide.read(cx);
+    let expand = liquid && wide_gallery;
     let schemes = [
         (AppearanceMode::System, "Auto", SCHEME_ART[0]),
         (AppearanceMode::Light, "Light", SCHEME_ART[1]),
@@ -528,7 +529,15 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
                     .h(pt(settings_geometry::MINI_HEIGHT))
                     .into_any_element()
             });
-            preview_tile(title, look.mode == mode, expand, art, move |cx| set_look(&model, cx, |a| a.mode = mode), window, cx)
+            preview_tile(
+                title,
+                look.mode == mode,
+                expand,
+                Preview::Wallpaper(art),
+                move |cx| set_look(&model, cx, |a| a.mode = mode),
+                window,
+                cx,
+            )
         })
         .collect();
     let theme = theme(cx).settings();
@@ -606,6 +615,27 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
     }));
     parts.push(pane.group("appearance", Some("Appearance"), None, rows, window, cx));
 
+    let new_tab = vec![
+        new_tab_designs(prefs.new_tab_design, wide_gallery, window, cx),
+        toggle_row(
+            pane,
+            "Open new tabs as a pop-up",
+            Some("Press ⌘T to search over the current page. Turn this off to see your design.".into()),
+            prefs.new_tab_popup,
+            false,
+            shell(SimpleKey::new_tab_popup, |p, on| p.new_tab_popup = on),
+        ),
+        toggle_row(
+            pane,
+            "Quiet New Tab",
+            Some("Reduce animation on the New Tab page.".into()),
+            prefs.quiet_new_tab,
+            false,
+            shell(SimpleKey::quiet_new_tab, |p, on| p.quiet_new_tab = on),
+        ),
+    ];
+    parts.push(pane.group("new-tab", Some("New Tab design"), None, new_tab, window, cx));
+
     let address = if top {
         FormRow::new(row_id("Address Bar"), "Address Bar")
             .lit(pane.lit("Address Bar"))
@@ -677,9 +707,9 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
         "Site colour",
         "Site colour",
         Some(if top {
-            "The active tab and toolbar take the site's colour. Match continues the top of the page; Soft and Vivid use the site's brand colour. New tabs stay white."
+            "The active tab and toolbar take the site's colour. Match continues the top of the page. Soft and Vivid use the site's brand colour."
         } else {
-            "The toolbar takes the site's colour, as can the window. Match continues the top of the page; Soft and Vivid use the site's brand colour. New tabs stay white."
+            "The toolbar takes the site's colour, as can the window. Match continues the top of the page. Soft and Vivid use the site's brand colour."
         }
         .into()),
         true,
@@ -697,22 +727,6 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
             shell(SimpleKey::shell_follows_site, |p, on| p.shell_follows_site = on),
         ));
     }
-    tabs.push(toggle_row(
-        pane,
-        "Open new tabs as a pop-up",
-        Some("Search over the current page; the tab opens once you choose where to go.".into()),
-        prefs.new_tab_popup,
-        false,
-        shell(SimpleKey::new_tab_popup, |p, on| p.new_tab_popup = on),
-    ));
-    tabs.push(toggle_row(
-        pane,
-        "Quiet New Tab",
-        Some("Keep the artwork and search card still when a new tab opens.".into()),
-        prefs.quiet_new_tab,
-        false,
-        shell(SimpleKey::quiet_new_tab, |p, on| p.quiet_new_tab = on),
-    ));
     tabs.push(segmented_row(
         pane,
         "New tabs open",
@@ -941,7 +955,7 @@ fn app_icons(pane: &Pane, window: &mut Window, cx: &mut App) -> Option<AnyElemen
                 name,
                 *id == current,
                 false,
-                Some(art),
+                Preview::Wallpaper(Some(art)),
                 move |cx| {
                     crate::app_icon::set(id);
                     data.update(cx, |_, cx| cx.notify());
@@ -995,13 +1009,19 @@ fn set_look(model: &Entity<WindowModel>, cx: &mut App, edit: impl FnOnce(&mut me
     });
 }
 
-/// A picture to choose (`PreviewTile`): the wallpaper behind it, a ring
-/// when chosen or hovered, its title under it.
+/// The existing scheme and material samples sit over wallpaper. A New Tab
+/// preview fills the tile with the page's own background.
+enum Preview {
+    Wallpaper(Option<AnyElement>),
+    Page(&'static str, &'static [u8]),
+}
+
+/// A picture to choose, with a ring when chosen or hovered and its title below.
 fn preview_tile(
     title: &'static str,
     selected: bool,
     expand: bool,
-    art: Option<AnyElement>,
+    preview: Preview,
     choose: impl Fn(&mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -1016,9 +1036,14 @@ fn preview_tile(
     } else {
         Role::FillTransparent
     };
-    let wallpaper = picture("settings-wallpaper", WALLPAPER, None, cx).map(|image| {
+    let (name, bytes, fit, art) = match preview {
+        Preview::Wallpaper(art) => ("settings-wallpaper", WALLPAPER, gpui::ObjectFit::Fill, art),
+        Preview::Page(name, bytes) => (name, bytes, gpui::ObjectFit::Cover, None),
+    };
+    let background = picture(name, bytes, None, cx).map(|image| {
         gpui::img(gpui::ImageSource::Render(image))
-            .object_fit(gpui::ObjectFit::Fill)
+            .object_fit(fit)
+            .rounded(pt(radius::CARD))
             .absolute()
             .inset_0()
             .size_full()
@@ -1048,7 +1073,7 @@ fn preview_tile(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .children(wallpaper)
+                        .children(background)
                         .child(
                             div()
                                 .absolute()
@@ -1068,6 +1093,40 @@ fn preview_tile(
         )
         .on_click(move |_, _, cx| choose(cx));
     interaction.wire(tile, true).into_any_element()
+}
+
+fn new_tab_designs(chosen: NewTabDesign, expand: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+    let tiles: Vec<_> = NewTabDesign::ALL
+        .iter()
+        .map(|&design| {
+            let (title, bytes): (&str, &[u8]) = match design {
+                NewTabDesign::Echo => ("Echo", include_bytes!("start_page/art/previews/echo.png")),
+                NewTabDesign::Keycap => ("Keycap", include_bytes!("start_page/art/previews/keycap.png")),
+                NewTabDesign::Merlin98 => ("Merlin 98", include_bytes!("start_page/art/previews/merlin98.png")),
+                NewTabDesign::Signal => ("Signal", include_bytes!("start_page/art/previews/signal.png")),
+            };
+            preview_tile(
+                title,
+                design == chosen,
+                expand,
+                Preview::Page(title, bytes),
+                move |cx| crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = design),
+                window,
+                cx,
+            )
+        })
+        .collect();
+    div()
+        .id("settings-new-tab-design")
+        .role(gpui::Role::RadioGroup)
+        .aria_label("New Tab design")
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(pt(space::XS))
+        .py(pt(space::MD))
+        .children(tiles)
+        .into_any_element()
 }
 
 /// A space colour to choose (`Swatch`): its fill with its accent as a dot.
@@ -1133,7 +1192,7 @@ fn interface_styles(chosen: InterfaceStyle, expand: bool, window: &mut Window, c
                 title,
                 chosen == style,
                 expand,
-                Some(disc),
+                Preview::Wallpaper(Some(disc)),
                 move |cx| crate::prefs::set(cx, SimpleKey::interface_style, |p| p.interface_style = style),
                 window,
                 cx,

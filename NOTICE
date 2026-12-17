@@ -53,3 +53,11 @@ The adapted files carry a notice saying so. Changes: renamed, reduced to
 what Merlin uses, solid Classic surfaces, Merlin's colour handling, and
 setup's previews drawn with Merlin's own tabs, toolbar, pages and sites,
 and the suggestion order rewritten in C++ over Chromium's own matches.
+
+Merlin 98 uses Pixelated MS Sans Serif (Regular and Bold), copyright lou
+2017, built with FontStruct. The webfonts used by 98.css are included
+unchanged under Creative Commons Attribution-ShareAlike 3.0
+(https://creativecommons.org/licenses/by-sa/3.0/).
+https://fontstruct.com/fontstructions/show/1384746/ms-sans-serif
+https://fontstruct.com/fontstructions/show/1384862/ms-sans-serif-bold
+FontStruct is a trademark of FSI FontShop International GmbH.

@@ -1,7 +1,7 @@
 //! The colours of the toolbar and the joined tab (`tabs/siteChrome.ts`): by
 //! default the colour along the top of the active page, so the toolbar runs
-//! on into it; or the site's brand colour (Settings). New tab pages and
-//! crashed pages stay plain.
+//! on into it, or the site's brand colour (Settings). Matching a new tab
+//! uses the design's own background.
 
 use merlin_protocol::Tab;
 use merlin_state::ShellPrefs;
@@ -26,6 +26,10 @@ pub fn site_chrome_for(tab: Option<&Tab>, prefs: &ShellPrefs, theme: &Theme) -> 
         // The space's colour, once spaces show (3.2); the accent until then.
         let workspace = theme.colors.get(Role::Accent).to_hex();
         return site_chrome(theme.mode, Some(&workspace), ToolbarColor::Soft, false, None);
+    }
+    if prefs.toolbar_color == Style::Match && tab.is_some_and(crate::start_page::on_start_page) {
+        let surface = crate::start_page::palette(prefs.new_tab_design).surface;
+        return site_chrome(theme.mode, None, ToolbarColor::Match, prefs.shell_follows_site, Some(surface));
     }
     let page = tab.filter(|t| t.crashed != Some(true) && t.start != Some(true) && !is_start_url(Some(&t.url)));
     site_chrome(

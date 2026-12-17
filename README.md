@@ -219,8 +219,12 @@ Neovim or a script. See [Merlin CLI](#merlin-cli).
 **Tab activity.** Right-click a background tab and choose **Sleep This Tab** to
 free its page until you return. **Keep Tab Awake** exempts a tab from automatic
 sleep. In **Settings › Performance**, **Refresh** shows how many tabs in the
-current view are sleeping and when the count was taken. Turn on **Quiet New Tab**
-in **Settings › Appearance** for still artwork from the moment a new tab opens.
+current view are sleeping and when the count was taken.
+
+**New tabs.** Echo is the default. Choose Echo, Keycap, Merlin 98 or Signal
+in **Settings › Appearance › New Tab design**. Turn on **Quiet New Tab** to
+reduce motion. If ⌘T opens a search over the current page, turn off
+**Open new tabs as a pop-up** to see the full design.
 
 **Looks.** **Settings › Appearance** offers ten workspace colours, Glass (Liquid
 Glass, on macOS 26) or Classic surfaces (macOS 14 and 15 always draw
