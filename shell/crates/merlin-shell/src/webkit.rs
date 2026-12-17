@@ -1,0 +1,808 @@
+//! Tabs the shell shows in WebKit (`state/webkit.ts`): the rules in
+//! `merlin_state::webkit_model` run against Chromium's snapshots and the
+//! native WebKit pages (`merlin_macos::webkit`). One record per tab for the
+//! whole app; each window draws its own tabs' records over its snapshot.
+//! Chromium keeps owning the tabs; a record only says what WebKit shows.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{App, Context, Entity, Global, WeakEntity};
+use merlin_macos::webkit as native;
+use merlin_protocol::calls::{Call, EngineOverlay};
+use merlin_protocol::validate::Answer;
+use merlin_protocol::{Request, Snapshot};
+use merlin_state::engines::{EnginePrefs, PageEngine, engine_for, site_of};
+use merlin_state::private_site_prefs::{private_session, site_prefs};
+use merlin_state::webkit_model::{
+    LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_tab, decide, engine_overlay, icon_key,
+    overlay_snapshot,
+};
+
+use merlin_ui::menu::{MenuItem, show_menu};
+
+use crate::model::WindowModel;
+use crate::prefs;
+
+/// The pages, shared with each window's snapshot overlay.
+type Pages = Rc<RefCell<HashMap<String, Arc<WebKitTab>>>>;
+
+/// A closed tab's page goes once no window has had the tab for this long
+/// (a tab moving between windows leaves one first).
+const CLOSED_TAB_GRACE: Duration = merlin_theme::motion::duration::CLOSED_TAB_GRACE;
+/// Chromium may send nothing more while the shell waits on it.
+const RECHECK_SLACK_MS: f64 = 100.0;
+
+#[derive(Default)]
+struct WebKit {
+    pages: Pages,
+    windows: HashMap<String, WeakEntity<WindowModel>>,
+    /// What Chromium was last told each WebKit tab shows, and its window.
+    told: HashMap<String, (String, String)>,
+    /// Restored tabs whose WebKit page now loads in Chromium.
+    declined: HashSet<String>,
+    pending_sleep: HashSet<String>,
+    trimming: bool,
+    /// Settings' Automatic Picture in Picture has been read for WebKit.
+    auto_pip_read: bool,
+    /// Each private window's registered space data.
+    private: HashMap<String, String>,
+    refresh_queued: bool,
+    prune_queued: bool,
+}
+
+impl Global for WebKit {}
+
+fn pages(cx: &App) -> HashMap<String, Arc<WebKitTab>> {
+    cx.try_global::<WebKit>().map(|w| w.pages.borrow().clone()).unwrap_or_default()
+}
+
+/// The tab's WebKit record, if it shows WebKit.
+pub fn tab(tab_id: &str, cx: &App) -> Option<Arc<WebKitTab>> {
+    cx.try_global::<WebKit>()?.pages.borrow().get(tab_id).cloned()
+}
+
+/// Listens to WebKit's pages. Call once, when GPUI starts.
+pub fn install(cx: &mut App) {
+    cx.set_global(WebKit::default());
+    native::listen(|name, body| {
+        let (name, body) = (name.to_owned(), body.to_owned());
+        crate::gpui_app::later(move |cx| on_page_event(&name, &body, cx));
+    });
+}
+
+/// Connects a window: its snapshot shows its WebKit tabs, and its tabs
+/// move to WebKit when they reach a WebKit site.
+pub fn attach(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
+    let shared = cx.global::<WebKit>().pages.clone();
+    let cache = RefCell::new(OverlayCache::default());
+    model.store_mut().set_overlay(Box::new(move |snapshot| {
+        overlay_snapshot(snapshot, &shared.borrow(), &mut cache.borrow_mut()).map_or_else(|| snapshot.clone(), Arc::new)
+    }));
+    let window_id = model.window_id().to_owned();
+    let me = cx.entity().downgrade();
+    cx.global_mut::<WebKit>().windows.insert(window_id, me);
+    if !cx.global::<WebKit>().auto_pip_read {
+        cx.global_mut::<WebKit>().auto_pip_read = true;
+        let answer = model.engine().clone().request(&Request::SettingsGet {}, cx);
+        cx.spawn(async move |_, cx| {
+            let answer = answer.await;
+            cx.update(|cx| match answer {
+                Ok(Answer::Preferences(p)) => follow_auto_pip(p.auto_pip),
+                _ => cx.global_mut::<WebKit>().auto_pip_read = false,
+            });
+        })
+        .detach();
+    }
+}
+
+/// A window closed: its private session lets go, and its tabs' pages close
+/// unless another window has them.
+pub fn detach(window_id: &str, cx: &mut App) {
+    if !cx.has_global::<WebKit>() {
+        return;
+    }
+    let state = cx.global_mut::<WebKit>();
+    state.windows.remove(window_id);
+    if let Some(data) = state.private.remove(window_id) {
+        native::private_window(window_id, false, &data);
+    }
+    prune_later(cx);
+}
+
+/// Tells WebKit's pages Settings › General › Automatic Picture in Picture;
+/// `None`: not offered here.
+pub fn follow_auto_pip(on: Option<bool>) {
+    if let Some(on) = on {
+        native::auto_pip(on);
+    }
+}
+
+/// Which engine shows `url` in this window.
+fn engine_of(snapshot: &Snapshot, url: &str, cx: &App) -> PageEngine {
+    let prefs = prefs::get(cx);
+    let scoped = site_prefs(&prefs, private_session(Some(snapshot)).as_deref());
+    engine_for(
+        url,
+        &EnginePrefs { protected_video_in_webkit: prefs.protected_video_in_webkit, site_engines: scoped.site_engines },
+    )
+}
+
+/// The space data a window's WebKit pages keep their sign-ins in.
+fn webkit_data(snapshot: &Snapshot) -> String {
+    let data = if snapshot.private { snapshot.private_data.clone() } else { snapshot.data.clone() };
+    data.filter(|d| !d.is_empty()).unwrap_or_else(|| "Default".to_owned())
+}
+
+fn set(tab_id: &str, record: WebKitTab, cx: &mut App) {
+    cx.global::<WebKit>().pages.borrow_mut().insert(tab_id.to_owned(), Arc::new(record));
+    changed(cx);
+}
+
+fn patch(tab_id: &str, change: impl FnOnce(&mut WebKitTab), cx: &mut App) {
+    let Some(mut record) = tab(tab_id, cx).map(|r| (*r).clone()) else { return };
+    change(&mut record);
+    set(tab_id, record, cx);
+}
+
+/// The tab shows Chromium's page again; WebKit's page and its media stop.
+fn remove(tab_id: &str, cx: &mut App) {
+    if cx.global::<WebKit>().pages.borrow_mut().remove(tab_id).is_none() {
+        return;
+    }
+    native::close(tab_id);
+    changed(cx);
+}
+
+/// The pages changed: every window shows them, after the current update.
+fn changed(cx: &mut App) {
+    if std::mem::replace(&mut cx.global_mut::<WebKit>().refresh_queued, true) {
+        return;
+    }
+    cx.defer(|cx| {
+        cx.global_mut::<WebKit>().refresh_queued = false;
+        let windows: Vec<Entity<WindowModel>> = cx.global::<WebKit>().windows.values().filter_map(WeakEntity::upgrade).collect();
+        for model in windows {
+            model.update(cx, |model, cx| {
+                model.refresh_overlay(&prefs::get(cx), cx);
+                show_icons(model, cx);
+            });
+        }
+        tell_chromium(cx);
+    });
+}
+
+/// WebKit's icons, under the favicon keys its tabs show.
+fn show_icons(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
+    let window_id = model.window_id().to_owned();
+    for wk in pages(cx).values() {
+        if wk.window_id != window_id {
+            continue;
+        }
+        if let (Some(key), Some(icon)) = (&wk.favicon_key, &wk.favicon)
+            && !model.state().favicons.contains_key(key)
+        {
+            model.remember_favicon(key, icon, cx);
+        }
+    }
+}
+
+/// Tells Chromium what each WebKit tab shows, so bookmarks, workspaces,
+/// browserctl and session restore use WebKit's page rather than its own
+/// hidden one; and when a tab shows Chromium's page again.
+fn tell_chromium(cx: &mut App) {
+    let all = pages(cx);
+    let mut calls: Vec<(String, String, Option<EngineOverlay>)> = Vec::new();
+    {
+        let state = cx.global_mut::<WebKit>();
+        for (tab_id, wk) in &all {
+            let Some((url, title)) = engine_overlay(Some(wk)) else { continue };
+            let key = format!("{url}\n{title}\n{}", wk.window_id);
+            if state.told.get(tab_id).is_some_and(|(told, _)| *told == key) || !state.windows.contains_key(&wk.window_id) {
+                continue;
+            }
+            state.told.insert(tab_id.clone(), (key, wk.window_id.clone()));
+            let overlay = EngineOverlay { engine: "webkit".to_owned(), url: url.to_owned(), title: title.to_owned() };
+            calls.push((wk.window_id.clone(), tab_id.clone(), Some(overlay)));
+        }
+        let gone: Vec<String> = state.told.keys().filter(|id| !all.contains_key(*id)).cloned().collect();
+        for tab_id in gone {
+            if let Some((_, window_id)) = state.told.remove(&tab_id) {
+                calls.push((window_id, tab_id, None));
+            }
+        }
+    }
+    for (window_id, tab_id, overlay) in calls {
+        // The tab may have closed; then there is nothing to tell.
+        let _ = with_window(&window_id, cx, |model, _| model.engine().call(&Call::TabsSetEngineOverlay { tab_id, overlay }));
+    }
+}
+
+fn with_window<R>(
+    window_id: &str,
+    cx: &mut App,
+    work: impl FnOnce(&mut WindowModel, &mut Context<WindowModel>) -> R,
+) -> Option<R> {
+    let model = cx.global::<WebKit>().windows.get(window_id)?.upgrade()?;
+    Some(model.update(cx, work))
+}
+
+/// Keeps a private window's WebKit session alive while it is open.
+fn follow_private_window(model: &WindowModel, snapshot: &Snapshot, cx: &mut App) {
+    let window_id = model.window_id();
+    if !snapshot.private || cx.global::<WebKit>().private.contains_key(window_id) {
+        return;
+    }
+    let data = webkit_data(snapshot);
+    native::private_window(window_id, true, &data);
+    cx.global_mut::<WebKit>().private.insert(window_id.to_owned(), data);
+}
+
+/// Applies the rules to every tab in the window's latest Chromium snapshot.
+pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
+    if cx.try_global::<WebKit>().is_none() {
+        return;
+    }
+    let Some(snapshot) = model.state().engine_snapshot.clone() else { return };
+    follow_private_window(model, &snapshot, cx);
+    let window_id = model.window_id().to_owned();
+    let now = crate::settings::now_ms();
+    let active_split =
+        snapshot.tabs.iter().find(|t| Some(&t.id) == snapshot.active_tab_id.as_ref()).and_then(|t| t.split.clone());
+    let data = webkit_data(&snapshot);
+    for tab in &snapshot.tabs {
+        if tab.shared_from.is_some() {
+            continue;
+        }
+        let wk = tab_record(&tab.id, cx);
+        if let Some(wk) = &wk
+            && wk.window_id != window_id
+        {
+            let id = window_id.clone();
+            patch(&tab.id, |r| r.window_id = id, cx);
+        }
+        let visible = Some(&tab.id) == snapshot.active_tab_id.as_ref() || (active_split.is_some() && active_split == tab.split);
+        if let Some(wk) = &wk
+            && (wk.asleep || (wk.deferred && wk.base.as_deref() == Some(tab.url.as_str())))
+        {
+            if visible {
+                if engine_of(&snapshot, &wk.url, cx) == PageEngine::Webkit {
+                    patch(
+                        &tab.id,
+                        |r| {
+                            r.asleep = false;
+                            r.deferred = false;
+                            r.loading = true;
+                        },
+                        cx,
+                    );
+                    native::load(&tab.id, &wk.url, snapshot.private, &data);
+                } else {
+                    remove(&tab.id, cx);
+                    let _ = model.engine().call(&Call::NavigationOpen { tab_id: tab.id.clone(), text: wk.url.clone() });
+                }
+            }
+            continue;
+        }
+        if tab.pinned && tab.discarded == Some(true) && !visible {
+            // Keep the address and icon in the pin while the page is gone.
+            if wk.is_some() {
+                patch(
+                    &tab.id,
+                    |r| {
+                        r.asleep = true;
+                        r.loading = false;
+                        r.crashed = false;
+                        r.can_go_back = false;
+                        r.can_go_forward = false;
+                    },
+                    cx,
+                );
+                native::close(&tab.id);
+            }
+            continue;
+        }
+        let step = decide(tab, wk.as_deref(), |url| engine_of(&snapshot, url, cx), now);
+        match step {
+            Step::None => {}
+            Step::Open(url) => {
+                set(
+                    &tab.id,
+                    WebKitTab {
+                        url: url.clone(),
+                        loading: true,
+                        window_id: window_id.clone(),
+                        leaving_since: now,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                // The space data's own WebKit store: its sign-ins are its own here too.
+                native::load(&tab.id, &url, snapshot.private, &data);
+                leave(&tab.id, cx);
+            }
+            Step::Settle(base) => patch(&tab.id, |r| r.base = Some(base), cx),
+            Step::Leave(how) => {
+                let tries = wk.as_ref().map_or(0, |w| w.leave_tries) + 1;
+                patch(
+                    &tab.id,
+                    |r| {
+                        r.leaving_since = now;
+                        r.leave_tries = tries;
+                    },
+                    cx,
+                );
+                let tab_id = tab.id.clone();
+                let _ = model.engine().call(&match how {
+                    Leave::Back => Call::NavigationBack { tab_id },
+                    Leave::Stop => Call::NavigationStop { tab_id },
+                    Leave::Blank => Call::NavigationOpen { tab_id, text: "about:blank".to_owned() },
+                });
+                recheck_later(cx);
+            }
+            Step::Follow(url) => {
+                native::load(&tab.id, &url, snapshot.private, &data);
+                patch(
+                    &tab.id,
+                    |r| {
+                        r.url = url;
+                        r.deferred = false;
+                        r.base = None;
+                        r.leaving_since = now;
+                        r.leave_tries = 0;
+                    },
+                    cx,
+                );
+                leave(&tab.id, cx);
+            }
+            Step::Close => remove(&tab.id, cx),
+            Step::Migrate(url) => {
+                remove(&tab.id, cx);
+                if url != tab.url {
+                    let _ = model.engine().call(&Call::NavigationOpen { tab_id: tab.id.clone(), text: url });
+                }
+            }
+            Step::Restore { url, title } => {
+                // It shows in WebKit again, over the page Chromium restored
+                // behind it, which it needn't leave.
+                set(
+                    &tab.id,
+                    WebKitTab {
+                        url: url.clone(),
+                        title,
+                        deferred: !visible,
+                        loading: visible,
+                        window_id: window_id.clone(),
+                        base: Some(tab.url.clone()),
+                        leaving_since: now,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                if visible {
+                    native::load(&tab.id, &url, snapshot.private, &data);
+                }
+            }
+            Step::Decline(url) => {
+                if cx.global_mut::<WebKit>().declined.insert(tab.id.clone()) {
+                    let tab_id = tab.id.clone();
+                    let _ = model.engine().call(&Call::TabsSetEngineOverlay { tab_id: tab_id.clone(), overlay: None });
+                    let _ = model.engine().call(&Call::NavigationOpen { tab_id: tab_id.clone(), text: url });
+                    cx.global_mut::<WebKit>().declined.remove(&tab_id);
+                }
+            }
+        }
+    }
+    prune_later(cx);
+}
+
+fn tab_record(tab_id: &str, cx: &App) -> Option<Arc<WebKitTab>> {
+    tab(tab_id, cx)
+}
+
+/// Starts moving Chromium's own tab off the site: a navigation not yet
+/// committed just stops; one committed goes back once it has loaded, or to
+/// a blank page in a tab that has none (`decide`'s Leave). That page waits
+/// behind WebKit's, and Back on WebKit's first page shows it.
+fn leave(tab_id: &str, cx: &mut App) {
+    let Some(window_id) = tab(tab_id, cx).map(|wk| wk.window_id.clone()) else { return };
+    let tab_id = tab_id.to_owned();
+    // After this update: reading the snapshot runs the rules again.
+    cx.defer(move |cx| {
+        let _ = with_window(&window_id, cx, |model, cx| {
+            let _ = model.engine().call(&Call::NavigationStop { tab_id });
+            model.read_snapshot(cx);
+        });
+        recheck_later(cx);
+    });
+}
+
+/// Looks again once a leave could have timed out.
+fn recheck_later(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis((LEAVE_TIMEOUT_MS + RECHECK_SLACK_MS) as u64)).await;
+        cx.update(|cx| {
+            let windows: Vec<Entity<WindowModel>> =
+                cx.global::<WebKit>().windows.values().filter_map(WeakEntity::upgrade).collect();
+            for model in windows {
+                model.update(cx, reconcile);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Closes the pages of tabs no window has any more.
+fn prune_later(cx: &mut App) {
+    if std::mem::replace(&mut cx.global_mut::<WebKit>().prune_queued, true) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(CLOSED_TAB_GRACE).await;
+        cx.update(|cx| {
+            cx.global_mut::<WebKit>().prune_queued = false;
+            let windows: Vec<Entity<WindowModel>> =
+                cx.global::<WebKit>().windows.values().filter_map(WeakEntity::upgrade).collect();
+            let open: HashSet<String> = windows
+                .iter()
+                .flat_map(|m| {
+                    m.read(cx)
+                        .state()
+                        .engine_snapshot
+                        .iter()
+                        .flat_map(|s| s.tabs.iter().map(|t| t.id.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for tab_id in pages(cx).keys() {
+                if !open.contains(tab_id) {
+                    remove(tab_id, cx);
+                }
+            }
+        });
+    })
+    .detach();
+}
+
+/// Puts a background WebKit tab's page to sleep, when nothing plays in it.
+fn sleep_tab(tab_id: &str, cx: &mut App, done: impl FnOnce(bool, &mut App) + 'static) {
+    let Some(wk) = tab(tab_id, cx) else { return done(false, cx) };
+    let Some(model) = cx.global::<WebKit>().windows.get(&wk.window_id).and_then(WeakEntity::upgrade) else {
+        return done(false, cx);
+    };
+    let Some(snapshot) = model.read(cx).state().engine_snapshot.clone() else { return done(false, cx) };
+    let Some(chromium) = snapshot.tabs.iter().find(|t| t.id == tab_id) else { return done(false, cx) };
+    let mut shown = (**chromium).clone();
+    shown.url = wk.url.clone();
+    shown.loading = wk.loading;
+    if wk.base.is_none()
+        || wk.deferred
+        || wk.asleep
+        || cx.global::<WebKit>().pending_sleep.contains(tab_id)
+        || !can_sleep_tab(&shown, snapshot.active_tab_id.as_deref())
+    {
+        return done(false, cx);
+    }
+    cx.global_mut::<WebKit>().pending_sleep.insert(tab_id.to_owned());
+    let id = tab_id.to_owned();
+    native::sleep(tab_id, &wk.url, move |slept| {
+        crate::gpui_app::later(move |cx| {
+            cx.global_mut::<WebKit>().pending_sleep.remove(&id);
+            if slept && tab(&id, cx).is_some() {
+                patch(
+                    &id,
+                    |r| {
+                        r.asleep = true;
+                        r.loading = false;
+                    },
+                    cx,
+                );
+                // Selection may have changed while WebKit checked playback.
+                model.update(cx, reconcile);
+            }
+            done(slept, cx);
+        });
+    });
+}
+
+/// Under memory pressure, Memory Saver puts background WebKit pages to
+/// sleep: one, or three when it is critical.
+fn trim(critical: bool, cx: &mut App) {
+    let windows: Vec<Entity<WindowModel>> = cx.global::<WebKit>().windows.values().filter_map(WeakEntity::upgrade).collect();
+    let mut candidates = Vec::new();
+    for model in &windows {
+        let Some(snapshot) = model.read(cx).state().engine_snapshot.clone() else { continue };
+        candidates
+            .extend(snapshot.tabs.iter().filter(|t| t.shared_from.is_none() && tab(&t.id, cx).is_some()).map(|t| t.id.clone()));
+    }
+    let Some(model) = windows.first() else { return };
+    if candidates.is_empty() || std::mem::replace(&mut cx.global_mut::<WebKit>().trimming, true) {
+        return;
+    }
+    // Memory Saver is Chromium's setting.
+    let answer = model.read(cx).engine().clone().request(&Request::SettingsGet {}, cx);
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(Answer::Preferences(p)) if p.memory_saver => trim_next(candidates, if critical { 3 } else { 1 }, cx),
+            _ => cx.global_mut::<WebKit>().trimming = false,
+        });
+    })
+    .detach();
+}
+
+fn trim_next(mut candidates: Vec<String>, remaining: usize, cx: &mut App) {
+    if remaining == 0 || candidates.is_empty() {
+        cx.global_mut::<WebKit>().trimming = false;
+        return;
+    }
+    let next = candidates.remove(0);
+    sleep_tab(&next, cx, move |slept, cx| trim_next(candidates, if slept { remaining - 1 } else { remaining }, cx));
+}
+
+/// A WebKit event's body (`pageState`, `openTab` and the rest).
+#[derive(Default)]
+struct Event {
+    tab_id: String,
+    url: String,
+    title: String,
+    loading: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
+    crashed: bool,
+    color: Option<String>,
+    surface: Option<String>,
+    favicon: Option<String>,
+    download: bool,
+    retry: bool,
+    peek: bool,
+    group_link: bool,
+    down: bool,
+    command: String,
+    message: String,
+    critical: bool,
+}
+
+impl Event {
+    fn parse(body: &str) -> Option<Self> {
+        let body: serde_json::Value = serde_json::from_str(body).ok()?;
+        let text = |key: &str| body.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+        let maybe = |key: &str| body.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+        let flag = |key: &str| body.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+        Some(Self {
+            tab_id: text("tabId"),
+            url: text("url"),
+            title: text("title"),
+            loading: flag("loading"),
+            can_go_back: flag("canGoBack"),
+            can_go_forward: flag("canGoForward"),
+            crashed: flag("crashed"),
+            color: maybe("color"),
+            surface: maybe("surface"),
+            favicon: maybe("favicon"),
+            download: flag("download"),
+            retry: flag("retry"),
+            peek: flag("peek"),
+            group_link: flag("groupLink"),
+            down: flag("down"),
+            command: text("command"),
+            message: text("message"),
+            critical: flag("critical"),
+        })
+    }
+}
+
+fn on_page_event(name: &str, body: &str, cx: &mut App) {
+    let Some(event) = Event::parse(body) else { return };
+    if name == "memoryPressure" {
+        return trim(event.critical, cx);
+    }
+    let tab_id = event.tab_id.clone();
+    let Some(wk) = tab(&tab_id, cx) else { return };
+    if wk.asleep || wk.deferred {
+        return;
+    }
+    let window_id = wk.window_id.clone();
+    match name {
+        "pageState" => {
+            let key = event.favicon.as_ref().map(|icon| {
+                if Some(icon) == wk.favicon.as_ref()
+                    && let Some(key) = &wk.favicon_key
+                {
+                    key.clone()
+                } else {
+                    icon_key(icon)
+                }
+            });
+            patch(
+                &tab_id,
+                |r| {
+                    if !event.url.is_empty() && event.url != r.url {
+                        r.download_url = None;
+                    }
+                    if !event.url.is_empty() {
+                        r.url = event.url;
+                    }
+                    r.title = event.title;
+                    r.loading = event.loading;
+                    r.can_go_back = event.can_go_back;
+                    r.can_go_forward = event.can_go_forward;
+                    r.crashed = event.crashed;
+                    r.color = event.color;
+                    r.surface = event.surface;
+                    r.favicon = event.favicon;
+                    r.favicon_key = key;
+                },
+                cx,
+            );
+        }
+        "openTab" => {
+            if event.download {
+                let url = (event.retry && site_of(&event.url).is_some()).then(|| event.url.clone());
+                let message = if url.is_some() {
+                    "Choose Retry Download in Chromium from the site menu. Chromium uses its own sign-in."
+                } else {
+                    "Open the site in Chromium from the site menu, then start the download there."
+                };
+                patch(&tab_id, |r| r.download_url = url, cx);
+                let _ = with_window(&window_id, cx, |model, cx| model.show_message(message, false, cx));
+            } else if event.peek || event.group_link {
+                let call = if event.peek {
+                    Call::TabsCreate { url: Some(event.url), opener: None, peek: Some(true) }
+                } else {
+                    Call::TabsCreate { url: Some(event.url), opener: Some(tab_id), peek: None }
+                };
+                let _ = with_window(&window_id, cx, |model, cx| model.run(call, cx));
+            } else {
+                let _ = with_window(&window_id, cx, |model, cx| model.new_tab(Some(event.url), cx));
+            }
+        }
+        "toolbarDirection" => patch(&tab_id, |r| r.toolbar_hidden = Some(event.down), cx),
+        "pageKey" => {
+            run_page_command(&tab_id, &event.command, cx);
+        }
+        "reopenTab" => {
+            let _ = with_window(&window_id, cx, |model, cx| {
+                if model.snapshot().and_then(|s| s.active_tab_id.as_deref()) == Some(tab_id.as_str()) {
+                    model.run(Call::ModalCommand { text: "tabrestore".to_owned() }, cx);
+                }
+            });
+        }
+        "pageError" => {
+            let _ = with_window(&window_id, cx, |model, cx| model.show_message(&event.message, true, cx));
+        }
+        _ => {}
+    }
+}
+
+/// Back, Forward, Reload and Stop on a WebKit tab. False when the tab
+/// isn't one, so the caller asks Chromium instead.
+pub fn run_page_command(tab_id: &str, command: &str, cx: &mut App) -> bool {
+    let Some(wk) = tab(tab_id, cx) else { return false };
+    if command == "back" && !wk.can_go_back {
+        // WebKit's first page: Back shows the page Chromium has behind it.
+        if back_leaves_webkit(&wk) {
+            remove(tab_id, cx);
+        }
+        return true;
+    }
+    if command == "forward" && !wk.can_go_forward {
+        return true;
+    }
+    native::command(tab_id, command);
+    true
+}
+
+/// An address typed or chosen for a WebKit tab: a WebKit site loads in its
+/// page; anything else leaves WebKit, and the caller asks Chromium. True
+/// when WebKit took it.
+pub fn navigate(model: &WindowModel, tab_id: &str, url: Option<&str>, cx: &mut App) -> bool {
+    if tab(tab_id, cx).is_none() {
+        return false;
+    }
+    let Some(snapshot) = model.state().engine_snapshot.clone() else { return false };
+    if let Some(url) = url
+        && engine_of(&snapshot, url, cx) == PageEngine::Webkit
+    {
+        native::load(tab_id, url, snapshot.private, &webkit_data(&snapshot));
+        native::focus(tab_id);
+        let url = url.to_owned();
+        patch(tab_id, |r| r.url = url, cx);
+        return true;
+    }
+    remove(tab_id, cx);
+    false
+}
+
+/// Keys go to the tab's WebKit page again, after a field or a panel.
+pub fn focus(tab_id: &str, cx: &App) -> bool {
+    if tab(tab_id, cx).is_none_or(|wk| wk.asleep || wk.deferred) {
+        return false;
+    }
+    native::focus(tab_id);
+    true
+}
+
+/// A space's data was deleted: its WebKit pages close and its store goes.
+pub fn remove_data(data: &str, done: impl FnOnce(Option<String>) + 'static) {
+    native::remove_data(data, done);
+}
+
+/// Moves a site to `engine` in this window's session; the change reaches
+/// every tab on the site in every window (the preference watch). False
+/// when the address has no site.
+pub fn move_site(model: &WindowModel, url: &str, engine: PageEngine, cx: &mut App) -> bool {
+    let Some(site) = site_of(url) else { return false };
+    let session = private_session(model.state().engine_snapshot.as_deref());
+    prefs::set_site_engine(cx, &site, Some(engine), session.as_deref());
+    true
+}
+
+/// The address's button on a WebKit tab: what WebKit is for, and the way
+/// back to Chromium.
+pub fn engine_menu(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
+    let Some(shown) = model.active_tab().cloned() else { return };
+    let Some(wk) = tab(&shown.id, cx) else { return };
+    let download = wk.download_url.clone();
+    let mut items = vec![
+        MenuItem::action("about", "Shown in WebKit, which plays protected video").symbol("safari").enabled(false),
+        MenuItem::action("signins", "WebKit keeps its own sign-ins").enabled(false),
+        MenuItem::Separator,
+        MenuItem::action("site", "Site Controls…"),
+    ];
+    if download.is_some() {
+        items.push(MenuItem::action("retry", "Retry Download in Chromium"));
+    }
+    items.push(MenuItem::action("chromium", "Open Site in Chromium"));
+    let this = cx.weak_entity();
+    show_menu(
+        items,
+        move |choice, cx| {
+            let _ = this.update(cx, |model, cx| {
+                // The tab may have moved on while the menu was open.
+                let still = model.active_tab().is_some_and(|t| t.id == shown.id)
+                    && tab(&shown.id, cx).is_some_and(|wk| wk.url == shown.url);
+                if !still {
+                    return;
+                }
+                match choice.as_deref() {
+                    Some("site") => {
+                        model.run(Call::SiteInfo {}, cx);
+                    }
+                    Some("retry") => {
+                        let now = tab(&shown.id, cx).and_then(|wk| wk.download_url.clone());
+                        if let Some(url) = download.filter(|d| now.as_ref() == Some(d)) {
+                            model.run(Call::DownloadsRetryWebKit { tab_id: shown.id.clone(), url }, cx);
+                        }
+                    }
+                    Some("chromium") => {
+                        move_site(model, &shown.url, PageEngine::Chromium, cx);
+                    }
+                    _ => {}
+                }
+            });
+        },
+        cx,
+    );
+}
+
+/// The tab menu's Sleep on a WebKit tab; false when the tab isn't one.
+/// Something playing, or protected content, keeps it awake, with a notice.
+pub fn sleep_from_menu(tab_id: &str, cx: &mut App) -> bool {
+    let Some(window_id) = tab(tab_id, cx).map(|wk| wk.window_id.clone()) else { return false };
+    let tab_id = tab_id.to_owned();
+    // After this update: the rules read the window's model.
+    cx.defer(move |cx| {
+        sleep_tab(&tab_id, cx, move |slept, cx| {
+            if !slept {
+                let _ = with_window(&window_id, cx, |model, cx| {
+                    model.show_message("This tab is in use or has protected content.", false, cx);
+                });
+            }
+        });
+    });
+    true
+}

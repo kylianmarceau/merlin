@@ -1,0 +1,370 @@
+//! A window's state at work (`state/window.tsx`, the start of
+//! `state/actions.ts`): the store, the engine, and what the window's views
+//! may ask for. Views never call the engine; they call these, and failures
+//! become notices.
+
+#![allow(dead_code, reason = "the window's views call the rest as phase 3 ports them")]
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{AppContext as _, Context, Entity, Subscription};
+use merlin_protocol::{Answer, Call, EngineEvent, Snapshot, Tab};
+use merlin_state::space_manager::{SpaceEffect, SpaceFacts, SpaceManager};
+use merlin_state::store::{BrowserState, BrowserStore, Effect, PopoverName, SpaceMove};
+
+use crate::engine::Engine;
+use crate::prefs::{self, Prefs};
+
+pub struct WindowModel {
+    store: BrowserStore,
+    engine: Rc<Engine>,
+    /// The popover an outside press last closed, and when (ms).
+    pub(crate) last_closed: Option<(PopoverName, u64)>,
+    /// The last download just finished: its ring stays full a moment.
+    pub(crate) downloads_finishing: bool,
+    downloads_running: usize,
+    finishing_timer: Option<gpui::Task<()>>,
+    /// Icons asked of Chromium and not yet answered, by key.
+    pub(crate) favicon_loads: std::collections::HashSet<String>,
+    /// When tabs' hover cards open and close.
+    pub(crate) cards: crate::hover_card::CardGate,
+    pub(crate) card_timer: Option<gpui::Task<()>>,
+    /// The peeking tabs sliding away a moment after the pointer left them.
+    pub(crate) peek_close: Option<gpui::Task<()>>,
+    /// The sidebar's bookmarks, once read, and the tabs' bookmarked marks
+    /// they were read for, so a star anywhere reads them again.
+    pub(crate) bar_bookmarks: Option<Vec<merlin_protocol::BookmarkItem>>,
+    pub(crate) bar_marks: Option<String>,
+    /// Tabs whose player was put away, and whether each tab played when
+    /// last looked at, so a dismissal ends when that tab plays again.
+    pub(crate) media_dismissed: std::collections::BTreeSet<String>,
+    pub(crate) media_was: std::collections::BTreeMap<String, bool>,
+    /// Numbers the address field's queries.
+    pub(crate) query_counter: u64,
+    /// Which space shows, and the tabs that join it.
+    spaces: SpaceManager,
+    /// Rows of the sidebar's list being dragged.
+    pub(crate) row_drags: crate::row_drag::RowDrags,
+    pub(crate) tile_drags: crate::tile_drag::TileDrags,
+    pub(crate) strip_drags: crate::strip_drag::StripDrags,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl std::fmt::Debug for WindowModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WindowModel").field("window_id", &self.store.window_id).finish_non_exhaustive()
+    }
+}
+
+impl WindowModel {
+    pub fn new(window_id: String, cx: &mut gpui::App) -> Entity<Self> {
+        cx.new(|cx| {
+            let subscriptions = vec![cx.observe_global::<Prefs>(|this: &mut Self, cx| {
+                // The spaces or the tabs' looks may have changed what shows;
+                // so may the sites chosen for WebKit.
+                this.store.refresh_overlay(&prefs::get(cx));
+                cx.notify();
+                this.sync_spaces(cx);
+                crate::webkit::reconcile(this, cx);
+            })];
+            Self {
+                engine: Engine::new(window_id.clone()),
+                store: BrowserStore::new(window_id),
+                last_closed: None,
+                favicon_loads: std::collections::HashSet::new(),
+                downloads_finishing: false,
+                downloads_running: 0,
+                finishing_timer: None,
+                cards: crate::hover_card::card_gate(),
+                card_timer: None,
+                peek_close: None,
+                bar_bookmarks: None,
+                bar_marks: None,
+                media_dismissed: std::collections::BTreeSet::new(),
+                media_was: std::collections::BTreeMap::new(),
+                query_counter: 0,
+                spaces: SpaceManager::default(),
+                row_drags: crate::row_drag::RowDrags::default(),
+                tile_drags: crate::tile_drag::TileDrags::default(),
+                strip_drags: crate::strip_drag::StripDrags::default(),
+                _subscriptions: subscriptions,
+            }
+        })
+    }
+
+    pub fn window_id(&self) -> &str {
+        &self.store.window_id
+    }
+
+    pub fn state(&self) -> &BrowserState {
+        &self.store.state
+    }
+
+    pub fn engine(&self) -> &Rc<Engine> {
+        &self.engine
+    }
+
+    pub(crate) fn store_mut(&mut self) -> &mut BrowserStore {
+        &mut self.store
+    }
+
+    /// Shows a notice under the page.
+    pub fn show_message(&mut self, text: &str, is_error: bool, cx: &mut Context<Self>) {
+        self.store.show_status_message(text, is_error);
+        cx.notify();
+    }
+
+    /// What the window shows.
+    pub fn snapshot(&self) -> Option<&Arc<Snapshot>> {
+        self.store.state.snapshot.as_ref()
+    }
+
+    pub fn active_tab(&self) -> Option<&Arc<Tab>> {
+        self.snapshot()?.active_tab()
+    }
+
+    /// Changes the window's own state and redraws its views.
+    pub fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut BrowserState)) {
+        change(&mut self.store.state);
+        cx.notify();
+    }
+
+    /// Asks for the icons of tabs whose icon the window hasn't got.
+    fn load_missing_favicons(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.snapshot() else { return };
+        let missing: Vec<(String, String)> = snapshot
+            .tabs
+            .iter()
+            .filter_map(|tab| Some((tab.id.clone(), tab.favicon.clone()?)))
+            .filter(|(_, key)| !self.state().favicons.contains_key(key))
+            .collect();
+        for (tab_id, key) in missing {
+            self.load_favicon(&tab_id, &key, cx);
+        }
+    }
+
+    /// Shows the engine's snapshot again with the window's own overlays
+    /// (tab names and symbols, WebKit's pages).
+    pub fn refresh_overlay(&mut self, prefs: &merlin_state::ShellPrefs, cx: &mut Context<Self>) {
+        self.store.refresh_overlay(prefs);
+        cx.notify();
+    }
+
+    /// Keeps an icon, forgetting the oldest past the cache's limit.
+    pub fn remember_favicon(&mut self, key: &str, url: &str, cx: &mut Context<Self>) {
+        self.store.remember_favicon(key, url);
+        cx.notify();
+    }
+
+    /// Asks Chromium for the window's snapshot now (at start, and after a
+    /// rebuild). True when one was accepted.
+    pub fn read_snapshot(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.engine.call(&Call::WindowSnapshot {}) {
+            Ok(Answer::Snapshot(snapshot)) => {
+                let accepted = self.store.accept_snapshot(*snapshot, &prefs::get(cx));
+                cx.notify();
+                self.sync_spaces(cx);
+                self.finish_joining(cx);
+                if accepted {
+                    crate::webkit::reconcile(self, cx);
+                }
+                accepted
+            }
+            Ok(_) => false,
+            Err(error) => {
+                self.store.fail(error.0);
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Forgets the shown snapshot, so the next one is drawn whatever its
+    /// revision (Reload Interface).
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        let window_id = self.store.window_id.clone();
+        self.store = BrowserStore::new(window_id);
+        cx.notify();
+    }
+
+    /// One engine event for this window.
+    pub fn handle_event(&mut self, event: EngineEvent, cx: &mut Context<Self>) {
+        if self.engine.receive(&event) {
+            return;
+        }
+        let before = self.store.state.engine_snapshot.clone();
+        let effects = self.store.handle_event(event, &prefs::get(cx));
+        cx.notify();
+        let after = &self.store.state.engine_snapshot;
+        if !matches!((&before, after), (Some(b), Some(a)) if Arc::ptr_eq(b, a)) && after.is_some() {
+            crate::webkit::reconcile(self, cx);
+        }
+        for effect in effects {
+            self.run_effect(effect, cx);
+        }
+        self.sync_spaces(cx);
+        self.finish_joining(cx);
+        self.load_missing_favicons(cx);
+        self.follow_downloads(cx);
+        self.drop_lost_card(cx);
+    }
+
+    /// Holds the downloads ring full for a moment after the last one ends.
+    fn follow_downloads(&mut self, cx: &mut Context<Self>) {
+        let running = self
+            .snapshot()
+            .map_or(0, |s| s.downloads.iter().filter(|d| d.state == merlin_protocol::DownloadState::Progress).count());
+        if self.downloads_running > 0 && running == 0 {
+            self.downloads_finishing = true;
+            self.finishing_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(merlin_theme::motion::duration::RING_HOLD).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.downloads_finishing = false;
+                    cx.notify();
+                });
+            }));
+        }
+        self.downloads_running = running;
+    }
+
+    /// Where a popover's button is; unchanged frames change nothing.
+    pub fn set_anchor(
+        &mut self,
+        name: merlin_state::store::AnchorName,
+        rect: merlin_state::geometry::Rect,
+        cx: &mut Context<Self>,
+    ) {
+        if self.store.state.anchors.get(&name) != Some(&rect) {
+            self.update_state(cx, |state| {
+                state.anchors.insert(name, rect);
+            });
+        }
+    }
+
+    fn run_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {
+        match effect {
+            Effect::Call(call) => {
+                self.run(call, cx);
+            }
+            Effect::RetirePalette(panel) => {
+                self.read_snapshot(cx);
+                if let Some(call) = self.store.retire_palette_after(panel) {
+                    self.run(call, cx);
+                }
+            }
+            Effect::SpaceCommand { verb, arg, space_id } => {
+                self.with_spaces(cx, |manager, facts| manager.command(facts, &verb, &arg, &space_id));
+            }
+            Effect::PanicInTimer => crate::gpui_app::later(|_| panic!("test.shell: an uncaught error from a timer")),
+        }
+    }
+
+    /// Brings the space showing in line with Chromium's tabs and the spaces.
+    pub(crate) fn sync_spaces(&mut self, cx: &mut Context<Self>) {
+        self.with_spaces(cx, |manager, facts| manager.sync(facts));
+    }
+
+    /// Takes a step of the space manager with the window's facts, and
+    /// carries out what it returns.
+    pub(crate) fn with_spaces(
+        &mut self,
+        cx: &mut Context<Self>,
+        step: impl FnOnce(&mut SpaceManager, &SpaceFacts<'_>) -> Vec<SpaceEffect>,
+    ) {
+        let mut step = Some(step);
+        self.step_spaces(true, cx, &mut |manager, facts| step.take().map_or_else(Vec::new, |step| step(manager, facts)));
+    }
+
+    fn step_spaces(
+        &mut self,
+        first: bool,
+        cx: &mut Context<Self>,
+        step: &mut dyn FnMut(&mut SpaceManager, &SpaceFacts<'_>) -> Vec<SpaceEffect>,
+    ) {
+        let prefs = prefs::get(cx);
+        let snapshot = self.store.state.engine_snapshot.clone();
+        let active = self.store.state.active_space.clone();
+        let last = self.store.state.last_selected.clone();
+        let deleting = cx.try_global::<crate::spaces::DeletingData>().map(|d| d.0.clone()).unwrap_or_default();
+        let facts = SpaceFacts {
+            snapshot: snapshot.as_deref(),
+            spaces: &prefs.spaces,
+            closed: &prefs.closed_spaces,
+            loaded: prefs.spaces_loaded,
+            active: active.as_deref(),
+            last_selected: &last,
+            deleting_data: &deleting,
+            now: crate::recovery::now_ms(),
+        };
+        let effects = step(&mut self.spaces, &facts);
+        let mut shown = false;
+        for effect in effects {
+            match effect {
+                // Every window hears of it and takes another step.
+                SpaceEffect::Save { spaces, closed } => prefs::set_spaces(cx, spaces, closed),
+                SpaceEffect::Call(call) => {
+                    let told = matches!(call, Call::SpacesActivate { .. });
+                    if !self.run(call, cx) && told {
+                        self.spaces.forget_told();
+                    }
+                }
+                SpaceEffect::Ask(request) => {
+                    let answer = self.engine.request(&request, cx);
+                    cx.spawn(async move |this, cx| {
+                        if let Err(error) = answer.await {
+                            let _ = this.update(cx, |this, cx| this.fail(error.0, cx));
+                        }
+                    })
+                    .detach();
+                }
+                SpaceEffect::Show { id, direction } => {
+                    let serial = self.store.state.space_move.map_or(1, |m| m.serial + 1);
+                    self.store.state.active_space = Some(id);
+                    if let Some(direction) = direction {
+                        self.store.state.space_move = Some(SpaceMove { direction, serial });
+                    }
+                    self.refresh_overlay(&prefs::get(cx), cx);
+                    shown = true;
+                }
+                SpaceEffect::SetActive(id) => {
+                    if self.store.state.active_space != id {
+                        self.store.state.active_space = id;
+                        self.refresh_overlay(&prefs::get(cx), cx);
+                    }
+                }
+                SpaceEffect::Remember { space, tab } => {
+                    self.store.state.last_selected.insert(space, tab);
+                }
+                SpaceEffect::Fail(message) => self.fail(message, cx),
+                SpaceEffect::DeleteData { space, data } => self.delete_space_data(space, data, cx),
+            }
+        }
+        // What the window shows changed: look again, once.
+        if shown && first {
+            self.step_spaces(false, cx, &mut |manager, facts| manager.sync(facts));
+        }
+    }
+
+    /// Runs a browser command; false (with a notice) when it fails.
+    pub fn run(&mut self, call: Call, cx: &mut Context<Self>) -> bool {
+        match self.engine.call(&call) {
+            Ok(_) => true,
+            Err(error) => {
+                self.fail(error.0, cx);
+                false
+            }
+        }
+    }
+
+    /// A failure the person should hear about: a notice.
+    pub fn fail(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.store.fail(message);
+        cx.notify();
+    }
+
+    pub fn dismiss_status_message(&mut self, serial: u64, cx: &mut Context<Self>) {
+        self.store.dismiss_status_message(serial);
+        cx.notify();
+    }
+}

@@ -1,0 +1,80 @@
+# Merlin's GPUI shell: the browser interface, drawn by GPUI inside the windows
+# Chromium creates (docs/gpui/README.md). Its own workspace, apart from the
+# root one: the root workspace's manifest and lockfile count as engine sources
+# (scripts/lib/source_state.py), and a shell change must never look like an
+# engine change. The vendored GPUI is a path dependency, not a member, so
+# `cargo clippy --workspace` lints Merlin's code only.
+[workspace]
+resolver = "3"
+members = [
+  "crates/merlin-abi",
+  "crates/merlin-macos",
+  "crates/merlin-protocol",
+  "crates/merlin-shell",
+  "crates/merlin-state",
+  "crates/merlin-theme",
+  "crates/merlin-ui",
+]
+# Path dependencies under the workspace become members unless excluded.
+exclude = ["third_party"]
+
+[workspace.package]
+version = "0.6.0"
+edition = "2024"
+license = "BSD-3-Clause"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+merlin-abi = { path = "crates/merlin-abi" }
+merlin-macos = { path = "crates/merlin-macos" }
+merlin-protocol = { path = "crates/merlin-protocol" }
+merlin-state = { path = "crates/merlin-state" }
+merlin-theme = { path = "crates/merlin-theme" }
+merlin-ui = { path = "crates/merlin-ui" }
+gpui = { path = "third_party/gpui/gpui", default-features = false, features = ["font-kit"] }
+gpui_platform = { path = "third_party/gpui/gpui_platform", default-features = false, features = ["font-kit"] }
+anyhow = "1"
+futures = "0.3.34"
+log = "0.4"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+regex = "1"
+url = "2"
+unicode-normalization = "0.1"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "=0.3.2", default-features = false }
+objc2-app-kit = { version = "=0.3.2", default-features = false }
+objc2-core-graphics = { version = "=0.3.2", default-features = false }
+
+# The vendored GPUI asks for these Zed crates by git revision; they resolve to
+# that one revision, recorded in docs/UPSTREAM.md.
+[patch."https://github.com/zed-industries/zed"]
+gpui = { path = "third_party/gpui/gpui" }
+gpui_platform = { path = "third_party/gpui/gpui_platform" }
+gpui_windows = { path = "third_party/gpui/gpui_windows" }
+gpui_linux = { path = "third_party/gpui/gpui_linux" }
+gpui_apple = { path = "third_party/gpui/gpui_apple" }
+
+[profile.dev]
+opt-level = 1
+# No panic crosses into C: every entry point catches unwinds (plan, rule 6).
+panic = "unwind"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = "line-tables-only"
+panic = "unwind"
+

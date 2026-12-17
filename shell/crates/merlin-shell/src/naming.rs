@@ -1,0 +1,221 @@
+//! Naming a new tab group or renaming one, giving a tab a name of its own
+//! (Rename Tab, as in Ardia), naming a favourite folder, and naming a new
+//! space or renaming one (`tabs/GroupNameDialog.tsx`): in the same place as
+//! the command menu. A tab left without a name shows its page's title
+//! again, and a folder its count.
+
+use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, IntoElement, ParentElement, Styled, Window, div};
+use merlin_protocol::{Call, Request};
+use merlin_state::favourite_folders::rename_folder;
+use merlin_state::naming::{naming, refused};
+use merlin_state::spaces::{clean_name, next_name};
+use merlin_state::store::GroupDialog;
+use merlin_state::tab_looks::TabLook;
+use merlin_theme::Role;
+use merlin_ui::controls::Toggle;
+use merlin_ui::field::{FieldEvent, FieldKey, TextField};
+use merlin_ui::overlay::{CenteredPopup, popup_field, popup_footer, popup_hint};
+use merlin_ui::style::{Space, TextVariant, pt, text, theme};
+
+use crate::model::WindowModel;
+use crate::prefs;
+
+/// The dialog's field and what it was last filled for.
+pub struct Naming {
+    pub field: Entity<TextField>,
+    key: Option<String>,
+    /// Refusals so far: each one shakes the pop-up.
+    refusals: usize,
+}
+
+impl std::fmt::Debug for Naming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Naming").field("key", &self.key).finish_non_exhaustive()
+    }
+}
+
+impl Naming {
+    pub fn new(cx: &mut App) -> Self {
+        let field = cx.new(|cx| TextField::new("", cx).handing_keys());
+        Self { field, key: None, refusals: 0 }
+    }
+
+    /// The dialog over the window, if one is open.
+    pub fn render<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> Option<AnyElement> {
+        let Some(dialog) = model.read(cx).state().group_dialog.clone() else {
+            self.key = None;
+            return None;
+        };
+        let prefs = prefs::get(cx);
+        let (folders, _) = model.read(cx).folders(cx);
+        let shown = naming(&dialog, model.read(cx).snapshot().map(|s| &**s), &prefs.spaces, &folders);
+        let Some(shown) = shown else {
+            self.key = None;
+            model.update(cx, |model, cx| model.close_group_dialog(cx));
+            return None;
+        };
+        if self.key.as_deref() != Some(shown.key.as_str()) {
+            self.key = Some(shown.key.clone());
+            self.refusals = 0;
+            let (name, label, placeholder) = (shown.name.clone(), shown.label, shown.placeholder.clone());
+            self.field.update(cx, |field, cx| {
+                field.set_hint(placeholder, label, cx);
+                field.set_text(name, cx);
+            });
+            let focus = self.field.focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+        let theme = theme(cx);
+        let height = f32::from(window.viewport_size().height);
+        let close = model.clone();
+        let own = shown.own_data;
+        let toggle = model.clone();
+        let choice = own.map(|own| {
+            let flip = toggle.clone();
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(pt(Space::Md.value()))
+                .px(pt(Space::Lg.value() + Space::Xs.value()))
+                .py(pt(Space::Sm.value()))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(pt(Space::Hair.value()))
+                        .child(text("Keep its own data", TextVariant::Body, None, &theme).truncate())
+                        .child(
+                            text(
+                                if own {
+                                    "Logged out everywhere, with its own history, passwords, bookmarks and extensions."
+                                } else {
+                                    "Shares logins, history and bookmarks with the space showing."
+                                },
+                                TextVariant::Caption,
+                                Some(Role::TextSecondary),
+                                &theme,
+                            )
+                            .line_clamp(2),
+                        ),
+                )
+                .child(Toggle::new("naming-own-data", "Keep its own data", own).on_change(move |_, _, cx| {
+                    flip.update(cx, |model, cx| model.flip_own_data(cx));
+                }))
+        });
+        let extra = own.map(|_| vec![popup_hint("⇥", "Own Data".into(), &theme).into_any_element()]).unwrap_or_default();
+        Some(
+            CenteredPopup::new("naming", shown.label, height, move |_, cx| {
+                close.update(cx, |model, cx| model.close_group_dialog(cx));
+            })
+            .shake(self.refusals)
+            .child(popup_field(&self.field, shown.icon, None, &theme, window, cx))
+            .children(choice)
+            .child(popup_footer(shown.accept, extra, &theme))
+            .into_any_element(),
+        )
+    }
+
+    /// What the field says: Return submits, Escape closes, and Tab flips a
+    /// new space's data.
+    pub fn on_event(&mut self, model: &Entity<WindowModel>, event: &FieldEvent, cx: &mut App) {
+        match event {
+            FieldEvent::Submit => {
+                let name = self.field.read(cx).text().to_owned();
+                let Some(dialog) = model.read(cx).state().group_dialog.clone() else { return };
+                let groups = model.read(cx).snapshot().and_then(|s| s.groups.clone()).unwrap_or_default();
+                if refused(&dialog, &name, &groups) {
+                    self.refusals += 1;
+                    model.update(cx, |_, cx| cx.notify());
+                    return;
+                }
+                model.update(cx, |model, cx| model.submit_group_dialog(&name, cx));
+            }
+            FieldEvent::Cancel => model.update(cx, |model, cx| model.close_group_dialog(cx)),
+            FieldEvent::Key(FieldKey::Tab) => model.update(cx, |model, cx| model.flip_own_data(cx)),
+            _ => {}
+        }
+    }
+}
+
+impl WindowModel {
+    /// Opens the naming dialog, closing any panel or popover.
+    pub fn name_group(&mut self, dialog: GroupDialog, cx: &mut Context<Self>) {
+        self.update_state(cx, |state| {
+            state.group_dialog = Some(dialog);
+            state.panel = None;
+            state.popover = None;
+        });
+    }
+
+    pub fn close_group_dialog(&mut self, cx: &mut Context<Self>) {
+        self.update_state(cx, |state| state.group_dialog = None);
+    }
+
+    /// A new space keeps its own data, or shares the space showing's.
+    fn flip_own_data(&mut self, cx: &mut Context<Self>) {
+        self.update_state(cx, |state| {
+            if let Some(GroupDialog::NewSpace { own_data, .. }) = &mut state.group_dialog {
+                *own_data = !*own_data;
+            }
+        });
+    }
+
+    /// The dialog's answer: names the new group, renames the group, tab,
+    /// folder or space, or makes the space. Empty names are allowed for
+    /// groups, tabs and folders.
+    pub fn submit_group_dialog(&mut self, title: &str, cx: &mut Context<Self>) {
+        let Some(dialog) = self.state().group_dialog.clone() else { return };
+        let name = title.trim().to_owned();
+        match dialog {
+            GroupDialog::RenameTab { tab_id } => {
+                self.set_tab_look(&tab_id, TabLook { name: Some(name), symbol: None }, cx);
+                self.close_group_dialog(cx);
+            }
+            GroupDialog::RenameFolder { folder_id } => {
+                let (folders, session) = self.folders(cx);
+                prefs::set_favourite_folders(cx, rename_folder(&folders, &folder_id, &name), session.as_deref());
+                self.close_group_dialog(cx);
+            }
+            GroupDialog::NewSpace { theme, own_data } => {
+                self.close_group_dialog(cx);
+                if !own_data {
+                    self.with_spaces(cx, |manager, facts| manager.create(facts, Some(&name), theme, None));
+                    return;
+                }
+                // Data of its own first, as Arc's New Space makes a profile.
+                let named =
+                    Some(clean_name(&name)).filter(|n| !n.is_empty()).unwrap_or_else(|| next_name(&prefs::get(cx).spaces));
+                let answer = self.engine().request(&Request::SpacesNewData { name: named.clone() }, cx);
+                cx.spawn(async move |this, cx| {
+                    let answer = answer.await;
+                    let _ = this.update(cx, |model, cx| match answer {
+                        Ok(merlin_protocol::Answer::SpaceData(data)) => {
+                            model.with_spaces(cx, |manager, facts| manager.create(facts, Some(&named), theme, Some(data)));
+                        }
+                        Ok(other) => model.fail(format!("spaces.newData answered {other:?}"), cx),
+                        Err(error) => model.fail(error.0, cx),
+                    });
+                })
+                .detach();
+            }
+            GroupDialog::RenameSpace { space_id } => {
+                self.close_group_dialog(cx);
+                if !name.is_empty() {
+                    self.with_spaces(cx, |manager, facts| manager.rename(facts, &space_id, &name));
+                }
+            }
+            GroupDialog::New { tab_id } => {
+                if self.run(Call::TabsGroup { tab_id, group_id: None, title: Some(name) }, cx) {
+                    self.close_group_dialog(cx);
+                }
+            }
+            GroupDialog::Rename { group_id } => {
+                if self.run(Call::GroupsUpdate { group_id, title: Some(name), color: None, collapsed: None }, cx) {
+                    self.close_group_dialog(cx);
+                }
+            }
+        }
+    }
+}

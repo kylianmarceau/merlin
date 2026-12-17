@@ -1,0 +1,318 @@
+//! The card beside a tab the pointer rests on (`tabs/HoverCard.tsx`,
+//! `tabs/tabHover.ts`), as in Dia and Ardia: its whole title, its address,
+//! and what can be done to it in one press. Beside a sidebar row it opens
+//! to the right; under a pinned tile, below. It stays while the pointer is
+//! on it, and fades in as it arrives.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
+};
+use merlin_state::format::tab_title;
+use merlin_state::geometry::Rect;
+use merlin_state::hover::{HoverGate, HoverTiming};
+use merlin_state::pinned::away_from_home;
+use merlin_state::store::{CardSide, HoverCard};
+use merlin_theme::Role;
+use merlin_theme::motion::duration;
+use merlin_theme::tokens::geometry;
+use merlin_ui::button::{ButtonVariant, IconButton, IconButtonSize};
+use merlin_ui::motion::use_eased;
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, spoken, text, theme};
+use merlin_ui::surface::{Elevation, Panel};
+
+use crate::model::WindowModel;
+
+/// What one of a card's buttons does to the window.
+type CardAction = Box<dyn Fn(&mut WindowModel, &mut Context<WindowModel>)>;
+
+/// The gate a window's hover cards pass through, keyed by tab.
+pub type CardGate = HoverGate<String, (Rect, CardSide)>;
+
+/// Cards wait half a second under a still pointer, open at once for a
+/// while after one closes, and linger a moment after the pointer leaves.
+pub fn card_gate() -> CardGate {
+    HoverGate::new(HoverTiming {
+        open: duration::HOVER_CARD.as_millis() as u64,
+        warm: duration::HOVER_WARM.as_millis() as u64,
+        close: duration::HOVER_CARD_CLOSE.as_millis() as u64,
+    })
+}
+
+fn now() -> u64 {
+    crate::recovery::now_ms()
+}
+
+impl WindowModel {
+    /// Shows what the gate shows, and wakes it at its next deadline.
+    fn follow_cards(&mut self, cx: &mut Context<Self>) {
+        let shown =
+            self.cards.shown().map(|(tab_id, (anchor, side))| HoverCard { tab_id: tab_id.clone(), anchor: *anchor, side: *side });
+        if self.state().hover_card != shown {
+            self.update_state(cx, |state| state.hover_card = shown);
+        }
+        self.card_timer = self.cards.deadline().map(|deadline| {
+            let wait = Duration::from_millis(deadline.saturating_sub(now()));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.cards.tick(now());
+                    this.follow_cards(cx);
+                });
+            })
+        });
+    }
+
+    /// The pointer arrived on a tab, which is at `anchor`.
+    pub fn hover_tab(&mut self, tab_id: String, anchor: Option<Rect>, side: CardSide, cx: &mut Context<Self>) {
+        self.cards.enter(tab_id.clone());
+        if let Some(anchor) = anchor {
+            self.cards.place(tab_id, (anchor, side), now());
+        }
+        self.follow_cards(cx);
+    }
+
+    /// The pointer left a tab.
+    pub fn leave_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        self.cards.leave(&tab_id.to_owned(), now());
+        self.follow_cards(cx);
+    }
+
+    /// The pointer is on the card itself, or left it.
+    pub fn hold_hover_card(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on {
+            self.cards.hold();
+        } else {
+            self.cards.release(now());
+        }
+        self.follow_cards(cx);
+    }
+
+    /// A press, a menu or a drag puts the card away at once.
+    pub fn close_hover_card(&mut self, cx: &mut Context<Self>) {
+        self.cards.dismiss(now());
+        self.follow_cards(cx);
+    }
+
+    /// The store puts a card away when its tab closes or a key is
+    /// pressed; the gate lets it go too, so it doesn't come back.
+    pub(crate) fn drop_lost_card(&mut self, cx: &mut Context<Self>) {
+        if self.state().hover_card.is_none() && self.cards.shown().is_some() {
+            self.cards.dismiss(now());
+            self.follow_cards(cx);
+        }
+    }
+}
+
+/// Wraps a tab (a row or tile) so resting the pointer on it brings up its
+/// card on `side`.
+/// `reach` stretches the card's anchor up and down past the tab, so a card
+/// below a tab across the top keeps its place under the strip. The caller
+/// places the wrapper the tab sits in.
+pub fn with_hover_card(
+    element: AnyElement,
+    model: &Entity<WindowModel>,
+    tab_id: &str,
+    side: CardSide,
+    reach: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let id = ElementId::from(SharedString::from(format!("card-{tab_id}")));
+    let bounds = window.use_keyed_state((id.clone(), "bounds"), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>)));
+    let bounds = bounds.read(cx).clone();
+    let record = bounds.clone();
+    let (model, tab_id) = (model.clone(), tab_id.to_owned());
+    div()
+        .id(id)
+        .relative()
+        .child(element)
+        .child(canvas(move |b, _, _| record.set(Some(b)), |_, (), _, _| {}).absolute().inset_0())
+        .on_hover(move |over, _, cx| {
+            let anchor = bounds.get().map(|b| Rect {
+                x: f64::from(f32::from(b.origin.x)),
+                y: f64::from(f32::from(b.origin.y) - reach),
+                width: f64::from(f32::from(b.size.width)),
+                height: f64::from(f32::from(b.size.height) + reach * 2.0),
+            });
+            let tab_id = tab_id.clone();
+            model.update(cx, |model, cx| {
+                if *over {
+                    model.hover_tab(tab_id, anchor, side, cx);
+                } else {
+                    model.leave_tab(&tab_id, cx);
+                }
+            });
+        })
+}
+
+/// The card over the window, if one shows.
+pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let theme = theme(cx);
+    let state = model.read(cx);
+    // A panel or the naming dialog open over the window hides the card.
+    let card = state.state().hover_card.clone().filter(|_| state.state().panel.is_none() && state.state().group_dialog.is_none());
+    let snapshot = state.snapshot().cloned();
+    let homes = state.state().pinned_homes.clone();
+    let shown = use_eased("hover-card", card.is_some(), theme.reduce_motion, window, cx);
+    let (card, snapshot) = (card?, snapshot?);
+    let tab = snapshot.tabs.iter().find(|t| t.id == card.tab_id)?.clone();
+    let home = if tab.pinned { homes.get(&tab.id).cloned() } else { None };
+    let away = away_from_home(&tab, home.as_ref());
+    let title = tab_title(&tab, "New Tab");
+    let address = tab.display_url.clone().unwrap_or_else(|| tab.url.clone());
+    let page = !tab.url.is_empty() && !["about:", "chrome:", "merlin:"].iter().any(|s| tab.url.starts_with(s));
+    let viewport = window.viewport_size();
+    let (bounds_w, bounds_h) = (f32::from(viewport.width), f32::from(viewport.height));
+    let width = geometry::HOVER_CARD;
+    let margin = Space::Sm.value();
+    let anchor = card.anchor;
+    let left = match card.side {
+        CardSide::Right => (anchor.x + anchor.width) as f32 + margin,
+        CardSide::Below => (anchor.x as f32).max(margin),
+    }
+    .min(bounds_w - width - margin);
+    let wanted = match card.side {
+        CardSide::Right => anchor.y as f32 - Space::Xs.value(),
+        CardSide::Below => (anchor.y + anchor.height) as f32 + Space::Xs.value(),
+    };
+    // The card's own height isn't known before it is laid out; keep it
+    // from starting too low to fit a typical card.
+    let top = wanted.min(bounds_h - geometry::HOVER_CARD / 2.0 - margin).max(margin);
+    let act = |model: &Entity<WindowModel>, run: CardAction| {
+        let model = model.clone();
+        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            model.update(cx, |model, cx| {
+                model.close_hover_card(cx);
+                run(model, cx);
+            });
+        }
+    };
+    let button = |id: &str, label: &str, symbol: &str| {
+        IconButton::new(SharedString::from(format!("card-{id}")), label.to_owned(), symbol.to_owned())
+            .size(IconButtonSize::Card)
+            .variant(ButtonVariant::Plate)
+    };
+    let id = tab.id.clone();
+    let mut actions =
+        div().flex().flex_row().items_center().gap_t(Space::Xs).mt(pt(Space::Xs.value())).ml(pt(-Space::Xs.value()));
+    if away {
+        let id = id.clone();
+        actions = actions.child(button("home", "Back to pinned page", "arrow.uturn.backward").on_click(act(
+            model,
+            Box::new(move |m, cx| {
+                m.return_to_pinned_page(id.clone(), cx);
+            }),
+        )));
+    }
+    {
+        let (id, pinned) = (id.clone(), tab.pinned);
+        actions = actions.child(
+            button("pin", if pinned { "Unpin tab" } else { "Pin tab" }, if pinned { "pin.slash" } else { "pin" }).on_click(act(
+                model,
+                Box::new(move |m, cx| {
+                    m.pin_tab(id.clone(), !pinned, cx);
+                }),
+            )),
+        );
+    }
+    if page {
+        let (id, marked) = (id.clone(), tab.bookmarked == Some(true));
+        actions = actions.child(
+            button(
+                "bookmark",
+                if marked { "Remove bookmark" } else { "Add to Bookmarks bar" },
+                if marked { "bookmark.fill" } else { "bookmark" },
+            )
+            .on_click(act(
+                model,
+                Box::new(move |m, cx| {
+                    m.bookmark_tab(id.clone(), cx);
+                }),
+            )),
+        );
+    }
+    if snapshot.active_tab_id.as_deref() != Some(tab.id.as_str()) && tab.split.is_none() {
+        let id = id.clone();
+        actions = actions.child(button("split", "Open in split view", "rectangle.split.2x1").on_click(act(
+            model,
+            Box::new(move |m, cx| {
+                m.split_tab(id.clone(), cx);
+            }),
+        )));
+    }
+    let muted = tab.muted == Some(true);
+    if tab.audible || muted {
+        let id = id.clone();
+        actions = actions.child(
+            button(
+                "mute",
+                if muted { "Unmute tab" } else { "Mute tab" },
+                if muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" },
+            )
+            .on_click(act(
+                model,
+                Box::new(move |m, cx| {
+                    m.mute_tab(id.clone(), !muted, cx);
+                }),
+            )),
+        );
+    }
+    if page {
+        let url = tab.url.clone();
+        actions = actions.child(
+            button("copy", "Copy link", "link")
+                .on_click(act(model, Box::new(move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))))),
+        );
+    }
+    let hold = model.clone();
+    let body = Panel::new()
+        .fill(Role::SurfacePopoverSolid)
+        .radius(Radius::Card)
+        .elevation(Elevation::Menu)
+        .pad_x(Space::Md)
+        .pt(pt(Space::Sm.value() + Space::Hair.value()))
+        .pb(pt(Space::Xs.value() + Space::Hair.value()))
+        .flex()
+        .flex_col()
+        .gap(pt(Space::Hair.value()))
+        .child(spoken(text(title.clone(), TextVariant::BodyStrong, None, &theme).line_clamp(2), "card-title", title))
+        .when(page && !address.is_empty(), |card| {
+            card.child(spoken(
+                text(address.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme).truncate(),
+                "card-address",
+                address,
+            ))
+        })
+        .when_some(home.filter(|_| away), |card, home| {
+            let place = if home.title.is_empty() { home.url } else { home.title };
+            let words = format!("Pinned on {place}");
+            card.child(spoken(
+                text(words.clone(), TextVariant::Caption, Some(Role::TextTertiary), &theme).truncate(),
+                "card-home",
+                words,
+            ))
+        })
+        .when(tab.discarded == Some(true), |card| {
+            let words = "Asleep to save memory; it reloads when you open it";
+            card.child(spoken(text(words, TextVariant::Caption, Some(Role::TextTertiary), &theme), "card-asleep", words))
+        })
+        .child(actions);
+    Some(
+        div()
+            .id("hover-card")
+            .absolute()
+            .left(pt(left))
+            .top(pt(top))
+            .w(pt(width))
+            .opacity(shown as f32)
+            .occlude()
+            .on_hover(move |over, _, cx| hold.update(cx, |model, cx| model.hold_hover_card(*over, cx)))
+            .child(body)
+            .into_any_element(),
+    )
+}

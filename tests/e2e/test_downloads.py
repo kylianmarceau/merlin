@@ -12,11 +12,14 @@ the time their refusals still prove the shell's names reach them.
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from typing import Optional
 
-from merlin_e2e import MerlinTestCase, PacedDownload
+from merlin_e2e import Merlin, MerlinTestCase, PacedDownload, PageServer, wait_until
 
 
 class DownloadsTest(MerlinTestCase):
@@ -123,6 +126,73 @@ class DownloadsTest(MerlinTestCase):
         self.status("shown.txt", "done")
         self.ok(row, "show")
         self.ok(row, "open")
+
+
+class DownloadDragTest(MerlinTestCase):
+    """A finished file dragged out of the downloads popover, as to the desktop.
+
+    The press and the drag go to the window's real views through
+    background_app.m (MERLIN_E2E_POINTER); the drag that would leave the
+    window is caught there, and its files read back with `dragged`.
+    """
+
+    row = DownloadsTest.row
+    status = DownloadsTest.status
+    start = DownloadsTest.start
+    file = DownloadsTest.file
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.server = PageServer()
+        cls.pointer_dir = Path(tempfile.mkdtemp(prefix="merlin-e2e-pointer-"))
+        cls.pointer_file = cls.pointer_dir / "pointer"
+        try:
+            cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api, cls.local_state,
+                                 extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file)},
+                                 preferences=cls.preferences)
+        except BaseException:
+            cls.server.close()
+            shutil.rmtree(cls.pointer_dir, ignore_errors=True)
+            raise
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        super().tearDownClass()
+        shutil.rmtree(cls.pointer_dir, ignore_errors=True)
+
+    def pointer(self, command: str) -> str:
+        result = Path(str(self.pointer_file) + ".result")
+        result.unlink(missing_ok=True)
+        self.pointer_file.write_text(command)
+        wait_until(result.exists, message=f"the window to answer {command!r}")
+        return result.read_text()
+
+    def frame(self, label: str) -> tuple[float, float, float, float]:
+        def found() -> str | None:
+            answer = self.pointer(f"find {label}")
+            return None if answer == "none" else answer
+        x, y, w, h = (float(v) for v in self.wait(found, f"{label!r} to be drawn").split())
+        return x, y, w, h
+
+    def drag_out(self, label: str) -> str:
+        """Drags the row labelled `label` up past the window's top edge; returns what macOS was handed."""
+        x, y, w, h = self.frame(label)
+        answer = self.pointer(f"drag {x + w / 2} {y + h / 2} {x + w / 2} -40")
+        if answer == "unknown":
+            self.skipTest("the harness drags only in the GPUI shell")
+        time.sleep(0.6)  # the moves come a frame apart, after the answer
+        return self.pointer("dragged")
+
+    def test_a_finished_file_drags_out_of_the_window(self):
+        download, _ = self.start("dragged.bin")
+        download.allow()
+        self.status("dragged.bin", "done")
+        x, y, w, h = self.frame("Downloads")
+        self.pointer(f"click {x + w / 2} {y + h / 2}")
+        self.assertEqual(Path(self.drag_out("Open dragged.bin")).resolve(), self.file("dragged.bin").resolve())
+        # A file that's gone from the disk has nothing to hand over.
+        self.file("dragged.bin").unlink()
+        self.assertEqual(self.drag_out("Open dragged.bin"), "none")
 
 
 if __name__ == "__main__":

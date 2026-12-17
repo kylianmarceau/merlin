@@ -12,6 +12,38 @@ The scripts expect the Chromium checkout at `~/chromium/src`
 (`scripts/bootstrap_chromium.sh` makes one), synced to this tag with the
 whole series applied. [TESTING.md](TESTING.md) lists the test suites.
 
+## GPUI (the shell's UI framework)
+
+The GPUI shell (`shell/`, [GPUI_PORT_PLAN](gpui/README.md)) vendors GPUI in
+`shell/third_party/gpui`: Ardia's fork, which runs attached to Chromium's run
+loop and shows native views (pages, WebKit tabs) under its own content.
+
+| | |
+|---|---|
+| Source | [ardia-browser/ardia](https://github.com/ardia-browser/ardia) `third_party/gpui` |
+| Commit | `95dceb4312173f8b7327d947e831b78b2c8da37a` (main, 2026-12-05) |
+| Based on Zed | `a3ce8d5e88e35697b2ba1cf9cb3c6816089b8281` ([zed-industries/zed](https://github.com/zed-industries/zed)); GPUI's own Zed dependencies (`collections`, `gpui_macros`, `refineable`, `scheduler`, `sum_tree` and others) resolve to this revision |
+| Licence | Apache-2.0 (`shell/third_party/gpui/LICENSE`), Zed Industries and the Ardia authors |
+| Lockfile | `shell/Cargo.lock`, seeded from Ardia's at the same commit |
+
+Copied whole. Later cherry-picks and Merlin's own edits are listed here,
+newest first:
+
+| Date | From | Change |
+|---|---|---|
+| 2026-12-17 | Merlin | Parking a window for idleness marks its sprite atlas's textures volatile, and any use of the atlas (inserting a tile, binding a texture, the next frame) makes them ordinary again; if the system emptied any, the atlas starts again empty and `PlatformAtlas::restore_for_frame` makes the frame draw every view again rather than replay cached tiles (`gpui_apple/src/metal_atlas.rs`, `gpui/src/platform.rs`, `gpui/src/window.rs`): about 3 MB of atlas a parked New Tab window held no longer counts against the app. |
+| 2026-12-17 | Merlin | `RenderImage::without_pixels` makes a stand-in with the same ID and sizes and a reload closure but no pixels, and `Window::paint_image` decodes such a stand-in again when the window's atlas lacks it (`gpui/src/assets.rs`, `gpui/src/window.rs`): a large bundled picture already drawn into the atlas was held a second time decoded, about 14 MB on the welcome screen. |
+| 2026-12-17 | Merlin | `gpui_apple`'s build script reuses an earlier build's compiled shader library when `GPUI_PREBUILT_SHADERS` names its `OUT_DIR` and this build's generated header and shader source are byte-identical to the ones beside it, and fails otherwise: for a Mac whose Metal toolchain is missing (macOS removed it when the disk filled) |
+| 2026-12-17 | Merlin | The Metal renderer remembers the IOSurface IDs of the drawables it drew into, and parking a window for idleness marks every one still alive but the one on screen volatile until the window draws again (`gpui_apple/src/drawn_surfaces.rs`): Core Animation cycled through more surfaces than it hands out at once and let go of them only when the window server did, and Gate 5 read the New Tab page 46 MiB over React's. The window's `debug_state` reports how many are volatile, how many were refused and how many IDs were remembered |
+| 2026-12-16 | Merlin | Parking a window's drawables (occlusion or idleness) flushes the Core Animation transaction, so the render server lets go of the old-size pool at once: on an idle window it otherwise held two or three full-window drawables for seconds, and Gate 5 read the New Tab page up to 46 MiB over React's |
+| 2026-12-16 | Merlin | The macOS window's `debug_state` also says whether its drawables are parked (for occlusion or idleness), whether an idle park is scheduled and how long since its last frame, so a benchmark can tell a window holding its full drawable pool at rest from one drawing |
+| 2026-12-11 | Merlin | `attributedSubstringForProposedRange:actualRange:` (macOS): no write through a NULL `actualRange`, which AppKit allows and which crashed the browser when the range asked for ran past the text; the string it returns is autoreleased instead of leaked |
+| 2026-12-10 | Merlin | `aria_hidden` (`Element::a11y_hidden`): an element and its subtree left out of the accessibility tree, as the window behind a modal sheet is |
+| 2026-12-09 | Merlin | `frame_tap::set_draw_hidden_windows`: a test instance's windows keep drawing while hidden or occluded, as the frame tap's do, so the e2e suite can see them draw behind other apps' windows |
+
+To update: copy `third_party/gpui` from a newer Ardia commit, record it
+above, build `shell/` and run its tests and the e2e suite.
+
 ## Patch inventory
 
 `patches/` holds **86 patches**, the only edits to upstream files. Merlin's own

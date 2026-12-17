@@ -7,7 +7,7 @@ suite covers it, is in [CAPABILITIES.md](CAPABILITIES.md).
 
 | Command | Needs | What it proves |
 |---|---|---|
-| `scripts/check.sh` | Rust, Python, Node and pnpm, network | Everything below that needs no Chromium checkout: `cargo fmt`, Clippy with warnings as errors, the Rust core and bridge tests, the C++ router harness, `pnpm ui:check` and `ui:test`, the Python tool tests, page scripts parse, visual identity boundaries, bundled filter-list integrity, and that every patch applies to the pinned Chromium files. CI runs this same script on every push and pull request |
+| `scripts/check.sh` | Rust, Python, Node and pnpm, network | Everything below that needs no Chromium checkout: `cargo fmt`, Clippy with warnings as errors, the Rust core and bridge tests, the C++ router harness, the same three for the GPUI shell's workspace in `shell/` (its state rules, theme, components and the `merlin-ui` conventions test), `pnpm ui:check` and `ui:test`, the Python tool tests, page scripts parse, visual identity boundaries, bundled filter-list integrity, and that every patch applies to the pinned Chromium files. CI runs this same script on every push and pull request |
 | `pnpm ui:check` | Node, pnpm | Shell ABI headers match the overlay copies; TypeScript compiles |
 | `pnpm ui:test` | Node, pnpm | Shell state, protocol validation, design conventions (no colour, size or timing literals, no React Native shadows or `Modal`, imports only downwards) |
 | `cargo test --workspace` | Rust, Xcode's clang | The Rust core (modes, keys, commands, config, palette, hints, workspaces, `browserctl` protocol), the cxx bridge, and the C++ router harness below |
@@ -98,6 +98,17 @@ opens an issue when a rebase is due, and runs each fuzz target for 60
 seconds.
 The Chromium build, browser tests and end-to-end tests stay manual: they
 need a Chromium checkout and hours of build time.
+
+The GPUI shell compiles Metal shaders, so building or testing `shell/`
+needs full Xcode with its Metal toolchain. A fresh Mac (and the CI runner)
+installs it once:
+
+```bash
+xcodebuild -downloadComponent MetalToolchain
+```
+
+`shell/rust-toolchain.toml` pins the shell's Rust version; rustup installs
+it the first time a command runs in `shell/`.
 
 ## The C++ router harness
 

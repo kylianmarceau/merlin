@@ -1,0 +1,24 @@
+[package]
+name = "merlin-ui"
+description = "Merlin's interface as GPUI components: primitives, then features"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui.workspace = true
+merlin-protocol.workspace = true
+merlin-state.workspace = true
+merlin-theme.workspace = true
+unicode-segmentation = "1.10"
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "gif", "webp", "bmp"] }
+smallvec = "1.6"
+
+[dev-dependencies]
+regex.workspace = true
+# TestAppContext and the accessibility tree hooks (tests/components.rs).
+gpui = { workspace = true, features = ["test-support"] }

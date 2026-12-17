@@ -12,12 +12,12 @@
 // Results are appended as JSON lines to DIR/results.jsonl.
 import { spawn, execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, writeFile, appendFile, rm, copyFile, access, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
-import { CDP } from "../lib/cdp.mjs";
+import { CDP, deadline } from "../lib/cdp.mjs";
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -32,7 +32,14 @@ for (let i = 2; i < process.argv.length; i++) {
 if (!args.out) throw Error("--out DIR required");
 await mkdir(resolve(args.out), { recursive: true });
 const OUT = await realpath(resolve(args.out));
-const WORK = join(OUT, "work");
+// The browsers' copies, profiles and startup traces live outside the output
+// folder: macOS holds an app with the hardened runtime that reads a folder
+// under Documents (as the release suite's copy would, from its own bundle)
+// until someone answers a privacy prompt, and each run's copy has a new
+// bundle ID that has never been answered for. The same output folder keeps
+// the same work folder, so its template profiles are reused.
+// Its real path, as the processes' command lines show it (/private/var...).
+const WORK = args.work ? resolve(args.work) : join(await realpath(tmpdir()), "merlin-bench", OUT.replace(/[^\w.-]+/g, "_"));
 await mkdir(WORK, { recursive: true });
 const ROUNDS = Number(args.rounds), LAUNCHES = Number(args.launches);
 const SUITES = new Set(args.suites.split(","));
@@ -263,6 +270,14 @@ class Driver {
         await rm(join(profile, "ud", "DevToolsActivePort"), { force: true });
         argv.push(`--user-data-dir=${profile}/ud`, "--remote-debugging-port=0", ...fresh, "--window-size=1150,780");
         if (trace) env.push(`MERLIN_STARTUP_TRACE=${trace}`);
+        // MERLIN_BENCH_GPUI_STATE=1: the GPUI shell's account of its windows, kept beside each reading.
+        if (process.env.MERLIN_BENCH_GPUI_STATE === "1") env.push(`MERLIN_GPUI_STATE=${profile}/gpui-state.json`);
+        // MERLIN_BENCH_GPUI_STATE=request: written only when each reading asks, so the app is not woken in between.
+        if (process.env.MERLIN_BENCH_GPUI_STATE === "request") {
+          await rm(join(profile, "gpui-state.pipe"), { force: true });
+          await run("mkfifo", [join(profile, "gpui-state.pipe")]);
+          env.push(`MERLIN_GPUI_STATE=${profile}/gpui-state.json`, `MERLIN_GPUI_STATE_REQUEST=${profile}/gpui-state.pipe`);
+        }
       } else argv.push(`--user-data-dir=${profile}/ud`, `--remote-debugging-port=${this.port}`, "--remote-allow-origins=*", ...CHROMIUM_FRESH);
       if (restore) argv.push("--restore-last-session");
     } else if (B.key === "brave") {
@@ -844,6 +859,20 @@ async function suiteRelease(B) {
       samples.push(await memory(B, d.pid));
     }
     await write("footprint", { label, ...data, medianMiB: median(samples.map(s => s.total_mb)), samples });
+    const tag = `${label}${data.tabs ? `-${data.tabs}` : ""}${data.cycle ? `-c${data.cycle}` : ""}`;
+    if (process.env.MERLIN_BENCH_GPUI_STATE === "request") {
+      await rm(join(d.profile, "gpui-state.json"), { force: true });
+      // Opening the pipe for writing waits for the app's reader; closing it is the request.
+      await deadline(writeFile(join(d.profile, "gpui-state.pipe"), "state\n"), 5000, "no GPUI state reader").catch(() => {});
+      for (let i = 0; i < 50 && !existsSync(join(d.profile, "gpui-state.json")); i++) await sleep(100);
+    }
+    if (process.env.MERLIN_BENCH_GPUI_STATE)
+      await copyFile(join(d.profile, "gpui-state.json"), join(OUT, `gpui-state-${tag}.json`)).catch(() => {});
+    // MERLIN_BENCH_VMMAP=1 keeps the browser process's regions beside each reading.
+    if (process.env.MERLIN_BENCH_VMMAP === "1") {
+      const { stdout } = await run("vmmap", ["-summary", String(d.pid)], { maxBuffer: 1 << 24 }).catch(e => ({ stdout: String(e) }));
+      await writeFile(join(OUT, `vmmap-${tag}.txt`), stdout);
+    }
   };
   // Record focus with the sample: an app hidden or covered by the tester can
   // suppress animation and give a misleading visible-window result.
@@ -910,7 +939,10 @@ async function suiteRelease(B) {
     }
     await d.launch({ profile: join(profile, "intro"), firstRun: true });
     await front(d.pid);
-    await sleep(25000); // The film and its idle GPU retirement have finished.
+    // The film and its idle GPU retirement have finished: the film ends about
+    // 14 s after launch and lets go of its renderer 10 s after it has rested,
+    // so 25 s raced the release (766 or 248 MiB for the same app).
+    await sleep(35000);
     await setFrontIfNeeded(true);
     await footprint("intro");
     await idle("intro-visible", 20);
@@ -923,10 +955,31 @@ async function suiteRelease(B) {
     const launches = [], runProfile = join(profile, "normal");
     const missingShell = [];
     for (let pass = 0; pass <= LAUNCHES; pass++) {
-      const id = newId("launch"), trace = join(OUT, `startup-${pass}.log`);
+      const id = newId("launch"), trace = join(WORK, `startup-${pass}.log`);
       await writeFile(trace, "");
       const t0 = await d.launch({ url: cards(id), profile: runProfile, trace });
-      const fcp = await paint(id), windowAt = await d.windowAt;
+      const fcp = await paint(id).catch(async error => {
+        // Says what was running when the page never painted.
+        const procs = (await run("pgrep", ["-fl", B.app + "/"]).catch(() => ({ stdout: "" }))).stdout.trim();
+        const tabs = await Promise.race([d.tabs(), sleep(3000).then(() => "no answer")]).catch(e => String(e));
+        const states = [];
+        for (const tab of Array.isArray(tabs) ? tabs : []) states.push(await Promise.race([
+          d.eval(tab.id, "[location.href, document.readyState, document.visibilityState, document.hasFocus(), " +
+            "JSON.stringify(performance.getEntriesByType('paint').map(e => e.name))].join(' ')"),
+          sleep(3000).then(() => "no answer")]).catch(e => String(e)));
+        log(`tabs ${JSON.stringify(tabs)} states ${JSON.stringify(states)}`);
+        // MERLIN_BENCH_WINDOWS=<tool> lists the app's windows and keeps a picture of each.
+        if (process.env.MERLIN_BENCH_WINDOWS) {
+          const listed = (await run(process.env.MERLIN_BENCH_WINDOWS, [String(d.pid)]).catch(e => ({ stdout: String(e) }))).stdout.trim();
+          log(`windows\n${listed}`);
+          for (const line of listed.split("\n").filter(l => / onscreen true /.test(l)))
+            await run("screencapture", ["-x", "-o", "-l", line.split(" ")[0], join(OUT, `window-${line.split(" ")[0]}.png`)]).catch(() => {});
+        }
+        log(`launch ${pass} never painted: pid ${d.pid}, window ${await d.windowAt}, ` +
+          `beacons ${JSON.stringify(beacons.filter(b => b.id === id))}, trace ${JSON.stringify(await readFile(trace, "utf8").catch(() => ""))}\n${procs}`);
+        throw error;
+      });
+      const windowAt = await d.windowAt;
       if (!windowAt) throw Error("No visible browser window recorded");
       const traceEnd = Date.now() + 15000;
       let appeared;
@@ -935,6 +988,7 @@ async function suiteRelease(B) {
         if (!appeared) await sleep(50);
       } while (!appeared && Date.now() < traceEnd);
       if (!appeared) missingShell.push(pass);
+      await copyFile(trace, join(OUT, `startup-${pass}.log`)).catch(() => {});
       const sample = { windowMs: windowAt - t0, fcpMs: fcp - t0, shellFromProcessStartMs: appeared ? Number(appeared[1]) : null };
       const tabs = await d.tabs();
       const target = tabs.find(tab => tab.url === cards(id));

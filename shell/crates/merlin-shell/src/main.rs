@@ -1,0 +1,68 @@
+//! The Merlin executable.
+//!
+//! Chromium owns the process: `main` (in `merlin-abi`, a port of the React
+//! Native host's `main.m`) loads its framework and calls `ChromeMain`, and
+//! Chromium asks this executable for each browser window's interface through
+//! `MerlinShellGetAPI`. GPUI draws the interface, attached to Chromium's run
+//! loop.
+
+#![no_main]
+
+mod actions;
+mod address;
+mod address_field;
+mod app_icon;
+mod bookmarks_bar;
+mod browser_window;
+mod chrome;
+mod downloads;
+mod drop_overlay;
+mod engine;
+mod extensions;
+mod favourites;
+mod find_bar;
+mod footer;
+mod gpui_app;
+mod host;
+mod hover_card;
+mod library;
+mod look;
+mod media_player;
+mod model;
+mod naming;
+mod new_tab_popup;
+mod page_area;
+mod palette;
+mod platform;
+mod prefs;
+mod prompt;
+mod recovery;
+mod resize_edge;
+mod row_drag;
+mod search_field;
+mod settings;
+mod settings_panes;
+mod setup_pages;
+mod setup_parts;
+mod setup_preview;
+mod setup_wizard;
+mod shell_tint;
+mod sidebar;
+mod sidebar_bookmarks;
+mod slide;
+mod spaces;
+mod start_page;
+mod status_line;
+mod strip;
+mod strip_drag;
+mod suggestions;
+mod swipe_arrow;
+mod tab_menu;
+mod tile_drag;
+mod toolbar;
+mod trace;
+mod updates;
+mod webkit;
+mod welcome;
+
+merlin_abi::shell_main!(host::Shell::new());

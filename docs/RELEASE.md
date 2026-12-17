@@ -95,9 +95,19 @@ that Mac, or the next release changes the certificate again.
    `gclient runhooks` once `~/chromium/.gclient` sets
    `"checkout_pgo_profiles": True` in `custom_vars`; the script stops with
    instructions if it is missing.
-   Build the React host and assemble it with the engine using the commands
-   in [the shell build guide](../apps/browser/README.md#build-when-ready).
+   Build the GPUI shell and assemble it with the engine:
+
+   ```bash
+   scripts/build_gpui_shell.sh
+   python3 scripts/assemble_app.py \
+     --engine-app ~/chromium/src/out/Release/Merlin.app \
+     --shell-app shell/target/release/MerlinShell.app \
+     --output apps/browser/build/assembled/Merlin.app
+   ```
+
    The distribution app is `apps/browser/build/assembled/Merlin.app`.
+   (`--shell react` assembles the React Native host instead, for a stable
+   release from `main` until the switch.)
 3. Test the assembled app: `scripts/check.sh`, then
    `scripts/run_e2e_tests.sh`, which also covers the ad blocker switched
    off, without lists, with a list that fails to load, before its rules
@@ -122,8 +132,9 @@ that Mac, or the next release changes the certificate again.
 
    It packages only an assembled app: the engine alone
    (`out/Release/Merlin.app`) is refused. Every packaged binary needs a dSYM
-   with its UUID, from the engine's build directory or next to the React
-   host; packaging fails naming any that has none. `build-info.txt` records
+   with its UUID, from the engine's build directory or next to the shell
+   (`build_gpui_shell.sh` writes its dSYMs); packaging fails naming any
+   that has none. `build-info.txt` records
    the engine's and the shell's source commits from the assembly manifest,
    their lockfiles and binary UUIDs, and the packaging commit separately.
 
@@ -138,7 +149,7 @@ that Mac, or the next release changes the certificate again.
    microphone, location, USB, Bluetooth, print and photos for the app, JIT
    for the renderer and GPU helpers. Every executable also has library
    validation turned off: it admits only code signed by the app's own team,
-   and ad-hoc code has no team ID, so the host could not load Hermes or the
+   and ad-hoc code has no team ID, so the shell could not load the
    framework without it. It checks the signature, and writes the DMG, its SHA-256 checksum,
    `build-info.txt` and a dSYM archive to `dist/<version>/`. Keep the dSYMs
    and build info for crash reports. Don't upload the dSYMs.

@@ -1,0 +1,1471 @@
+//! One browser window's interface (phase 1 spike: a tab list, a toolbar with
+//! an address field, and the page).
+//!
+//! Chromium owns the tabs; this draws the latest snapshot and sends calls.
+//! The active page is a native view GPUI shows beneath its content, in a
+//! holder whose place the page slot reports: `attach_page` puts the page
+//! inside it, and Chromium swaps pages in that same holder on a tab switch
+//! (`RevealActivePage`) before the interface redraws.
+
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, NativeView,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
+};
+use merlin_macos::page::PageHolder;
+use merlin_macos::root::HostWindow;
+use merlin_macos::window_state::{WindowFacts, WindowWatch};
+use merlin_protocol::vocabulary::ShellReport;
+use merlin_protocol::{Call, EngineEvent, Tab, TabEngine};
+use merlin_theme::Role;
+use merlin_theme::motion::{presence, spring};
+use merlin_theme::tokens::{geometry, radius};
+use merlin_ui::button::IconButton;
+use merlin_ui::field::{FieldEvent, FieldKey, TextField};
+use merlin_ui::motion::{use_eased, use_presence, use_spring};
+use merlin_ui::rule::DashedRule;
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
+use merlin_ui::surface::{Elevation, Level, Panel, layer};
+use merlin_ui::tooltip::TooltipSpec;
+
+use crate::model::WindowModel;
+
+/// The sidebar's padding either side of its contents (`sidePadding`).
+const SIDE_PADDING: f32 = Space::Md.value() + Space::Sm.value() + Space::Hair.value();
+use crate::page_area::page_area;
+use crate::status_line::status_line;
+use crate::toolbar::{ToolbarLayout, toolbar};
+
+pub struct BrowserWindow {
+    window_id: String,
+    model: Entity<WindowModel>,
+    holder: PageHolder,
+    page: Option<NativeView>,
+    /// The tab whose page is in the holder.
+    attached: Option<String>,
+    /// The peeked page's holder and view, and whether its page is in it.
+    peek_holder: PageHolder,
+    peek_page: Option<NativeView>,
+    /// An extension's popup page, in its popover.
+    popup_holder: PageHolder,
+    popup_page: Option<NativeView>,
+    /// Where the WebKit pages show: the active tab's, or each side's of a
+    /// split that shows WebKit.
+    webkit_hosts: [merlin_macos::webkit::WebKitHost; 2],
+    webkit_pages: [Option<NativeView>; 2],
+    popup_attached: bool,
+    peek_attached: bool,
+    address: Entity<TextField>,
+    /// The naming dialog's field.
+    naming: crate::naming::Naming,
+    /// Find in page's field.
+    find: crate::find_bar::FindBar,
+    /// The command bar's and Run a Command's fields.
+    palette: crate::palette::Palette,
+    /// The new tab page's search field.
+    start: crate::start_page::StartPage,
+    /// The new-tab pop-up's field.
+    new_tab: crate::new_tab_popup::NewTabPopup,
+    /// The browser's current question.
+    prompt: crate::prompt::PromptView,
+    /// History, bookmarks and downloads.
+    library: crate::library::Library,
+    settings: crate::settings::SettingsView,
+    editing: bool,
+    /// The address field's text as last typed, and whether that was a deletion.
+    address_text: String,
+    deleting: bool,
+    /// Ends editing a moment after the field lost focus.
+    blur_task: Option<gpui::Task<()>>,
+    /// The store's address focus and revert counts last acted on.
+    address_focus: u64,
+    address_revert: u64,
+    drew_once: bool,
+    /// `shell.report` "ready" was sent: a snapshot has been drawn.
+    reported_ready: bool,
+    /// Drawing panicked; the window shows its error boundary.
+    failure: Option<Failure>,
+    /// Hides the status message it was started for.
+    status_timer: Option<(u64, gpui::Task<()>)>,
+    /// The window's facts and its traffic lights.
+    watch: Option<WindowWatch>,
+    /// In macOS full screen (not a page's own fullscreen).
+    mac_full_screen: bool,
+    /// The first-run welcome, while the window shows it.
+    pub(crate) welcome: crate::welcome::WelcomeState,
+    /// The default browser trial's check-in was asked for.
+    trial_checked: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// Why a window's interface stopped, for its boundary and diagnostics.
+#[derive(Clone, Debug)]
+pub struct Failure {
+    message: String,
+    location: Option<String>,
+    at_ms: u64,
+    copied: bool,
+}
+
+impl BrowserWindow {
+    pub fn new(window_id: String, host: HostWindow, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let holder = PageHolder::new();
+        let page = match holder.native_view(window, cx) {
+            Ok(page) => Some(page),
+            Err(error) => {
+                log::error!("pages can't be shown in this window: {error:#}");
+                None
+            }
+        };
+        let peek_holder = PageHolder::new();
+        let peek_page = peek_holder.native_view(window, cx).ok();
+        let popup_holder = PageHolder::new();
+        let popup_page = popup_holder.native_view(window, cx).ok();
+        let webkit_hosts = [merlin_macos::webkit::WebKitHost::new(), merlin_macos::webkit::WebKitHost::new()];
+        let webkit_pages = [webkit_hosts[0].native_view(window, cx).ok(), webkit_hosts[1].native_view(window, cx).ok()];
+        let model = WindowModel::new(window_id.clone(), cx);
+        model.update(cx, crate::webkit::attach);
+        let address =
+            cx.new(|cx| TextField::new("Search or enter an address", cx).with_label("Address and search").handing_keys());
+        let naming = crate::naming::Naming::new(cx);
+        let find = crate::find_bar::FindBar::new(cx);
+        let palette = crate::palette::Palette::new(cx);
+        let start = crate::start_page::StartPage::new(cx);
+        let new_tab = crate::new_tab_popup::NewTabPopup::new(cx);
+        let prompt = crate::prompt::PromptView::new(cx);
+        let library = crate::library::Library::new(cx);
+        let settings = crate::settings::SettingsView::new(cx);
+        let subscriptions = vec![
+            cx.subscribe_in(&address, window, Self::on_address_event),
+            cx.subscribe_in(&naming.field, window, |this, _, event, _, cx| this.naming.on_event(&this.model, event, cx)),
+            cx.subscribe_in(&find.field, window, |this, _, event, _, cx| this.find.on_event(&this.model, event, cx)),
+            cx.subscribe_in(&palette.field, window, |this, _, event, _, cx| this.palette.on_field_event(&this.model, event, cx)),
+            cx.subscribe_in(&start.search.field, window, |this, _, event, _, cx| this.start.on_event(&this.model, event, cx)),
+            cx.subscribe_in(&new_tab.search.field, window, |this, _, event, _, cx| this.new_tab.on_event(&this.model, event, cx)),
+            cx.subscribe_in(&prompt.input, window, |this, _, event, window, cx| {
+                this.prompt.on_input_event(&this.model, event, window, cx)
+            }),
+            cx.subscribe_in(&prompt.secret, window, |this, _, event, _, cx| this.prompt.on_secret_event(&this.model, event, cx)),
+            cx.subscribe_in(&library.history_field, window, |this, _, event, _, cx| {
+                this.library.on_search(&this.model, crate::library::SearchField::History, event, cx)
+            }),
+            cx.subscribe_in(&library.bookmarks_field, window, |this, _, event, _, cx| {
+                this.library.on_search(&this.model, crate::library::SearchField::Bookmarks, event, cx)
+            }),
+            cx.subscribe_in(&library.downloads_field, window, |this, _, event, _, cx| {
+                this.library.on_search(&this.model, crate::library::SearchField::Downloads, event, cx)
+            }),
+            cx.subscribe_in(&settings.search_field, window, |this, _, event, _, cx| {
+                this.settings.on_search(&this.model, event, cx)
+            }),
+            cx.subscribe_in(&settings.config_field, window, |this, _, event, _, cx| this.settings.on_config(event, cx)),
+            cx.subscribe_in(&library.name_field, window, |this, _, event, _, cx| this.library.on_editor(&this.model, event, cx)),
+            cx.subscribe_in(&library.address_field, window, |this, _, event, _, cx| {
+                this.library.on_editor(&this.model, event, cx)
+            }),
+            cx.subscribe_in(&palette.command, window, |this, _, event, _, cx| {
+                this.palette.on_command_event(&this.model, event, cx)
+            }),
+            cx.observe_in(&model, window, Self::model_changed),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if !window.is_window_active() {
+                    merlin_ui::dismiss::blur(window, cx);
+                }
+                cx.notify();
+            }),
+            cx.observe_window_appearance(window, |_, _, cx| crate::look::system_appearance_changed(cx)),
+        ];
+        let this = Self {
+            window_id,
+            model: model.clone(),
+            holder,
+            page,
+            attached: None,
+            peek_holder,
+            peek_page,
+            popup_holder,
+            popup_page,
+            webkit_hosts,
+            webkit_pages,
+            popup_attached: false,
+            peek_attached: false,
+            address,
+            naming,
+            find,
+            palette,
+            start,
+            new_tab,
+            prompt,
+            library,
+            settings,
+            editing: false,
+            address_text: String::new(),
+            deleting: false,
+            blur_task: None,
+            address_focus: 0,
+            address_revert: 0,
+            drew_once: false,
+            reported_ready: false,
+            failure: None,
+            status_timer: None,
+            watch: None,
+            mac_full_screen: false,
+            welcome: crate::welcome::WelcomeState::default(),
+            trial_checked: false,
+            _subscriptions: subscriptions,
+        };
+        let mut this = this;
+        let me = cx.entity().downgrade();
+        this.watch = Some(WindowWatch::new(host, move |facts| {
+            // AppKit reports from its own notifications, outside GPUI.
+            let me = me.clone();
+            crate::gpui_app::later(move |cx| {
+                let _ = me.update(cx, |this, cx| this.window_facts(facts, cx));
+            });
+        }));
+        // The watch's first report goes through GPUI's queue, which the
+        // first window can be built before; its facts are taken here too.
+        if let Some(facts) = this.watch.as_ref().map(WindowWatch::facts) {
+            this.window_facts(facts, cx);
+        }
+        model.update(cx, |model, cx| model.read_snapshot(cx));
+        this
+    }
+
+    /// Rebuilds the interface from Chromium's latest snapshot (the ABI's
+    /// `reload`, and "Reload Interface"). The pages carry on.
+    pub fn rebuild(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.failure = None;
+        self.reported_ready = false;
+        self.model.update(cx, |model, cx| {
+            model.reset(cx);
+            model.read_snapshot(cx);
+        });
+        cx.notify();
+    }
+
+    pub fn handle_event(&mut self, event: EngineEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| model.handle_event(event, cx));
+    }
+
+    /// Window activity, screen edges and the title bar's clickable depth.
+    fn window_facts(&mut self, facts: WindowFacts, cx: &mut Context<Self>) {
+        self.mac_full_screen = facts.full_screen;
+        self.model.update(cx, |model, cx| {
+            let state = model.state();
+            let edges = (facts.left_edge, facts.top_edge);
+            if state.window_key != facts.key
+                || state.ambient_motion != facts.ambient_motion
+                || state.screen_edges != edges
+                || state.window_buttons_max_center != facts.window_buttons_max_center
+            {
+                model.update_state(cx, |state| {
+                    state.window_key = facts.key;
+                    state.ambient_motion = facts.ambient_motion;
+                    state.screen_edges = edges;
+                    state.window_buttons_max_center = facts.window_buttons_max_center;
+                });
+            }
+        });
+        cx.notify();
+    }
+
+    /// The window's state changed: follow it outside drawing.
+    fn model_changed(&mut self, model: Entity<WindowModel>, window: &mut Window, cx: &mut Context<Self>) {
+        let (appearance, focus, revert, message) = {
+            let state = model.read(cx).state();
+            (
+                state.snapshot.as_ref().map(|s| s.appearance),
+                state.address_focus,
+                state.address_revert,
+                state.status_message.as_ref().map(|m| m.serial),
+            )
+        };
+        // A command result or error shows briefly.
+        if message != self.status_timer.as_ref().map(|(serial, _)| *serial) {
+            self.status_timer = message.map(|serial| {
+                let model = model.downgrade();
+                let task = cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(merlin_theme::motion::duration::STATUS_MESSAGE).await;
+                    let _ = model.update(cx, |model, cx| model.dismiss_status_message(serial, cx));
+                });
+                (serial, task)
+            });
+        }
+        if let Some(appearance) = appearance {
+            crate::look::set_appearance(appearance, cx);
+        }
+        self.sync_page(cx);
+        self.sync_peek(cx);
+        if focus != self.address_focus {
+            self.address_focus = focus;
+            // A new-tab pop-up takes it instead, and on a start page the
+            // page's own field does, as it draws.
+            let popup = matches!(
+                self.model.read(cx).state().panel,
+                Some(merlin_state::store::Panel::NewTab | merlin_state::store::Panel::Location)
+            );
+            if !popup && !self.active_tab(cx).is_some_and(|tab| crate::start_page::on_start_page(&tab)) {
+                self.edit_address(window, cx);
+            }
+        }
+        if revert != self.address_revert {
+            self.address_revert = revert;
+            if self.editing {
+                self.end_editing(cx);
+                self.focus_page(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn active_tab(&self, cx: &gpui::App) -> Option<Arc<Tab>> {
+        self.model.read(cx).active_tab().cloned()
+    }
+
+    /// Puts the active tab's page in the holder.
+    fn sync_page(&mut self, cx: &mut Context<Self>) {
+        // The page is in place whenever the tab isn't on the start page, as
+        // the page area shows it: a page left from the start page stays
+        // covered (`Tab.start`) until it draws, which it can only do here.
+        let active = self
+            .active_tab(cx)
+            .filter(|tab| !merlin_state::format::is_start_url(Some(&tab.url)) && tab.crashed != Some(true))
+            .map(|tab| tab.id.clone());
+        if active == self.attached {
+            return;
+        }
+        let Some(engine) = merlin_abi::engine() else {
+            return;
+        };
+        if !self.holder.in_window() {
+            return;
+        }
+        if let Some(old) = self.attached.take() {
+            engine.detach_page(&self.window_id, &old, self.holder.raw());
+        }
+        if let Some(tab) = active
+            && engine.attach_page(&self.window_id, &tab, self.holder.raw()).is_some()
+        {
+            self.holder.fit();
+            self.attached = Some(tab);
+        }
+    }
+
+    /// Puts the peeked page in its card, once the card is in the window,
+    /// and takes it out when the peek closes.
+    fn sync_peek(&mut self, cx: &mut Context<Self>) {
+        let peeking = self.model.read(cx).snapshot().is_some_and(|s| s.peek.is_some());
+        if peeking == self.peek_attached {
+            return;
+        }
+        let Some(engine) = merlin_abi::engine() else { return };
+        if !peeking {
+            engine.detach_page(&self.window_id, "peek", self.peek_holder.raw());
+            self.peek_attached = false;
+        } else if self.peek_holder.in_window() && engine.attach_page(&self.window_id, "peek", self.peek_holder.raw()).is_some() {
+            self.peek_holder.fit();
+            self.peek_attached = true;
+        }
+    }
+
+    /// An extension's popup; its page goes in once the popover is drawn.
+    fn extension_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.model.read(cx).snapshot().is_some_and(|s| s.extension_popup.is_some());
+        if open != self.popup_attached {
+            cx.on_next_frame(window, |this, _, cx| this.sync_popup(cx));
+        }
+        crate::extensions::extension_popup(&self.model, self.popup_page.clone(), window, cx)
+    }
+
+    /// Puts an extension's popup page in its popover, once the popover is
+    /// in the window, and takes it out when the popup closes.
+    fn sync_popup(&mut self, cx: &mut Context<Self>) {
+        let open = self.model.read(cx).snapshot().is_some_and(|s| s.extension_popup.is_some());
+        if open == self.popup_attached {
+            return;
+        }
+        let Some(engine) = merlin_abi::engine() else { return };
+        if !open {
+            engine.detach_page(&self.window_id, "extension-popup", self.popup_holder.raw());
+            self.popup_attached = false;
+        } else if self.popup_holder.in_window()
+            && engine.attach_page(&self.window_id, "extension-popup", self.popup_holder.raw()).is_some()
+        {
+            self.popup_holder.fit();
+            self.popup_attached = true;
+        }
+    }
+
+    /// Peek (`page/PeekOverlay.tsx`): a link (the `gf` hint, `:peek`) in a
+    /// card floating over the dimmed page, read without leaving the tab.
+    /// The close button or a press outside dismiss it; Open in Tab keeps
+    /// the page as a tab beside the current one. Chromium closes it when
+    /// the tab changes, and takes Escape and ⌘↩ in the page itself.
+    fn peek_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = theme(cx);
+        let peek = self.model.read(cx).snapshot().and_then(|s| s.peek.clone());
+        // The page goes into the card once the card is drawn.
+        if peek.is_some() != self.peek_attached {
+            cx.on_next_frame(window, |this, _, cx| this.sync_peek(cx));
+        }
+        let progress = use_presence("peek-card", peek.is_some(), presence::DIALOG, theme.reduce_motion, window, cx)?;
+        let shown = merlin_ui::motion::use_latest("peek-shown", peek.clone(), window, cx)?;
+        let (opacity, shift, _) = presence::DIALOG.style(progress, false);
+        let host = merlin_state::format::display_host(&shown.url);
+        let title = if !shown.title.is_empty() {
+            shown.title.clone()
+        } else if !host.is_empty() {
+            host.clone()
+        } else {
+            "Loading…".to_owned()
+        };
+        let model = self.model.clone();
+        let close = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            model.update(cx, |model, cx| {
+                model.run(Call::PeekClose {}, cx);
+            });
+        };
+        let promote_model = self.model.clone();
+        let scrim_close = close.clone();
+        let header = div()
+            .h(pt(geometry::PEEK_HEADER))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(pt(Space::Sm.value()))
+            .pl(pt(Space::Md.value() + Space::Xs.value()))
+            .pr(pt(Space::Sm.value()))
+            .child(div().w(pt(geometry::ICON)).flex().justify_center().child(if shown.loading {
+                merlin_ui::feedback::spinner("peek-loading", true).into_any_element()
+            } else {
+                merlin_ui::icon::icon(
+                    "globe",
+                    Role::IconSecondary,
+                    merlin_ui::icon::IconSize::Small,
+                    merlin_ui::icon::IconWeight::Regular,
+                    &theme,
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        text(title.clone(), TextVariant::Body, None, &theme)
+                            .weight(merlin_ui::style::Weight::Medium)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap(),
+                    )
+                    .when(!host.is_empty() && host != title, |names| {
+                        names.child(
+                            text(host.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap(),
+                        )
+                    }),
+            )
+            .child(
+                merlin_ui::button::Button::new("peek-promote", "Open in Tab")
+                    .size(merlin_ui::button::ButtonSize::Small)
+                    .icon("arrow.up.forward.app")
+                    .on_click(move |_, _, cx| {
+                        promote_model.update(cx, |model, cx| {
+                            model.run(Call::PeekPromote {}, cx);
+                        });
+                    }),
+            )
+            .child(IconButton::new("peek-close", "Close Peek", "xmark").on_click(close));
+        let page = self.peek_page.clone().map(|page| page.into_any_element());
+        let card = Panel::new()
+            .fill(Role::SurfaceDialog)
+            .radius(Radius::Dialog)
+            .elevation(Elevation::Dialog)
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            // Inset so the page's corners (rounded by Chromium) sit inside the card's.
+            .child(
+                div()
+                    .flex_1()
+                    .mx(pt(Space::Sm.value()))
+                    .mb(pt(Space::Sm.value()))
+                    .fill(Role::ContentBackground, &theme)
+                    .children(page),
+            );
+        let overlay = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .id("peek-scrim")
+                    .absolute()
+                    .inset_0()
+                    .fill(Role::Scrim, &theme)
+                    .opacity(progress as f32)
+                    .on_click(scrim_close),
+            )
+            .child(
+                div()
+                    .id("peek-card")
+                    .role(gpui::Role::Dialog)
+                    .aria_label(SharedString::from(format!("Peek: {title}")))
+                    .relative()
+                    .w(gpui::relative(0.84))
+                    .h(gpui::relative(0.88))
+                    .top(pt(shift as f32))
+                    .opacity(opacity as f32)
+                    .child(card),
+            );
+        Some(layer(Level::Dialog, overlay).into_any_element())
+    }
+
+    /// A pop-up a page opened (`window/PopupWindow.tsx`: sign-in windows,
+    /// payment pages). It shows who it belongs to and the page, nothing
+    /// else, so it can't pass for a browser window. A video gone fullscreen
+    /// shows alone.
+    fn popup_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = theme(cx);
+        let (tab, fullscreen) = {
+            let model = self.model.read(cx);
+            (model.active_tab().cloned(), model.snapshot().is_some_and(|s| s.fullscreen.is_some()))
+        };
+        // Chromium's security state and formatting, as the address field shows them.
+        let badge = merlin_state::security::security_badge(tab.as_ref().and_then(|t| t.security));
+        let host = tab.as_ref().map_or_else(String::new, |tab| {
+            let parts = merlin_state::format::address_parts(&tab.url, tab.display_url.as_deref(), tab.display_host.as_deref());
+            merlin_state::format::left_to_right(&parts.host)
+        });
+        let tone = match badge.tone {
+            merlin_state::security::BadgeTone::SiteSecure => Role::SiteSecure,
+            merlin_state::security::BadgeTone::SiteInsecure => Role::SiteInsecure,
+            merlin_state::security::BadgeTone::Danger => Role::Danger,
+        };
+        let loading = tab.as_ref().is_some_and(|t| t.loading);
+        let model = self.model.clone();
+        let bar =
+            (!fullscreen).then(|| {
+                div()
+                    .relative()
+                    .h(pt(geometry::TITLEBAR))
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(pt(Space::Xs.value()))
+                    .pr(pt(Space::Sm.value()))
+                    .fill(Role::TitlebarBackground, &theme)
+                    .border_b(pt(geometry::HAIRLINE))
+                    .border_color(merlin_ui::style::color(theme.colors.get(Role::ToolbarDivider)))
+                    .child(merlin_ui::gesture::drag_region("popup-drag").absolute().inset_0())
+                    .child(div().w(pt(geometry::SIDEBAR_COLLAPSED_INSET)).flex_none())
+                    .child(
+                        IconButton::new("popup-site", format!("{}. Show site information", badge.label), badge.icon)
+                            .size(merlin_ui::button::IconButtonSize::Small)
+                            .tone(tone)
+                            .on_click(move |_, _, cx| {
+                                model.update(cx, |model, cx| {
+                                    model.run(Call::SiteInfo {}, cx);
+                                });
+                            }),
+                    )
+                    .child(div().flex_1().min_w_0().child(
+                        text(host, TextVariant::Label, None, &theme).overflow_hidden().text_ellipsis().whitespace_nowrap(),
+                    ))
+                    .when(loading, |bar| bar.child(text("Loading…", TextVariant::Caption, None, &theme)))
+            });
+        let page = self.pages(cx);
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .fill(Role::ContentBackground, &theme)
+            .children(bar)
+            .child(page_area(&self.model, page, window, cx))
+            .children(self.naming.render(&self.model.clone(), window, cx))
+            .into_any_element()
+    }
+
+    /// Runs a browser command; a failure becomes a notice.
+    fn run(&self, call: Call, cx: &mut gpui::App) {
+        self.model.update(cx, |model, cx| {
+            model.run(call, cx);
+        });
+    }
+
+    /// Gives the keyboard back to the page: GPUI's focus first, which moves
+    /// AppKit's first responder, then Chromium's own focus.
+    fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(page) = &self.page {
+            window.focus(&page.focus_handle(cx), cx);
+        }
+        let active = self.model.read(cx).active_tab().map(|t| t.id.clone());
+        if active.is_some_and(|id| crate::webkit::focus(&id, cx)) {
+            return;
+        }
+        self.run(Call::PageFocus {}, cx);
+    }
+
+    fn edit_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.blur_task = None;
+        // A start page's field starts empty; any other, with the whole address.
+        let text = self
+            .active_tab(cx)
+            .filter(|tab| !merlin_state::format::is_start_url(Some(&tab.url)))
+            .map(|tab| tab.url.clone())
+            .unwrap_or_default();
+        self.address.update(cx, |field, cx| field.set_text(text.clone(), cx));
+        self.address_text = text;
+        self.deleting = false;
+        self.editing = true;
+        window.focus(&self.address.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Editing ends: the suggestions close and the site shows again.
+    fn end_editing(&mut self, cx: &mut Context<Self>) {
+        self.blur_task = None;
+        self.editing = false;
+        self.model.update(cx, |model, cx| model.stop_suggesting(cx));
+    }
+
+    /// The completion the field shows after the typed text.
+    fn completion(&self, cx: &gpui::App) -> String {
+        if !self.editing {
+            return String::new();
+        }
+        let state = self.model.read(cx).state();
+        merlin_state::omnibox::inline_completion(state.omnibox.as_ref(), &self.address_text, self.deleting).to_owned()
+    }
+
+    /// Return opens the highlighted suggestion, or what was typed with
+    /// its completion, as Chromium's own field does; ⌘Return in a new tab.
+    fn submit_address(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.address.read(cx).text().to_owned();
+        if text.trim().is_empty() {
+            return;
+        }
+        let completion = self.completion(cx);
+        let selected = self.model.read(cx).state().omnibox.as_ref().map_or(-1, |o| o.selected);
+        self.blur_task = None;
+        self.editing = false;
+        self.model.update(cx, |model, cx| {
+            if selected >= 0 {
+                model.open_suggestion(selected as usize, new_tab, cx);
+            } else {
+                model.submit_address(text + &completion, new_tab, cx);
+            }
+        });
+        self.focus_page(window, cx);
+    }
+
+    /// A suggestion was pressed: it opens, and the keyboard goes back to the page.
+    fn open_suggestion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.blur_task = None;
+        self.editing = false;
+        self.model.update(cx, |model, cx| model.open_suggestion(index, false, cx));
+        self.focus_page(window, cx);
+        cx.notify();
+    }
+
+    fn on_address_event(&mut self, field: &Entity<TextField>, event: &FieldEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            FieldEvent::Changed => {
+                // Typing always edits, even if the focus went missing.
+                self.editing = true;
+                self.blur_task = None;
+                let text = field.read(cx).text().to_owned();
+                self.deleting = text.len() < self.address_text.len();
+                self.address_text = text.clone();
+                let deleting = self.deleting;
+                self.model.update(cx, |model, cx| {
+                    model.suggest(&text, deleting, merlin_state::omnibox::SearchOwner::Address, None, cx);
+                });
+            }
+            FieldEvent::Key(FieldKey::Down) => self.model.update(cx, |model, cx| model.move_suggestion(1, cx)),
+            FieldEvent::Key(FieldKey::Up) => self.model.update(cx, |model, cx| model.move_suggestion(-1, cx)),
+            FieldEvent::Key(FieldKey::Tab) => {
+                let completion = self.completion(cx);
+                if !completion.is_empty() {
+                    field.update(cx, |field, cx| field.append(&completion, window, cx));
+                }
+            }
+            FieldEvent::Submit => self.submit_address(false, window, cx),
+            FieldEvent::Key(FieldKey::CommandReturn) => self.submit_address(true, window, cx),
+            FieldEvent::Cancel => {
+                // Escape leaves the field; an open popover closes too.
+                self.model.update(cx, |model, cx| {
+                    model.escape_popover(cx);
+                });
+                self.end_editing(cx);
+                self.focus_page(window, cx);
+            }
+            FieldEvent::Focused => self.blur_task = None,
+            FieldEvent::Blurred => {
+                // Let a click on a suggestion land before the list goes away.
+                self.blur_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(merlin_theme::motion::duration::BASE).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.end_editing(cx);
+                        cx.notify();
+                    });
+                }));
+            }
+        }
+        cx.notify();
+    }
+}
+
+impl Focusable for BrowserWindow {
+    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.address.focus_handle(cx)
+    }
+}
+
+impl BrowserWindow {
+    /// Drawing panicked: show the boundary and tell Chromium, which logs it.
+    pub fn fail(&mut self, message: String, location: Option<String>, _window: &mut Window, cx: &mut Context<Self>) {
+        log::error!("Merlin's interface failed in window {}: {message}", self.window_id);
+        let report = Call::ShellReport {
+            state: ShellReport::Failed,
+            message: Some(truncate(&message, 4096).to_owned()),
+            stack: location.as_deref().map(|location| truncate(location, 32 * 1024).to_owned()),
+        };
+        // Straight to the engine: the store may be what failed.
+        if let Err(error) = self.model.read(cx).engine().call(&report) {
+            log::warn!("shell.report: {error}");
+        }
+        self.failure = Some(Failure { message, location, at_ms: crate::recovery::now_ms(), copied: false });
+        cx.notify();
+    }
+
+    fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let Some(failure) = self.failure.as_mut() else { return };
+        let text = merlin_state::recovery::interface_diagnostics(
+            &self.window_id,
+            merlin_macos::system::release_version().as_deref(),
+            &failure.message,
+            failure.at_ms,
+            failure.location.as_deref(),
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        failure.copied = true;
+        cx.notify();
+    }
+
+    /// What a window shows when its interface failed (`InterfaceBoundary.tsx`):
+    /// the tabs are still open in Chromium, so it offers to start the
+    /// interface again, and to copy what went wrong.
+    fn render_boundary(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use merlin_theme::Role;
+        use merlin_theme::tokens::geometry;
+        use merlin_ui::button::{Button, ButtonVariant};
+        use merlin_ui::style::{Space, TextVariant, Tokens, pt, text, theme};
+        let theme = theme(cx);
+        let copied = self.failure.as_ref().is_some_and(|f| f.copied);
+        let actions = div()
+            .flex()
+            .flex_row()
+            .gap_t(Space::Sm)
+            .pad_top(Space::Sm)
+            .child(
+                Button::new("copy-diagnostics", "Copy Diagnostics")
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
+            )
+            .child(
+                Button::new("reload-interface", "Reload Interface")
+                    .variant(ButtonVariant::Primary)
+                    .on_click(cx.listener(|this, _, window, cx| this.rebuild(window, cx))),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .fill(Role::WindowBackground, &theme)
+            .child(merlin_ui::gesture::drag_region("boundary-drag").w_full().h(pt(geometry::TOOLBAR)))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .child(merlin_ui::feedback::empty_state(
+                        "exclamationmark.triangle",
+                        "This window\u{2019}s interface stopped working",
+                        Some("Your tabs are still open. Reload the interface to get them back.".into()),
+                        Some(actions.into_any_element()),
+                        window,
+                        cx,
+                    ))
+                    .when(copied, |area| {
+                        area.child(text(
+                            "Copied. Nothing from your pages is included.",
+                            TextVariant::Caption,
+                            Some(Role::TextSecondary),
+                            &theme,
+                        ))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// Tells Chromium the interface has drawn its first snapshot.
+    fn report_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reported_ready || self.model.read(cx).snapshot().is_none() {
+            return;
+        }
+        self.reported_ready = true;
+        let engine = self.model.read(cx).engine().clone();
+        window.on_next_frame(move |_, _| {
+            let ready = Call::ShellReport { state: ShellReport::Ready, message: None, stack: None };
+            if let Err(error) = engine.call(&ready) {
+                log::warn!("shell.report: {error}");
+            }
+        });
+    }
+}
+
+fn truncate(text: &str, limit: usize) -> &str {
+    if text.len() <= limit {
+        return text;
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+impl Render for BrowserWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.failure.is_none() {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.render_content(window, cx))) {
+                Ok(content) => {
+                    self.report_ready(window, cx);
+                    let content = self.space_glass(content, cx);
+                    return merlin_ui::dismiss::window_root(content, window, cx).into_any_element();
+                }
+                Err(payload) => {
+                    let message = merlin_macos::input::panic_message(payload.as_ref());
+                    self.fail(message, crate::recovery::last_location(), window, cx);
+                }
+            }
+        }
+        self.render_boundary(window, cx)
+    }
+}
+
+impl BrowserWindow {
+    /// The window's glass in the colour of the space it shows, when that
+    /// space has its own (`useGlassLook(spaceColor)` in `App.tsx`). Pop-overs
+    /// and tooltips, drawn over the window, keep the workspace colour.
+    fn space_glass(&self, content: gpui::AnyElement, cx: &App) -> gpui::AnyElement {
+        let prefs = crate::prefs::get(cx);
+        let space = self.model.read(cx).state().active_space.clone();
+        let colour = space
+            .and_then(|id| prefs.spaces.iter().find(|s| s.id == id))
+            .and_then(|s| s.theme.as_ref())
+            .and_then(|t| t.stops.first().cloned());
+        let Some(colour) = colour else { return content };
+        let glass = crate::look::glass_for(&prefs, Some(&colour));
+        let current = merlin_ui::style::theme(cx);
+        if current.glass == glass {
+            return content;
+        }
+        let mut scoped = (*current).clone();
+        scoped.glass = glass;
+        merlin_ui::style::ThemeScope::new(scoped, content).into_any_element()
+    }
+
+    fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.model.read(cx).state().fail_in_render {
+            self.model.update(cx, |model, cx| model.update_state(cx, |state| state.fail_in_render = false));
+            panic!("test.shell: a failure while drawing");
+        }
+        // Dragged tabs let go outside it leave for a window of their own.
+        let viewport = window.viewport_size();
+        let size = (f64::from(f32::from(viewport.width)), f64::from(f32::from(viewport.height)));
+        if self.model.read(cx).state().window_size != size {
+            self.model.update(cx, |model, cx| model.update_state(cx, |state| state.window_size = size));
+        }
+        if !self.drew_once {
+            self.drew_once = true;
+            let window_id = self.window_id.clone();
+            window.on_next_frame(move |_, _| {
+                crate::trace::mark("content-appeared");
+                crate::host::content_appeared(&window_id);
+            });
+        }
+        if self.model.read(cx).snapshot().is_some_and(|s| s.kind == Some(merlin_protocol::WindowKind::Popup)) {
+            return self.popup_window(window, cx);
+        }
+        // A week into the default browser trial, Merlin asks once a normal
+        // window opens.
+        if !self.trial_checked
+            && let Some(snapshot) = self.model.read(cx).snapshot()
+        {
+            self.trial_checked = true;
+            if !snapshot.private {
+                cx.defer(|_| merlin_macos::setup::check_default_trial());
+            }
+        }
+        if let Some(stage) = crate::welcome::WelcomeState::stage(&self.model, cx) {
+            let model = self.model.clone();
+            let mut welcome = std::mem::take(&mut self.welcome);
+            let element = welcome.element(
+                stage,
+                &model,
+                |window, cx| {
+                    let page = self.pages(cx);
+                    page_area(&model, page, window, cx)
+                },
+                window,
+                cx,
+            );
+            self.welcome = welcome;
+            return element;
+        }
+        self.welcome.clear();
+        let theme = theme(cx);
+        let prefs = crate::prefs::get(cx);
+        let state = self.model.read(cx);
+        let snapshot = state.snapshot().cloned();
+        // Unmeasured, it is the strip's middle, as in React.
+        let window_buttons_max_center = match state.state().window_buttons_max_center as f32 {
+            measured if measured > 0.0 => measured,
+            _ => geometry::STRIP / 2.0,
+        };
+        let active_tab = state.active_tab().cloned();
+        let fullscreen = snapshot.as_ref().is_some_and(|s| s.fullscreen == Some(true));
+        let hidden = snapshot.as_ref().is_some_and(|s| s.modal.sidebar_hidden == Some(true));
+        let top = snapshot.as_ref().is_some_and(|s| s.modal.tab_layout == Some(merlin_protocol::TabLayout::Top));
+        let tabs_shown = !hidden && !fullscreen;
+        let side = tabs_shown && !top;
+        // Settings › Appearance › Page frame: the room around the page card.
+        // At 0 the page goes edge to edge with square corners.
+        let (min, max, _) = merlin_state::prefs::PAGE_FRAME;
+        let zero =
+            self.mac_full_screen && (prefs.page_frame_zero_in_full_screen || (prefs.page_frame_zero_when_tabs_hidden && hidden));
+        let frame = if !tabs_shown || prefs.borderless_mode || zero { 0.0 } else { prefs.page_frame.clamp(min, max) as f32 };
+        let framed = frame > 0.0;
+        let address_in_toolbar = prefs.address_bar == merlin_state::prefs::AddressBarPlace::Toolbar;
+        let toolbar_height = if prefs.compact_toolbar {
+            geometry::TOOLBAR_COMPACT
+        } else if side {
+            geometry::TITLEBAR
+        } else {
+            geometry::TOOLBAR
+        };
+        // Fit the shared centreline inside AppKit's clickable area, even
+        // with a thick page frame.
+        let toolbar_top = if side && !self.mac_full_screen {
+            frame.min((window_buttons_max_center - toolbar_height / 2.0).max(0.0))
+        } else {
+            frame
+        };
+        // The traffic lights hide with the tabs, as in Dia, and come back
+        // with them when they peek in; they sit on the toolbar's line.
+        let peeking = state.state().peeking;
+        let peekable = hidden && !fullscreen;
+        let peek_inset = Space::Xs.value() + Space::Hair.value();
+        let peek_center = (peek_inset + geometry::TITLEBAR / 2.0).min(window_buttons_max_center);
+        let buttons_center = if fullscreen {
+            0.0
+        } else if top {
+            geometry::STRIP / 2.0 + if peekable && peeking { geometry::STRIP_PEEK_TOP } else { 0.0 }
+        } else if side {
+            toolbar_top + toolbar_height / 2.0
+        } else if peeking {
+            peek_center
+        } else {
+            0.0
+        };
+        if let Some(watch) = &self.watch {
+            watch.set_buttons(!peekable || peeking || self.mac_full_screen, f64::from(buttons_center));
+            watch.set_title(active_tab.as_deref().map(|tab| merlin_state::format::tab_title(tab, "New Tab")).as_deref());
+        }
+        let sidebar_header = toolbar_top + toolbar_height;
+        let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, &theme);
+
+        // In the toolbar the field takes the site's colours, as the toolbar does.
+        let field_theme = if side && !address_in_toolbar { (*theme).clone() } else { theme.with_roles(&chrome.roles) };
+        let on_edit: crate::address_field::OnEdit = {
+            let me = cx.entity().downgrade();
+            std::rc::Rc::new(move |window, cx| {
+                let _ = me.update(cx, |this, cx| this.edit_address(window, cx));
+            })
+        };
+        let completion = self.completion(cx);
+        let address = crate::address_field::AddressField {
+            id: "address",
+            shell: side && !address_in_toolbar,
+            compact: prefs.compact_toolbar,
+            editing: self.editing,
+            completion,
+            anchors: true,
+            on_edit: on_edit.clone(),
+        }
+        .render(&self.model, &self.address, &field_theme, window, cx);
+        let layout = ToolbarLayout {
+            height: toolbar_height,
+            compact: prefs.compact_toolbar,
+            navigation_only: side && !address_in_toolbar,
+        };
+        let navigation_only = layout.navigation_only;
+        let (sidebar_address, toolbar_address) =
+            if navigation_only { (Some(address), div().into_any_element()) } else { (None, address) };
+        let toolbar = (!fullscreen).then(|| {
+            let rule = if chrome.seamless {
+                merlin_ui::style::color(chrome.bar)
+            } else {
+                merlin_ui::style::color(theme.colors.get(Role::ToolbarDivider))
+            };
+            div().border_b(pt(geometry::HAIRLINE)).border_color(rule).child(toolbar(
+                &self.model,
+                layout,
+                &chrome,
+                toolbar_address,
+                window,
+                cx,
+            ))
+        });
+        let page = self.pages(cx);
+        let model = self.model.clone();
+        let find = self.find.render(&model, window, cx);
+        let on_go: crate::address_field::OnEdit = {
+            let me = cx.entity().downgrade();
+            std::rc::Rc::new(move |_, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.start.search.submit(&this.model, false, cx);
+                });
+            })
+        };
+        let start = self.start.render(&model, on_go, window, cx);
+        let page_area = div()
+            .relative()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(page_area(&self.model, page, window, cx))
+            .children(start)
+            .children(find)
+            .children(crate::swipe_arrow::swipe_arrow(&self.model, window, cx));
+        let status = (!fullscreen).then(|| status_line(&self.model, cx)).flatten();
+        let on_start = active_tab.as_ref().is_some_and(|tab| crate::start_page::on_start_page(tab));
+        let bookmarks_bar = crate::bookmarks_bar::shows(&prefs, on_start, fullscreen)
+            .then(|| crate::bookmarks_bar::bookmarks_bar(&self.model, crate::bookmarks_bar::large(&prefs), window, cx));
+        let card = div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .pad(Space::None)
+            .p(pt(frame))
+            .when(side, |card| card.pl_0())
+            .pt(pt(if tabs_shown && top { geometry::STRIP } else { toolbar_top }));
+        let card = card.child(
+            Panel::new()
+                .fill(Role::ContentBackground)
+                .radius(if framed { Radius::Window } else { Radius::None })
+                .border(framed.then_some(Role::ContentBorder))
+                .elevation(if framed { Elevation::Card } else { Elevation::None })
+                .flex_1()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .children(toolbar)
+                .children(bookmarks_bar)
+                .child(page_area)
+                .children(status),
+        );
+        // While the window isn't in front its tabs fade back and the shell turns opaque, as macOS sidebars do.
+        let inactive = use_eased("window-inactive", !window.is_window_active(), theme.reduce_motion, window, cx);
+        let tabs_fade = (1.0 - inactive * (1.0 - f64::from(merlin_theme::tokens::INACTIVE_TABS))) as f32;
+        let sidebar = side.then(|| {
+            sidebar_column(&self.model, prefs.sidebar_width as f32, SidebarTop::Pad(sidebar_header), sidebar_address, window, cx)
+                .opacity(tabs_fade)
+                .child(crate::resize_edge::resize_edge(sidebar_header, window, cx))
+        });
+        let strip = (tabs_shown && top).then(|| {
+            let width = f32::from(window.viewport_size().width);
+            div().absolute().top_0().left_0().right_0().h(pt(geometry::STRIP)).opacity(tabs_fade).child(crate::strip::tab_strip(
+                &self.model,
+                &chrome,
+                width,
+                false,
+                window,
+                cx,
+            ))
+        });
+        // The hidden tabs come in from the edge the pointer reaches.
+        let peek = peekable.then(|| {
+            let header = (peek_center - peek_inset) * 2.0;
+            // The address shows here as it does in the sidebar; it's typed into in the toolbar.
+            let address = (!address_in_toolbar).then(|| {
+                crate::address_field::AddressField {
+                    id: "peek-address",
+                    shell: true,
+                    compact: false,
+                    editing: false,
+                    completion: String::new(),
+                    anchors: false,
+                    on_edit: on_edit.clone(),
+                }
+                .render(&self.model, &self.address, &theme, window, cx)
+            });
+            tabs_peek(&self.model, top, prefs.sidebar_width as f32, header, &chrome, address, window, cx)
+        });
+        let shell = tabs_shown;
+        let backdrop = shell.then(|| {
+            let space = self.model.read(cx).state().active_space.clone();
+            let theme =
+                merlin_state::workspace_theme::space_theme(&prefs.spaces, space.as_deref(), prefs.workspace_theme.as_ref());
+            crate::shell_tint::shell_backdrop(&chrome, theme, inactive, window, cx)
+        });
+        // While a sheet is open VoiceOver reads only the sheet, as behind a
+        // modal (`accessibilityElementsHidden={sheetOpen}`).
+        let sheet_open = {
+            use merlin_state::store::Panel as Sheet;
+            matches!(
+                self.model.read(cx).state().panel,
+                Some(Sheet::Updates | Sheet::Settings | Sheet::History | Sheet::Bookmarks | Sheet::Downloads)
+            )
+        };
+        let shell_layer = div()
+            .id("shell-layer")
+            .relative()
+            .size_full()
+            .flex()
+            .map(|layer| if top { layer.flex_col() } else { layer.flex_row() })
+            .aria_hidden(sheet_open)
+            .children(backdrop)
+            .when(shell, |layer| layer.child(merlin_ui::gesture::drag_region("shell-drag").absolute().inset_0()))
+            .children(sidebar)
+            .child(card)
+            .children(strip)
+            .children(peek);
+        let content = div()
+            .relative()
+            .size_full()
+            .flex()
+            .map(|root| if top { root.flex_col() } else { root.flex_row() })
+            .fill(if shell { Role::SidebarFallback } else { Role::ContentBackground }, &theme)
+            .child(shell_layer)
+            .child(self.library.render(&self.model.clone(), window, cx))
+            .child(self.settings.render(&self.model.clone(), window, cx))
+            .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
+            .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
+            .child(crate::favourites::folder_popover(&self.model, window, cx))
+            .child(crate::downloads::downloads_popover(&self.model, window, cx))
+            .child(crate::extensions::extensions_popover(&self.model, window, cx))
+            .child(self.extension_popup(window, cx))
+            .child(crate::suggestions::suggestions(
+                &self.model,
+                cx.listener(|this, index: &usize, window, cx| this.open_suggestion(*index, window, cx)),
+                window,
+                cx,
+            ))
+            .children(self.peek_overlay(window, cx))
+            .children(self.naming.render(&self.model.clone(), window, cx))
+            .children(self.palette.render(&self.model.clone(), window, cx))
+            .children(self.new_tab.render(&self.model.clone(), window, cx))
+            .children(self.prompt.render(&self.model.clone(), window, cx))
+            .children(crate::downloads::download_flights(&self.model, window, cx));
+        content.into_any_element()
+    }
+}
+
+/// What sits above the sidebar's content: room for the toolbar's line, or
+/// in the peeking sidebar a header of this height with Keep Sidebar Open.
+#[derive(Clone, Copy)]
+enum SidebarTop {
+    Pad(f32),
+    Floating(f32),
+}
+
+/// The sidebar's column: the address, the favourites, the space's tabs and
+/// the footer (`tabs/Sidebar.tsx`), in the window or peeking in over it.
+fn sidebar_column(
+    model: &Entity<WindowModel>,
+    width: f32,
+    top: SidebarTop,
+    address: Option<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Div {
+    let has_spaces = model.read(cx).state().active_space.is_some();
+    let private = model.read(cx).snapshot().is_some_and(|s| s.private);
+    let inner = width - SIDE_PADDING;
+    let new_tab = model.clone();
+    let under_tabs = move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+        if event.click_count() == 2 {
+            new_tab.update(cx, |model, cx| model.open_new_tab(cx));
+        }
+    };
+    let list_model = model.clone();
+    let column = div().relative().w(pt(width)).h_full();
+    let column = match top {
+        // The header is the column's first item, with the room every item
+        // has under it (`Sidebar.tsx`'s gap).
+        SidebarTop::Pad(header) => column.child(div().flex_none().h(pt(header + Space::Sm.value()))),
+        SidebarTop::Floating(header) => {
+            let keep = model.clone();
+            column.child(
+                div()
+                    .h(pt(header))
+                    .mb(pt(Space::Sm.value()))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_end()
+                    .px(pt(Space::Sm.value()))
+                    .child(
+                        IconButton::new("peek-keep-open", "Keep sidebar open", "sidebar.left")
+                            .tip(Some(TooltipSpec::new("Keep sidebar open").keys(["⌘", "S"])))
+                            .on_click(move |_, _, cx| {
+                                keep.update(cx, |model, cx| {
+                                    model.end_peek(cx);
+                                    model.command("sidebar", cx);
+                                });
+                            }),
+                    ),
+            )
+        }
+    };
+    column
+        .px(pt(geometry::SIDEBAR_INSET))
+        .flex()
+        .flex_col()
+        .gap_t(Space::Hair)
+        .children(address.map(|address| div().pad_bottom(Space::Sm).flex().child(address)))
+        .children(private.then(|| {
+            let theme = theme(cx);
+            div()
+                .pad_bottom(Space::Sm)
+                .px(pt(Space::Sm.value() + Space::Hair.value()))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(pt(Space::Xs.value() + Space::Hair.value()))
+                .child(merlin_ui::icon::icon(
+                    "eye.slash",
+                    Role::IconSecondary,
+                    merlin_ui::icon::IconSize::Small,
+                    merlin_ui::icon::IconWeight::Regular,
+                    &theme,
+                    window,
+                    cx,
+                ))
+                .child(text("Private window", TextVariant::Label, Some(Role::TextSecondary), &theme))
+        }))
+        .children(crate::favourites::favourite_grid(model, inner, window, cx).map(|grid| {
+            // As in Ardia, a dashed rule closes the favourites.
+            div().flex().flex_col().gap_t(Space::Sm).child(grid).child(DashedRule::new().inset(Space::Xs))
+        }))
+        .children(
+            crate::sidebar_bookmarks::sidebar_bookmarks(model, window, cx).map(|section| div().pad_y(Space::Xs).child(section)),
+        )
+        .child(div().flex_1().min_h_0().child(crate::slide::space_slide(
+            "sidebar-slide",
+            model,
+            inner,
+            has_spaces,
+            move |slide, window, cx| {
+                // Spaces, as in Arc: the space's heading over its tabs, which slide with two fingers.
+                div()
+                    .relative()
+                    .left(pt(slide.x))
+                    .opacity(slide.opacity)
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(crate::spaces::space_heading(&list_model, window, cx))
+                    .child({
+                        // Only the rows in view, and a view's worth either side, are drawn.
+                        let scroll =
+                            window.use_keyed_state("tab-list-scroll", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+                        let shown = f32::from(scroll.bounds().size.height);
+                        let shown = if shown > 0.0 { shown } else { f32::from(window.viewport_size().height) };
+                        let band = merlin_state::visible_rows::band(-f32::from(scroll.offset().y), shown);
+                        div()
+                            .id("tab-list")
+                            .flex_shrink(1.0)
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&scroll)
+                            .child(crate::sidebar::tab_list(&list_model, band, window, cx))
+                    })
+                    .child(div().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(&list_model, window, cx)))
+                    // Double-clicking the empty space under the tabs opens a new one, as in Arc.
+                    .child(div().id("under-tabs").flex_1().on_click(under_tabs))
+                    .into_any_element()
+            },
+            window,
+            cx,
+        )))
+        .children(crate::media_player::media_player(model, window, cx).map(|player| div().pad_bottom(Space::Sm).child(player)))
+        .child(div().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(model, inner, window, cx)))
+}
+
+/// The hidden tabs, as in Dia and Arc: a thin strip at the edge the pointer
+/// reaches (thinner where the screen stops it) brings them in, over the
+/// page in a floating card of the shell's colour, on the sidebar's spring.
+/// They stay while the pointer is on them or within a little of them, and
+/// slide away a moment after it leaves; Keep Sidebar Open keeps them.
+#[allow(clippy::too_many_arguments, reason = "the peek's facts, each read once")]
+fn tabs_peek(
+    model: &Entity<WindowModel>,
+    top: bool,
+    sidebar_width: f32,
+    header: f32,
+    chrome: &merlin_theme::chrome::SiteChrome,
+    address: Option<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (peeking, edges) = {
+        let state = model.read(cx).state();
+        (state.peeking, state.screen_edges)
+    };
+    let reduce = theme(cx).reduce_motion;
+    let at_edge = if top { edges.1 } else { edges.0 };
+    let edge = if at_edge { geometry::EDGE_STRIP } else { geometry::EDGE_STRIP_WIDE };
+    // In and out on the same spring, so leaving keeps the feel of arriving; it doesn't overshoot on the way out.
+    let raw = use_spring("tabs-peek", spring::SIDEBAR, if peeking { 1.0 } else { 0.0 }, reduce, window, cx) as f32;
+    let progress = if peeking { raw } else { raw.max(0.0) };
+    let mut layer = div().absolute().inset_0();
+    if !peeking {
+        let reach = model.clone();
+        layer = layer.child(
+            div()
+                .id("peek-edge")
+                .absolute()
+                .top_0()
+                .left_0()
+                .map(|strip| if top { strip.right_0().h(pt(edge)) } else { strip.bottom_0().w(pt(edge)) })
+                .on_hover(move |over, _, cx| {
+                    if *over {
+                        reach.update(cx, |model, cx| model.peek(cx));
+                    }
+                }),
+        );
+    }
+    if !peeking && progress <= 0.002 {
+        return layer.into_any_element();
+    }
+    let watch = model.clone();
+    let hover = move |over: &bool, _: &mut Window, cx: &mut App| {
+        watch.update(cx, |model, cx| if *over { model.peek(cx) } else { model.unpeek(cx) });
+    };
+    let inset = Space::Xs.value() + Space::Hair.value();
+    // A floating card in the shell's glass and colour (`FloatingShell`).
+    let look = merlin_ui::style::theme(cx);
+    let tint = merlin_theme::chrome::shell_tint_for(look.colors.get(Role::ShellTint), &look.glass);
+    let translucent = look.glass.translucent;
+    let card = || {
+        div()
+            .child(
+                Panel::new()
+                    .fill(Role::SidebarFallback)
+                    .radius(Radius::Window)
+                    .elevation(Elevation::Popover)
+                    .border(Some(Role::ContentBorder))
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(pt(radius::WINDOW))
+                    .overflow_hidden()
+                    .when(translucent, |cover| cover.child(crate::shell_tint::vibrancy(gpui::VisualEffectBlending::WithinWindow)))
+                    .child(div().absolute().inset_0().bg(merlin_ui::style::color(tint))),
+            )
+    };
+    let area = if top {
+        let width = f32::from(window.viewport_size().width) - inset * 2.0;
+        let shift = -(geometry::STRIP + geometry::STRIP_PEEK_TOP * 2.0) * (1.0 - progress);
+        div()
+            .id("strip-peek")
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(pt(shift))
+            .h(pt(geometry::STRIP + geometry::STRIP_PEEK_TOP + geometry::PEEK_SLACK))
+            .on_hover(hover)
+            .child(
+                card()
+                    .absolute()
+                    .top(pt(geometry::STRIP_PEEK_TOP))
+                    .left(pt(inset))
+                    .w(pt(width))
+                    .h(pt(geometry::STRIP))
+                    .child(crate::strip::tab_strip(model, chrome, width, true, window, cx)),
+            )
+    } else {
+        let shift = -(sidebar_width + inset * 2.0) * (1.0 - progress);
+        div()
+            .id("sidebar-peek")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(pt(shift))
+            .w(pt(sidebar_width + inset + geometry::PEEK_SLACK))
+            .on_hover(hover)
+            .child(card().absolute().top(pt(inset)).bottom(pt(inset)).left(pt(inset)).w(pt(sidebar_width)).child(sidebar_column(
+                model,
+                sidebar_width,
+                SidebarTop::Floating(header),
+                address,
+                window,
+                cx,
+            )))
+    };
+    layer.child(area).into_any_element()
+}
+
+impl BrowserWindow {
+    /// The page slot's pages: Chromium's, which draws a split's two sides
+    /// itself, and WebKit's for each side that shows WebKit
+    /// (`state/webkit.ts`); the focused side's takes the keys.
+    fn pages(&self, cx: &mut Context<Self>) -> crate::page_area::Pages {
+        let model = self.model.read(cx);
+        let snapshot = model.snapshot().cloned();
+        let active = snapshot.as_ref().and_then(|s| s.active_tab_id.clone());
+        let split = snapshot
+            .as_ref()
+            .and_then(|s| s.split.clone())
+            .filter(|split| split.tabs.len() == 2 && active.as_ref().is_some_and(|id| split.tabs.contains(id)));
+        let sides: Vec<String> = split.as_ref().map_or_else(|| active.iter().cloned().collect(), |s| s.tabs.clone());
+        let shows_webkit = |id: &str| {
+            snapshot.as_ref().is_some_and(|s| s.tabs.iter().any(|t| t.id == id && t.engine == Some(TabEngine::Webkit)))
+        };
+        let mut webkit = Vec::new();
+        for (index, host) in self.webkit_hosts.iter().enumerate() {
+            let side = sides.get(index).filter(|id| shows_webkit(id));
+            host.show(side.map_or("", String::as_str), side.is_some() && side == active.as_ref());
+            if index < sides.len() {
+                webkit.push(side.and_then(|_| self.webkit_pages[index].clone()).map(|page| page.into_any_element()));
+            }
+        }
+        crate::page_area::Pages {
+            chromium: self.page.clone().map(|page| page.into_any_element()),
+            webkit,
+            split: split.map(|s| (s.layout, s.ratio)),
+        }
+    }
+}

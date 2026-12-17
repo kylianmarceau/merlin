@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs every check that works without a Chromium checkout. CI runs this same
 # script (.github/workflows/check.yml), so local and CI results agree.
-# Needs cargo, python3, node and pnpm; the patch check needs the network.
+# Needs cargo, python3, node and pnpm, and for the GPUI shell full Xcode with
+# its Metal toolchain; the patch check needs the network.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -13,6 +14,18 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 echo "==> cargo test (Rust core, bridge, C++ host harness)"
 cargo test --workspace
+
+# The GPUI shell is its own workspace with its own toolchain
+# (shell/rust-toolchain.toml); its vendored GPUI isn't a member, so these
+# lint and test Merlin's crates only.
+echo "==> GPUI shell: cargo fmt --check"
+(cd shell && cargo fmt --check)
+
+echo "==> GPUI shell: cargo clippy (warnings are errors)"
+(cd shell && cargo clippy --locked --workspace --all-targets -- -D warnings)
+
+echo "==> GPUI shell: cargo test (state rules, theme, components, conventions)"
+(cd shell && cargo test --locked --workspace)
 
 echo "==> React shell: install, typecheck and unit tests"
 if ! command -v pnpm >/dev/null 2>&1; then
@@ -30,9 +43,9 @@ echo "==> upstream checker and browser test runner regressions"
 python3 -m unittest discover -s scripts -p 'test_browser_tools.py'
 
 echo "==> assembly, build stamps and dSYM matching (fixtures only)"
-python3 -m unittest discover -s scripts -p 'test_react_assembly.py'
+python3 -m unittest discover -s scripts -p 'test_assembly.py'
 
-echo "==> shipped credits name the React host's components and Ardia"
+echo "==> shipped credits name the shell's crates, GPUI and Ardia"
 python3 -m unittest discover -s scripts -p 'test_shell_notices.py'
 
 echo "==> shell vocabulary: generated copies and native code follow the table"

@@ -1,0 +1,540 @@
+//! The rules for tabs shown in WebKit, without native code
+//! (`state/webkitModel.ts`). Chromium keeps owning every tab: its place, ID
+//! and history before the site. When a tab reaches a site that opens in
+//! WebKit, the shell loads it in a WebKit page, moves Chromium's own tab
+//! back off the site, and shows the WebKit page, with its title and
+//! address, in the tab's place.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use merlin_protocol::{Snapshot, Tab, TabEngine};
+
+use crate::engines::{PageEngine, site_of};
+use crate::format::is_start_url;
+
+/// The shell's WebKit page for one of Chromium's tabs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WebKitTab {
+    pub toolbar_hidden: Option<bool>,
+    /// A GET the person can explicitly retry in Chromium, while still on the
+    /// page that requested it.
+    pub download_url: Option<String>,
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub crashed: bool,
+    pub color: Option<String>,
+    pub surface: Option<String>,
+    /// The page's icon as a data URL, and the favicon key it is shown under.
+    pub favicon: Option<String>,
+    pub favicon_key: Option<String>,
+    /// The window that has the tab now.
+    pub window_id: String,
+    /// The pinned page was closed and will load again when selected.
+    pub asleep: bool,
+    /// The session supplied this tab's metadata; its WebKit view awaits
+    /// first selection.
+    pub deferred: bool,
+    /// What Chromium's own tab shows behind the WebKit page once it has left
+    /// the site: the page before it, or the start page. `None` until it has.
+    pub base: Option<String>,
+    /// When the shell last asked Chromium to leave the site, in ms.
+    pub leaving_since: f64,
+    /// How many times it has asked Chromium to go back or to a blank page since.
+    pub leave_tries: u32,
+}
+
+/// Both menus and pressure events spare live views and protected tabs. Each
+/// engine checks its own media, forms and capture state again at discard.
+pub fn can_sleep_tab(tab: &Tab, active_id: Option<&str>) -> bool {
+    Some(tab.id.as_str()) != active_id
+        && tab.shared_from.is_none()
+        && tab.split.is_none()
+        && !tab.pinned
+        && tab.keep_awake == Some(false)
+        && tab.discarded != Some(true)
+        && !tab.audible
+        && !tab.media.as_ref().is_some_and(|media| media.playing)
+        && !tab.loading
+        && site_of(&tab.url).is_some()
+}
+
+/// How long Chromium has to settle on the site before the shell asks again.
+pub const LEAVE_TIMEOUT_MS: f64 = 3000.0;
+/// After this many tries a tab with no page before the site goes to a blank
+/// page, even mid-load.
+const BLANK_AFTER_TRIES: u32 = 2;
+
+/// How Chromium's tab leaves a WebKit site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leave {
+    Back,
+    Blank,
+    /// Stop a load that may not have committed.
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    None,
+    /// Show the tab in WebKit at the address, then move Chromium's tab off it.
+    Open(String),
+    /// Chromium has left the site; this is where it is now.
+    Settle(String),
+    /// Chromium is on the site: go back to the page before it, or to a blank
+    /// page if it has none, or stop a load that may not have committed.
+    Leave(Leave),
+    /// Chromium went to another WebKit site (Forward, say): WebKit loads it,
+    /// Chromium leaves again.
+    Follow(String),
+    /// Chromium went elsewhere by itself (Back, a bookmark, a command): its
+    /// page shows again.
+    Close,
+    /// The session restored a tab that showed this page in WebKit;
+    /// Chromium's tab is already on the page before it. Show it in WebKit
+    /// again.
+    Restore {
+        url: String,
+        title: String,
+    },
+    /// A restored WebKit page whose site now opens in Chromium: load it there.
+    Decline(String),
+    /// The tab belongs in Chromium now: WebKit's page closes and Chromium
+    /// shows the address, loading it if its tab isn't there already. For an
+    /// address the person went to (the field, a bookmark, a command,
+    /// browserctl), and for a WebKit page whose site the preferences now
+    /// open in Chromium.
+    Migrate(String),
+}
+
+/// What to do about one of Chromium's tabs, given the shell's WebKit page
+/// for it, if any.
+pub fn decide(tab: &Tab, wk: Option<&WebKitTab>, engine_of: impl Fn(&str) -> PageEngine, now: f64) -> Step {
+    let wanted = engine_of(&tab.url) == PageEngine::Webkit;
+    let Some(wk) = wk else {
+        if let Some(restore) = &tab.restore_in_web_kit {
+            return if engine_of(&restore.url) == PageEngine::Webkit {
+                Step::Restore { url: restore.url.clone(), title: restore.title.clone() }
+            } else {
+                Step::Decline(restore.url.clone())
+            };
+        }
+        return if wanted && tab.crashed != Some(true) { Step::Open(tab.url.clone()) } else { Step::None };
+    };
+    let Some(base) = &wk.base else {
+        if !wanted {
+            return Step::Settle(tab.url.clone());
+        }
+        // A navigation Chromium hasn't committed shows its address too, but
+        // has no page to go back from yet: wait until it has loaded, or for
+        // a while.
+        let settled = !tab.loading && wk.leave_tries == 0;
+        if !settled && now - wk.leaving_since <= LEAVE_TIMEOUT_MS {
+            return Step::None;
+        }
+        // Still loading after a while: it may not have committed, and Back
+        // would then skip the page before it. Stop it first; go back on the
+        // next try.
+        if tab.loading && wk.leave_tries == 0 {
+            return Step::Leave(Leave::Stop);
+        }
+        if tab.can_go_back {
+            return Step::Leave(Leave::Back);
+        }
+        return Step::Leave(if tab.loading && wk.leave_tries < BLANK_AFTER_TRIES { Leave::Stop } else { Leave::Blank });
+    };
+    if tab.url == *base {
+        // The preferences changed and WebKit's page now opens in Chromium:
+        // it moves now.
+        return if !wk.url.is_empty() && engine_of(&wk.url) != PageEngine::Webkit {
+            Step::Migrate(wk.url.clone())
+        } else {
+            Step::None
+        };
+    }
+    if wanted {
+        return Step::Follow(tab.url.clone());
+    }
+    // Merlin started this navigation for the person: it shows, wherever it is.
+    if tab.user_initiated == Some(true) {
+        return Step::Migrate(tab.url.clone());
+    }
+    // The page behind changed its own address (a script, a redirect, the
+    // start page's own address): still the same page as far as the person
+    // can tell.
+    let same = if is_start_url(Some(&tab.url)) { is_start_url(Some(base)) } else { site_of(&tab.url) == site_of(base) };
+    if same { Step::Settle(tab.url.clone()) } else { Step::Close }
+}
+
+/// Whether Back on a WebKit page with no history of its own goes to a page
+/// of Chromium's.
+pub fn back_leaves_webkit(wk: &WebKitTab) -> bool {
+    !wk.can_go_back && wk.base.as_deref().is_some_and(|base| !is_start_url(Some(base)))
+}
+
+fn host_title(url: &str) -> String {
+    let Some(site) = site_of(url) else { return url.to_owned() };
+    let host = site.strip_prefix("https://").or_else(|| site.strip_prefix("http://")).unwrap_or(&site);
+    host.strip_prefix("www.").unwrap_or(host).to_owned()
+}
+
+/// One of Chromium's tabs as its WebKit page shows it.
+pub fn overlay_tab(tab: &Tab, wk: &WebKitTab) -> Tab {
+    let url = if wk.url.is_empty() { tab.url.clone() } else { wk.url.clone() };
+    Tab {
+        title: if wk.title.is_empty() { host_title(&url) } else { wk.title.clone() },
+        url,
+        loading: wk.loading,
+        crashed: Some(wk.crashed),
+        can_go_back: wk.can_go_back || back_leaves_webkit(wk),
+        can_go_forward: wk.can_go_forward,
+        // Chromium's tab behind is on another page, or the start page; none
+        // of its state shows.
+        audible: false,
+        start: Some(false),
+        discarded: Some(wk.asleep || wk.deferred),
+        toolbar_hidden: wk.toolbar_hidden,
+        color: wk.color.clone(),
+        surface: wk.surface.clone(),
+        favicon: Some(wk.favicon_key.clone().unwrap_or_default()),
+        engine: Some(TabEngine::Webkit),
+        // Nor its address formatting or security, which describe that
+        // other page.
+        display_url: None,
+        display_host: None,
+        security: None,
+        restore_in_web_kit: None,
+        user_initiated: None,
+        ..tab.clone()
+    }
+}
+
+/// Overlaid tabs by Chromium's tab, so unchanged rows keep their objects as
+/// the store keeps them.
+#[derive(Debug, Default)]
+pub struct OverlayCache(HashMap<String, Overlaid>);
+
+/// Chromium's tab and WebKit's page, and the tab they made.
+#[derive(Debug)]
+struct Overlaid {
+    source: Arc<Tab>,
+    page: Arc<WebKitTab>,
+    shown: Arc<Tab>,
+}
+
+/// The snapshot with WebKit's pages in their tabs' places, or `None` when
+/// no tab has one.
+pub fn overlay_snapshot(
+    snapshot: &Snapshot,
+    pages: &HashMap<String, Arc<WebKitTab>>,
+    cache: &mut OverlayCache,
+) -> Option<Snapshot> {
+    let mut changed = false;
+    let tabs = snapshot
+        .tabs
+        .iter()
+        .map(|tab| {
+            let Some(wk) = pages.get(&tab.id) else { return tab.clone() };
+            changed = true;
+            if let Some(kept) = cache.0.get(&tab.id)
+                && Arc::ptr_eq(&kept.source, tab)
+                && Arc::ptr_eq(&kept.page, wk)
+            {
+                return kept.shown.clone();
+            }
+            let shown = Arc::new(overlay_tab(tab, wk));
+            cache.0.insert(tab.id.clone(), Overlaid { source: tab.clone(), page: wk.clone(), shown: shown.clone() });
+            shown
+        })
+        .collect();
+    cache.0.retain(|id, _| pages.contains_key(id));
+    changed.then(|| Snapshot { tabs, ..snapshot.clone() })
+}
+
+/// A short, stable key for an icon's data URL.
+pub fn icon_key(data_url: &str) -> String {
+    let mut hash: u32 = 5381;
+    let mut length: u32 = 0;
+    for unit in data_url.encode_utf16() {
+        hash = hash.wrapping_mul(33) ^ u32::from(unit);
+        length += 1;
+    }
+    format!("webkit:{}:{}", base36(hash), base36(length))
+}
+
+fn base36(mut value: u32) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut out = Vec::new();
+    loop {
+        out.push(DIGITS[(value % 36) as usize]);
+        value /= 36;
+        if value == 0 {
+            break;
+        }
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// What native code is told a WebKit tab shows (`tabs.setEngineOverlay`):
+/// its address and title, or `None` when it shows no web page yet.
+pub fn engine_overlay(wk: Option<&WebKitTab>) -> Option<(&str, &str)> {
+    let wk = wk?;
+    let lower = wk.url.get(..8).unwrap_or(&wk.url).to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://")).then_some((wk.url.as_str(), wk.title.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engines::{EnginePrefs, SiteEngines, engine_for};
+    use crate::testing::snapshot_value;
+    use merlin_protocol::vocabulary::Security;
+    use merlin_protocol::{RestoreInWebKit, TabMedia};
+
+    fn engine_of(url: &str) -> PageEngine {
+        engine_for(url, &EnginePrefs { protected_video_in_webkit: true, site_engines: SiteEngines::new() })
+    }
+
+    fn chromium(url: &str) -> PageEngine {
+        engine_for(url, &EnginePrefs { protected_video_in_webkit: false, site_engines: SiteEngines::new() })
+    }
+
+    fn tab(url: &str) -> Tab {
+        Tab { id: "t".into(), title: "Chromium".into(), url: url.into(), ..Tab::default() }
+    }
+
+    fn with(url: &str, change: impl FnOnce(&mut Tab)) -> Tab {
+        let mut tab = tab(url);
+        change(&mut tab);
+        tab
+    }
+
+    fn wk() -> WebKitTab {
+        WebKitTab {
+            url: "https://www.netflix.com/".into(),
+            title: "Netflix".into(),
+            window_id: "w".into(),
+            base: Some("https://www.google.com/search?q=netflix".into()),
+            ..WebKitTab::default()
+        }
+    }
+
+    fn open(url: &str) -> Step {
+        Step::Open(url.into())
+    }
+
+    #[test]
+    fn a_tab_reaching_a_webkit_site_opens_in_webkit_others_are_left_alone() {
+        assert_eq!(decide(&tab("https://www.netflix.com/"), None, engine_of, 0.0), open("https://www.netflix.com/"));
+        assert_eq!(decide(&tab("https://example.com/"), None, engine_of, 0.0), Step::None);
+        assert_eq!(decide(&with("https://www.netflix.com/", |t| t.crashed = Some(true)), None, engine_of, 0.0), Step::None);
+    }
+
+    #[test]
+    fn webkit_waits_for_chromium_to_leave_the_site_then_remembers_where_it_went() {
+        let leaving = WebKitTab { base: None, leaving_since: 1000.0, ..wk() };
+        let tries = |n: u32| WebKitTab { leave_tries: n, ..leaving.clone() };
+        let later = 1000.0 + LEAVE_TIMEOUT_MS + 1.0;
+        let settle = |url: &str| Step::Settle(url.into());
+        assert_eq!(decide(&tab("https://www.google.com/"), Some(&leaving), engine_of, 1500.0), settle("https://www.google.com/"));
+        assert_eq!(decide(&tab(""), Some(&leaving), engine_of, 1500.0), settle(""));
+        // Still loading: maybe not committed, so no Back yet.
+        let loading = with("https://www.netflix.com/", |t| {
+            t.loading = true;
+            t.can_go_back = true;
+        });
+        assert_eq!(decide(&loading, Some(&leaving), engine_of, 1500.0), Step::None);
+        assert_eq!(decide(&loading, Some(&leaving), engine_of, later), Step::Leave(Leave::Stop));
+        assert_eq!(decide(&loading, Some(&tries(1)), engine_of, later), Step::Leave(Leave::Back));
+        // Loaded in Chromium: back to the page before at once, or a blank page if there is none.
+        let back = with("https://www.netflix.com/", |t| t.can_go_back = true);
+        assert_eq!(decide(&back, Some(&leaving), engine_of, 1500.0), Step::Leave(Leave::Back));
+        assert_eq!(decide(&tab("https://www.netflix.com/"), Some(&leaving), engine_of, 1500.0), Step::Leave(Leave::Blank));
+        // Once asked, it waits before asking again.
+        let asked = WebKitTab { leave_tries: 1, leaving_since: 1400.0, ..leaving.clone() };
+        assert_eq!(decide(&back, Some(&asked), engine_of, 1500.0), Step::None);
+        let pending = with("https://www.netflix.com/", |t| t.loading = true);
+        assert_eq!(decide(&pending, Some(&tries(1)), engine_of, later), Step::Leave(Leave::Stop));
+        assert_eq!(decide(&pending, Some(&tries(2)), engine_of, later), Step::Leave(Leave::Blank));
+    }
+
+    #[test]
+    fn chromium_navigating_by_itself_takes_the_tab_back_or_webkit_follows_it_to_another_webkit_site() {
+        let shown = wk();
+        let base = shown.base.clone().unwrap();
+        assert_eq!(decide(&tab(&base), Some(&shown), engine_of, 0.0), Step::None);
+        // The same site changing its address is not leaving.
+        let other = "https://www.google.com/search?q=other";
+        assert_eq!(decide(&tab(other), Some(&shown), engine_of, 0.0), Step::Settle(other.into()));
+        assert_eq!(decide(&tab("https://example.com/"), Some(&shown), engine_of, 0.0), Step::Close);
+        let title = "https://www.netflix.com/title/1";
+        assert_eq!(decide(&tab(title), Some(&shown), engine_of, 0.0), Step::Follow(title.into()));
+        let from_start = WebKitTab { base: Some("about:blank".into()), ..wk() };
+        assert_eq!(decide(&tab(""), Some(&from_start), engine_of, 0.0), Step::Settle(String::new()));
+        assert_eq!(decide(&tab("https://example.com/"), Some(&from_start), engine_of, 0.0), Step::Close);
+    }
+
+    #[test]
+    fn back_leaves_webkit_only_for_a_page_of_chromiums_never_for_the_start_page() {
+        assert!(back_leaves_webkit(&wk()));
+        assert!(!back_leaves_webkit(&WebKitTab { can_go_back: true, ..wk() }));
+        assert!(!back_leaves_webkit(&WebKitTab { base: Some("about:blank".into()), ..wk() }));
+        assert!(!back_leaves_webkit(&WebKitTab { base: None, ..wk() }));
+        assert!(overlay_tab(&tab("https://www.google.com/"), &wk()).can_go_back);
+        assert!(!overlay_tab(&tab(""), &WebKitTab { base: Some(String::new()), ..wk() }).can_go_back);
+    }
+
+    #[test]
+    fn a_webkit_tab_shows_webkits_page_none_of_chromiums() {
+        let behind = with("https://www.google.com/", |t| {
+            t.audible = true;
+            t.color = Some("#FFFFFF".into());
+            t.start = Some(true);
+            t.favicon = Some("chromium-key".into());
+            t.display_url = Some("google.com".into());
+            t.display_host = Some("google.com".into());
+            t.security = Some(Security::Secure);
+        });
+        let shown =
+            overlay_tab(&behind, &WebKitTab { title: String::new(), color: None, favicon_key: Some("webkit:x".into()), ..wk() });
+        // Chromium's formatting and lock describe its own page, not WebKit's.
+        assert_eq!(shown.display_url, None);
+        assert_eq!(shown.display_host, None);
+        assert_eq!(shown.security, None);
+        assert_eq!(shown.url, "https://www.netflix.com/");
+        assert_eq!(shown.title, "netflix.com");
+        assert_eq!(shown.engine, Some(TabEngine::Webkit));
+        assert!(!shown.audible);
+        assert_eq!(shown.start, Some(false));
+        assert_eq!(shown.color, None);
+        assert_eq!(shown.favicon.as_deref(), Some("webkit:x"));
+    }
+
+    #[test]
+    fn overlaid_snapshots_keep_unchanged_objects() {
+        let plain = Arc::new(Tab { id: "a".into(), ..tab("https://example.com/") });
+        let moved = Arc::new(Tab { id: "b".into(), ..tab("https://www.google.com/") });
+        let snapshot = Snapshot { tabs: vec![plain.clone(), moved], ..snapshot_value() };
+        let mut cache = OverlayCache::default();
+        assert!(overlay_snapshot(&snapshot, &HashMap::new(), &mut cache).is_none());
+        let page = Arc::new(wk());
+        let pages = HashMap::from([("b".to_owned(), page.clone())]);
+        let first = overlay_snapshot(&snapshot, &pages, &mut cache).unwrap();
+        let second = overlay_snapshot(&snapshot, &pages, &mut cache).unwrap();
+        assert!(Arc::ptr_eq(&first.tabs[0], &plain));
+        assert!(Arc::ptr_eq(&first.tabs[1], &second.tabs[1]));
+        let renamed = HashMap::from([("b".to_owned(), Arc::new(WebKitTab { title: "New".into(), ..wk() }))]);
+        assert!(!Arc::ptr_eq(&overlay_snapshot(&snapshot, &renamed, &mut cache).unwrap().tabs[1], &first.tabs[1]));
+    }
+
+    #[test]
+    fn icon_keys_are_stable_and_tell_icons_apart() {
+        assert_eq!(icon_key("data:image/png;base64,AAAA"), icon_key("data:image/png;base64,AAAA"));
+        assert_ne!(icon_key("data:image/png;base64,AAAA"), icon_key("data:image/png;base64,AAAB"));
+        assert!(icon_key("data:x").starts_with("webkit:"));
+        // Keys computed by the React shell's own code, so favicons cached
+        // under them still match: UTF-16 units, wrapping at 32 bits.
+        assert_eq!(icon_key("data:x"), "webkit:igyjo7:6");
+        assert_eq!(icon_key("data:é😀"), "webkit:dan4yj:8");
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        assert_eq!(icon_key(png), "webkit:1jh4pxx:3a");
+    }
+
+    #[test]
+    fn a_tab_restored_showing_webkit_shows_it_again_unless_its_site_now_opens_in_chromium() {
+        let restored = with("https://www.google.com/search?q=netflix", |t| {
+            t.restore_in_web_kit =
+                Some(RestoreInWebKit { url: "https://www.netflix.com/watch/1".into(), title: "Netflix".into() });
+        });
+        assert_eq!(
+            decide(&restored, None, engine_of, 0.0),
+            Step::Restore { url: "https://www.netflix.com/watch/1".into(), title: "Netflix".into() }
+        );
+        assert_eq!(decide(&restored, None, chromium, 0.0), Step::Decline("https://www.netflix.com/watch/1".into()));
+        // Once shown, the hint left in the snapshot until native code hears changes nothing.
+        let shown = WebKitTab { base: Some(restored.url.clone()), ..wk() };
+        assert_eq!(decide(&restored, Some(&shown), engine_of, 0.0), Step::None);
+        assert_eq!(overlay_tab(&restored, &wk()).restore_in_web_kit, None);
+    }
+
+    #[test]
+    fn native_code_hears_what_a_webkit_tab_shows_once_it_shows_a_web_page() {
+        let page = WebKitTab { url: "https://www.netflix.com/watch/1".into(), title: "Netflix".into(), ..wk() };
+        assert_eq!(engine_overlay(Some(&page)), Some(("https://www.netflix.com/watch/1", "Netflix")));
+        assert_eq!(engine_overlay(Some(&WebKitTab { url: String::new(), ..wk() })), None);
+        assert_eq!(engine_overlay(None), None);
+    }
+
+    // The Codex audit's replays (M15, M16), with what they now give.
+    #[test]
+    fn m15_a_settled_webkit_tab_moves_to_chromium_as_soon_as_its_site_no_longer_opens_in_webkit() {
+        let shown = WebKitTab {
+            url: "https://www.netflix.com/watch/123".into(),
+            base: Some("https://example.org/previous".into()),
+            ..wk()
+        };
+        let previous = tab("https://example.org/previous");
+        let migrate = Step::Migrate("https://www.netflix.com/watch/123".into());
+        assert_eq!(decide(&previous, Some(&shown), chromium, 0.0), migrate);
+        let moved_by_hand = |url: &str| {
+            let site_engines = SiteEngines::from([("https://www.netflix.com".to_owned(), PageEngine::Chromium)]);
+            engine_for(url, &EnginePrefs { protected_video_in_webkit: true, site_engines })
+        };
+        assert_eq!(decide(&previous, Some(&shown), moved_by_hand, 0.0), migrate);
+        // Unchanged preferences leave it alone.
+        assert_eq!(decide(&previous, Some(&shown), engine_of, 0.0), Step::None);
+    }
+
+    #[test]
+    fn m16_a_navigation_the_person_starts_behind_webkit_shows_even_on_the_page_befores_site() {
+        let shown = WebKitTab {
+            url: "https://www.netflix.com/watch/123".into(),
+            base: Some("https://example.org/previous".into()),
+            ..wk()
+        };
+        let person = |url: &str| with(url, |t| t.user_initiated = Some(true));
+        assert_eq!(
+            decide(&person("https://example.org/new-bookmark"), Some(&shown), engine_of, 0.0),
+            Step::Migrate("https://example.org/new-bookmark".into())
+        );
+        // The page before changing its own address is still the page before.
+        assert_eq!(
+            decide(&tab("https://example.org/previous#top"), Some(&shown), engine_of, 0.0),
+            Step::Settle("https://example.org/previous#top".into())
+        );
+        // To another WebKit site, WebKit follows either way.
+        assert_eq!(
+            decide(&person("https://www.netflix.com/title/9"), Some(&shown), engine_of, 0.0),
+            Step::Follow("https://www.netflix.com/title/9".into())
+        );
+    }
+
+    #[test]
+    fn a_tab_can_sleep_only_after_leaving_it_and_while_its_lifecycle_is_unprotected() {
+        let live = with("https://example.com/", |t| t.keep_awake = Some(false));
+        assert!(can_sleep_tab(&live, Some("other")));
+        assert!(!can_sleep_tab(&live, Some(&live.id)));
+        let changes: [fn(&mut Tab); 10] = [
+            |t| t.pinned = true,
+            |t| t.split = Some("group".into()),
+            |t| t.loading = true,
+            |t| t.audible = true,
+            |t| t.keep_awake = Some(true),
+            |t| t.keep_awake = None,
+            |t| t.discarded = Some(true),
+            |t| t.url = "about:blank".into(),
+            |t| t.shared_from = Some("peer".into()),
+            |t| t.media = Some(TabMedia { playing: true, ..TabMedia::default() }),
+        ];
+        for change in changes {
+            let mut tab = live.clone();
+            change(&mut tab);
+            assert!(!can_sleep_tab(&tab, Some("other")), "{tab:?}");
+        }
+        assert_eq!(overlay_tab(&live, &WebKitTab { deferred: true, ..wk() }).discarded, Some(true));
+    }
+}

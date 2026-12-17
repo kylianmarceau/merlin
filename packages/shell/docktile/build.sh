@@ -2,7 +2,7 @@
 # Builds MerlinDockTile.plugin into a built React host app and points the
 # app's Info.plist at it (NSDockTilePlugIn), as Ardia does. The Dock loads the
 # plug-in to keep the chosen app icon after Merlin quits. scripts/
-# build_react_shell.sh runs this; scripts/assemble_react_app.py carries the
+# build_react_shell.sh runs this; scripts/assemble_app.py carries the
 # plug-in and the Info.plist key into Merlin.app. Signing is packaging's job
 # (scripts/package_mac.sh signs .plugin bundles); the linker's ad-hoc
 # signature is enough to load it locally.

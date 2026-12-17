@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 # Third-party text that only happens to contain "docs/..." paths.
-SKIP = ('patches/', 'overlay/components/merlin_adblock/resources/', 'pnpm-lock.yaml')
+SKIP = ('patches/', 'shell/third_party/', 'overlay/components/merlin_adblock/resources/', 'pnpm-lock.yaml')
 LINK = re.compile(r'\]\(([^)\s]+)\)')
 MENTION = re.compile(r'(?<![\w/.-])docs/[\w./-]+\.md\b')
 

@@ -5,7 +5,8 @@
   the overlay.
 - The shell vocabulary (packages/engine/include/merlin_shell_vocabulary.json:
   every bridge method and the enum values its arguments take) generates
-  packages/engine/src/vocabulary.ts and the overlay's
+  packages/engine/src/vocabulary.ts, the GPUI shell's
+  shell/crates/merlin-protocol/src/vocabulary.rs and the overlay's
   merlin_shell_vocabulary.h.
 - Native shell code never spells a method name itself, and every vocabulary
   constant it uses exists, so renaming a name in one place fails the check.
@@ -24,6 +25,7 @@ OVERLAY = ROOT / 'overlay/chrome/browser/ui/modal_browser'
 VOCABULARY = INCLUDE / 'merlin_shell_vocabulary.json'
 TS_OUT = ROOT / 'packages/engine/src/vocabulary.ts'
 CC_OUT = OVERLAY / 'merlin_shell_vocabulary.h'
+RS_OUT = ROOT / 'shell/crates/merlin-protocol/src/vocabulary.rs'
 ABI_PAIRS = {
     'MerlinEngineAPI.h': 'merlin_shell_api.h',
     'MerlinShellAPI.h': 'merlin_shell_host_api.h',
@@ -123,6 +125,53 @@ def cpp(data):
     return '\n'.join(out) + '\n'
 
 
+def screaming(name):
+    """'modal.palette.text' -> 'MODAL_PALETTE_TEXT': a Rust constant's name."""
+    return '_'.join(w.upper() for w in words(name))
+
+
+def rust_array(indent, head, items):
+    """An array constant as rustfmt lays it out: one line while the list fits its 60-column array width."""
+    inline = '[' + ', '.join(items) + ']'
+    if len(inline) <= 60:
+        return [f'{indent}{head}{inline};']
+    return [f'{indent}{head}[', *(f'{indent}    {item},' for item in items), f'{indent}];']
+
+
+def rust(data):
+    """Method-name constants and one serde enum per value list, for the GPUI shell."""
+    out = ['//! The bridge vocabulary: method names and the values their arguments take.', '//!',
+           f'//! {NOTICE}', '', 'use serde::{Deserialize, Serialize};', '', '/// Bridge method names.',
+           'pub mod method {']
+    for group in METHOD_GROUPS:
+        for m in data['methods'][group]:
+            out.append(f'    /// `{m}` ({METHOD_GROUPS[group]}).')
+            out.append(f'    pub const {screaming(m)}: &str = "{m}";')
+    for group, kind in METHOD_GROUPS.items():
+        methods = data['methods'][group]
+        out.append(f'    /// Every {kind} method, in the table\'s order.')
+        out += rust_array('    ', f'pub const {screaming(group)}: [&str; {len(methods)}] = ',
+                          [screaming(m) for m in methods])
+    out += ['}', '']
+    for enum, values in data['enums'].items():
+        name = pascal(enum)
+        out += [f'/// `{enum}` values.',
+                '#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]',
+                f'pub enum {name} {{']
+        for v in values:
+            out.append(f'    #[serde(rename = "{v}")]')
+            out.append(f'    {pascal(v)},')
+        out += ['}', '', f'impl {name} {{', f'    /// Every value, in the table\'s order.']
+        out += rust_array('    ', f'pub const ALL: [Self; {len(values)}] = ', ['Self::' + pascal(v) for v in values])
+        out += ['', '    /// The value as the bridge spells it.', '    pub const fn as_str(self) -> &\'static str {',
+                '        match self {']
+        out += [f'            Self::{pascal(v)} => "{v}",' for v in values]
+        out += ['        }', '    }', '', '    /// The value the bridge spells `value`, if there is one.',
+                '    pub fn parse(value: &str) -> Option<Self> {',
+                '        Self::ALL.into_iter().find(|v| v.as_str() == value)', '    }', '}', '']
+    return '\n'.join(out).rstrip('\n') + '\n'
+
+
 def native_problems(data):
     """Method names spelled out in native shell code, and constants it uses that don't exist."""
     methods = {m for group in data['methods'].values() for m in group}
@@ -149,7 +198,7 @@ def main():
     args = parser.parse_args()
     data = load()
     wanted = {INCLUDE / source: (OVERLAY / target, None) for source, target in ABI_PAIRS.items()}
-    generated = {TS_OUT: typescript(data).encode(), CC_OUT: cpp(data).encode()}
+    generated = {TS_OUT: typescript(data).encode(), CC_OUT: cpp(data).encode(), RS_OUT: rust(data).encode()}
     if args.check:
         stale = [target.name for source, (target, _) in wanted.items()
                  if not target.exists() or target.read_bytes() != source.read_bytes()]

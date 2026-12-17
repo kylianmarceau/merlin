@@ -83,7 +83,7 @@ From the repository root:
 pnpm ui:check
 pnpm ui:test
 python3 scripts/apply_patches.py --check
-python3 scripts/test_react_assembly.py
+python3 scripts/test_assembly.py
 ```
 
 The ABI headers under `packages/engine/include/` are canonical. Run
@@ -132,7 +132,7 @@ pnpm 10.28.2 and CocoaPods. The React shell requires macOS 14 or later.
 3. Assemble the two products into a **fresh** output path:
 
    ```sh
-   python3 scripts/assemble_react_app.py \
+   python3 scripts/assemble_app.py --shell react \
      --engine-app "$HOME/chromium/src/out/Release/Merlin.app" \
      --shell-app apps/browser/build/native/Build/Products/Release/MerlinShell.app \
      --output apps/browser/build/assembled/Merlin.app
@@ -237,25 +237,47 @@ request button instead of interrupting the page.
 
 ### Release checklist
 
+The shipped shell is the GPUI shell (`shell/`, [docs/gpui](../../docs/gpui/README.md));
+this checklist moves to its crate README when the React app is deleted.
+
 `tests/e2e` drives the assembled app for keys, hints, tabs, splits, config,
-the Merlin CLI, workspaces, the editor, ad blocking, groups, Peek and picture in
-picture. It can't see React's own surfaces, so before each release also check
-by hand the assembled app's window
-lifecycle, tab/page focus, keyboard shortcuts, native view layering, light/dark
-appearance, VoiceOver, private windows, multi-window routing, permission queues,
-JavaScript/before-unload dialogs, fullscreen exit, downloads and shutdown;
-also Settings and config saving, history paging, bookmark folders and moves,
-split views (both halves visible, focus on click), password and address save
-offers, translation and extension actions. Check the new
-AppKit pieces in particular: sidebar vibrancy, popover shadows and layering
-above the page, dragging and double-clicking the toolbar and sidebar strip,
-outside clicks on the page closing popovers, right-click tab menus, favicons,
-address suggestions, extension popups sizing to their content, and pop-up
-windows. `pod install` (run by `build_react_shell.sh`) adds the new
-`MerlinShellViews` pod.
+the Merlin CLI, workspaces, the editor, ad blocking, groups, Peek, spaces and
+their swipes, native menus, prompts and picture in picture, and
+`shell/crates/merlin-ui/tests/components.rs` reads the components'
+accessibility tree. Run the whole suite on the packaged app, with
+`MERLIN_E2E_PIP=1 MERLIN_E2E_DESKTOP=1`, and `scripts/check.sh`. Then check
+by hand, on the packaged app, what neither can see:
+
+- Window lifecycle and multi-window routing: new, close, reopen, a second
+  window's keys reaching it; quitting with several windows; the crash page.
+- Focus between the page and the shell: a click on the page takes the
+  keys, Escape and ⌘L give them back; split views (both halves visible,
+  focus on click).
+- Text input in the address field, the command bar and Settings' fields
+  on a Japanese, a Chinese and a dead-key layout (marked text, candidates,
+  ⌥E E).
+- Light and dark, Classic and Glass, every accent; Reduce Motion and
+  Reduce Transparency in macOS; the page frame at 0 and at its widest.
+- VoiceOver: the sidebar, the toolbar, a dialog (nothing behind it is
+  read), Settings' controls (sliders step, switches flip), the command bar.
+- Both tab layouts, the sidebar hidden and peeking, full screen (the
+  toolbar and traffic lights, exiting), private windows.
+- The history swipe arrow with two fingers on a trackpad, and space swipes.
+- Native layering: popovers, menus and tooltips above the page; outside
+  clicks on the page closing them; dragging and double-clicking the toolbar
+  and the strip; right-click tab menus; extension popups sized to their
+  content; pop-up windows.
+- Permission queues and the quiet request chip, JavaScript and
+  before-unload dialogs, downloads, password and address save offers,
+  translation, extension actions.
+- Settings and config saving, history paging, bookmark folders and moves.
+- Onboarding: the film, its sound, setup's import from another browser, the
+  default-browser step and the CLI link.
+- Updates: Check Now and Update and Restart from a beta to the next.
+
 Source and syntax checks cannot establish that these work at runtime. Compare
 benchmarks only after a fresh build, using the same engine build type and test
-conditions as the previous baseline.
+conditions as the previous baseline ([docs/gpui/baseline.md](../../docs/gpui/baseline.md)).
 
 ### Spaces' data, no profile UI
 

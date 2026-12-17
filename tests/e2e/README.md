@@ -25,7 +25,7 @@ Every run starts by naming the app it tests: its path, the Mach-O UUIDs of the
 host executable and `Merlin Framework`, the commit it was assembled from and
 the checkout's commit. Quote that header when reporting a result.
 
-`scripts/assemble_react_app.py` records `sourceCommit` and `sourceChanges` (a
+`scripts/assemble_app.py` records `sourceCommit` and `sourceChanges` (a
 digest of uncommitted changes to the product sources: `overlay`, `patches`,
 `apps/browser`, `packages`, `tools` and the lockfiles) in the app's
 `Contents/Resources/merlin-shell-build.json`. The runner refuses an app whose
@@ -169,6 +169,33 @@ Each configuration runs twice in reverse order on the same warmed disposable
 profile. It checks the effective blocker settings and reports the browser
 process and total physical footprint across all identified app processes.
 The measurements use three samples per launch with automatic list updates off.
+
+## Soak
+
+```bash
+MERLIN_SOAK_CYCLES=600 scripts/run_e2e_tests.sh probe_soak
+```
+
+Each cycle opens five tabs, each with its own favicon, switches through
+them, navigates the first twice and closes the rest (60 cycles by default).
+After ten warm-up cycles it reads the browser process's physical footprint,
+where the shell draws, at every tenth of the run, and fails if the second
+half still grows by 8 MiB or more per hundred cycles. Its JSON lists every
+reading.
+
+## Key latency
+
+```bash
+scripts/run_e2e_tests.sh probe_keys
+```
+
+Twenty times, `background_app.m`'s `latency` hands `:` to the page as AppKit
+delivers a key, waits for a field the shell draws to take keys, hands it `x`
+and waits for `x` to show in the field. It prints the medians and p95s of
+both steps, timed on the main thread, and fails only if a press never reaches
+the field. The same code drives either shell: React's fields are AppKit text
+views, and GPUI's view answers for its focused field, as text input clients
+do.
 
 ## Limits
 

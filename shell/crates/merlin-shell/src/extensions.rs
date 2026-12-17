@@ -1,0 +1,260 @@
+//! Extensions (`extensions/ExtensionsPopover.tsx`,
+//! `ExtensionPopupView.tsx`): the extensions for this page, to run one or
+//! switch it off, and an extension's own popup page in place under its
+//! button.
+
+use gpui::{AnyElement, App, Entity, NativeView, Window, div, prelude::*};
+use merlin_protocol::{Answer, ExtensionInfo, Request};
+use merlin_state::store::{AnchorName, PopoverName};
+use merlin_state::surfaces::PopoverLayer;
+use merlin_theme::Role;
+use merlin_theme::tokens::geometry;
+use merlin_ui::controls::Toggle;
+use merlin_ui::feedback::{NoticeTone, notice, spinner};
+use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, auto_placement};
+use merlin_ui::rows::{MenuTextButton, PopoverRow, menu_section, menu_separator, popover_body};
+use merlin_ui::style::{Space, TextVariant, Tokens, pt, text, theme};
+
+use crate::model::WindowModel;
+
+/// The list as last asked for, and how asking went.
+#[derive(Debug, Default)]
+struct Listing {
+    /// The popover was open last frame: opening it asks again.
+    open: bool,
+    loading: bool,
+    data: Option<Vec<ExtensionInfo>>,
+    error: Option<String>,
+    /// A switch or Manage is on its way.
+    busy: bool,
+    action_error: Option<String>,
+}
+
+/// Asks for the list of extensions again.
+fn load(listing: &Entity<Listing>, model: &Entity<WindowModel>, cx: &mut App) {
+    listing.update(cx, |l, cx| {
+        l.loading = true;
+        l.error = None;
+        cx.notify();
+    });
+    let answer = model.read(cx).engine().clone().request(&Request::ExtensionsList {}, cx);
+    let listing = listing.clone();
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        listing.update(cx, |l, cx| {
+            l.loading = false;
+            match answer {
+                Ok(Answer::Extensions(list)) => l.data = Some(list),
+                Ok(other) => l.error = Some(format!("extensions.list answered {other:?}")),
+                Err(error) => l.error = Some(error.0),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Sends `request` for the popover; `then` runs on success.
+fn act(
+    listing: &Entity<Listing>,
+    model: &Entity<WindowModel>,
+    request: Request,
+    then: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
+    if listing.read(cx).busy {
+        return;
+    }
+    listing.update(cx, |l, cx| {
+        l.busy = true;
+        l.action_error = None;
+        cx.notify();
+    });
+    let answer = model.read(cx).engine().clone().request(&request, cx);
+    let listing = listing.clone();
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        let ok = answer.is_ok();
+        listing.update(cx, |l, cx| {
+            l.busy = false;
+            if let Err(error) = answer {
+                l.action_error = Some(error.0);
+            }
+            cx.notify();
+        });
+        if ok {
+            cx.update(then);
+        }
+    })
+    .detach();
+}
+
+/// Where the popovers open: from the extensions button, downwards from the
+/// toolbar or upwards from the sidebar footer.
+fn anchor_and_bounds(model: &WindowModel) -> (Option<Frame>, (f32, f32), Placement) {
+    let state = model.state();
+    let anchor = state.anchors.get(&AnchorName::Extensions).map(|r| Frame {
+        x: r.x as f32,
+        y: r.y as f32,
+        width: r.width as f32,
+        height: r.height as f32,
+    });
+    let bounds = (state.window_size.0 as f32, state.window_size.1 as f32);
+    (anchor, bounds, auto_placement(anchor, bounds.1, anchor.is_some_and(|a| a.x >= bounds.0 / 2.0)))
+}
+
+/// Extensions for this page: run one, or switch it off.
+pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = theme(cx);
+    let open = model.read(cx).shown_popover() == Some(PopoverLayer::Shell(PopoverName::Extensions));
+    let (anchor, bounds, placement) = anchor_and_bounds(model.read(cx));
+    let listing = window.use_keyed_state("extensions-listing", cx, |_, _| Listing::default());
+    let opened = open && !listing.read(cx).open;
+    listing.update(cx, |l, _| l.open = open);
+    if opened {
+        load(&listing, model, cx);
+    }
+    let close = model.clone();
+    let mut popover = Popover::new("extensions-popover", "Extensions", open, anchor, bounds, move |_, _, cx| {
+        close.update(cx, |model, cx| model.close_popover(cx));
+    })
+    .placement(placement)
+    .width(geometry::POPOVER);
+    if !open {
+        return popover.into_any_element();
+    }
+    let (loading, data, error, busy) = {
+        let l = listing.read(cx);
+        (l.loading, l.data.clone(), l.error.clone().or_else(|| l.action_error.clone()), l.busy)
+    };
+    let rows: Vec<AnyElement> = data
+        .iter()
+        .flatten()
+        .map(|ext| {
+            let has_action = ext.has_action.unwrap_or(false);
+            let detail = if !ext.enabled {
+                "Off".to_owned()
+            } else if has_action {
+                ext.action_title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| "Run on this page".to_owned())
+            } else {
+                "Runs on its own".to_owned()
+            };
+            let (switch_listing, switch_model, id) = (listing.clone(), model.clone(), ext.id.clone());
+            let toggle = Toggle::new(
+                gpui::ElementId::Name(format!("extension-toggle-{}", ext.id).into()),
+                format!("{} enabled", ext.name),
+                ext.enabled,
+            )
+            .disabled(!ext.can_toggle || busy)
+            .on_change(move |enabled, _, cx| {
+                let reload = (switch_listing.clone(), switch_model.clone());
+                act(
+                    &switch_listing,
+                    &switch_model,
+                    Request::ExtensionsSetEnabled { id: id.clone(), enabled },
+                    move |cx| load(&reload.0, &reload.1, cx),
+                    cx,
+                );
+            });
+            let mut row = PopoverRow::new(gpui::ElementId::Name(format!("extension-{}", ext.id).into()), ext.name.clone())
+                .detail(detail)
+                .tones(if ext.enabled { Role::TextPrimary } else { Role::TextSecondary }, Role::TextSecondary)
+                .trailing(toggle);
+            if ext.enabled && has_action {
+                let (run_model, id) = (model.clone(), ext.id.clone());
+                row = row.on_click(move |_, _, cx| run_model.update(cx, |model, cx| model.run_extension(id.clone(), cx)));
+            }
+            row.into_any_element()
+        })
+        .collect();
+    let empty = data.as_ref().is_some_and(Vec::is_empty);
+    let manage = (listing.clone(), model.clone());
+    popover = popover
+        .child(menu_section("Extensions", loading.then(|| spinner("extensions-loading", true).into_any_element()), &theme))
+        .children(error.map(|e| popover_body(Space::Sm).child(notice("extensions-error", NoticeTone::Error, e, window, cx))))
+        .when(empty, |p| {
+            p.child(popover_body(Space::Sm).child(text(
+                "No extensions yet. Add them from the Chrome Web Store and they appear here.",
+                TextVariant::Body,
+                Some(Role::TextSecondary),
+                &theme,
+            )))
+        })
+        .child(div().id("extensions-list").max_h(pt(geometry::SHEET_HEIGHT / 2.0)).overflow_y_scroll().children(rows))
+        .child(menu_separator(&theme))
+        .child(
+            MenuTextButton::new("extensions-manage", "Manage extensions", move |_, _, cx| {
+                let close = manage.1.clone();
+                act(
+                    &manage.0,
+                    &manage.1,
+                    Request::ExtensionsManage { id: None },
+                    move |cx| close.update(cx, |model, cx| model.close_popover(cx)),
+                    cx,
+                );
+            })
+            .footer(),
+        );
+    popover.into_any_element()
+}
+
+/// An extension's own popup page, in place under its toolbar button.
+/// Chromium sizes the page to its content; the popover follows. It stays
+/// covered until its first load so it does not visibly resize.
+pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = theme(cx);
+    let popup = model.read(cx).snapshot().and_then(|s| s.extension_popup.clone());
+    let open = popup.is_some() && model.read(cx).shown_popover() == Some(PopoverLayer::ExtensionPopup);
+    let (anchor, bounds, placement) = anchor_and_bounds(model.read(cx));
+    let close = model.clone();
+    let shown = merlin_ui::motion::use_latest("extension-popup-shown", popup.clone(), window, cx);
+    let width = shown.as_ref().map_or(0.0, |p| p.width as f32) + geometry::HAIRLINE * 2.0;
+    let label = shown.as_ref().map_or("Extension".to_owned(), |p| p.name.clone());
+    let mut popover = Popover::new("extension-popup", label, open, anchor, bounds, move |_, _, cx| {
+        close.update(cx, |model, cx| model.close_popover(cx));
+    })
+    .placement(placement)
+    .width(width)
+    .look(PopoverLook::Flush);
+    if let (true, Some(popup)) = (open, popup) {
+        let (w, h) = (popup.width as f32, popup.height as f32);
+        popover = popover.child(
+            div()
+                .id("extension-popup-page")
+                .aria_label(popup.name.clone())
+                .relative()
+                .w(pt(w))
+                .h(pt(h))
+                .fill(Role::ContentBackground, &theme)
+                .children(page.map(|page| div().absolute().inset_0().child(page)))
+                .when(!popup.ready, |slot| {
+                    slot.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .fill(Role::ContentBackground, &theme)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(spinner("extension-popup-loading", false)),
+                    )
+                }),
+        );
+    }
+    popover.into_any_element()
+}
+
+impl WindowModel {
+    /// Runs an extension's action on this page; the popover closes once it does.
+    pub fn run_extension(&mut self, id: String, cx: &mut gpui::Context<Self>) {
+        let answer = self.engine().clone().request(&Request::ExtensionsRun { id }, cx);
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |model, cx| match answer {
+                Ok(_) => model.update_state(cx, |state| state.popover = None),
+                Err(error) => model.fail(error.0, cx),
+            });
+        })
+        .detach();
+    }
+}

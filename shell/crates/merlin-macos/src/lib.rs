@@ -1,0 +1,26 @@
+//! AppKit for the GPUI shell, through `objc2`.
+//!
+//! - [`root`]: the view Chromium puts in each window, which GPUI draws into.
+//! - [`page`]: the views pages are shown in, beneath GPUI's content.
+//! - [`input`]: routes a Chromium window's input through GPUI.
+//! - [`defaults`]: the shell's preferences in user defaults.
+//! - [`symbols`]: SF Symbols, drawn for GPUI.
+//! - [`menus`]: native pop-up menus.
+//!
+//! Everything here runs on the main thread, Chromium's UI thread.
+
+pub mod dates;
+pub mod defaults;
+pub mod files;
+pub mod film;
+pub mod input;
+pub mod menus;
+pub mod page;
+pub mod root;
+pub mod services;
+pub mod setup;
+pub mod symbols;
+pub mod system;
+pub mod update;
+pub mod webkit;
+pub mod window_state;

@@ -4,10 +4,10 @@
 #   MERLIN_APP="$PWD/apps/browser/build/assembled/Merlin.app" \
 #   MERLIN_VERSION=0.2.0 scripts/package_mac.sh
 #
-# MERLIN_APP is required and must be an app from scripts/assemble_react_app.py.
+# MERLIN_APP is required and must be an app from scripts/assemble_app.py.
 # The engine on its own (out/Release/Merlin.app) opens Chromium's windows
-# without Merlin's interface, so it is refused: no assembly manifest, no
-# Hermes, no React bundle, or no engine or shell API export.
+# without Merlin's interface, so it is refused: no assembly manifest, or no
+# engine or shell API export.
 #
 # Writes to dist/<version>/:
 #   Merlin-<version>-arm64.dmg          the download: app, Applications link,
@@ -32,7 +32,7 @@
 # Without it the signature is ad-hoc and packaging warns.
 #
 # Needs out/Release from scripts/build_release.sh (which also writes
-# credits.html), the React host from scripts/build_react_shell.sh, and the two
+# credits.html), the shell from scripts/build_gpui_shell.sh, and the two
 # assembled. MERLIN_PACKAGE_DEV=1 accepts a component build or the
 # placeholder bundle ID, to try this script out; its output is named
 # *-dev-not-for-release and must not be published. MERLIN_SKIP_SYMBOLS=1
@@ -40,7 +40,8 @@
 #
 # Every packaged Mach-O file needs a dSYM with its UUID (scripts/
 # match_dsyms.py), found in the engine's build directory and next to the
-# React host (scripts/build_react_shell.sh writes MerlinShell.app.dSYM);
+# shell (scripts/build_gpui_shell.sh writes MerlinShell.app.dSYM, the CLI's
+# merlin.dSYM and the Dock tile plug-in's);
 # MERLIN_SHELL_DSYM names one elsewhere. build-info.txt records the engine
 # and shell source commits from the assembly manifest, and the packaging
 # commit separately.
@@ -59,22 +60,18 @@ die() { echo "package_mac: $*" >&2; exit 1; }
 
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
   die "set MERLIN_VERSION to a version such as 0.2.0 or 0.3.0-beta.1"
-assemble_hint="build it with scripts/build_release.sh and scripts/build_react_shell.sh, assemble it with scripts/assemble_react_app.py, then set MERLIN_APP to apps/browser/build/assembled/Merlin.app"
+assemble_hint="build it with scripts/build_release.sh and scripts/build_gpui_shell.sh, assemble it with scripts/assemble_app.py, then set MERLIN_APP to apps/browser/build/assembled/Merlin.app"
 [[ -n "$APP" ]] || die "set MERLIN_APP to the assembled Merlin.app; $assemble_hint"
 [[ -d "$APP" ]] || die "no app at $APP; $assemble_hint"
 # Only the assembled product ships. out/Release/Merlin.app is the engine alone.
 not_assembled() { die "$APP is not an assembled Merlin.app: $1. $assemble_hint"; }
 [[ -f "$APP/Contents/Resources/merlin-shell-build.json" ]] ||
   not_assembled "it has no assembly manifest (Contents/Resources/merlin-shell-build.json)"
-[[ -d "$APP/Contents/Frameworks/hermes.framework" ]] ||
-  not_assembled "it has no Hermes framework"
-[[ -f "$APP/Contents/Resources/main.jsbundle" ]] ||
-  not_assembled "it has no React bundle (main.jsbundle)"
 exports() { xcrun nm -gU "$1" 2>/dev/null | awk '{ print $NF }'; }
 exports "$APP/Contents/Frameworks/Merlin Framework.framework/Merlin Framework" |
   grep -x _MerlinEngineGetAPI >/dev/null || not_assembled "its framework does not export MerlinEngineGetAPI"
 exports "$APP/Contents/MacOS/Merlin" | grep -x _MerlinShellGetAPI >/dev/null ||
-  not_assembled "its executable is not the React host (no MerlinShellGetAPI export)"
+  not_assembled "its executable is not Merlin's shell (no MerlinShellGetAPI export)"
 
 # Provenance comes from the assembly manifest, not from this checkout: the
 # engine's and the host's source commits, their binary UUIDs and lockfiles.
@@ -254,7 +251,10 @@ changes() { local c; c="$(field "$1.sourceChanges")"; [[ -z "$c" ]] || echo " + 
     echo "Signature: self-signed \"$identity\", hardened runtime (no Developer ID, not notarized)"
   fi
   echo "Designated requirement: $requirement"
-  echo "UI: React Native macOS / Hermes (shell ABI 1)"
+  case "$(field architecture)" in
+    gpui) echo "UI: GPUI (shell ABI $(field abi))" ;;
+    *) echo "UI: $(field architecture) (shell ABI $(field abi))" ;;
+  esac
   echo "Lockfiles (SHA-256):"
   python3 -c 'import json, sys
 for name, digest in json.load(open(sys.argv[1]))["lockfiles"].items(): print(f"  {name} {digest}")' "$manifest"
@@ -278,8 +278,8 @@ echo "==> disk image"
 cp "$ROOT/LICENSE" "$stage/LICENSE.txt"
 cp "$ROOT/NOTICE" "$stage/NOTICE.txt"
 cp "$BUILD/credits.html" "$stage/Third-party notices.html"
-# The engine's credits plus the React host's: npm packages, Pods (Hermes,
-# SocketRocket, React), and NOTICE for the code adapted from Ardia.
+# The engine's credits plus the shell's and CLI's Rust crates (GPUI among
+# them), and NOTICE for GPUI and the code adapted from Ardia.
 python3 scripts/shell_notices.py --append-to "$stage/Third-party notices.html"
 python3 scripts/shell_notices.py --check "$stage/Third-party notices.html"
 cp "$dist/build-info.txt" "$stage/Build info.txt"

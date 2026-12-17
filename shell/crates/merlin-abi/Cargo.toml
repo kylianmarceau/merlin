@@ -1,0 +1,21 @@
+[package]
+name = "merlin-abi"
+description = "Merlin's C ABI with Chromium: the engine and shell interfaces, startup, and panic containment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# One of the two crates allowed unsafe code (the other is merlin-macos).
+# Every unsafe block carries a SAFETY comment.
+[lints.rust]
+missing_debug_implementations = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+
+[dependencies]
+log.workspace = true
+libc = "0.2"

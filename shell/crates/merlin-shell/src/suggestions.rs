@@ -1,0 +1,124 @@
+//! Chromium's suggestions for what is typed in the address field
+//! (`omnibox/Suggestions.tsx`, `useAddressDropdown.ts`). They unfold out of
+//! the field, joined to it, as Dia's command bar grows out of it, while the
+//! field and its text hold still.
+
+use gpui::{AnyElement, App, Entity, ParentElement, Styled, Window, div, prelude::*};
+use merlin_protocol::{Suggestion, SuggestionKind};
+use merlin_state::omnibox::{SearchOwner, current_suggestions, row_highlighted};
+use merlin_state::store::{AnchorName, Panel};
+use merlin_theme::motion::{curve, duration};
+use merlin_theme::tokens::{geometry, radius, space};
+use merlin_ui::motion::{use_since, use_tween};
+use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, place_popover};
+use merlin_ui::rows::MenuRow;
+use merlin_ui::style::{pt, theme};
+
+use crate::model::WindowModel;
+
+/// The dropdown's rows, where it hangs and how it meets the field.
+pub struct Dropdown {
+    pub items: Vec<Suggestion>,
+    pub anchor: Option<Frame>,
+    pub bounds: (f32, f32),
+    pub width: f32,
+    /// Whether its left and right edges line up with the field's; `None`
+    /// while it isn't showing.
+    pub joined: Option<(bool, bool)>,
+}
+
+/// What the address field's dropdown shows (`useAddressDropdown`).
+pub fn address_dropdown(model: &Entity<WindowModel>, cx: &App) -> Dropdown {
+    let state = model.read(cx).state();
+    let popup = matches!(state.panel, Some(Panel::NewTab | Panel::Location));
+    let items =
+        state.omnibox.as_ref().filter(|o| !popup && o.owner == SearchOwner::Address).map(|o| o.items.clone()).unwrap_or_default();
+    let anchor = state.anchors.get(&AnchorName::Address).map(|r| Frame {
+        x: r.x as f32,
+        y: r.y as f32,
+        width: r.width as f32,
+        height: r.height as f32,
+    });
+    let bounds = (state.window_size.0 as f32, state.window_size.1 as f32);
+    let width = (bounds.0 - space::SM * 2.0).min(anchor.map_or(0.0, |a| a.width).max(geometry::DIALOG_WIDE));
+    let joined = anchor.filter(|_| !items.is_empty() && width > 0.0).map(|anchor| {
+        let left = place_popover(anchor, width, bounds, Placement::BelowStart, 0.0).left;
+        ((left - anchor.x).abs() < geometry::HAIRLINE, (left + width - anchor.x - anchor.width).abs() < geometry::HAIRLINE)
+    });
+    Dropdown { items, anchor, bounds, width, joined }
+}
+
+fn icon(kind: SuggestionKind) -> &'static str {
+    match kind {
+        SuggestionKind::Search => "magnifyingglass",
+        SuggestionKind::Url => "globe",
+        SuggestionKind::Tab => "square.on.square",
+    }
+}
+
+/// The dropdown, while the address field is being typed in and Chromium
+/// has suggestions. Rows of an older query stay until the new ones arrive
+/// and can't be chosen; they grey out only if the answer is slow, or the
+/// list would flash on every keystroke.
+pub fn suggestions(
+    model: &Entity<WindowModel>,
+    on_open: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let on_open = std::rc::Rc::new(on_open);
+    let dropdown = address_dropdown(model, cx);
+    let omnibox = model.read(cx).state().omnibox.clone();
+    let pending = current_suggestions(omnibox.as_ref()).is_empty();
+    let waiting = pending && !dropdown.items.is_empty();
+    let since = use_since("suggestions-waiting", waiting, false, window, cx).unwrap_or_default();
+    let stale = waiting && since >= duration::STALE_ROWS;
+    if waiting && !stale {
+        window.request_animation_frame();
+    }
+    let reduce = theme(cx).reduce_motion;
+    let open = dropdown.joined.is_some();
+    // It unfolds the first time it opens; later answers change its height at once.
+    let unfold =
+        use_tween("suggestions-unfold", if open { 1.0 } else { 0.0 }, duration::GROW, curve::EXPO_OUT, reduce, window, cx);
+    let (left, right) = dropdown.joined.unwrap_or((true, true));
+    let closing = model.clone();
+    let rows: Vec<AnyElement> = dropdown
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let label = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
+            let detail = match item.kind {
+                SuggestionKind::Tab => Some("Switch to this tab".to_owned()),
+                _ => Some(item.detail.clone()).filter(|d| !d.is_empty()),
+            };
+            let opener = on_open.clone();
+            let mut row = MenuRow::new(("suggestion", index), label)
+                .icon(icon(item.kind))
+                .disabled(stale)
+                .selected(row_highlighted(omnibox.as_ref(), index, item.default, stale))
+                .on_click(move |_, window, cx| {
+                    if !pending {
+                        opener(&index, window, cx);
+                    }
+                });
+            if let Some(detail) = detail {
+                row = row.detail(detail);
+            }
+            row.into_any_element()
+        })
+        .collect();
+    let natural = dropdown.items.len() as f32 * geometry::PANEL_ROW;
+    let list = div().overflow_hidden().when(unfold < 1.0, |list| list.max_h(pt(natural * unfold as f32))).children(rows);
+    Popover::new("suggestions", "Suggestions", open, dropdown.anchor, dropdown.bounds, move |_, _, cx| {
+        closing.update(cx, |model, cx| model.stop_suggesting(cx));
+    })
+    .look(PopoverLook::Joined(left, right))
+    .instant()
+    .menu()
+    .corner_radius(radius::POPOVER)
+    .width(dropdown.width)
+    .child(list)
+    .into_any_element()
+}

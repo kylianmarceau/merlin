@@ -448,12 +448,12 @@ python3 scripts/prepare_adblock_resources.py
 
 # Build the engine (optimized, PGO) and the interface
 scripts/build_release.sh
-scripts/build_react_shell.sh
+scripts/build_gpui_shell.sh
 
 # Assemble them into one app
-python3 scripts/assemble_react_app.py \
+python3 scripts/assemble_app.py \
   --engine-app ~/chromium/src/out/Release/Merlin.app \
-  --shell-app apps/browser/build/native/Build/Products/Release/MerlinShell.app \
+  --shell-app shell/target/release/MerlinShell.app \
   --output apps/browser/build/assembled/Merlin.app
 open apps/browser/build/assembled/Merlin.app
 ```
