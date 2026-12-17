@@ -12,12 +12,12 @@
 // Results are appended as JSON lines to DIR/results.jsonl.
 import { spawn, execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, writeFile, appendFile, rm, copyFile, access, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
-import { CDP } from "../lib/cdp.mjs";
+import { CDP, deadline } from "../lib/cdp.mjs";
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -272,6 +272,12 @@ class Driver {
         if (trace) env.push(`MERLIN_STARTUP_TRACE=${trace}`);
         // MERLIN_BENCH_GPUI_STATE=1: the GPUI shell's account of its windows, kept beside each reading.
         if (process.env.MERLIN_BENCH_GPUI_STATE === "1") env.push(`MERLIN_GPUI_STATE=${profile}/gpui-state.json`);
+        // MERLIN_BENCH_GPUI_STATE=request: written only when each reading asks, so the app is not woken in between.
+        if (process.env.MERLIN_BENCH_GPUI_STATE === "request") {
+          await rm(join(profile, "gpui-state.pipe"), { force: true });
+          await run("mkfifo", [join(profile, "gpui-state.pipe")]);
+          env.push(`MERLIN_GPUI_STATE=${profile}/gpui-state.json`, `MERLIN_GPUI_STATE_REQUEST=${profile}/gpui-state.pipe`);
+        }
       } else argv.push(`--user-data-dir=${profile}/ud`, `--remote-debugging-port=${this.port}`, "--remote-allow-origins=*", ...CHROMIUM_FRESH);
       if (restore) argv.push("--restore-last-session");
     } else if (B.key === "brave") {
@@ -854,7 +860,13 @@ async function suiteRelease(B) {
     }
     await write("footprint", { label, ...data, medianMiB: median(samples.map(s => s.total_mb)), samples });
     const tag = `${label}${data.tabs ? `-${data.tabs}` : ""}${data.cycle ? `-c${data.cycle}` : ""}`;
-    if (process.env.MERLIN_BENCH_GPUI_STATE === "1")
+    if (process.env.MERLIN_BENCH_GPUI_STATE === "request") {
+      await rm(join(d.profile, "gpui-state.json"), { force: true });
+      // Opening the pipe for writing waits for the app's reader; closing it is the request.
+      await deadline(writeFile(join(d.profile, "gpui-state.pipe"), "state\n"), 5000, "no GPUI state reader").catch(() => {});
+      for (let i = 0; i < 50 && !existsSync(join(d.profile, "gpui-state.json")); i++) await sleep(100);
+    }
+    if (process.env.MERLIN_BENCH_GPUI_STATE)
       await copyFile(join(d.profile, "gpui-state.json"), join(OUT, `gpui-state-${tag}.json`)).catch(() => {});
     // MERLIN_BENCH_VMMAP=1 keeps the browser process's regions beside each reading.
     if (process.env.MERLIN_BENCH_VMMAP === "1") {

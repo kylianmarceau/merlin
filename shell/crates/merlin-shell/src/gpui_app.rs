@@ -64,7 +64,10 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         }
         on_launch(cx);
         if let Some(path) = std::env::var_os("MERLIN_GPUI_STATE") {
-            write_state_every_second(std::path::PathBuf::from(path), cx);
+            match std::env::var_os("MERLIN_GPUI_STATE_REQUEST") {
+                Some(pipe) => write_state_on_request(path.into(), pipe.into(), cx),
+                None => write_state_every_second(path.into(), cx),
+            }
         }
         if std::env::var_os("MERLIN_GPUI_GALLERY").is_some_and(|v| v == "1") {
             open_gallery(cx);
@@ -166,6 +169,44 @@ fn deliver(cx: &mut App) {
     }
 }
 
+/// `MERLIN_GPUI_STATE_REQUEST=<named pipe>` beside `MERLIN_GPUI_STATE`:
+/// the account is written each time something writes to the pipe, and the
+/// app is not woken otherwise, so a benchmark reads it as it is when nothing
+/// wakes it.
+fn write_state_on_request(path: std::path::PathBuf, pipe: std::path::PathBuf, cx: &mut App) {
+    let (requests, mut requested) = futures::channel::mpsc::unbounded::<()>();
+    let reader = std::thread::Builder::new().name("gpui-state-requests".into()).spawn(move || {
+        use std::io::Read;
+        // Opening a named pipe blocks until a writer opens it; its end of
+        // file comes when the writer closes it.
+        while let Ok(mut file) = std::fs::File::open(&pipe) {
+            let mut sink = Vec::new();
+            if file.read_to_end(&mut sink).is_err() || requests.unbounded_send(()).is_err() {
+                return;
+            }
+        }
+    });
+    if let Err(error) = reader {
+        log::error!("GPUI's state requests can't be read: {error}");
+        return;
+    }
+    cx.spawn(async move |cx| {
+        use futures::StreamExt;
+        while requested.next().await.is_some() {
+            write_state(&path, cx.update(|cx| cx.debug_state()));
+        }
+    })
+    .detach();
+}
+
+fn write_state(path: &std::path::Path, state: serde_json::Value) {
+    let text = serde_json::to_string_pretty(&state).unwrap_or_default();
+    let temporary = path.with_extension("tmp");
+    if std::fs::write(&temporary, text).is_ok() {
+        std::fs::rename(&temporary, path).ok();
+    }
+}
+
 /// `MERLIN_GPUI_STATE=<file>`: GPUI's own account of its windows (their
 /// frames, drawables and presents), written once a second, so a benchmark
 /// can say why a window holds the memory it does.
@@ -173,12 +214,7 @@ fn write_state_every_second(path: std::path::PathBuf, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(merlin_theme::motion::duration::STATE_REPORT).await;
-            let state = cx.update(|cx| cx.debug_state());
-            let text = serde_json::to_string_pretty(&state).unwrap_or_default();
-            let temporary = path.with_extension("tmp");
-            if std::fs::write(&temporary, text).is_ok() {
-                std::fs::rename(&temporary, &path).ok();
-            }
+            write_state(&path, cx.update(|cx| cx.debug_state()));
         }
     })
     .detach();
