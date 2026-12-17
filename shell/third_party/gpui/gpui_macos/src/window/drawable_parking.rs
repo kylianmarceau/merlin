@@ -145,6 +145,7 @@ pub(super) fn park_layer_idle(
     if let Some(parked_size) = parking.park_idle(current) {
         renderer.update_drawable_size(parked_size);
         hand_over_now();
+        renderer.park_drawn_surfaces();
         parking.release_pool(instance_buffer_pool);
         return true;
     }
@@ -166,6 +167,7 @@ pub(super) fn unpark_layer(parking: &mut DrawableParking, renderer: &mut Rendere
             if let Some(user) = &parking.pool_user {
                 user.set_idle(false);
             }
+            renderer.restore_drawn_surfaces();
             renderer.update_drawable_size(full_size);
             true
         }

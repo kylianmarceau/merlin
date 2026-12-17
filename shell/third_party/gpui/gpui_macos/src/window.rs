@@ -3024,6 +3024,10 @@ impl PlatformWindow for MacWindow {
                     "no"
                 },
                 "idle_park_scheduled": state.idle_park_scheduled,
+                "volatile_surfaces": state.renderer.volatile_surfaces(),
+                "refused_surfaces": state.renderer.refused_surfaces(),
+                "surfaces_drawn_before_park": state.renderer.surfaces_drawn_before_park(),
+                "maximum_drawable_count": state.renderer.drawable_count(),
                 "since_last_frame_ms": state.last_frame_at.elapsed().as_millis() as u64,
                 "deferred_presents_pending": state.deferred_presents.len(),
                 "deferred_presents_presented": state.deferred_presents.presented(),

@@ -1,3 +1,4 @@
+use crate::drawn_surfaces::DrawnSurfaces;
 use crate::metal_atlas::{AtlasReclaimer, MetalAtlas};
 
 mod frame_tap;
@@ -461,6 +462,7 @@ pub struct MetalRenderer {
     deferred_present: Option<DeferredPresent>,
     composited_targets: Vec<CompositedTarget>,
     composited_rendered: Vec<usize>,
+    drawn_surfaces: DrawnSurfaces,
     composited_frames: u64,
     command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
@@ -802,6 +804,7 @@ impl MetalRenderer {
             deferred_present: None,
             composited_targets: Vec::new(),
             composited_rendered: Vec::new(),
+            drawn_surfaces: DrawnSurfaces::default(),
             composited_frames: 0,
             command_queue,
             library,
@@ -902,6 +905,38 @@ impl MetalRenderer {
         }
     }
 
+    /// Marks the drawables a parked window will not draw into again volatile
+    /// ([`DrawnSurfaces`]).
+    pub fn park_drawn_surfaces(&mut self) {
+        self.drawn_surfaces.park();
+    }
+
+    /// Makes the drawables [`Self::park_drawn_surfaces`] marked ordinary
+    /// again, before the window draws.
+    pub fn restore_drawn_surfaces(&mut self) {
+        self.drawn_surfaces.restore();
+    }
+
+    #[allow(missing_docs)]
+    pub fn volatile_surfaces(&self) -> usize {
+        self.drawn_surfaces.volatile()
+    }
+
+    #[allow(missing_docs)]
+    pub fn refused_surfaces(&self) -> usize {
+        self.drawn_surfaces.refused()
+    }
+
+    #[allow(missing_docs)]
+    pub fn surfaces_drawn_before_park(&self) -> usize {
+        self.drawn_surfaces.drawn_at_park()
+    }
+
+    #[allow(missing_docs)]
+    pub fn drawable_count(&self) -> Option<usize> {
+        self.layer.as_ref().map(|layer| layer.maximumDrawableCount())
+    }
+
     pub fn update_drawable_size(&mut self, size: Size<DevicePixels>) {
         if let Some(layer) = &self.layer {
             layer.setDrawableSize(CGSize::new(size.width.0 as f64, size.height.0 as f64));
@@ -972,6 +1007,9 @@ impl MetalRenderer {
                     return None;
                 }
             };
+        if let Some(surface) = texture.iosurface() {
+            self.drawn_surfaces.drew(&surface);
+        }
         self.shows_native_views = shows_native_views;
         self.presented_stale_format = texture.pixelFormat() != self.drawable_format;
         let layer_opaque = self.opaque && !shows_native_views;
