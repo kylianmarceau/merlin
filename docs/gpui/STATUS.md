@@ -413,6 +413,9 @@ permissions and macOS 14.
   history, cookies, the config file, saved workspaces, a credential in the
   test keychain, and a Space with its own data (its record in
   `MerlinShell.spaces`, its cookies) all came through.
-- [ ] Fix beta reports, once there is a beta.
+- [ ] Fix beta reports, once there is a beta. None yet: the published
+  beta had no downloads when Gate 6 was approved, and the only open
+  issues are the Chromium rebase reminders (#8, #9).
 
-**Gate 6** is the maintainer's approval.
+**Gate 6** is the maintainer's approval. Met: the maintainer approved it
+on 2026-12-17, after the beta was published.
