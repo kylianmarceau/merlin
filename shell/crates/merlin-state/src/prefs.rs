@@ -62,6 +62,7 @@ choice!(
     BookmarksBarWhen { Always = "always", NewTab = "newTab", Never = "never" }
 );
 choice!(NewTabPosition { End = "end", Top = "top", Adjacent = "adjacent" });
+choice!(NewTabDesign { Echo = "echo", Keycap = "keycap", Merlin98 = "merlin98", Signal = "signal" });
 choice!(TabTidyHours { Off = "off", Twelve = "12", Day = "24", Week = "168" });
 choice!(PeekModifier { Off = "off", Shift = "shift", Option = "option" });
 choice!(ExternalLinks { Tab = "tab", Compact = "compact" });
@@ -232,6 +233,8 @@ macro_rules! shell_prefs {
 shell_prefs! {
     /// New tabs start as a pop-up over the current page.
     new_tab_popup: bool = false, "newTabPopup", Flag;
+    /// The full New Tab page keeps its design even when the pop-up is enabled.
+    new_tab_design: NewTabDesign = NewTabDesign::Echo, "newTabDesign", OneOf;
     quiet_new_tab: bool = false, "quietNewTab", Flag;
     // Unset is Match. Soft was the default before and saved nothing.
     toolbar_color: ToolbarColor = ToolbarColor::Match, "toolbarColor", OneOf;
@@ -402,6 +405,31 @@ mod tests {
         assert_eq!(read.tab_tidy_hours, TabTidyHours::Day);
         assert!(!read.warn_before_closing_window);
         assert!(read.spaces_loaded);
+    }
+
+    #[test]
+    fn new_tab_design_persists_independently_of_the_popup_and_defaults_to_echo() {
+        let store = Defaults::default();
+        store.write("newTabPopup", Some("on"));
+        let mut prefs = ShellPrefs::load(&store);
+        assert_eq!(prefs.new_tab_design, NewTabDesign::Echo);
+        for (design, raw) in [
+            (NewTabDesign::Keycap, Some("keycap")),
+            (NewTabDesign::Merlin98, Some("merlin98")),
+            (NewTabDesign::Signal, Some("signal")),
+            (NewTabDesign::Echo, None),
+        ] {
+            prefs.new_tab_design = design;
+            prefs.save_simple(SimpleKey::new_tab_design, &store);
+            assert_eq!(store.read("newTabDesign").as_deref(), raw);
+            let loaded = ShellPrefs::load(&store);
+            assert_eq!(loaded.new_tab_design, design);
+            assert!(loaded.new_tab_popup);
+        }
+        prefs.reread("newTabDesign", Some("merlin98"));
+        assert_eq!(prefs.new_tab_design, NewTabDesign::Merlin98);
+        prefs.reread("newTabDesign", Some("unknown"));
+        assert_eq!(prefs.new_tab_design, NewTabDesign::Echo);
     }
 
     #[test]

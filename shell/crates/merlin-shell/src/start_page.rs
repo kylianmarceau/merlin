@@ -1,45 +1,46 @@
-//! The new tab page (`start/StartPage.tsx`). The painted falcon, in the
-//! space colour, peeks over a frosted search card. Behind it, two slow
-//! fields of the same colour and a fine grain. A terminal prompt marks the
-//! Go button.
+//! All new-tab designs share the same native field, focus lifecycle and
+//! Chromium suggestions. Only the presentation and local animation change.
 
-use std::sync::Arc;
+mod echo;
+mod keycap;
+mod merlin98;
+mod signal;
 
-use gpui::{AnyElement, App, Context, Entity, Focusable, StatefulInteractiveElement, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, Div, Entity, Focusable, Stateful, Window, div, prelude::*, rgb, rgba};
 use merlin_protocol::{Call, Tab};
 use merlin_state::format::is_start_url;
+use merlin_state::prefs::NewTabDesign;
 use merlin_state::store::AnchorName;
 use merlin_theme::Role;
-use merlin_theme::chrome::start_falcon;
-use merlin_theme::motion::duration;
-use merlin_theme::tokens::{geometry, opacity, space, start_backdrop};
-use merlin_ui::artwork::{picture, picture_element};
+use merlin_theme::motion::new_tab as motion;
+use merlin_theme::tokens::{font, geometry, keycap as key, merlin98 as retro, new_tab as design, space};
 use merlin_ui::button::{Button, ButtonSize};
 use merlin_ui::favicon::Favicon;
-use merlin_ui::feedback::{area_light, glow};
-use merlin_ui::field::FieldEvent;
-use merlin_ui::icon::{IconSize, IconWeight, icon};
-use merlin_ui::motion::{use_drift, use_settle};
+use merlin_ui::field::{FieldEvent, FieldInk};
+use merlin_ui::motion::use_since;
 use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
+use std::sync::Arc;
 
+use crate::address_field::OnEdit;
 use crate::model::WindowModel;
 use crate::search_field::{SearchField, SearchOutcome};
 
-const FALCON: [(&str, &[u8]); 3] = [
-    ("start-falcon-paint", include_bytes!("../../../assets/start/start-falcon-paint@2x.png")),
-    ("start-falcon-shade", include_bytes!("../../../assets/start/start-falcon-shade@2x.png")),
-    ("start-falcon-light", include_bytes!("../../../assets/start/start-falcon-light@2x.png")),
-];
-const GRAIN: &[u8] = include_bytes!("../../../assets/start/start-grain.png");
-const PROMPT: &[u8] = include_bytes!("../../../assets/start/merlin-prompt@2x.png");
-const PROMPT_LIGHT: &[u8] = include_bytes!("../../../assets/start/merlin-prompt-light@2x.png");
+pub(crate) fn palette(design: NewTabDesign) -> design::Palette {
+    match design {
+        NewTabDesign::Echo => design::ECHO,
+        NewTabDesign::Keycap => design::KEYCAP,
+        NewTabDesign::Merlin98 => design::MERLIN98,
+        NewTabDesign::Signal => design::SIGNAL,
+    }
+}
 
 /// The start page's field, and what it was last focused for.
 pub struct StartPage {
     pub search: SearchField,
     /// The tab shown, and the address-focus count last acted on.
     shown: Option<(String, u64)>,
+    edits: u64,
 }
 
 impl std::fmt::Debug for StartPage {
@@ -56,7 +57,7 @@ pub fn on_start_page(tab: &Tab) -> bool {
 
 impl StartPage {
     pub fn new(cx: &mut App) -> Self {
-        Self { search: SearchField::new("Search or enter an address", cx), shown: None }
+        Self { search: SearchField::new("Search or enter an address", cx), shown: None, edits: 0 }
     }
 
     /// The page over the page area while the active tab is on it; `on_go`
@@ -74,6 +75,7 @@ impl StartPage {
             let tab = model.active_tab().filter(|t| on_start_page(t)).cloned();
             let others: Vec<Arc<Tab>> = model
                 .snapshot()
+                .filter(|_| self.search.typing())
                 .map(|s| {
                     s.tabs
                         .iter()
@@ -104,65 +106,71 @@ impl StartPage {
             let handle = self.search.field.focus_handle(cx);
             window.focus(&handle, cx);
         }
+
+        let prefs = crate::prefs::get(cx);
         let theme = theme(cx);
-        let tones = start_falcon(theme.mode, theme.accent, theme.glass.workspace_color.map(|c| c.to_hex()).as_deref());
-        let still = theme.reduce_motion || crate::prefs::get(cx).quiet_new_tab || !ambient;
-        let (fade, scale) = use_settle(gpui::ElementId::Name(format!("start-settle-{}", tab.id).into()), still, window, cx);
-        let (width, height) = page;
-        let artwork = geometry::START_FALCON - geometry::START_FALCON_TUCK;
-        // Anchored to the page, so the field holds still as results appear.
-        let artwork_top = space::XL.max((height * 0.36).round() - artwork);
-        let card_top = artwork_top + artwork;
-
-        let fields: Vec<AnyElement> = start_backdrop::FIELDS
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let t = use_drift(("start-drift", i), still, duration::START_DRIFT[i], window, cx) as f32;
-                let grow = 1.0 + (start_backdrop::GROWTH - 1.0) * t;
-                let (w, h) = (f.width * grow, f.height * grow);
-                let (cx_, cy) = (width * f.x + f.dx + f.drift_x * t, height * f.y + f.dy + f.drift_y * t);
-                glow(color(tones.fields[i]))
-                    .absolute()
-                    .left(pt(cx_ - w / 2.0))
-                    .top(pt(cy - h / 2.0))
-                    .w(pt(w))
-                    .h(pt(h))
-                    .into_any_element()
-            })
-            .collect();
-        let tile = start_backdrop::GRAIN_TILE;
-        let grain = picture("start-grain", GRAIN, None, cx).map(|image| {
-            let (columns, rows) = ((width / tile).ceil() as usize, (height / tile).ceil() as usize);
-            div().absolute().inset_0().opacity(start_backdrop::GRAIN_OPACITY).children((0..rows * columns).map(|i| {
-                picture_element(image.clone())
-                    .absolute()
-                    .left(pt((i % columns) as f32 * tile))
-                    .top(pt((i / columns) as f32 * tile))
-                    .w(pt(tile))
-                    .h(pt(tile))
-                    .into_any_element()
-            }))
-        });
-        let light = area_light("start-area-light", still, Some(color(tones.area_light)), window, cx)
-            .absolute()
-            .top(pt(card_top + geometry::NEW_TAB_INPUT - geometry::AREA_LIGHT / 2.0))
-            .left_0()
-            .right_0()
-            .h(pt(geometry::AREA_LIGHT));
-
-        let falcon = div()
-            .relative()
-            .w(pt(geometry::START_FALCON_WIDTH))
-            .h(pt(geometry::START_FALCON))
-            .mb(pt(-geometry::START_FALCON_TUCK))
-            .self_center()
-            .children(FALCON.iter().zip([tones.paint, tones.shade, tones.light]).filter_map(|((name, bytes), ink)| {
-                picture(name, bytes, Some(ink), cx)
-                    .map(|image| picture_element(image).absolute().inset_0().size_full().into_any_element())
-            }));
-
+        let style = prefs.new_tab_design;
+        let ink = palette(style);
+        let still = theme.reduce_motion || prefs.quiet_new_tab || !ambient;
         let ready = self.search.typing();
+        let field = &self.search.field;
+        let max_width = match style {
+            NewTabDesign::Echo => design::echo::WIDTH,
+            NewTabDesign::Keycap => key::WIDTH,
+            NewTabDesign::Merlin98 => design::MERLIN98_WIDTH,
+            NewTabDesign::Signal => design::signal::WIDTH,
+        };
+        let (page_width, height) = page;
+        let margin = if page_width < design::COMPACT_WIDTH { space::MD } else { space::XL };
+        let width = (page_width - 2. * margin).clamp(0., max_width);
+        // Keep the editor alive across preference changes, including marked text.
+        field.update(cx, |input, cx| {
+            input.set_ink(
+                FieldInk {
+                    text: rgb(ink.text).into(),
+                    placeholder: rgb(ink.placeholder).into(),
+                    caret: rgb(ink.caret).into(),
+                    selection: rgba(ink.selection).into(),
+                },
+                cx,
+            );
+            input.set_placeholder(
+                if style == NewTabDesign::Merlin98 || width < design::COMPACT_WIDTH {
+                    "Search or type a URL"
+                } else {
+                    "Search or enter an address"
+                },
+                cx,
+            );
+        });
+        let (center, content) = match style {
+            NewTabDesign::Echo => {
+                let mark = echo::mark_width(height);
+                (echo::baseline(mark), echo::render(field, ready, on_go, mark, still, window, cx))
+            }
+            NewTabDesign::Keycap => {
+                let elapsed = use_since("keycap-edit", self.edits, true, window, cx);
+                let press = if let Some(time) = elapsed.filter(|&t| ready && !still && t < motion::PRESS) {
+                    window.request_animation_frame();
+                    let t = time.as_secs_f32() / motion::PRESS.as_secs_f32();
+                    (t / 0.24).min((1. - t) / 0.76)
+                } else {
+                    0.
+                };
+                (keycap::height(width) / 2., keycap::render(field, ready, on_go, width, press, window, cx))
+            }
+            NewTabDesign::Merlin98 => {
+                let namespace = gpui::SharedString::from(format!("merlin98-{}-{focus}", tab.id));
+                (
+                    retro::search_center(width),
+                    window.with_element_namespace(namespace, |window| {
+                        merlin98::render(field, ready, on_go, width, still, window, cx)
+                    }),
+                )
+            }
+            NewTabDesign::Signal => (signal::baseline(width), signal::render(field, ready, on_go, width, still, window, cx)),
+        };
+        let top = (design::field_center(height) - center).max(space::SM);
         let opener = model.clone();
         let rows = self.search.rows(
             "start-row",
@@ -175,125 +183,51 @@ impl StartPage {
             window,
             cx,
         );
+
         let palette = model.clone();
-        let go = go_button(ready, on_go, cx);
-        let card = Panel::new()
-            .glass(true)
-            .fill(Role::SurfaceStartCard)
-            .radius(Radius::Popover)
-            .border(Some(Role::SurfaceBorder))
-            .elevation(Elevation::Popover)
-            .child(
-                div()
-                    .pt(pt(space::SM))
-                    .px(pt(space::SM + space::HAIR))
-                    .pb(pt(space::SM + space::HAIR))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(pt(space::MD))
-                            .h(pt(geometry::NEW_TAB_INPUT))
-                            .px(pt(space::SM))
-                            .child(icon(
-                                "magnifyingglass",
-                                Role::IconSecondary,
-                                IconSize::Regular,
-                                IconWeight::Regular,
-                                &theme,
-                                window,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_size(pt(merlin_theme::tokens::font::size::INPUT))
-                                    .child(self.search.field.clone()),
-                            ),
-                    )
-                    .when(!rows.is_empty(), |card| {
-                        card.child(div().flex().flex_col().gap(pt(space::HAIR)).pb(pt(space::SM)).children(rows))
+        let mut column = div().w(pt(width)).max_w_full().flex_none().flex().flex_col().child(content);
+        // Leave the idle page clear. The existing tab and command shortcuts
+        // travel with the suggestions, below the fixed input.
+        if ready {
+            let links = others.iter().map(|other| page_link(model, other, cx)).collect::<Vec<_>>();
+            let jump = Button::new("start-jump", "Jump to a tab or file").icon("plus").size(ButtonSize::Small).on_click(
+                move |_, _, cx| {
+                    palette.update(cx, |model, cx| {
+                        model.run(Call::ModalCommand { text: "palette menu".into() }, cx);
                     })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(pt(space::XS + space::HAIR))
-                            .child(
-                                Button::new("start-jump", "Jump to a tab or file").icon("plus").size(ButtonSize::Small).on_click(
-                                    move |_, _, cx| {
-                                        palette.update(cx, |model, cx| {
-                                            model.run(Call::ModalCommand { text: "palette menu".into() }, cx);
-                                        });
-                                    },
-                                ),
-                            )
-                            .child(div().flex_1())
-                            .child(go),
-                    ),
+                },
             );
-        let column = div()
-            .w(pt(geometry::PALETTE))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .opacity(fade as f32)
-            .when(scale != 1.0, |c| c.scale(scale as f32))
-            .child(falcon)
-            .child(card);
-        let below = if private {
-            Some(
+            let suggestions =
+                Panel::new()
+                    .radius(Radius::Popover)
+                    .border(Some(Role::SurfaceBorder))
+                    .fill(Role::SurfacePopoverSolid)
+                    .elevation(Elevation::Popover)
+                    .child(div().p(pt(space::SM)).flex().flex_col().gap(pt(space::HAIR)).children(rows).child(
+                        div().flex().flex_row().items_center().flex_wrap().gap(pt(space::XS)).child(jump).children(links),
+                    ));
+            column = column.child(div().mt(pt(space::MD)).child(suggestions));
+        }
+        if private {
+            let note = "Private window. Its history, cookies and site data go when you close the last private window. \
+                Downloads and bookmarks you save stay.";
+            column = column.child(
                 div()
-                    .mt(pt(space::LG + space::SM))
-                    .max_w(pt(geometry::PALETTE))
-                    .child(
-                        text(
-                            "Private window. Its history, cookies and site data go when you close the last private window. Downloads and bookmarks you save stay.",
-                            TextVariant::Label,
-                            Some(Role::TextSecondary),
-                            &theme,
-                        )
-                        .weight(Weight::Regular)
-                        .text_center(),
-                    )
-                    .into_any_element(),
-            )
-        } else if !others.is_empty() {
-            let links: Vec<AnyElement> = others.iter().map(|other| page_link(model, other, cx)).collect();
-            Some(
-                div()
-                    .mt(pt(space::LG + space::SM))
-                    .max_w(pt(geometry::PALETTE))
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_center()
-                    .gap(pt(space::XS))
-                    .child(
-                        text("Open in this window", TextVariant::Label, Some(Role::TextSecondary), &theme)
-                            .weight(Weight::Regular)
-                            .mr(pt(space::XS)),
-                    )
-                    .children(links)
-                    .into_any_element(),
-            )
-        } else {
-            None
-        };
+                    .mt(pt(space::XL))
+                    .text_center()
+                    .text_color(rgb(ink.secondary))
+                    .text_size(pt(font::size::LABEL))
+                    .line_height(pt(font::line::LABEL))
+                    .child(note),
+            );
+        }
         Some(
             div()
                 .id("start-page")
                 .absolute()
                 .inset_0()
                 .overflow_hidden()
-                .fill(Role::StartBackground, &theme)
-                .child(light)
-                .child(div().absolute().inset_0().children(fields).children(grain))
+                .bg(color(merlin_theme::color::c(ink.surface)))
                 .child(
                     div()
                         .id("start-scroll")
@@ -303,11 +237,10 @@ impl StartPage {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .pt(pt(artwork_top))
+                        .pt(pt(top))
                         .pb(pt(space::HUGE))
-                        .px(pt(space::XL))
-                        .child(column)
-                        .children(below),
+                        .px(pt(margin))
+                        .child(column),
                 )
                 .into_any_element(),
         )
@@ -315,6 +248,9 @@ impl StartPage {
 
     /// Return opens; Escape closes a popover first, then empties the field.
     pub fn on_event(&mut self, model: &Entity<WindowModel>, event: &FieldEvent, cx: &mut App) {
+        if matches!(event, FieldEvent::Changed) {
+            self.edits = self.edits.wrapping_add(1);
+        }
         if self.search.on_event(model, event, cx) == SearchOutcome::Escape
             && !model.update(cx, |model, cx| model.escape_popover(cx))
         {
@@ -368,33 +304,24 @@ fn page_link(model: &Entity<WindowModel>, tab: &Arc<Tab>, cx: &mut App) -> AnyEl
         .into_any_element()
 }
 
-/// The round Go button: quiet until there is something to go to.
-fn go_button(ready: bool, on_go: crate::address_field::OnEdit, cx: &mut App) -> AnyElement {
-    let theme = theme(cx);
-    let dark = theme.dark();
-    let light_prompt = if ready { !dark } else { dark };
-    let (name, bytes) = if light_prompt { ("merlin-prompt-light", PROMPT_LIGHT) } else { ("merlin-prompt", PROMPT) };
-    let prompt = picture(name, bytes, None, cx).map(|image| {
-        picture_element(image).w(pt(geometry::START_PROMPT)).h(pt(geometry::START_PROMPT)).opacity(if ready {
-            1.0
-        } else {
-            opacity::DIM
-        })
-    });
-    let side = geometry::BUTTON + space::XS;
+fn submit(symbol: &'static str, ink: u32, on_go: OnEdit) -> Stateful<Div> {
     div()
         .id("start-go")
         .role(gpui::Role::Button)
         .aria_label("Go")
-        .aria_disabled(!ready)
-        .size(pt(side))
+        .cursor_pointer()
+        .size(pt(design::GO_SIZE))
         .rounded_full()
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .fill(if ready { Role::ButtonPrimary } else { Role::FillControl }, &theme)
-        .when(ready, |b| b.active(|b| b.opacity(opacity::PRESSED)))
-        .children(prompt)
-        .when(ready, |b| b.on_click(move |_, window, cx| on_go(window, cx)))
-        .into_any_element()
+        .hover(|btn| btn.bg(rgba(design::GO_HOVER)))
+        .text_color(rgb(ink))
+        .text_size(pt(font::size::HEADLINE))
+        .child(symbol)
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_go(window, cx)
+        })
 }

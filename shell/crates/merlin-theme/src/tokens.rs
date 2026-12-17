@@ -7,6 +7,10 @@
 
 use crate::color::Rgba;
 
+pub mod keycap;
+pub mod merlin98;
+pub mod new_tab;
+
 pub mod font {
     pub const FAMILY: &str = "System";
     pub const MONO: &str = "Menlo";

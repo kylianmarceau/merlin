@@ -44,3 +44,11 @@ the suggestion order rewritten in C++ over Chromium's own matches, and the
 shell ported from React Native to Rust and GPUI. The React Native versions,
 with the fixes to React Native macOS and Expo Modules Core Merlin carried,
 are kept at the rn-shell-final tag.
+
+Merlin 98 uses Pixelated MS Sans Serif (Regular and Bold), copyright lou
+2017, built with FontStruct. The webfonts used by 98.css are included
+unchanged under Creative Commons Attribution-ShareAlike 3.0
+(https://creativecommons.org/licenses/by-sa/3.0/).
+https://fontstruct.com/fontstructions/show/1384746/ms-sans-serif
+https://fontstruct.com/fontstructions/show/1384862/ms-sans-serif-bold
+FontStruct is a trademark of FSI FontShop International GmbH.

@@ -147,11 +147,21 @@ pub enum FieldEvent {
 /// What a password field shows for each character.
 const BULLET: &str = "•";
 
+/// Ink for an input on a custom surface that doesn't follow the window palette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldInk {
+    pub text: gpui::Hsla,
+    pub placeholder: gpui::Hsla,
+    pub caret: gpui::Hsla,
+    pub selection: gpui::Hsla,
+}
+
 /// A single-line text field.
 pub struct TextField {
     focus_handle: FocusHandle,
     buffer: TextBuffer,
     placeholder: SharedString,
+    ink: Option<FieldInk>,
     label: SharedString,
     /// Up, Down and Tab go to the owner (a pop-up's list) instead.
     hands_keys: bool,
@@ -191,6 +201,7 @@ impl TextField {
             buffer: TextBuffer::default(),
             label: placeholder.clone(),
             placeholder,
+            ink: None,
             hands_keys: false,
             refused: false,
             secure: false,
@@ -258,6 +269,14 @@ impl TextField {
         let placeholder = placeholder.into();
         if self.placeholder != placeholder {
             self.placeholder = placeholder;
+            cx.notify();
+        }
+    }
+
+    /// Customize the single-line editor without replacing the input or its focus handle.
+    pub fn set_ink(&mut self, ink: FieldInk, cx: &mut Context<Self>) {
+        if self.ink != Some(ink) {
+            self.ink = Some(ink);
             cx.notify();
         }
     }
@@ -848,10 +867,16 @@ impl Element for TextElement {
         let marked = input.buffer.marked().map(|m| input.shown_index(m.start)..input.shown_index(m.end));
         let mut scroll_x = input.scroll_x;
         let style = window.text_style();
+        let inks = input.ink.unwrap_or_else(|| FieldInk {
+            text: color(theme.colors.get(Role::TextPrimary)),
+            placeholder: color(theme.colors.get(Role::TextTertiary)),
+            caret: color(theme.colors.get(Role::TextPrimary)),
+            selection: color(theme.colors.get(Role::TextSelection)),
+        });
         let (display, ink) = if content.is_empty() {
-            (input.placeholder.clone(), color(theme.colors.get(Role::TextTertiary)))
+            (input.placeholder.clone(), inks.placeholder)
         } else {
-            (content, color(theme.colors.get(if input.refused { Role::TextDanger } else { Role::TextPrimary })))
+            (content, if input.refused { color(theme.colors.get(Role::TextDanger)) } else { inks.text })
         };
         let run = TextRun {
             len: display.len(),
@@ -889,12 +914,16 @@ impl Element for TextElement {
             scroll_x = caret_x;
         }
         scroll_x = scroll_x.min((line.width - room).max(px(0.0))).max(px(0.0));
+        // Keep the offset in the same coordinate system as hit testing and IME ranges.
+        if style.text_align == gpui::TextAlign::Center && line.width < room {
+            scroll_x = (line.width - room) / 2.0;
+        }
         let origin_x = bounds.left() - scroll_x;
 
         let (selection, cursor) = if selection.is_empty() || input.buffer.text().is_empty() {
             let caret = fill(
                 Bounds::new(point(origin_x + caret_x, bounds.top()), size(pt(geometry::CARET), bounds.size.height)),
-                color(theme.colors.get(Role::TextPrimary)),
+                inks.caret,
             );
             (None, Some(caret))
         } else {
@@ -903,7 +932,7 @@ impl Element for TextElement {
                     point(origin_x + line.x_for_index(selection.start), bounds.top()),
                     point(origin_x + line.x_for_index(selection.end), bounds.bottom()),
                 ),
-                color(theme.colors.get(Role::TextSelection)),
+                inks.selection,
             );
             (Some(wash), None)
         };

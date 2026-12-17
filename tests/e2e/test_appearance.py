@@ -1,9 +1,8 @@
-"""Settings › Appearance › Interface style: Classic or Glass, and the glass's
-own rows, which only Glass shows.
+"""Settings › Appearance covers New Tab designs and the interface style.
 
 Presses go to the window's real views through background_app.m
-(MERLIN_E2E_POINTER), as in test_tab_strip. Liquid Glass needs macOS 26, so
-before it Settings doesn't offer the style and the test is skipped.
+(MERLIN_E2E_POINTER), as in test_tab_strip. Only the Liquid Glass controls
+need macOS 26.
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ def saved_style() -> Optional[str]:
     return saved("interfaceStyle")
 
 
-@unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
 class AppearanceTest(MerlinTestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -70,10 +68,40 @@ class AppearanceTest(MerlinTestCase):
         x, y, w, h = (float(v) for v in self.wait(found, f"{label!r} to be drawn").split())
         self.pointer(f"click {x + w / 2} {y + h / 2}")
 
-    def test_interface_style_shows_the_glass_rows_only_with_glass(self) -> None:
+    def open_appearance(self) -> None:
         if self.pointer("key cmd-,") == "unknown":
             self.skipTest("the harness types keys only in the GPUI shell")
         self.press("Appearance")
+
+    def test_new_tab_designs_save_the_choice_and_open_the_typed_address(self) -> None:
+        self.assertIsNone(saved("newTabDesign"))
+        field = "Search or enter an address"
+        for label, value in (("Keycap", "keycap"), ("Merlin 98", "merlin98"), ("Signal", "signal"), ("Echo", None)):
+            self.open_appearance()
+            self.press(label)
+            self.wait(lambda: saved("newTabDesign") == value, f"{label} to become the saved New Tab design")
+            self.pointer("key escape")
+            self.wait(lambda: not self.shown("Appearance"), "Settings to close")
+            self.pointer("key cmd-t")
+            self.wait(lambda: self.shown(field), f"{label}'s search field")
+            if label == "Merlin 98":
+                self.press("Close search")
+                self.wait(lambda: self.shown("Open Merlin 98"), "the desktop shortcut")
+            if label == "Echo":
+                idle_y = self.pointer(f"find {field}").split()[1]
+            url = self.server.url(f"/page?design={value or 'echo'}")
+            self.pointer(f"type {url}")
+            self.wait(lambda: self.shown("Jump to a tab or file"), f"{label}'s suggestions")
+            if label == "Echo":
+                self.assertEqual(self.pointer(f"find {field}").split()[1], idle_y)
+                self.pointer("key return")
+            else:
+                self.press("Go")
+            self.wait(lambda: self.browser.active_tab()["url"] == url, f"{label} to navigate to {url}")
+
+    @unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
+    def test_interface_style_shows_the_glass_rows_only_with_glass(self) -> None:
+        self.open_appearance()
         # Glass is the default: its rows are there.
         self.wait(lambda: self.shown("Transparency"), "the Transparency row")
         self.assertTrue(self.shown("Tint glass with the space colour"))
@@ -85,10 +113,9 @@ class AppearanceTest(MerlinTestCase):
         self.wait(lambda: saved_style() in (None, "glass"), "Glass to be saved")
         self.wait(lambda: self.shown("Transparency"), "the glass rows to come back")
 
+    @unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
     def test_voiceover_steps_the_transparency(self) -> None:
-        if self.pointer("key cmd-,") == "unknown":
-            self.skipTest("the harness types keys only in the GPUI shell")
-        self.press("Appearance")
+        self.open_appearance()
         self.wait(lambda: self.shown("Transparency"), "the Transparency row")
         # From the default, half: a step is a tenth.
         self.pointer("increment Transparency")

@@ -169,13 +169,15 @@ pub const INDEX: &[Hit] = &[
     hit(A, "Transparency", "glass clear frosted"),
     hit(A, "Tint glass with the space colour", ""),
     hit(A, "Tint amount", ""),
+    hit(A, "New Tab design", "page start theme style echo keycap merlin 98 signal"),
+    hit(A, "Open new tabs as a pop-up", "new tab popup"),
+    hit(A, "Quiet New Tab", "motion animations"),
     hit(A, "Address Bar", "url omnibox toolbar sidebar"),
     hit(A, "⌘L opens the command bar", "command l centre location"),
     hit(A, "Compact toolbar", ""),
     hit(A, "Tab position", "sidebar top vertical horizontal layout"),
     hit(A, "Site colour", "theme color toolbar tint"),
     hit(A, "Tint the window with the site colour", ""),
-    hit(A, "Open new tabs as a pop-up", "new tab popup"),
     hit(A, "New tabs open", "position top end"),
     hit(A, "Favorite tiles adapt to the sidebar", ""),
     hit(A, "Hide toolbar while scrolling", ""),
@@ -329,6 +331,11 @@ mod tests {
         assert!(search("").is_empty());
         assert_eq!(search("tab pos")[0].title, "Tab position");
         assert_eq!(search("dark")[0].title, "Colour scheme");
+        for query in ["new tab page", "Echo", "Keycap", "Merlin 98", "Signal"] {
+            let hit = search(query)[0];
+            assert_eq!(hit.section, Section::Appearance);
+            assert_eq!(hit.title, "New Tab design");
+        }
         assert!(search("vertical").iter().any(|h| h.title == "Tab position"));
         assert!(search("zzz").is_empty());
         assert_eq!(results_title(1), "1 matching setting");

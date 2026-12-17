@@ -597,3 +597,13 @@ mod tests {
         assert_eq!(lone, [0.5, 0.501]);
     }
 }
+
+/// The new-tab designs settle without a repeating idle animation.
+pub mod new_tab {
+    use super::{Curve, Duration, ms};
+    pub const FEATHERS: Duration = ms(580);
+    pub const FOLD: Duration = ms(520);
+    pub const PRESS: Duration = ms(132);
+    pub const SIGNAL: Duration = ms(410);
+    pub const GLIDE: Curve = Curve::Bezier(0.22, 0.91, 0.26, 1.);
+}
