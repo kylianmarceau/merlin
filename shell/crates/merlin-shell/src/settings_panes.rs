@@ -978,12 +978,12 @@ fn app_icons(pane: &Pane, window: &mut Window, cx: &mut App) -> Option<AnyElemen
 
 /// The colour-scheme pictures.
 const SCHEME_ART: [(&str, &[u8]); 3] = [
-    ("settings-scheme-system", include_bytes!("../../../../apps/browser/src/components/settings/art/system.png")),
-    ("settings-scheme-light", include_bytes!("../../../../apps/browser/src/components/settings/art/light.png")),
-    ("settings-scheme-dark", include_bytes!("../../../../apps/browser/src/components/settings/art/dark.png")),
+    ("settings-scheme-system", include_bytes!("../../../assets/settings/art/system.png")),
+    ("settings-scheme-light", include_bytes!("../../../assets/settings/art/light.png")),
+    ("settings-scheme-dark", include_bytes!("../../../assets/settings/art/dark.png")),
 ];
-const WALLPAPER: &[u8] = include_bytes!("../../../../apps/browser/src/components/settings/art/wallpaper.png");
-const HUE_WHEEL: &[u8] = include_bytes!("../../../../apps/browser/src/components/settings/hue-wheel.png");
+const WALLPAPER: &[u8] = include_bytes!("../../../assets/settings/art/wallpaper.png");
+const HUE_WHEEL: &[u8] = include_bytes!("../../../assets/settings/hue-wheel.png");
 
 /// Changes Merlin's appearance (scheme, accent, Reduce Motion) in Chromium,
 /// which every window then shows.

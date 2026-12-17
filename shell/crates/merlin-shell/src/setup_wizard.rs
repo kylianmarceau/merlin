@@ -36,9 +36,9 @@ use crate::setup_pages::{Importer, Place, System, Values, import_links, import_p
 use crate::setup_parts::{circle, ink_text, on_press, primary, quiet, secondary, text_button};
 use crate::setup_preview::{CLI_SUMMARY, Shape, mock_window, stage, summary, terminal};
 
-const SNOWFIELD: &[u8] = include_bytes!("../../../../apps/browser/src/components/onboarding/silver-mist.jpg");
-const WORDMARK: &[u8] = include_bytes!("../../../../apps/browser/src/components/onboarding/merlin-wordmark.png");
-const POSTER: &[u8] = include_bytes!("../../../../apps/browser/src/components/onboarding/flight-poster.jpg");
+const SNOWFIELD: &[u8] = include_bytes!("../../../assets/onboarding/silver-mist.jpg");
+const WORDMARK: &[u8] = include_bytes!("../../../assets/onboarding/merlin-wordmark.png");
+const POSTER: &[u8] = include_bytes!("../../../assets/onboarding/flight-poster.jpg");
 
 /// The e2e suite reads the journey's place through its accessible value.
 const SCROLL_PROBE: &str = "MERLIN_E2E_SETUP_SCROLL";

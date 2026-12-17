@@ -17,7 +17,7 @@ from pathlib import Path
 # are built separately, so each records the state of its own sources.
 ENGINE_SOURCES = ('build/adblock', 'build/args.release.gn', 'build/args.modal.gn', 'scripts/prepare_adblock_deps.py',
                   'overlay', 'patches', 'tools', 'Cargo.toml', 'Cargo.lock', 'UPSTREAM_PIN')
-SHELL_SOURCES = ('apps/browser', 'packages', 'shell')
+SHELL_SOURCES = ('packages', 'shell')
 PRODUCT_SOURCES = ENGINE_SOURCES + SHELL_SOURCES
 
 

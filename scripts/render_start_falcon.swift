@@ -1,6 +1,6 @@
 // Cuts the painted falcon out of the Ice Blue tile for the New Tab page and
 // splits its brush strokes into three template masks the page tints with the
-// space colour (StartFalcon in apps/browser/src/components/start):
+// space colour (the start page's falcon, shell/assets/start):
 //   start-falcon-paint  the whole falcon
 //   start-falcon-shade  the darker strokes, laid over it in a deeper shade
 //   start-falcon-light  the pale underside, laid over it in a lighter tint

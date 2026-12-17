@@ -22,7 +22,7 @@ python3 "$art/score.py" "$work/score.wav"
 ffmpeg -nostdin -loglevel error -i "$work/MerlinFlight.mp4" -frames:v 1 -q:v 3 "$work/flight-poster.jpg"
 ffmpeg -nostdin -loglevel error -i "$work/MerlinFlight.mp4" -map 0:a:0 -c:a copy -movflags +faststart "$work/MerlinFlight.m4a"
 mv "$work/MerlinFlight.mp4" "$work/MerlinFlight.m4a" "$resources/"
-mv "$work/flight-poster.jpg" apps/browser/src/components/onboarding/
+mv "$work/flight-poster.jpg" shell/assets/onboarding/
 "$work/render" 1920 1080 mist | ffmpeg -nostdin -hide_banner -loglevel error \
   -f rawvideo -pixel_format bgra -video_size 1920x1080 -i - -frames:v 1 -q:v 2 "$work/silver-mist.jpg"
-mv "$work/silver-mist.jpg" apps/browser/src/components/onboarding/
+mv "$work/silver-mist.jpg" shell/assets/onboarding/

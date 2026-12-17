@@ -29,31 +29,15 @@ use crate::model::WindowModel;
 
 /// Each section's picture in the sidebar.
 const ART: [(Section, &str, &[u8]); 9] = [
-    (Section::General, "settings-general", include_bytes!("../../../../apps/browser/src/components/settings/art/general.png")),
-    (
-        Section::Appearance,
-        "settings-appearance",
-        include_bytes!("../../../../apps/browser/src/components/settings/art/appearance.png"),
-    ),
-    (Section::Privacy, "settings-privacy", include_bytes!("../../../../apps/browser/src/components/settings/art/privacy.png")),
-    (Section::Blocking, "settings-blocking", include_bytes!("../../../../apps/browser/src/components/settings/art/blocking.png")),
-    (
-        Section::Performance,
-        "settings-performance",
-        include_bytes!("../../../../apps/browser/src/components/settings/art/performance.png"),
-    ),
-    (
-        Section::Extensions,
-        "settings-extensions",
-        include_bytes!("../../../../apps/browser/src/components/settings/art/extensions.png"),
-    ),
-    (
-        Section::Workspaces,
-        "settings-workspaces",
-        include_bytes!("../../../../apps/browser/src/components/settings/art/workspaces.png"),
-    ),
-    (Section::Keys, "settings-keys", include_bytes!("../../../../apps/browser/src/components/settings/art/keys.png")),
-    (Section::Config, "settings-config", include_bytes!("../../../../apps/browser/src/components/settings/art/config.png")),
+    (Section::General, "settings-general", include_bytes!("../../../assets/settings/art/general.png")),
+    (Section::Appearance, "settings-appearance", include_bytes!("../../../assets/settings/art/appearance.png")),
+    (Section::Privacy, "settings-privacy", include_bytes!("../../../assets/settings/art/privacy.png")),
+    (Section::Blocking, "settings-blocking", include_bytes!("../../../assets/settings/art/blocking.png")),
+    (Section::Performance, "settings-performance", include_bytes!("../../../assets/settings/art/performance.png")),
+    (Section::Extensions, "settings-extensions", include_bytes!("../../../assets/settings/art/extensions.png")),
+    (Section::Workspaces, "settings-workspaces", include_bytes!("../../../assets/settings/art/workspaces.png")),
+    (Section::Keys, "settings-keys", include_bytes!("../../../assets/settings/art/keys.png")),
+    (Section::Config, "settings-config", include_bytes!("../../../assets/settings/art/config.png")),
 ];
 
 /// What Settings has read and is doing. Fresh each time it opens.

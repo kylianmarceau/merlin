@@ -650,7 +650,7 @@ pub fn notice(
 macro_rules! marks {
     ($($id:literal),* $(,)?) => {
         const MARKS: &[(&str, &[u8])] = &[
-            $(($id, include_bytes!(concat!("../../../../apps/browser/src/components/onboarding/marks/", $id, ".png")))),*
+            $(($id, include_bytes!(concat!("../../../assets/onboarding/marks/", $id, ".png")))),*
         ];
     };
 }

@@ -10,7 +10,7 @@ CHROMIUM_DIR="${CHROMIUM_DIR:-$HOME/chromium}"
 SRC="$CHROMIUM_DIR/src"
 MAC="$ROOT/overlay/chrome/app/theme/merlin/mac"
 XC="$MAC/Assets.xcassets"
-START="$ROOT/apps/browser/src/components/start"
+START="$ROOT/shell/assets/start"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

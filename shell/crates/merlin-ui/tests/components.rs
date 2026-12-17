@@ -212,7 +212,7 @@ fn the_caret_blinks_then_rests(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_large_picture_is_held_once_drawn(cx: &mut TestAppContext) {
     // The welcome screen's snowfield, 1920 by 1080: about 8 MB decoded.
-    const SNOW: &[u8] = include_bytes!("../../../../apps/browser/src/components/onboarding/silver-mist.jpg");
+    const SNOW: &[u8] = include_bytes!("../../../assets/onboarding/silver-mist.jpg");
     let (_, cx) = cx.add_window_view(|_, cx| Gallery::new(cx));
     cx.update(|window, cx| {
         let first = merlin_ui::artwork::picture("test-snow", SNOW, None, cx).expect("the picture decodes");
@@ -232,7 +232,7 @@ fn a_large_picture_is_held_once_drawn(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_stand_in_draws_in_a_window_that_has_not_drawn_it(cx: &mut TestAppContext) {
-    const SNOW: &[u8] = include_bytes!("../../../../apps/browser/src/components/onboarding/silver-mist.jpg");
+    const SNOW: &[u8] = include_bytes!("../../../assets/onboarding/silver-mist.jpg");
     let (_, cx) = cx.add_window_view(|_, cx| Gallery::new(cx));
     let stand_in = cx.update(|_, cx| {
         merlin_ui::artwork::picture("test-snow-draw", SNOW, None, cx);
@@ -253,7 +253,7 @@ fn a_stand_in_draws_in_a_window_that_has_not_drawn_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_forgotten_picture_is_let_go(cx: &mut TestAppContext) {
     // A bundled picture, drawn as it is and in a colour.
-    const DOT: &[u8] = include_bytes!("../../../../apps/browser/src/components/start/merlin-prompt@2x.png");
+    const DOT: &[u8] = include_bytes!("../../../assets/start/merlin-prompt@2x.png");
     let (_, cx) = cx.add_window_view(|_, cx| Gallery::new(cx));
     cx.update(|window, cx| {
         let plain = merlin_ui::artwork::picture("test-dot", DOT, None, cx).expect("the picture decodes");

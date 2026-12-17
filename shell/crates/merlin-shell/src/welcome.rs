@@ -16,7 +16,7 @@ use crate::model::WindowModel;
 use crate::setup_parts::{ink_text, on_press, primary, secondary};
 use crate::setup_wizard::SetupWizard;
 
-const SNOWFIELD: &[u8] = include_bytes!("../../../../apps/browser/src/components/onboarding/silver-mist.jpg");
+const SNOWFIELD: &[u8] = include_bytes!("../../../assets/onboarding/silver-mist.jpg");
 
 /// A window's welcome: its setup, kept while setup's stages last, and the
 /// last failure to move on.

@@ -27,13 +27,13 @@ use crate::model::WindowModel;
 use crate::search_field::{SearchField, SearchOutcome};
 
 const FALCON: [(&str, &[u8]); 3] = [
-    ("start-falcon-paint", include_bytes!("../../../../apps/browser/src/components/start/start-falcon-paint@2x.png")),
-    ("start-falcon-shade", include_bytes!("../../../../apps/browser/src/components/start/start-falcon-shade@2x.png")),
-    ("start-falcon-light", include_bytes!("../../../../apps/browser/src/components/start/start-falcon-light@2x.png")),
+    ("start-falcon-paint", include_bytes!("../../../assets/start/start-falcon-paint@2x.png")),
+    ("start-falcon-shade", include_bytes!("../../../assets/start/start-falcon-shade@2x.png")),
+    ("start-falcon-light", include_bytes!("../../../assets/start/start-falcon-light@2x.png")),
 ];
-const GRAIN: &[u8] = include_bytes!("../../../../apps/browser/src/components/start/start-grain.png");
-const PROMPT: &[u8] = include_bytes!("../../../../apps/browser/src/components/start/merlin-prompt@2x.png");
-const PROMPT_LIGHT: &[u8] = include_bytes!("../../../../apps/browser/src/components/start/merlin-prompt-light@2x.png");
+const GRAIN: &[u8] = include_bytes!("../../../assets/start/start-grain.png");
+const PROMPT: &[u8] = include_bytes!("../../../assets/start/merlin-prompt@2x.png");
+const PROMPT_LIGHT: &[u8] = include_bytes!("../../../assets/start/merlin-prompt-light@2x.png");
 
 /// The start page's field, and what it was last focused for.
 pub struct StartPage {
