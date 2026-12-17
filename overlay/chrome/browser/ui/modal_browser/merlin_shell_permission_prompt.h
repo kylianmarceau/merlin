@@ -1,6 +1,6 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
-#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_PERMISSION_PROMPT_H_
-#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_PERMISSION_PROMPT_H_
+#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_PERMISSION_PROMPT_H_
+#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_PERMISSION_PROMPT_H_
 #include <memory>
 #include "components/permissions/permission_prompt.h"
 class BrowserWindowInterface;

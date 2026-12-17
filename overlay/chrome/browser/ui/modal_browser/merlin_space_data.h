@@ -17,7 +17,7 @@ namespace modal_browser {
 // Chromium profile; its ID is the name of the profile's folder in the user
 // data directory: "Default" for the data Merlin started with (Home's), and
 // Chromium's "Profile 1", "Profile 2"… for the others. The interface never
-// calls them profiles (apps/browser/src/state/spaces.ts).
+// calls them profiles (shell/crates/merlin-state/src/spaces.rs).
 inline constexpr char kFirstSpaceData[] = "Default";
 
 // The data `profile` holds (its original profile's for a private window).

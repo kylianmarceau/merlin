@@ -1,6 +1,6 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
 
-#include "chrome/browser/ui/modal_browser/merlin_react_login.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_login.h"
 
 #include <map>
 #include <string>

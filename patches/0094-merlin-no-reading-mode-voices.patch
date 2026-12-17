@@ -10,16 +10,15 @@ index 78a34df1df..deefa64323 100644
  #include "base/feature_list.h"
  #include "base/files/file_path.h"
  #include "base/files/file_util.h"
-@@ -222,7 +223,13 @@ void RegisterComponentsForUpdate() {
+@@ -222,7 +223,12 @@ void RegisterComponentsForUpdate() {
          // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
  
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 -  RegisterWasmTtsEngineComponent(cus, g_browser_process->local_state());
-+  // Reading mode's voices. Merlin's React window (--merlin-react-shell) has
-+  // no side panel, so it has no reading mode (patch 0072) and nothing would
++  // Reading mode's voices. Merlin's shell window (--merlin-shell) has no
++  // side panel, so it has no reading mode (patch 0072) and nothing would
 +  // speak with them.
-+  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
-+          "merlin-react-shell")) {
++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch("merlin-shell")) {
 +    RegisterWasmTtsEngineComponent(cus, g_browser_process->local_state());
 +  }
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

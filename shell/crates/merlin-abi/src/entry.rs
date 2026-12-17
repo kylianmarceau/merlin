@@ -122,11 +122,14 @@ unsafe fn run_in_pool(argc: c_int, argv: *const *const c_char, host: impl FnOnce
     }
 
     let mut arguments = args.clone();
-    if arguments.try_reserve(2).is_err() {
+    if arguments.try_reserve(3).is_err() {
         return EXIT_NO_MEMORY;
     }
     // Chromium switches into shell mode on this flag (merlin_shell_bridge_mac.mm,
-    // patch 0094); phase 7 of the port renames it to --merlin-shell.
+    // patch 0094). Engines built before the overlay renamed it read its old
+    // name instead; each ignores the name it doesn't know, so the shell runs
+    // on either until every engine in use is rebuilt.
+    arguments.push(c"--merlin-shell".as_ptr());
     arguments.push(c"--merlin-react-shell".as_ptr());
     // Chromium's stack sampling profiler only feeds usage metrics, which
     // Merlin doesn't send: without it the browser runs no sampling thread at

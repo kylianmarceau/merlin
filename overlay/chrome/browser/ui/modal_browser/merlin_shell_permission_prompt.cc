@@ -1,5 +1,5 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
-#include "chrome/browser/ui/modal_browser/merlin_react_permission_prompt.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_permission_prompt.h"
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"

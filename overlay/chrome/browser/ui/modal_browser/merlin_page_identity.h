@@ -13,7 +13,7 @@ namespace modal_browser {
 
 // The page a tab shows. The React shell shows some sites in WebKit in the
 // place of Chromium's own page, which then waits on the page before it
-// (apps/browser/src/state/webkit.ts). Everything native that describes or
+// (shell/crates/merlin-state/src/webkit_model.rs). Everything native that describes or
 // saves "the tab's page" (bookmarks, workspaces, browserctl, the yank and
 // relative navigation commands, session restore) reads it through
 // GetVisiblePage, never the hidden Chromium page.

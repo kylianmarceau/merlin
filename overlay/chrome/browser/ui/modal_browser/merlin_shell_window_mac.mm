@@ -1,11 +1,11 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
 // Window lifecycle follows Chromium's BrowserWindow/Widget contracts. React
 // Native owns the visible chrome; no BrowserView or WebUI renderer is created.
-#include "chrome/browser/ui/modal_browser/merlin_react_window.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_window.h"
 #include "chrome/browser/ui/modal_browser/merlin_auto_pip.h"
 #include "chrome/browser/ui/modal_browser/merlin_page_identity.h"
-#include "chrome/browser/ui/modal_browser/merlin_react_find_bar.h"
-#include "chrome/browser/ui/modal_browser/merlin_react_autofill.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_find_bar.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_autofill.h"
 #include "chrome/browser/ui/modal_browser/merlin_space_windows.h"
 #include "chrome/browser/ui/autofill/autofill_bubble_handler.h"
 #import <AppKit/AppKit.h>
@@ -100,7 +100,7 @@ const MerlinShellAPI* ShellAPI() {
   auto get = reinterpret_cast<MerlinShellGetAPIFn>(dlsym(RTLD_DEFAULT, "MerlinShellGetAPI"));
   const auto* api = get ? get(1) : nullptr;
   CHECK(api && api->abi_version == 1 && api->struct_size >= offsetof(MerlinShellAPI, prewarm) &&
-        api->create_root && api->release_root) << "Launch with Merlin's React Native host executable";
+        api->create_root && api->release_root) << "Launch with Merlin's shell executable";
   return api;
 }
 

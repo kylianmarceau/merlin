@@ -31,7 +31,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
-#include "chrome/browser/ui/modal_browser/merlin_react_window.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_window.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
 #include "chrome/browser/ui/modal_browser/merlin_space_data.h"
 #include "chrome/browser/ui/modal_browser/merlin_tab_space.h"

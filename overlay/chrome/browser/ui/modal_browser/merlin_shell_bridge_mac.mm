@@ -9,7 +9,7 @@
 #include <deque>
 #include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
 #include "chrome/browser/ui/modal_browser/merlin_space_data.h"
-#include "chrome/browser/ui/modal_browser/merlin_react_window.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_window.h"
 #include "chrome/browser/ui/modal_browser/merlin_page_identity.h"
 #include "chrome/browser/ui/modal_browser/merlin_tab_space.h"
 #include "base/time/time.h"
@@ -69,7 +69,7 @@
 #include "chrome/browser/ui/modal_browser/merlin_downloads.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_services.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_vocabulary.h"
-#include "chrome/browser/ui/modal_browser/merlin_react_extension_popup.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_extension_popup.h"
 #include "chrome/browser/ui/modal_browser/merlin_auto_pip.h"
 #include "chrome/browser/ui/modal_browser/merlin_peek.h"
 #include "chrome/browser/ui/modal_browser/merlin_tab_groups.h"
@@ -158,7 +158,7 @@ char* Encode(Dict value) {
 char* Error(std::string error) { return Encode(Dict().Set("ok", false).Set("error", std::move(error))); }
 char* Ok(base::Value value = base::Value()) { return Encode(Dict().Set("ok", true).Set("value", std::move(value))); }
 bool Enabled() {
-  return base::CommandLine::ForCurrentProcess()->HasSwitch("merlin-react-shell");
+  return base::CommandLine::ForCurrentProcess()->HasSwitch("merlin-shell");
 }
 // Shell windows: browser windows and the pop-ups pages open.
 bool ShellWindowType(BrowserWindowInterface* b) {
@@ -1443,7 +1443,7 @@ char* Call(const char* window, const char* method, const char* json) {
   }
   if (name == shell::method::kSpacesActivate) {
     // The space the window shows, and which of its spaces are kept on disk
-    // under which name (apps/browser/src/state/spaces.ts).
+    // under which name (shell/crates/merlin-state/src/spaces.rs).
     const auto* space = args->FindString("spaceId");
     const auto* saved = args->FindString("saved");
     const auto* others = args->FindDict("savedSpaces");
@@ -2271,7 +2271,7 @@ bool OpenNewTabPopup(BrowserWindowInterface* browser) {
   if (!Enabled() || !browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
       browser->GetTabStripModel()->empty() || !FindWindow(WindowId(browser).c_str()))
     return false;
-  // The shell keeps this setting in AppKit's defaults (packages/shell).
+  // The shell keeps this setting in AppKit's defaults (shell/crates/merlin-macos/src/defaults.rs).
   NSString* value = [NSUserDefaults.standardUserDefaults stringForKey:@"MerlinShell.newTabPopup"];
   if (![value isEqualToString:@"on"]) return false;
   GetRegistry().Emit(Dict().Set("type", "panel.open").Set("windowId", WindowId(browser)).Set("panel", "newTab"));

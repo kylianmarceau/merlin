@@ -86,7 +86,7 @@ class ModalBrowserController : public BrowserOps,
   // success.
   std::string RunCommandLine(std::string_view line);
 
-  // Spaces (apps/browser/src/state/spaces.ts): the shell shows one of the
+  // Spaces (shell/crates/merlin-state/src/spaces.rs): the shell shows one of the
   // window's sets of tabs at a time, and says which (`space`), under which
   // saved name it is kept on disk (`saved`, empty for none) and which other
   // spaces of the window are saved (saved name to space). Saving a space

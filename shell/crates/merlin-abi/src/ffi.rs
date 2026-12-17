@@ -1,4 +1,4 @@
-//! The two C headers in `packages/engine/include`, as Rust declarations.
+//! The two C headers in `shell/include`, as Rust declarations.
 //!
 //! `MerlinEngineAPI.h` is what Chromium's framework exports; `MerlinShellAPI.h`
 //! is what this executable exports for Chromium to find with `dlsym`. Fields

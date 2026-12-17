@@ -1,6 +1,6 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
-#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_AUTOFILL_H_
-#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_AUTOFILL_H_
+#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_AUTOFILL_H_
+#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_AUTOFILL_H_
 
 #include <memory>
 
@@ -19,4 +19,4 @@ std::unique_ptr<autofill::AutofillBubbleHandler> CreateReactAutofillBubbleHandle
 
 }  // namespace modal_browser
 
-#endif  // CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_AUTOFILL_H_
+#endif  // CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_AUTOFILL_H_

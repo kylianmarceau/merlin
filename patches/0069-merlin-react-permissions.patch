@@ -19,7 +19,7 @@ index 45a6f3cc76..5d11497efa 100644
  #include "url/origin.h"
  
 +#if BUILDFLAG(IS_MAC)
-+#include "chrome/browser/ui/modal_browser/merlin_react_permission_prompt.h"
++#include "chrome/browser/ui/modal_browser/merlin_shell_permission_prompt.h"
 +#include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
 +#endif
 +

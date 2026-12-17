@@ -21,7 +21,7 @@ index f3becfac76..189965165c 100644
  #include "ui/views/window/dialog_delegate.h"
 +#include "build/build_config.h"
 +#if BUILDFLAG(IS_MAC)
-+#include "chrome/browser/ui/modal_browser/merlin_react_login.h"
++#include "chrome/browser/ui/modal_browser/merlin_shell_login.h"
 +#endif
  
  class LoginHandlerViewsDialog;

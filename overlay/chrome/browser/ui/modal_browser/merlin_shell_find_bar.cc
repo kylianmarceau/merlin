@@ -1,5 +1,5 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
-#include "chrome/browser/ui/modal_browser/merlin_react_find_bar.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_find_bar.h"
 #include <algorithm>
 #include "base/memory/raw_ptr.h"
 #include "base/strings/utf_string_conversions.h"

@@ -28,7 +28,7 @@ namespace modal_browser {
 // Normal windows of regular data only; private windows and pop-ups stand
 // alone. Browser UI thread only.
 
-// The React window's hooks (merlin_react_window_mac.mm).
+// The React window's hooks (merlin_shell_window_mac.mm).
 //
 // `browser`'s window was made: it joins the group it was saved in, else a
 // new one.

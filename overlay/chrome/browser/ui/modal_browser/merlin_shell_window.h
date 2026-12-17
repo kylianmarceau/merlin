@@ -1,6 +1,6 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
-#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_WINDOW_H_
-#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_WINDOW_H_
+#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_WINDOW_H_
+#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_WINDOW_H_
 #include <memory>
 #include <string>
 #include "base/functional/callback_forward.h"

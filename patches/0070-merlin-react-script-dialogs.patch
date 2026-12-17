@@ -31,7 +31,7 @@ index 027f394a36..4282ec0840 100644
 +#if BUILDFLAG(IS_MAC)
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
-+#include "chrome/browser/ui/modal_browser/merlin_react_script_dialog.h"
++#include "chrome/browser/ui/modal_browser/merlin_shell_script_dialog.h"
 +#include "components/tabs/public/tab_interface.h"
 +#endif
  
@@ -61,7 +61,7 @@ index 7c39cff1a2..d12e85148c 100644
  #include "ui/views/layout/fill_layout.h"
 +#if BUILDFLAG(IS_MAC)
 +#include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
-+#include "chrome/browser/ui/modal_browser/merlin_react_script_dialog.h"
++#include "chrome/browser/ui/modal_browser/merlin_shell_script_dialog.h"
 +#endif
  
  JavaScriptTabModalDialogViewViews::~JavaScriptTabModalDialogViewViews() =

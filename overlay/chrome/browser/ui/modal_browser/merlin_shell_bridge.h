@@ -43,7 +43,7 @@ void SendShellEvent(BrowserWindowInterface* browser, const char* type);
 // whether letting go would navigate, and whether it has ended. False when
 // the view isn't in a window of the shell, which then draws nothing.
 bool ShellHistorySwipe(gfx::NativeView view, bool forward, double progress, bool ready, bool ended);
-// Spaces (apps/browser/src/state/spaces.ts): asks the window's shell to
+// Spaces (shell/crates/merlin-state/src/spaces.rs): asks the window's shell to
 // change its spaces. `verb` is one of next, prev, go, new, rename, close,
 // switch (to `space`), opened (`space` is a saved space, named `arg`, that
 // was just opened in the window) or saved (`space` was saved as `arg`). False when `browser` has no React window.

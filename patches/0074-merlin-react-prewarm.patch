@@ -19,7 +19,7 @@ index 21051d11a5..61f2b8fc58 100644
  #endif
  
 +#if BUILDFLAG(IS_MAC)
-+#include "chrome/browser/ui/modal_browser/merlin_react_window.h"
++#include "chrome/browser/ui/modal_browser/merlin_shell_window.h"
 +#endif
 +
  #if defined(USE_AURA)

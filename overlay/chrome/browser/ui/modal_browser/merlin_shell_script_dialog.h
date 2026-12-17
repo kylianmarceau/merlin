@@ -1,6 +1,6 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
-#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_SCRIPT_DIALOG_H_
-#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_SCRIPT_DIALOG_H_
+#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_SCRIPT_DIALOG_H_
+#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_SCRIPT_DIALOG_H_
 #include <memory>
 #include "base/memory/weak_ptr.h"
 #include "content/public/browser/javascript_dialog_manager.h"

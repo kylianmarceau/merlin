@@ -2,7 +2,7 @@
 // Mirrors the Views bubbles' contracts: a decision is reported before the
 // bubble closes, Hide() reports the close synchronously, and the address
 // controllers are owned by their bubble.
-#include "chrome/browser/ui/modal_browser/merlin_react_autofill.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_autofill.h"
 
 #include <string>
 #include <utility>

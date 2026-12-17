@@ -2084,7 +2084,7 @@ void ModalBrowserController::RunBrowserCommand(std::string_view name,
                                                std::string_view arg) {
   if (name == "space") {
     // :space next, prev, go, new, rename and close change the window's
-    // spaces, which the shell keeps (apps/browser/src/state/spaces.ts).
+    // spaces, which the shell keeps (shell/crates/merlin-state/src/spaces.rs).
     const size_t gap = arg.find(' ');
     const std::string_view verb = arg.substr(0, gap);
     const std::string_view rest =

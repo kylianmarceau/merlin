@@ -3,8 +3,8 @@
 // A site's HTTP sign-in (Basic or Digest authentication) asked by the React
 // shell, in place of Chromium's login dialog.
 
-#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_LOGIN_H_
-#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_LOGIN_H_
+#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_LOGIN_H_
+#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_LOGIN_H_
 
 #include <memory>
 #include "content/public/browser/login_delegate.h"
@@ -23,4 +23,4 @@ std::unique_ptr<LoginHandler> CreateReactLoginHandler(
     content::LoginDelegate::LoginAuthRequiredCallback auth_required_callback);
 }  // namespace modal_browser
 
-#endif  // CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_LOGIN_H_
+#endif  // CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_LOGIN_H_

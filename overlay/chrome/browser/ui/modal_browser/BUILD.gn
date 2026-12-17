@@ -140,7 +140,7 @@ source_set("media_presentation") {
 # Headers used at upstream hook sites. Keep this leaf independent of Views
 # implementations to avoid a window-factory/permission-factory dependency cycle.
 source_set("shell_headers") {
-  sources = [ "merlin_react_window.h", "merlin_shell_bridge.h", "merlin_react_permission_prompt.h", "merlin_react_script_dialog.h", "merlin_react_passwords.h", "merlin_react_login.h" ]
+  sources = [ "merlin_shell_window.h", "merlin_shell_bridge.h", "merlin_shell_permission_prompt.h", "merlin_shell_script_dialog.h", "merlin_shell_passwords.h", "merlin_shell_login.h" ]
   public_deps = [ "//base", "//chrome/browser/ui:browser_window_deleter", "//components/permissions", "//content/public/browser", "//components/tabs:public", "//chrome/browser/ui/browser_window", "//ui/gfx:native_ui_types" ]
 }
 
@@ -178,24 +178,24 @@ source_set("modal_browser") {
     sources += [ "merlin_shell_bridge_mac.mm", "merlin_shell_api.h",
       "merlin_shell_bridge.h",
       "merlin_shell_host_api.h",
-      "merlin_react_window.h",
-      "merlin_react_window_mac.mm",
-      "merlin_react_find_bar.cc",
-      "merlin_react_find_bar.h",
-      "merlin_react_permission_prompt.cc",
-      "merlin_react_script_dialog.cc",
-      "merlin_react_script_dialog.h",
-      "merlin_react_login.cc",
-      "merlin_react_login.h",
-      "merlin_react_permission_prompt.h",
+      "merlin_shell_window.h",
+      "merlin_shell_window_mac.mm",
+      "merlin_shell_find_bar.cc",
+      "merlin_shell_find_bar.h",
+      "merlin_shell_permission_prompt.cc",
+      "merlin_shell_script_dialog.cc",
+      "merlin_shell_script_dialog.h",
+      "merlin_shell_login.cc",
+      "merlin_shell_login.h",
+      "merlin_shell_permission_prompt.h",
       "merlin_shell_services.cc",
       "merlin_shell_services.h",
-      "merlin_react_autofill.cc",
-      "merlin_react_autofill.h",
-      "merlin_react_passwords.cc",
-      "merlin_react_passwords.h",
-      "merlin_react_extension_popup_mac.mm",
-      "merlin_react_extension_popup.h",
+      "merlin_shell_autofill.cc",
+      "merlin_shell_autofill.h",
+      "merlin_shell_passwords.cc",
+      "merlin_shell_passwords.h",
+      "merlin_shell_extension_popup_mac.mm",
+      "merlin_shell_extension_popup.h",
       "merlin_tab_switcher.h",
       "merlin_tab_switcher_mac.mm",
       "merlin_page_color.cc",

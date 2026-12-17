@@ -1,4 +1,4 @@
-//! Merlin's C ABI with Chromium (`packages/engine/include`, ABI 1).
+//! Merlin's C ABI with Chromium (`shell/include`, ABI 1).
 //!
 //! - [`entry`]: the executable's `main`, a port of the React Native host's
 //!   `main.m`.

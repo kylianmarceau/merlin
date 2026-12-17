@@ -2,7 +2,7 @@
 // Follows SaveUpdateBubbleController: a choice is reported to the delegate,
 // a prompt closed without one reports no interaction, and the delegate always
 // hears that its bubble was shown and then hidden.
-#include "chrome/browser/ui/modal_browser/merlin_react_passwords.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_passwords.h"
 
 #include <string>
 #include <utility>

@@ -1,5 +1,5 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
-#include "chrome/browser/ui/modal_browser/merlin_react_script_dialog.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_script_dialog.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"

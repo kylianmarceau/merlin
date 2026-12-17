@@ -2,7 +2,7 @@
 // Follows ExtensionPopup and ExtensionViewViews: the host's page loads out of
 // sight, sizes itself between 25x25 and 800x600 once its main frame is live,
 // and is shown after its first load so it does not visibly resize.
-#include "chrome/browser/ui/modal_browser/merlin_react_extension_popup.h"
+#include "chrome/browser/ui/modal_browser/merlin_shell_extension_popup.h"
 
 #import <AppKit/AppKit.h>
 

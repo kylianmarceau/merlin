@@ -1,6 +1,6 @@
 // Copyright 2026 The Merlin Authors. BSD-style license; see LICENSE.
-#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_PASSWORDS_H_
-#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_PASSWORDS_H_
+#ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_PASSWORDS_H_
+#define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_PASSWORDS_H_
 
 class BrowserWindowInterface;
 namespace content {
@@ -19,4 +19,4 @@ void ShowReactPasswordBubble(BrowserWindowInterface* browser,
 
 }  // namespace modal_browser
 
-#endif  // CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_REACT_PASSWORDS_H_
+#endif  // CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_SHELL_PASSWORDS_H_

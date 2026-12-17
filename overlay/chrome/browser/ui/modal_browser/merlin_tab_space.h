@@ -11,7 +11,7 @@
 namespace modal_browser {
 
 // Which space a tab belongs to. Spaces are sets of tabs the shell shows one
-// at a time in a window, as Zen and Arc do (apps/browser/src/state/spaces.ts
+// at a time in a window, as Zen and Arc do (shell/crates/merlin-state/src/spaces.rs
 // decides which tabs show and owns the spaces themselves). Native code only
 // keeps each tab's space ID, the way Zen's session store keeps a tab's
 // `zen-workspace-id` attribute: on the tab, and on its current navigation
