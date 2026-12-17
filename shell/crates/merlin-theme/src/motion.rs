@@ -3,9 +3,6 @@
 //! `Animated.spring` exactly, so the GPUI shell moves as the React one did;
 //! `tests/motion.rs` compares them with curves taken from React Native's own
 //! code. With Reduce Motion everything lands at once.
-//!
-//! Setup's timings are adapted from Ardia's onboarding tokens.
-//! Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
 use std::time::Duration;
 
@@ -22,7 +19,6 @@ pub mod duration {
     pub const FAST: Duration = ms(100);
     pub const BASE: Duration = ms(150);
     pub const SLOW: Duration = ms(220);
-    pub const SETUP: Duration = ms(320);
     pub const CHAPTER_SCROLL: Duration = ms(1200);
     /// A step of a glide that GPUI's animations can't drive (a scroll offset).
     pub const FRAME: Duration = ms(8);
@@ -487,40 +483,6 @@ impl Presence {
 /// Reduce Motion: durations collapse to nothing.
 pub const fn timed(length: Duration, reduce: bool) -> Duration {
     if reduce { duration::INSTANT } else { length }
-}
-
-/// How long each Setup preview scene runs before it starts again.
-pub mod setup_scene {
-    use super::ms;
-    use std::time::Duration;
-
-    pub const TABS: Duration = ms(2800);
-    pub const COMMAND_BAR: Duration = ms(3000);
-    pub const NEW_TAB: Duration = ms(3000);
-    pub const NEW_TAB_POSITION: Duration = ms(2800);
-    pub const TIDY: Duration = ms(3600);
-    pub const QUIT: Duration = ms(3400);
-    pub const WINDOWS: Duration = ms(3800);
-    pub const APPEARANCE: Duration = ms(3000);
-    pub const SITE_COLOR: Duration = ms(2800);
-    pub const LINKS: Duration = ms(4000);
-    pub const REST: Duration = ms(4000);
-    /// The glass scene's sun crossing the window, each way.
-    pub const DRIFT: Duration = ms(9000);
-}
-
-/// The Setup preview window's own moves.
-pub mod setup_motion {
-    use super::ms;
-    use std::time::Duration;
-
-    pub const MOVE: Duration = ms(400);
-    pub const FADE: Duration = ms(400);
-    pub const FOCUS: Duration = ms(250);
-    pub const SWAP: Duration = ms(400);
-    pub const SETTLE: Duration = ms(600);
-    /// A scene's usual fade or move.
-    pub const STEP: Duration = ms(240);
 }
 
 /// A stop in a scene: (milliseconds, value).

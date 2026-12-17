@@ -1,24 +1,16 @@
 //! Builds libMerlinNative.a, the Swift the GPUI shell keeps ("The Swift that stays" in
-//! docs/gpui/README.md), all in shell/native: WebKit's pages, the first-run
-//! film, setup's macOS side, the update installer and the C interface to
-//! them. Linked whole, so Chromium finds its Objective-C classes
+//! docs/gpui/README.md), all in shell/native: WebKit's pages, the update
+//! installer and the C interface to them. Linked whole, so Chromium finds its Objective-C classes
 //! (MerlinWebKitData) by name.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SOURCES: [&str; 13] = [
+const SOURCES: [&str; 6] = [
     "../../native/WebKitPages.swift",
     "../../native/WebKitPictureInPicture.swift",
     "../../native/WebKitIconCache.swift",
     "../../native/WebKitBridge.swift",
-    "../../native/WelcomeFilmView.swift",
-    "../../native/FlightCanvas.swift",
-    "../../native/FlightRenderer.swift",
-    "../../native/FilmBridge.swift",
-    "../../native/SetupSystem.swift",
-    "../../native/SetupImport.swift",
-    "../../native/SetupBridge.swift",
     "../../native/ShellUpdate.swift",
     "../../native/UpdateBridge.swift",
 ];
@@ -74,21 +66,7 @@ fn main() {
     let toolchain = Path::new(&swiftc_path).parent().and_then(Path::parent).expect("swiftc is in a toolchain's bin");
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     println!("cargo:rustc-link-search=native={}", toolchain.join("lib/swift/macosx").display());
-    for framework in [
-        "WebKit",
-        "CryptoKit",
-        "AppKit",
-        "Foundation",
-        "Metal",
-        "MetalKit",
-        "AVFoundation",
-        "CoreMedia",
-        "QuartzCore",
-        "Security",
-    ] {
+    for framework in ["WebKit", "CryptoKit", "AppKit", "Foundation", "Metal", "QuartzCore", "Security"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
-    // SetupImport reads other browsers' databases and Safari's compressed tabs.
-    println!("cargo:rustc-link-lib=sqlite3");
-    println!("cargo:rustc-link-lib=compression");
 }

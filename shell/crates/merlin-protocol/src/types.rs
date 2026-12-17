@@ -295,19 +295,6 @@ pub struct Favicon {
     pub url: String,
 }
 
-/// `WelcomeProgress` (every field optional, as `Partial<…>`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct WelcomeProgress {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub screen: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub favorites: Option<Vec<String>>,
-}
-
 /// `Appearance`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -418,20 +405,6 @@ pub struct Modal {
     pub hint_prefix: Option<String>,
 }
 
-/// `Snapshot.welcome`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Welcome {
-    #[serde(rename = "")]
-    None,
-    Intro,
-    Setup,
-    Appearance,
-    Workspace,
-    Practice,
-    Ready,
-}
-
 /// `Snapshot`: a window's whole state.
 ///
 /// Tabs and downloads are `Arc`s so the store can keep unchanged ones as the
@@ -449,12 +422,6 @@ pub struct Snapshot {
     pub private_data: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<WindowKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub welcome: Option<Welcome>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub welcome_progress: Option<WelcomeProgress>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub welcome_tab_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toolbar_hidden: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -571,8 +538,6 @@ pub struct Binding {
 pub struct SearchEngine {
     pub id: String,
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub setup_key: Option<String>,
 }
 
 /// About Merlin.

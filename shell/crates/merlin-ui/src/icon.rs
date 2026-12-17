@@ -148,25 +148,6 @@ pub fn icon(
     }
 }
 
-/// An SF Symbol in a colour of its own (setup's ink), `points` square.
-pub fn icon_ink(
-    name: impl Into<SharedString>,
-    ink: Rgba,
-    points: f32,
-    weight: IconWeight,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
-    let name: SharedString = name.into();
-    let side = pt(points);
-    let image = symbol_image(&SymbolRequest { name: &name, points, weight, color: ink, scale: window.scale_factor() }, cx);
-    let frame = gpui::div().flex_none().size(side).flex().items_center().justify_center();
-    match image {
-        Some(image) => frame.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),
-        None => frame,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

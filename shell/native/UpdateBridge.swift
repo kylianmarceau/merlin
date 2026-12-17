@@ -5,7 +5,10 @@ import Foundation
 
 private let releasesURL = URL(string: "https://api.github.com/repos/kylianmarceau/merlin/releases?per_page=30")!
 
-private func answerOnMain(_ answer: MerlinSetupAnswer?, _ context: UnsafeMutableRawPointer?, _ text: String) {
+/// An answer: the caller's context, then text.
+public typealias MerlinUpdateAnswer = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>) -> Void
+
+private func answerOnMain(_ answer: MerlinUpdateAnswer?, _ context: UnsafeMutableRawPointer?, _ text: String) {
   DispatchQueue.main.async { text.withCString { answer?(context, $0) } }
 }
 
@@ -15,7 +18,7 @@ public func merlinUpdateCanInstall() -> Bool { ShellUpdate.canInstall() }
 
 /// GitHub's latest releases; answers {"status", "body"} or {"error"}.
 @_cdecl("merlin_update_releases")
-public func merlinUpdateReleases(_ context: UnsafeMutableRawPointer?, _ answer: MerlinSetupAnswer?) {
+public func merlinUpdateReleases(_ context: UnsafeMutableRawPointer?, _ answer: MerlinUpdateAnswer?) {
   var request = URLRequest(url: releasesURL)
   request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
   // A generic client name: nothing about the person goes with the request.
@@ -39,7 +42,7 @@ public func merlinUpdateReleases(_ context: UnsafeMutableRawPointer?, _ answer: 
 /// Answers why not when it can't; a successful install ends the process.
 @_cdecl("merlin_update_install")
 public func merlinUpdateInstall(_ tag: UnsafePointer<CChar>, _ current: UnsafePointer<CChar>,
-                                _ context: UnsafeMutableRawPointer?, _ answer: MerlinSetupAnswer?) {
+                                _ context: UnsafeMutableRawPointer?, _ answer: MerlinUpdateAnswer?) {
   let (tag, current) = (String(cString: tag), String(cString: current))
   Task {
     do {

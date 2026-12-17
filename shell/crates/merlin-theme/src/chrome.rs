@@ -60,27 +60,6 @@ pub fn pinned_tile_ring(site: Option<&str>, dark: bool) -> Option<Rgba> {
     Some(with_alpha(site, if dark { 0.85 } else { 0.7 }))
 }
 
-/// A favourite's tint in Setup's preview: (fill, edge).
-pub fn favorite_tint(id: &str, dark: bool) -> Option<(Rgba, Rgba)> {
-    let base = match id {
-        "gmail" => "#dd665d",
-        "calendar" => "#5489df",
-        "slack" => "#ba6aab",
-        "notion" => "#84888f",
-        "figma" => "#b17be3",
-        "github" => "#8591a8",
-        "linear" => "#8d87db",
-        "docs" => "#538ce8",
-        "drive" => "#68ab89",
-        "outlook" => "#398edb",
-        "youtube" => "#ed4d62",
-        "spotify" => "#39bd75",
-        _ => return None,
-    };
-    let (fill, edge) = if dark { ("32", "a8") } else { ("20", "91") };
-    Some((c(&format!("{base}{fill}")), c(&format!("{base}{edge}"))))
-}
-
 /// The least contrast a space's own colour keeps as the falcon's paint.
 const FALCON_CONTRAST: f64 = 3.0;
 

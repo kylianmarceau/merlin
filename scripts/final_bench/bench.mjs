@@ -256,7 +256,7 @@ class Driver {
   constructor(B) { this.B = B; }
   // Starts the browser through LaunchServices like a user would. `url` is the
   // link handed over by another app; without it the browser restores.
-  async launch({ url, profile, restore, firstRun = false, trace }) {
+  async launch({ url, profile, restore, trace }) {
     const B = this.B;
     this.profile = profile;
     this.port = 23000 + (portSeq++ % 2000);
@@ -266,7 +266,7 @@ class Driver {
       for (const d of ["xdg", "data", "wk"]) await mkdir(join(profile, d), { recursive: true });
       env.push(`XDG_CONFIG_HOME=${profile}/xdg`, `XDG_DATA_HOME=${profile}/data`, `MERLIN_WEBKIT_TEST_FOLDER=${profile}/wk`, `MODAL_BROWSER_SOCKET=${profile}/browserctl.sock`);
       if (releaseRun) {
-        const fresh = CHROMIUM_FRESH.filter(arg => !(firstRun && arg === "--no-first-run") && !arg.startsWith("--window-size="));
+        const fresh = CHROMIUM_FRESH.filter(arg => !arg.startsWith("--window-size="));
         await rm(join(profile, "ud", "DevToolsActivePort"), { force: true });
         argv.push(`--user-data-dir=${profile}/ud`, "--remote-debugging-port=0", ...fresh, "--window-size=1150,780");
         if (trace) env.push(`MERLIN_STARTUP_TRACE=${trace}`);
@@ -824,7 +824,7 @@ async function suiteWeb(B, round, which) {
   }
 }
 
-// Real New Tab, unattended welcome film, startup milestones and the footprint
+// Real New Tab, startup milestones and the footprint
 // left by repeated close/reopen cycles. The renderer beacons make every page
 // count and tab-open timing conditional on an actual paint.
 async function suiteRelease(B) {
@@ -937,20 +937,6 @@ async function suiteRelease(B) {
       await measureVideo();
       return;
     }
-    await d.launch({ profile: join(profile, "intro"), firstRun: true });
-    await front(d.pid);
-    // The film and its idle GPU retirement have finished: the film ends about
-    // 14 s after launch and lets go of its renderer 10 s after it has rested,
-    // so 25 s raced the release (766 or 248 MiB for the same app).
-    await sleep(35000);
-    await setFrontIfNeeded(true);
-    await footprint("intro");
-    await idle("intro-visible", 20);
-    await hideApp(d.pid);
-    await sleep(1600);
-    await idle("intro-hidden", 12);
-    await d.quit();
-    if (args["welcome-only"] === "1") return;
 
     const launches = [], runProfile = join(profile, "normal");
     const missingShell = [];

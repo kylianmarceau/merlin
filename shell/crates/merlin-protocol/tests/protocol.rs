@@ -423,7 +423,7 @@ fn every_call_and_request_in_the_vocabulary_has_a_variant() {
 
 #[test]
 fn a_snapshot_round_trips_through_serde() {
-    let s = valid(with(snapshot(7), json!({ "tabs": [tab("a")], "activeTabId": "a", "welcome": "" }))).unwrap();
+    let s = valid(with(snapshot(7), json!({ "tabs": [tab("a")], "activeTabId": "a" }))).unwrap();
     let again: Snapshot = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
     assert_eq!(again, s);
 }

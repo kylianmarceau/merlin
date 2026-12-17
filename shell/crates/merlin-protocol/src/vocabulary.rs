@@ -86,8 +86,6 @@ pub mod method {
     pub const PROMPTS_UPDATE: &str = "prompts.update";
     /// `appearance.set` (call).
     pub const APPEARANCE_SET: &str = "appearance.set";
-    /// `welcome.advance` (call).
-    pub const WELCOME_ADVANCE: &str = "welcome.advance";
     /// `modal.command` (call).
     pub const MODAL_COMMAND: &str = "modal.command";
     /// `modal.palette.text` (call).
@@ -189,7 +187,7 @@ pub mod method {
     /// `test.shell` (nativeOnly).
     pub const TEST_SHELL: &str = "test.shell";
     /// Every call method, in the table's order.
-    pub const CALLS: [&str; 60] = [
+    pub const CALLS: [&str; 59] = [
         WINDOW_SNAPSHOT,
         FIND_QUERY,
         FIND_CLOSE,
@@ -230,7 +228,6 @@ pub mod method {
         PERMISSIONS_ANSWER,
         PROMPTS_UPDATE,
         APPEARANCE_SET,
-        WELCOME_ADVANCE,
         MODAL_COMMAND,
         MODAL_PALETTE_TEXT,
         MODAL_PALETTE_KEY,

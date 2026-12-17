@@ -309,7 +309,7 @@ https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md
 EOF
 dmg="$dist/$name.dmg"
 rm -f "$dmg"
-art="$ROOT/branding/onboarding/installer"
+art="$ROOT/branding/installer"
 dmgbuild -s "$art/layout.py" -D stage="$stage" -D background="$art/background.png" \
   "Merlin" "$dmg"
 (cd "$dist" && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")

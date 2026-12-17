@@ -12,13 +12,11 @@
 pub mod dates;
 pub mod defaults;
 pub mod files;
-pub mod film;
 pub mod input;
 pub mod menus;
 pub mod page;
 pub mod root;
 pub mod services;
-pub mod setup;
 pub mod symbols;
 pub mod system;
 pub mod update;

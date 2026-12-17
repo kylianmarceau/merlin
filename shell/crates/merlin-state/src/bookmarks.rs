@@ -1,8 +1,5 @@
-//! Exporting bookmarks and filing an import's bar (`state/bookmarkExport.ts`,
-//! `state/importedBar.ts`). "Saved" only ever follows a write that
-//! succeeded.
-
-use merlin_protocol::BookmarkView;
+//! Exporting bookmarks (`state/bookmarkExport.ts`). "Saved" only ever
+//! follows a write that succeeded.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportOutcome {
@@ -44,60 +41,6 @@ fn tilde(path: &str) -> String {
         None if !rest.is_empty() => "~".to_owned(),
         None => path.to_owned(),
     }
-}
-
-/// The bookmark requests filing an import uses.
-#[allow(async_fn_in_trait)]
-pub trait BookmarkRequests {
-    /// A folder's contents; the root's for `None`.
-    async fn folder(&self, folder_id: Option<&str>) -> Result<BookmarkView, String>;
-    async fn move_to(&self, id: &str, parent_id: &str, index: usize) -> Result<(), String>;
-    async fn remove(&self, id: &str) -> Result<(), String>;
-}
-
-/// Where imported bookmarks ended up, for the result line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BookmarkPlace {
-    Bar,
-    Other,
-}
-
-/// The folder the importer files a source's bookmarks under
-/// (`SetupImport.swift`).
-pub fn import_folder(browser: &str) -> String {
-    format!("Imported from {browser}")
-}
-
-const SOURCE_BAR: &str = "Bookmarks Bar";
-
-/// Moves an import's bar onto an empty Bookmarks Bar, removing the folders
-/// that leaves empty.
-pub async fn place_imported_bar(request: &impl BookmarkRequests, browser: &str) -> Result<BookmarkPlace, String> {
-    // The root lists the Bookmarks Bar first, then Other Bookmarks.
-    let root = request.folder(None).await?;
-    let mut folders = root.items.iter().filter(|item| item.folder);
-    let (Some(bar), Some(other)) = (folders.next(), folders.next()) else { return Ok(BookmarkPlace::Other) };
-    if !request.folder(Some(&bar.id)).await?.items.is_empty() {
-        return Ok(BookmarkPlace::Other);
-    }
-    let name = import_folder(browser);
-    let others = request.folder(Some(&other.id)).await?;
-    let Some(folder) = others.items.iter().find(|item| item.folder && item.title == name) else {
-        return Ok(BookmarkPlace::Other);
-    };
-    let inside = request.folder(Some(&folder.id)).await?;
-    let Some(source_bar) = inside.items.iter().find(|item| item.folder && item.title == SOURCE_BAR) else {
-        return Ok(BookmarkPlace::Other);
-    };
-    let items = request.folder(Some(&source_bar.id)).await?.items;
-    for (index, item) in items.iter().enumerate() {
-        request.move_to(&item.id, &bar.id, index).await?;
-    }
-    request.remove(&source_bar.id).await?;
-    if inside.items.len() == 1 {
-        request.remove(&folder.id).await?;
-    }
-    Ok(BookmarkPlace::Bar)
 }
 
 /// At most this many bookmarks show in the sidebar; the rest are a click
@@ -228,10 +171,6 @@ mod tests {
         assert_eq!(bookmark_choice(&folder, "remove"), None);
     }
 
-    use std::cell::RefCell;
-    use std::pin::pin;
-    use std::task::{Context, Poll, Waker};
-
     use merlin_protocol::BookmarkItem;
 
     use super::*;
@@ -246,153 +185,5 @@ mod tests {
         assert_eq!((detail.as_str(), error), ("Saved to ~/Desktop/b.html.", None));
         assert_eq!(export_status(Some(&ExportOutcome::Failed("full".into()))).1.as_deref(), Some("full"));
         assert_eq!(export_status(None).0, IDLE);
-    }
-
-    #[derive(Clone)]
-    struct Node {
-        id: String,
-        title: String,
-        children: Option<Vec<Node>>,
-    }
-
-    fn folder(id: &str, title: &str, children: Vec<Node>) -> Node {
-        Node { id: id.into(), title: title.into(), children: Some(children) }
-    }
-
-    fn leaf(id: &str, title: &str) -> Node {
-        Node { id: id.into(), title: title.into(), children: None }
-    }
-
-    /// A bookmark model in memory, answering the shell's bookmark requests.
-    struct Model(RefCell<Node>);
-
-    impl Model {
-        fn new(bar: Vec<Node>, other: Vec<Node>) -> Self {
-            Self(RefCell::new(folder(
-                "",
-                "All bookmarks",
-                vec![folder("1", "Bookmarks bar", bar), folder("2", "Other bookmarks", other)],
-            )))
-        }
-
-        fn find(&self, id: &str) -> Option<Node> {
-            fn find(node: &Node, id: &str) -> Option<Node> {
-                if node.id == id {
-                    return Some(node.clone());
-                }
-                node.children.as_ref()?.iter().find_map(|child| find(child, id))
-            }
-            find(&self.0.borrow(), id)
-        }
-
-        fn titles(&self, id: &str) -> Vec<String> {
-            self.find(id).unwrap().children.unwrap().into_iter().map(|node| node.title).collect()
-        }
-
-        fn edit<R>(&self, id: &str, change: impl FnOnce(&mut Node) -> R) -> Option<R> {
-            fn walk<R>(node: &mut Node, id: &str, change: &mut Option<impl FnOnce(&mut Node) -> R>) -> Option<R> {
-                if node.id == id {
-                    return Some((change.take().unwrap())(node));
-                }
-                node.children.as_mut()?.iter_mut().find_map(|child| walk(child, id, change))
-            }
-            walk(&mut self.0.borrow_mut(), id, &mut Some(change))
-        }
-
-        fn parent_of(&self, id: &str) -> String {
-            fn walk(node: &Node, id: &str) -> Option<String> {
-                let children = node.children.as_ref()?;
-                if children.iter().any(|child| child.id == id) {
-                    return Some(node.id.clone());
-                }
-                children.iter().find_map(|child| walk(child, id))
-            }
-            walk(&self.0.borrow(), id).unwrap()
-        }
-
-        fn take(&self, id: &str) -> Node {
-            let parent = self.parent_of(id);
-            self.edit(&parent, |node| {
-                let children = node.children.as_mut().unwrap();
-                let at = children.iter().position(|child| child.id == id).unwrap();
-                children.remove(at)
-            })
-            .unwrap()
-        }
-    }
-
-    impl BookmarkRequests for Model {
-        async fn folder(&self, folder_id: Option<&str>) -> Result<BookmarkView, String> {
-            let node = self.find(folder_id.unwrap_or_default()).unwrap();
-            let items = node
-                .children
-                .unwrap()
-                .into_iter()
-                .map(|child| BookmarkItem {
-                    id: child.id,
-                    title: child.title,
-                    folder: child.children.is_some(),
-                    editable: true,
-                    count: None,
-                    url: None,
-                    domain: None,
-                    r#where: None,
-                })
-                .collect();
-            Ok(BookmarkView { path: Vec::new(), items, folder_id: node.id })
-        }
-
-        async fn move_to(&self, id: &str, parent_id: &str, index: usize) -> Result<(), String> {
-            let node = self.take(id);
-            self.edit(parent_id, |parent| parent.children.as_mut().unwrap().insert(index, node));
-            Ok(())
-        }
-
-        async fn remove(&self, id: &str) -> Result<(), String> {
-            self.take(id);
-            Ok(())
-        }
-    }
-
-    /// Runs a future the in-memory model finishes without waiting.
-    fn ready<T>(future: impl Future<Output = T>) -> T {
-        match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
-            Poll::Ready(value) => value,
-            Poll::Pending => panic!("the model never waits"),
-        }
-    }
-
-    fn imported() -> Vec<Node> {
-        vec![folder(
-            "10",
-            &import_folder("Dia"),
-            vec![folder("11", "Bookmarks Bar", vec![leaf("12", "Docs"), folder("13", "Work", vec![leaf("14", "Tracker")])])],
-        )]
-    }
-
-    #[test]
-    fn an_imported_bar_moves_onto_an_empty_bookmarks_bar_and_its_emptied_folders_go() {
-        let model = Model::new(vec![], imported());
-        assert_eq!(ready(place_imported_bar(&model, "Dia")), Ok(BookmarkPlace::Bar));
-        assert_eq!(model.titles("1"), ["Docs", "Work"]);
-        assert!(model.find("10").is_none());
-        assert!(model.titles("2").is_empty());
-    }
-
-    #[test]
-    fn a_bookmarks_bar_that_already_has_bookmarks_is_left_alone() {
-        let model = Model::new(vec![leaf("5", "Mine")], imported());
-        assert_eq!(ready(place_imported_bar(&model, "Dia")), Ok(BookmarkPlace::Other));
-        assert_eq!(model.titles("1"), ["Mine"]);
-        assert!(model.find("11").is_some());
-    }
-
-    #[test]
-    fn the_source_folder_stays_when_it_holds_more_than_its_bar() {
-        let mut other = imported();
-        other[0].children.as_mut().unwrap().push(folder("20", "Bookmarks Menu", vec![leaf("21", "Menu item")]));
-        let model = Model::new(vec![], other);
-        assert_eq!(ready(place_imported_bar(&model, "Dia")), Ok(BookmarkPlace::Bar));
-        assert_eq!(model.titles("10"), ["Bookmarks Menu"]);
     }
 }

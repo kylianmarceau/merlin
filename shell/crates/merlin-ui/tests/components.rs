@@ -211,32 +211,33 @@ fn the_caret_blinks_then_rests(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_large_picture_is_held_once_drawn(cx: &mut TestAppContext) {
-    // The welcome screen's snowfield, 1920 by 1080: about 8 MB decoded.
-    const SNOW: &[u8] = include_bytes!("../../../assets/onboarding/silver-mist.jpg");
+    // The start page's falcon, 216 by 176: about 150 kB decoded, over the
+    // 64 kB a picture needs to be held only in the atlas.
+    const FALCON: &[u8] = include_bytes!("../../../assets/start/start-falcon-paint@2x.png");
     let (_, cx) = cx.add_window_view(|_, cx| Gallery::new(cx));
     cx.update(|window, cx| {
-        let first = merlin_ui::artwork::picture("test-snow", SNOW, None, cx).expect("the picture decodes");
+        let first = merlin_ui::artwork::picture("test-falcon", FALCON, None, cx).expect("the picture decodes");
         let pixels = first.as_bytes(0).expect("handed out decoded the first time").to_vec();
-        assert_eq!(pixels.len(), 1920 * 1080 * 4);
-        let again = merlin_ui::artwork::picture("test-snow", SNOW, None, cx).expect("kept");
+        assert_eq!(pixels.len(), 216 * 176 * 4);
+        let again = merlin_ui::artwork::picture("test-falcon", FALCON, None, cx).expect("kept");
         assert_eq!(again.as_bytes(0), None, "the cache keeps no second copy of a large picture");
         assert_eq!(again.id, first.id, "the stand-in finds the drawn picture in the atlas");
         assert_eq!(again.size(0), first.size(0));
         assert_eq!(again.frame_count(), 1);
         let reloaded = again.reload().expect("a window without it decodes it again");
         assert_eq!(reloaded.as_bytes(0), Some(pixels.as_slice()));
-        merlin_ui::artwork::forget("test-snow", window, cx);
-        assert!(!merlin_ui::artwork::holds("test-snow", cx));
+        merlin_ui::artwork::forget("test-falcon", window, cx);
+        assert!(!merlin_ui::artwork::holds("test-falcon", cx));
     });
 }
 
 #[gpui::test]
 fn a_stand_in_draws_in_a_window_that_has_not_drawn_it(cx: &mut TestAppContext) {
-    const SNOW: &[u8] = include_bytes!("../../../assets/onboarding/silver-mist.jpg");
+    const FALCON: &[u8] = include_bytes!("../../../assets/start/start-falcon-paint@2x.png");
     let (_, cx) = cx.add_window_view(|_, cx| Gallery::new(cx));
     let stand_in = cx.update(|_, cx| {
-        merlin_ui::artwork::picture("test-snow-draw", SNOW, None, cx);
-        merlin_ui::artwork::picture("test-snow-draw", SNOW, None, cx).expect("kept")
+        merlin_ui::artwork::picture("test-falcon-draw", FALCON, None, cx);
+        merlin_ui::artwork::picture("test-falcon-draw", FALCON, None, cx).expect("kept")
     });
     assert_eq!(stand_in.as_bytes(0), None);
     let picture = stand_in.clone();
@@ -245,7 +246,7 @@ fn a_stand_in_draws_in_a_window_that_has_not_drawn_it(cx: &mut TestAppContext) {
     });
     cx.update(|window, cx| {
         assert!(window.has_image_atlas_entry(&stand_in), "drawn from its pixels decoded again");
-        merlin_ui::artwork::forget("test-snow-draw", window, cx);
+        merlin_ui::artwork::forget("test-falcon-draw", window, cx);
         assert!(!window.has_image_atlas_entry(&stand_in));
     });
 }

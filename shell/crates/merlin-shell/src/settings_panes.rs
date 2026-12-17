@@ -26,7 +26,7 @@ use merlin_state::workspace_theme::{MOST_STOPS, TEXTURES, WorkspaceTheme, to_hex
 use merlin_theme::Theme;
 use merlin_theme::color::Rgba;
 use merlin_theme::palette::{ACCENTS, accent_label, accent_swatch};
-use merlin_theme::tokens::{font, settings_art, settings_geometry, setup_geometry};
+use merlin_theme::tokens::{font, settings_art, settings_geometry};
 use merlin_ui::artwork::{picture, picture_element};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant};
 use merlin_ui::controls::{PopUp, Slider};
@@ -1240,7 +1240,7 @@ pub type SetAccent = Rc<dyn Fn(Accent, &mut App)>;
 
 /// The workspace colour and gradient editor's rows (`ThemeEditor.tsx`):
 /// the accents, then the gradient's stops, colour and texture once it is
-/// customised. Settings and setup's colour question share it.
+/// customised.
 pub fn theme_editor(
     current: Option<WorkspaceTheme>,
     accent_now: Accent,
@@ -1497,7 +1497,7 @@ fn editor_slider(
 /// colour at the pointer, the hue by angle and the saturation by distance.
 fn colour_wheel(hex: &str, pick: impl Fn(f64, f64, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx).settings();
-    let size = setup_geometry::COLOUR_WHEEL;
+    let size = settings_geometry::COLOUR_WHEEL;
     let half = size / 2.0;
     let (hue, saturation, _) = to_hsl(hex);
     let bounds = window.use_keyed_state("settings-wheel-bounds", cx, |_, _| gpui::Bounds::<gpui::Pixels>::default());

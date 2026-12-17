@@ -8,24 +8,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::{Appearance, WelcomeProgress};
+use crate::types::Appearance;
 use crate::vocabulary::{
     BooleanOption, ClearDataType, DownloadAction, GroupColor, MediaAction, PaletteKey, PreferenceKey, ShellReport, SplitSide,
     StringOption,
 };
-
-/// `welcome.advance`'s `next`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WelcomeNext {
-    Setup,
-    Appearance,
-    Workspace,
-    Tutorial,
-    Ready,
-    Browse,
-    Import,
-}
 
 /// `tabs.setEngineOverlay`'s overlay: the tab shown in WebKit instead.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,12 +157,6 @@ pub enum Call {
     PromptsUpdate { prompt_id: String, text: String },
     #[serde(rename = "appearance.set")]
     AppearanceSet(Appearance),
-    #[serde(rename = "welcome.advance")]
-    WelcomeAdvance {
-        next: WelcomeNext,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        progress: Option<WelcomeProgress>,
-    },
     #[serde(rename = "modal.command")]
     ModalCommand { text: String },
     #[serde(rename = "modal.palette.text")]

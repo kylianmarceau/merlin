@@ -36,8 +36,6 @@
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
-#include "chrome/browser/first_run/first_run.h"
-#include "chrome/common/chrome_switches.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
@@ -77,11 +75,6 @@
 #include "chrome/browser/ui/modal_browser/merlin_tab_switcher.h"
 #include "chrome/browser/ui/modal_browser/merlin_page_color.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
-#include "chrome/browser/history/history_service_factory.h"
-#include "chrome/browser/ui/navigator/browser_navigator.h"
-#include "chrome/browser/ui/navigator/browser_navigator_params.h"
-#include "components/history/core/browser/history_service.h"
-#include "components/prefs/scoped_user_pref_update.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "components/bookmarks/browser/base_bookmark_model_observer.h"
@@ -143,10 +136,6 @@ using List = base::ListValue;
 namespace shell = modal_browser::shell;
 std::string WindowId(BrowserWindowInterface* b) {
   return base::NumberToString(b->GetSessionID().id());
-}
-GURL TutorialURL() {
-  NSURL* resource = [NSBundle.mainBundle URLForResource:@"MerlinTutorial" withExtension:@"html"];
-  return resource ? GURL(resource.absoluteString.UTF8String) : GURL();
 }
 std::string TabId(tabs::TabInterface* tab) {
   return base::NumberToString(tab->GetHandle().raw_value());
@@ -258,48 +247,10 @@ struct ShellPrompt {
   modal_browser::ShellPromptReply draft;
   base::TimeTicks shown;
 };
-constexpr std::pair<std::string_view, std::string_view> kSetupFavoriteSites[] = {
-  {"gmail", "https://mail.google.com/"},
-  {"calendar", "https://calendar.google.com/"},
-  {"slack", "https://app.slack.com/"},
-  {"notion", "https://www.notion.so/"},
-  {"figma", "https://www.figma.com/"},
-  {"github", "https://github.com/"},
-  {"linear", "https://linear.app/"},
-  {"docs", "https://docs.google.com/"},
-  {"drive", "https://drive.google.com/"},
-  {"outlook", "https://outlook.office.com/mail/"},
-  {"youtube", "https://www.youtube.com/"},
-  {"spotify", "https://open.spotify.com/"},
-};
-
-bool SetupFlag(NSString* key) {
+bool ShellFlag(NSString* key) {
   return [[NSUserDefaults.standardUserDefaults stringForKey:key] isEqualToString:@"on"];
 }
 
-void AddSetupFavorites(BrowserWindowInterface* browser, const List* ids) {
-  if (!ids || ids->empty())
-    return;
-  auto* strip = browser->GetTabStripModel();
-  for (const auto& [id, site] : kSetupFavoriteSites) {
-    if (!std::ranges::any_of(*ids, [id](const base::Value& v) { return v.is_string() && v.GetString() == id; }))
-      continue;
-    const GURL url(site);
-    bool already_pinned = false;
-    for (int i = 0; i < strip->count(); ++i) {
-      if (!strip->IsTabPinned(i))
-        continue;
-      auto* contents = strip->GetWebContentsAt(i);
-      if (contents->GetVisibleURL() == url ||
-          contents->GetVisibleURL().host() == url.host()) {
-        already_pinned = true;
-        break;
-      }
-    }
-    if (!already_pinned)
-      chrome::AddTabAt(browser, url, -1, false, std::nullopt, /*pinned=*/true);
-  }
-}
 
 class WindowState : public TabStripModelObserver, public content::WebContentsObserver,
                     public download::AllDownloadItemNotifier::Observer, public ui::NativeThemeObserver,
@@ -344,15 +295,6 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
       if (prompt.reply) content::GetUIThreadTaskRunner({})->PostTask(
           FROM_HERE, base::BindOnce(std::move(prompt.reply), modal_browser::ShellPromptReply()));
     }
-  }
-  // Only the normal window presenting setup has a stage.
-  std::string welcome;
-  std::string lesson_tab;
-  bool replaying_lesson = false;
-  void SetWelcome(std::string stage) {
-    welcome = std::move(stage);
-    if (!replaying_lesson)
-      browser_->GetProfile()->GetPrefs()->SetString("merlin.shell.onboarding", welcome.empty() ? "done" : welcome);
   }
   std::deque<ShellPrompt> prompts;
   // What this window's interface last said about itself (shell.report): how
@@ -436,7 +378,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   int last_link_modifiers = 0;
   base::TimeTicks last_link_click;
   void DidChangeVerticalScrollDirection(viz::VerticalScrollDirection direction) override {
-    if (!SetupFlag(@"MerlinShell.hideToolbarOnScroll") || direction == viz::VerticalScrollDirection::kNull)
+    if (!ShellFlag(@"MerlinShell.hideToolbarOnScroll") || direction == viz::VerticalScrollDirection::kNull)
       return;
     const bool hidden = direction == viz::VerticalScrollDirection::kDown;
     if (hidden != toolbar_hidden) {
@@ -531,24 +473,7 @@ class Registry : public BrowserCollectionObserver {
   }
   void OnBrowserCreated(BrowserWindowInterface* b) override {
     if (!ShellWindowType(b) || windows.contains(WindowId(b))) return;
-    auto state = std::make_unique<WindowState>(b);
-    auto* profile = b->GetProfile();
-    if (b->GetType() == BrowserWindowInterface::TYPE_NORMAL && !profile->IsOffTheRecord() &&
-        !base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kNoFirstRun)) {
-      auto* prefs = profile->GetPrefs();
-      const auto& saved = prefs->GetString("merlin.shell.onboarding");
-      const bool already_showing = std::ranges::any_of(windows, [&](const auto& entry) {
-        return entry.second->browser()->GetProfile() == profile && !entry.second->welcome.empty();
-      });
-      if (!already_showing && (saved == "setup" || saved == "appearance" || saved == "workspace" || saved == "practice" || saved == "ready")) {
-        state->welcome = saved == "appearance" || saved == "workspace" ? "setup" : saved;
-      } else if (saved.empty() && first_run::IsChromeFirstRun() && profile->IsNewProfile()) {
-        state->welcome = "intro";
-        // An interrupted launch resumes at the first choice without replaying the flight.
-        prefs->SetString("merlin.shell.onboarding", "setup");
-      }
-    }
-    windows.emplace(WindowId(b), std::move(state));
+    windows.emplace(WindowId(b), std::make_unique<WindowState>(b));
   }
   void OnBrowserClosed(BrowserWindowInterface* b) override {
     windows.erase(WindowId(b));
@@ -650,14 +575,6 @@ void WindowState::SampleEdgeSoon() {
       base::BindOnce(&WindowState::SampleEdge, base::Unretained(this)));
 }
 void WindowState::DidFinishNavigation(content::NavigationHandle* navigation) {
-  if (welcome == "practice" && navigation->HasCommitted() && navigation->IsInPrimaryMainFrame() &&
-      navigation->GetURL().ref() == "complete" && navigation->GetURL().GetWithoutRef() == TutorialURL()) {
-    auto* strip = browser_->GetTabStripModel();
-    if (strip->active_index() >= 0 && TabId(strip->GetTabAtIndex(strip->active_index())) == lesson_tab) {
-      SetWelcome("ready");
-      Changed();
-    }
-  }
   if (navigation->IsInPrimaryMainFrame() && !navigation->IsSameDocument() && navigation->HasCommitted())
     modal_browser::PageEdgeColor::PageChanged(web_contents());
   if (!navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument() ||
@@ -683,7 +600,6 @@ void WindowState::StopHoldingStartPage() {
   Changed();
 }
 void WindowState::TidyOldTabs() {
-  if (!welcome.empty()) return;
   NSString* value = [NSUserDefaults.standardUserDefaults stringForKey:@"MerlinShell.tabTidyHours"];
   const int hours = [value intValue];
   if (hours != 12 && hours != 24 && hours != 168) return;
@@ -809,8 +725,8 @@ base::Value WindowState::Media(content::WebContents* contents) {
       .Set("canPrevious", std::ranges::contains(actions, MediaSessionAction::kPreviousTrack)));
 }
 bool WindowState::SharesTabs() {
-  return welcome.empty() && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-      !browser_->GetProfile()->IsOffTheRecord() && SetupFlag(@"MerlinShell.sharedTabs");
+  return browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      !browser_->GetProfile()->IsOffTheRecord() && ShellFlag(@"MerlinShell.sharedTabs");
 }
 
 bool WindowState::IsSharedTab(int index) {
@@ -949,10 +865,7 @@ Dict WindowState::Snapshot() {
     .Set("data", browser_->GetProfile()->IsOffTheRecord() ? std::string() : modal_browser::SpaceDataId(browser_->GetProfile()))
     .Set("privateData", browser_->GetProfile()->IsOffTheRecord() ? modal_browser::SpaceDataId(browser_->GetProfile()) : std::string())
     .Set("kind", browser_->GetType() == BrowserWindowInterface::TYPE_POPUP ? "popup" : "normal")
-    .Set("welcome", welcome).Set("welcomeTabId", lesson_tab)
     .Set("toolbarHidden", toolbar_hidden)
-    .Set("welcomeProgress", !welcome.empty() ?
-        browser_->GetProfile()->GetPrefs()->GetDict("merlin.shell.setup").Clone() : Dict())
     .Set("extensionPopup", modal_browser::ShellExtensionPopupState(browser_))
     .Set("tabs", std::move(tabs)).Set("groups", std::move(groups))
     .Set("peek", modal_browser::MerlinPeekState(browser_))
@@ -1088,176 +1001,6 @@ char* Call(const char* window, const char* method, const char* json) {
   auto* browser = state->browser();
   auto* strip = browser->GetTabStripModel();
   if (name == shell::method::kWindowSnapshot) return Ok(base::Value(state->Snapshot()));
-  if (name == "setup.importBatch") {
-    auto* profile = browser->GetProfile();
-    if (profile->IsOffTheRecord()) return Error("Import needs a regular Merlin profile");
-    const auto* category = args->FindString("category");
-    const auto* entries = args->FindList("entries");
-    if (!category || !entries || entries->size() > 20) return Error("Invalid import batch");
-    auto* bookmarks = BookmarkModelFactory::GetForBrowserContext(profile);
-    if (*category == "bookmarks" && (!bookmarks || !bookmarks->loaded()))
-      return Error("Merlin’s bookmarks are still loading. Try again.");
-    auto* history_service = *category == "history"
-        ? HistoryServiceFactory::GetForProfile(profile, ServiceAccessType::EXPLICIT_ACCESS)
-        : nullptr;
-    if (*category == "history" && !history_service) return Error("Merlin history is unavailable");
-    std::unique_ptr<ScopedDictPrefUpdate> journal;
-    if (history_service) journal = std::make_unique<ScopedDictPrefUpdate>(
-        profile->GetPrefs(), "merlin.shell.imported_history");
-    history::URLRows visits;
-    int added = 0;
-    for (const auto& value : *entries) {
-      const auto* entry = value.GetIfDict();
-      if (!entry) continue;
-      const auto* spec = entry->FindString("url");
-      const GURL url(spec ? *spec : "");
-      if (!url.SchemeIsHTTPOrHTTPS()) continue;
-      const auto* imported_title = entry->FindString("title");
-      const auto title = base::UTF8ToUTF16(imported_title && !imported_title->empty() ? *imported_title : url.host());
-      if (*category == "bookmarks") {
-        const bookmarks::BookmarkNode* parent = bookmarks->other_node();
-        if (const auto* folders = entry->FindList("folders")) {
-          for (const auto& part : *folders) {
-            if (!part.is_string() || part.GetString().empty()) continue;
-            const auto folder = base::UTF8ToUTF16(part.GetString());
-            const bookmarks::BookmarkNode* next = nullptr;
-            for (const auto& child : parent->children()) {
-              if (child->is_folder() && child->GetTitle() == folder) {
-                next = child.get();
-                break;
-              }
-            }
-            parent = next ? next : bookmarks->AddFolder(parent, parent->children().size(), folder);
-          }
-        }
-        const auto existing = bookmarks->GetNodesByURL(url);
-        if (std::ranges::any_of(existing, [parent](const auto& node) { return node->parent() == parent; })) continue;
-        bookmarks->AddURL(parent, parent->children().size(), title, url);
-        ++added;
-      } else if (*category == "tabs") {
-        int existing = TabStripModel::kNoTab;
-        for (int i = 0; i < strip->count(); ++i) {
-          if (strip->GetWebContentsAt(i)->GetVisibleURL() == url) { existing = i; break; }
-        }
-        const bool pinned = entry->FindBool("pinned").value_or(false);
-        if (existing != TabStripModel::kNoTab) {
-          if (pinned && !strip->IsTabPinned(existing)) { strip->SetTabPinned(existing, true); ++added; }
-          continue;
-        }
-        chrome::AddTabAt(browser, url, -1, false, std::nullopt, pinned);
-        ++added;
-      } else if (history_service) {
-        const auto time = base::Time::FromSecondsSinceUnixEpoch(entry->FindDouble("time").value_or(0));
-        if (time < base::Time::Now() - base::Days(90) || time > base::Time::Now() + base::Days(1)) continue;
-        const auto key = base::NumberToString(base::PersistentHash(url.spec()));
-        const double stamp = time.InSecondsFSinceUnixEpoch();
-        if (journal->Get().FindDouble(key).value_or(0) >= stamp) continue;
-        journal->Get().Set(key, stamp);
-        auto& row = visits.emplace_back(url);
-        row.set_title(title);
-        row.set_last_visit(time);
-        row.set_visit_count(std::clamp(entry->FindInt("visits").value_or(1), 1, 1000000));
-        ++added;
-      }
-    }
-    if (!visits.empty()) history_service->AddPagesWithDetails(visits, history::SOURCE_OS_MIGRATION_IMPORTED);
-    return Ok(base::Value(added));
-  }
-  if (name == "setup.openImportTool") {
-    if (browser->GetProfile()->IsOffTheRecord()) return Error("Import needs a regular Merlin profile");
-    const auto* category = args->FindString("category");
-    if (!category || (*category != "passwords" && *category != "bookmarks"))
-      return Error("Unknown file importer");
-    NavigateParams params(browser->GetProfile(),
-        GURL(*category == "passwords" ? "chrome://password-manager/settings" : "chrome://settings/importData"),
-        ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-    params.disposition = WindowOpenDisposition::kNewPopup;
-    params.window_action = NavigateParams::WindowAction::kShowWindow;
-    Navigate(&params);
-    return Ok();
-  }
-  if (name == shell::method::kWelcomeAdvance) {
-    const auto* next = args->FindString("next");
-    if (!next || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL)
-      return Error("Setup needs a normal browser window");
-    if (*next != "tutorial" && state->welcome.empty()) return Error("Setup has closed");
-    const GURL page = TutorialURL();
-    int lesson = FindTab(strip, &state->lesson_tab);
-    if (lesson >= 0 && strip->GetWebContentsAt(lesson)->GetVisibleURL().GetWithoutRef() != page)
-      lesson = -1;  // The user navigated away. Leave that tab alone.
-    if (lesson < 0 && page.is_valid() && state->lesson_tab.empty() &&
-        (state->welcome == "practice" || state->welcome == "ready")) {
-      // Reconnect to a lesson tab restored with an interrupted setup.
-      for (int i = 0; i < strip->count(); ++i) {
-        if (strip->GetWebContentsAt(i)->GetVisibleURL().GetWithoutRef() == page) {
-          lesson = i;
-          break;
-        }
-      }
-    }
-    if (*next == "tutorial") {
-      if (!page.is_valid()) return Error("The keyboard tutorial is missing from this build");
-      if (state->welcome.empty()) state->replaying_lesson = true;
-      if (lesson < 0) {
-        chrome::AddTabAt(browser, page, -1, true);
-        lesson = strip->active_index();
-        if (lesson < 0) return Error("The lesson could not open");
-      } else {
-        strip->ActivateTabAt(lesson);
-        if (state->welcome != "practice")
-          strip->GetWebContentsAt(lesson)->GetController().LoadURL(page, content::Referrer(), ui::PAGE_TRANSITION_TYPED, {});
-      }
-      state->lesson_tab = TabId(strip->GetTabAtIndex(lesson));
-      state->SetWelcome("practice");
-      if (strip->GetWebContentsAt(lesson)->GetVisibleURL().ref() == "complete")
-        state->SetWelcome("ready");
-    } else if (*next == "setup") {
-      if (const Dict* progress = args->FindDict("progress")) {
-        const auto* screen = progress->FindString("screen");
-        const auto* source = progress->FindString("source");
-        const auto* favorites = progress->FindList("favorites");
-        if (!screen || screen->empty() || screen->size() > 32 ||
-            !source || source->size() > 24 || !progress->FindBool("custom") ||
-            !favorites || favorites->size() > 12 ||
-            std::ranges::any_of(*favorites, [](const base::Value& id) {
-              return !id.is_string() || id.GetString().size() > 24;
-            })) {
-          return Error("Invalid setup progress");
-        }
-        browser->GetProfile()->GetPrefs()->SetDict("merlin.shell.setup",
-            Dict().Set("screen", *screen).Set("source", *source)
-                .Set("custom", *progress->FindBool("custom"))
-                .Set("favorites", favorites->Clone()));
-      }
-      state->SetWelcome("setup");
-    } else if (*next == "appearance" || *next == "workspace" || *next == "ready") {
-      state->SetWelcome(*next);
-    } else if (*next == "browse" || *next == "import") {
-      auto* lesson_contents = lesson >= 0 ? strip->GetWebContentsAt(lesson) : nullptr;
-      if (!state->replaying_lesson) {
-        const auto ids = browser->GetProfile()->GetPrefs()->GetDict("merlin.shell.setup").Clone();
-        AddSetupFavorites(browser, ids.FindList("favorites"));
-      }
-      state->SetWelcome("");
-      state->lesson_tab.clear();
-      state->replaying_lesson = false;
-      if (*next == "import") chrome::AddTabAt(browser, GURL("chrome://settings/importData"), -1, true);
-      if (lesson >= 0) {
-        if (strip->count() == 1) chrome::AddTabAt(browser, GURL("about:blank"), -1, true);
-        // Adding a tab can change indexes (new-tabs-at-top).
-        for (int i = 0; i < strip->count(); ++i) {
-          if (strip->GetWebContentsAt(i) == lesson_contents) {
-            strip->CloseWebContentsAt(i, TabCloseTypes::CLOSE_NONE);
-            break;
-          }
-        }
-      }
-    } else {
-      return Error("Unknown setup action");
-    }
-    state->Changed();
-    return Ok();
-  }
   if (name == shell::method::kShellReport) {
     // The interface showed its first snapshot, or its error boundary caught
     // a failure. Logged, so a report or a crash log has it.
@@ -1421,7 +1164,7 @@ char* Call(const char* window, const char* method, const char* json) {
     }
     const int opener = FindTab(strip, args->FindString("opener"));
     auto group = opener < 0 ? std::nullopt : strip->GetTabGroupForTab(opener);
-    if (opener >= 0 && !group && SetupFlag(@"MerlinShell.groupLinkTabs") &&
+    if (opener >= 0 && !group && ShellFlag(@"MerlinShell.groupLinkTabs") &&
         !strip->IsTabPinned(opener) && !strip->GetSplitForTab(opener)) {
       group = strip->AddToNewGroup({opener});
     }
@@ -2185,7 +1928,7 @@ bool HandleShellModifiedLink(BrowserWindowInterface* browser,
     return false;
   auto* state = FindWindow(WindowId(browser).c_str());
   auto* strip = browser->GetTabStripModel();
-  if (!state || !state->welcome.empty() || strip->GetActiveWebContents() != source ||
+  if (!state || strip->GetActiveWebContents() != source ||
       state->last_link_click.is_null() || base::TimeTicks::Now() - state->last_link_click > base::Seconds(1))
     return false;
   constexpr int keys = blink::WebInputEvent::kShiftKey | blink::WebInputEvent::kAltKey |
@@ -2199,7 +1942,7 @@ bool HandleShellModifiedLink(BrowserWindowInterface* browser,
   }
   const int at = strip->active_index();
   if (background && pressed == blink::WebInputEvent::kMetaKey &&
-      SetupFlag(@"MerlinShell.groupLinkTabs") && at >= 0 && !strip->IsTabPinned(at) &&
+      ShellFlag(@"MerlinShell.groupLinkTabs") && at >= 0 && !strip->IsTabPinned(at) &&
       !strip->GetSplitForTab(at) && !strip->GetTabGroupForTab(at)) {
     strip->AddToNewGroup({at});
     state->last_link_click = base::TimeTicks();
@@ -2218,7 +1961,7 @@ bool PeekShellOptionDownload(BrowserWindowInterface* browser,
 }
 bool ReopenTabWithUndo(BrowserWindowInterface* browser) {
   return Enabled() && browser && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-      SetupFlag(@"MerlinShell.undoReopensTab");
+      ShellFlag(@"MerlinShell.undoReopensTab");
 }
 void KeepSharedTabsOnWindowClose(BrowserWindowInterface* browser) {
   if (!Enabled() || browser_shutdown::IsTryingToQuit()) return;

@@ -20,7 +20,7 @@ struct Pictures {
 impl Global for Pictures {}
 
 /// Decoded pictures at least this large (a 128-pixel square: the start
-/// page's falcons and grain, the welcome screen's snowfield) keep one copy,
+/// page's falcons and grain) keep one copy,
 /// in the window's atlas, once drawn. Smaller ones, drawn in every window,
 /// stay decoded.
 const LARGE_PICTURE_BYTES: usize = 64 * 1024;
@@ -30,8 +30,7 @@ const LARGE_PICTURE_BYTES: usize = 64 * 1024;
 ///
 /// A large picture is handed out decoded the first time only: the cache
 /// keeps a stand-in with the same ID and size but no pixels, so once the
-/// window has drawn it into its atlas the picture is not held twice (the
-/// welcome screen's snowfield and poster are about 14 MB decoded). A
+/// window has drawn it into its atlas the picture is not held twice. A
 /// window that has not drawn it decodes it again.
 pub fn picture(name: &'static str, bytes: &'static [u8], ink: Option<Rgba>, cx: &mut App) -> Option<Arc<RenderImage>> {
     let key = (name, ink.map(|c| [c.r, c.g, c.b, (c.a * 255.0) as u8]));

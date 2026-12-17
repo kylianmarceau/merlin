@@ -20,8 +20,8 @@ what each release is checked for by hand.
 | State | `crates/merlin-state` | A store per window, its actions, validated snapshots and the rules for which overlays show; no GPUI |
 | Look | `crates/merlin-theme`, `crates/merlin-ui` | Tokens, motion and palette; the component library ([DESIGN.md](crates/merlin-ui/DESIGN.md)) |
 | AppKit | `crates/merlin-macos` | Native views, menus, SF Symbols, glass, user defaults (`MerlinShell.*`) |
-| Swift | `native/` | WebKit pages and picture in picture, browser import, the update installer, the onboarding film and the Dock tile plug-in, built into `libMerlinNative.a` |
-| Resources | `assets/`, `resources/` | Pictures compiled into the shell; the app icons, the film, fonts and the privacy manifest the app bundle carries |
+| Swift | `native/` | WebKit pages and picture in picture, the update installer and the Dock tile plug-in, built into `libMerlinNative.a` |
+| Resources | `assets/`, `resources/` | Pictures compiled into the shell; the app icons and the privacy manifest the app bundle carries |
 
 Chromium remains responsible for process startup and the event loop. The
 shell must not call `NSApplicationMain` or install a competing delegate.
@@ -158,8 +158,6 @@ by hand, on the packaged app, what neither can see:
   before-unload dialogs, downloads, password and address save offers,
   translation, extension actions.
 - Settings and config saving, history paging, bookmark folders and moves.
-- Onboarding: the film, its sound, setup's import from another browser, the
-  default-browser step and the CLI link.
 - Updates: Check Now and Update and Restart from a beta to the next.
 
 Source and syntax checks cannot establish that these work at runtime. Compare

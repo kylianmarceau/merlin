@@ -1,5 +1,5 @@
 //! Surfaces (`Panel.tsx`, `PopoverSurface.tsx`, `Glass.tsx`,
-//! `GlassFill.tsx`, `Plate.tsx`, `Layer.tsx`): raised panels with real
+//! `GlassFill.tsx`, `Layer.tsx`): raised panels with real
 //! shadows, Liquid Glass or a solid panel as Settings › Appearance says,
 //! vibrancy, and the overlay layers.
 
@@ -48,7 +48,7 @@ pub fn drop_shadow(elevation: Elevation, theme: &Theme) -> Vec<BoxShadow> {
     shadow_of(elevation.shadow(), theme.colors.get(Role::ShadowColor), theme.dark())
 }
 
-/// A shadow in any colour, for drawings drawn to scale (`Plate.tsx`).
+/// A shadow in any colour.
 pub fn shadow_of(drop: shadow::Shadow, tint: Rgba, dark: bool) -> Vec<BoxShadow> {
     if drop.opacity <= 0.0 {
         return Vec::new();
@@ -330,19 +330,6 @@ impl RenderOnce for Panel {
         }
         panel.children(self.children)
     }
-}
-
-/// A rounded surface with a shadow at any size and colour, for drawings
-/// drawn to scale such as Setup's preview window (`Plate.tsx`).
-pub fn plate(fill: Rgba, radius: f32, edge: Option<(Rgba, f32)>, drop: Option<(shadow::Shadow, Rgba)>) -> Div {
-    let mut plate = div().relative().bg(color(fill)).rounded(pt(radius));
-    if let Some((line, width)) = edge {
-        plate = plate.border(pt(width)).border_color(color(line));
-    }
-    if let Some((drop, tint)) = drop {
-        plate = plate.shadow(shadow_of(drop, tint, false));
-    }
-    plate
 }
 
 /// macOS vibrancy behind its children (`Glass.tsx`): the desktop through

@@ -46,24 +46,19 @@ plistlib.dump({
     'CFBundleVersion': '1',
     'LSMinimumSystemVersion': '14.0',
     'NSPrincipalClass': 'NSApplication',
-    'ATSApplicationFontsPath': 'OnboardingFonts',
     'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True,
                                'NSExceptionDomains': {'localhost': {'NSExceptionAllowsInsecureHTTPLoads': True}}},
 }, open(sys.argv[1], 'wb'))
 PY
-# The pictures, film, fonts and privacy manifest the app carries.
-onboarding=shell/resources/Onboarding
-for resource in shell/resources/AppIcons/*.png "$onboarding/MerlinTutorial.html" "$onboarding/OnboardingFonts" \
-    "$onboarding"/Merlin{Alpenglow,Aurora}.jpg "$onboarding/PageDissolve.msl" \
-    "$onboarding"/MerlinFlight.{grains,contour,jpg,basin.jpg,basin-wide.jpg,ridge.jpg,far.jpg,sdf,terrain,msl,mp4,m4a} \
-    shell/resources/PrivacyInfo.xcprivacy; do
+# The app icons and privacy manifest the app carries.
+for resource in shell/resources/AppIcons/*.png shell/resources/PrivacyInfo.xcprivacy; do
   ditto "$resource" "$APP/Contents/Resources/${resource##*/}"
 done
 # Packaging needs the shell's symbols for crash reports (scripts/match_dsyms.py).
 xcrun dsymutil "$APP/Contents/MacOS/Merlin" -o "$APP.dSYM"
 # The Dock tile plug-in that keeps the chosen app icon after Merlin quits.
 shell/native/docktile/build.sh "$APP"
-# The setup assistant installs a link to this bundled, signed CLI.
+# The bundled, signed CLI (docs/RELEASE.md, Install the CLI).
 cli_target="$TARGET/merlin-cli"
 CARGO_PROFILE_RELEASE_DEBUG=1 cargo build --locked --release -p merlin --target-dir "$cli_target"
 install -m 755 "$cli_target/release/merlin" "$APP/Contents/Helpers/merlin"

@@ -3,7 +3,6 @@
 //! address field's loading bar and the shake of refused input.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, Hsla, PathBuilder, Pixels, Role as AxRole, SharedString, Window, canvas, div, fill,
@@ -476,29 +475,6 @@ impl Refusals {
     pub fn again(&mut self) {
         self.count += 1;
     }
-}
-
-/// When a page turn started, so the new screen slides in (`PageTurn.tsx`).
-pub fn page_turn(
-    id: impl Into<ElementId>,
-    page: SharedString,
-    backwards: bool,
-    child: impl IntoElement,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui::Div {
-    use merlin_theme::motion::{curve, duration};
-    let theme = theme(cx);
-    let since = use_since(id, page, true, window, cx);
-    let length = if theme.reduce_motion { Duration::ZERO } else { duration::SETUP };
-    let t =
-        since.map_or(1.0, |elapsed| if length.is_zero() { 1.0 } else { (elapsed.as_secs_f64() / length.as_secs_f64()).min(1.0) });
-    if t < 1.0 {
-        window.request_animation_frame();
-    }
-    let eased = curve::ENTER.ease(t) as f32;
-    let offset = if backwards { -space::SM } else { space::SM } * (1.0 - eased);
-    div().flex_1().overflow_hidden().child(div().size_full().relative().left(pt(offset)).opacity(eased).child(child))
 }
 
 #[cfg(test)]
