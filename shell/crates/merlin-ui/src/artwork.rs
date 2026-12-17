@@ -19,9 +19,11 @@ struct Pictures {
 
 impl Global for Pictures {}
 
-/// Decoded pictures at least this large (about a 512-pixel square) keep
-/// one copy, in the window's atlas, once drawn.
-const LARGE_PICTURE_BYTES: usize = 1 << 20;
+/// Decoded pictures at least this large (a 128-pixel square: the start
+/// page's falcons and grain, the welcome screen's snowfield) keep one copy,
+/// in the window's atlas, once drawn. Smaller ones, drawn in every window,
+/// stay decoded.
+const LARGE_PICTURE_BYTES: usize = 64 * 1024;
 
 /// The picture `bytes` (a PNG or JPEG), named `name`, in `ink` when given:
 /// every pixel takes the ink's colour and keeps its own alpha.
