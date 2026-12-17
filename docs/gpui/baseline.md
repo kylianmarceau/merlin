@@ -231,6 +231,52 @@ same candidate with GPUI's window state written every second read it at
 177.3 and 177.5 MiB, so the next runs check whether that writer is what
 let the window park.
 
+### Gate 5, fifth pair, 2026-12-17 (`reports/gpui/gate5h-rn`, `gate5h-gpui`)
+
+The candidate at `820114e`, which marks a parked window's spent drawables
+volatile:
+
+| Measurement | 0.5.36 | GPUI |
+|---|---:|---:|
+| Warm launch, median (p95) | 763 ms (812) | 689 ms (755) |
+| Memory at rest, welcome screen | 254.0 MiB | 257.4 MiB |
+| Memory at rest, after the New Tab entrance | 173.0 MiB | 177.4 MiB |
+| Idle CPU after the New Tab entrance | 0.52% | 0.54% |
+| Tab switch, median (p95) | 18 ms (27) | 19 ms (27) |
+| Memory with 100 tabs | 2,383.7 / 2,398.6 MiB | 2,332.9 / 2,338.7 MiB |
+| 15 minutes after closing 99 tabs | 389.9 MiB | 334.9 MiB |
+
+Key to field, `probe_keys.py` against the same package: median 29.7 ms
+(p95 48.1), key to text 3.3 ms.
+
+How the New Tab gap closed, from the runs in `reports/gpui/*-gpui-*`:
+
+- With GPUI's state written only when a reading asks
+  (`MERLIN_BENCH_GPUI_STATE=request`), the window had parked, 1 by 1 and
+  7.4 s after its last frame, in every run, yet still owned two or three
+  full-window drawables (42 MiB "owned unmapped" in `vmmap`) in about four
+  runs in five. Flushing the transaction, waking the app after parking and
+  detaching the display link did not change that.
+- Marking the drawables volatile did: they no longer count against the
+  app. Core Animation drew into four to seven distinct surfaces before a
+  park although it hands out three at once, so the renderer remembers
+  their IDs, not the last three, and keeps them across parks.
+- The frame on screen has to stay: emptying it turned the parked window
+  magenta.
+
+What is left at New Tab, by region against React's: the frame on screen
+(IOSurface, 14 MiB) and about 5 MiB of Metal resources, where React keeps
+about 15 MiB of Core Animation backing ("Untagged" and "CoreAnimation").
+On the welcome screen the settled readings were 253.7 to 258.0 MiB across
+short runs; the higher ones had redrawn about 31 s after launch and kept
+about 4 MiB more of the allocator's heap.
+
+`test_extensions` cannot start on this Mac at the moment: its copy, run
+from the temporary folder, blocks in `open()` on the fixture's
+`manifest.json` under `~/Documents`, waiting on macOS's privacy check for
+the Documents folder, which a background test app never shows. The other
+221 tests pass (15 skipped).
+
 **Key press to field** (`tests/e2e/probe_keys.py`, twenty presses, `:` at
 the page to the command field taking keys, then a key to it showing):
 

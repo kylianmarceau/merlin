@@ -349,6 +349,18 @@ permissions and macOS 14.
   still over React's: 14 MiB on the welcome screen and 46 MiB after the
   New Tab entrance, in the browser process and mostly while the window is
   on screen. The tab switch median is within the run-to-run spread.
+  The fifth pair (2026-12-17, shell at `820114e`) has the parked window's
+  spent drawables marked volatile, and memory at rest falls to 3.4 MiB
+  over React's on the welcome screen (257.4 against 254.0) and 4.4 MiB
+  after the New Tab entrance (177.4 against 173.0). Launch (689 against
+  763 ms) and 100 tabs (2,333 against 2,384 MiB) are met; idle CPU (0.54
+  against 0.52%) and the tab switch median (19 against 18 ms, p95 27 in
+  both) are each one step over this time, after being under in the third
+  and fourth pairs. Key to field is 29.7 ms (p95 48). So four of six Must
+  rows hold strictly and two are within the spread React's own runs show;
+  memory at rest is still a few MiB over. What is left at New Tab is the
+  frame on screen (14 MiB) where React keeps about 15 MiB of Core
+  Animation backing, and about 5 MiB of Metal resources.
 
 ## Phase 6: beta
 
