@@ -57,28 +57,28 @@ without modifying the checkout. The overlay installer uses the same helper to
 handle already-applied and overlapping patches while preserving unrelated
 checkout changes; it fails on conflicts rather than resetting files.
 
-### Window, ownership and the React shell
+### Window, ownership and the shell
 
 | Patch | Purpose |
 |---|---|
 | 0001 `embedder-window-features-own-modal-browser` | `EmbedderBrowserWindowFeatures` owns one `ModalBrowserController` per normal window, Chromium's hook for embedders |
 | 0012 `merlin-cmd-s-hides-tabs` | Save Page As moves to Shift-Command-S, so Command-S reaches the window, which hides the tabs |
-| 0067 `merlin-shell-api` | Exports `MerlinEngineGetAPI` from the framework (the C ABI in `packages/engine/include`) and registers the `merlin.shell.appearance` pref |
-| 0068 `merlin-react-window` | Normal and pop-up windows are a React window without `BrowserView` (`CreateReactBrowserWindow`); the controller is created in `InitPostWindowConstruction` |
-| 0069 `merlin-react-permissions` | Permission prompts in React windows go to the shell's prompt instead of a Views bubble |
+| 0067 `merlin-shell-api` | Exports `MerlinEngineGetAPI` from the framework (the C ABI in `shell/include`) and registers the `merlin.shell.appearance` pref |
+| 0068 `merlin-react-window` | Normal and pop-up windows are a shell window without `BrowserView` (`CreateReactBrowserWindow`, `merlin_shell_window_mac.mm`); the controller is created in `InitPostWindowConstruction` |
+| 0069 `merlin-react-permissions` | Permission prompts in shell windows go to the shell's prompt instead of a Views bubble |
 | 0070 `merlin-react-script-dialogs` | `alert`/`confirm`/`prompt` and before-unload dialogs go to the shell |
 | 0071 `merlin-react-passwords` | Save and update password offers go to the shell (the window has no toolbar to anchor a bubble) |
 | 0072 `merlin-react-no-side-panel` | Reading mode and toasts take their no-side-panel paths instead of failing a check when a window closes |
-| 0073 `merlin-shell-pages` | `ShowSettings`, `ShowHistory`, `ShowDownloads` and `ShowBookmarkManager` open the React panels; typed `chrome://` URLs still open Chromium's pages |
-| 0074 `merlin-react-prewarm` | With `MERLIN_PREWARM=1`, the React host starts loading in `PostCreateThreads`; off by default (measured slower) |
-| 0075 `merlin-react-window-no-first-frame-wait` | The window shows when React has drawn, without waiting for an empty compositor frame |
+| 0073 `merlin-shell-pages` | `ShowSettings`, `ShowHistory`, `ShowDownloads` and `ShowBookmarkManager` open the shell's panels; typed `chrome://` URLs still open Chromium's pages |
+| 0074 `merlin-react-prewarm` | With `MERLIN_PREWARM=1`, the shell starts loading in `PostCreateThreads`; off by default (measured slower) |
+| 0075 `merlin-react-window-no-first-frame-wait` | The window shows when the shell has drawn, without waiting for an empty compositor frame |
 | 0076 `merlin-spare-page-compositor` | Keeps one page compositor ready, so a tab switch doesn't create one |
 | 0077 `merlin-auto-pip-pref` | Registers the "float videos when you switch tabs" pref (`merlin_auto_pip.h`) |
 | 0078 `merlin-rounded-pip-window` | Rounds the frameless picture-in-picture window and its shadow |
 | 0093 `merlin-auto-pip-page-visibility` | Automatic picture in picture follows the shell's page visibility (`merlin_auto_pip.cc`) instead of Chromium's tab and occlusion signals, and reports whether a page was asked to float |
 | 0097 `merlin-instant-pip-window` | The floating video window appears at once on macOS, without Chromium's half-second fade-in |
 | 0098 `merlin-site-boundary` | Exposes Chromium’s public suffix comparison for WebKit popup routing |
-| 0094 `merlin-no-reading-mode-voices` | The React shell doesn't register the component with reading mode's voices (`WasmTtsEngine`, about 23 MB): it has no reading mode (0072) |
+| 0094 `merlin-no-reading-mode-voices` | The shell doesn't register the component with reading mode's voices (`WasmTtsEngine`, about 23 MB): it has no reading mode (0072) |
 
 ### Name, icons and visible strings
 
@@ -102,10 +102,10 @@ revision in the pinned tree's DEPS, never an unrelated DevTools HEAD.
 
 ### Chromium's own surfaces (Views and WebUI)
 
-These restyle surfaces the React shell does not replace: Chromium's internal
+These restyle surfaces the shell does not replace: Chromium's internal
 `chrome://` pages, app and DevTools windows, menus and bubbles Chromium still
 draws, the fullscreen exit bubble and picture in picture. They also apply in
-upstream browser tests, which run without the React shell.
+upstream browser tests, which run without the shell.
 
 | Patch | Purpose |
 |---|---|
@@ -220,7 +220,7 @@ the Mac plugged in, and never run two builds against one output directory.
    which rebuilding alone won't fix. If Rust or FFI compilation fails,
    compare the vendored `cxx` version with the Cargo pin.
 4. Re-read the APIs in [ARCHITECTURE.md](ARCHITECTURE.md) ("Chromium entry points used") and
-   the `BrowserWindow` overrides in `merlin_react_window_mac.mm`: upstream
+   the `BrowserWindow` overrides in `merlin_shell_window_mac.mm`: upstream
    adds and removes `BrowserWindow` methods often, and `OpenGURL` is marked
    for removal.
 5. Run `scripts/check.sh`, then the ad-blocker suite
@@ -228,11 +228,11 @@ the Mac plugged in, and never run two builds against one output directory.
    (`scripts/run_browser_tests.sh 'BrowserViewTest.*:BrowserCommandsTest.*:BrowserCommandControllerBrowserTest.*'`,
    then `scripts/run_browser_tests.sh 'FindInPageControllerTest.*'`). The
    runner adds `--modal-browser-upstream-defaults` for upstream suites.
-6. Build the release engine (`scripts/build_release.sh`), rebuild the React
-   host (`scripts/build_react_shell.sh`), assemble them
-   (`apps/browser/README.md`) and run `scripts/run_e2e_tests.sh` against the
-   assembled app. Then work through the release checklist in
-   `apps/browser/README.md` for what the end-to-end tests can't see.
+6. Build the release engine (`scripts/build_release.sh`), rebuild the shell
+   (`scripts/build_gpui_shell.sh`), assemble them
+   ([shell/README.md](../shell/README.md)) and run `scripts/run_e2e_tests.sh`
+   against the assembled app. Then work through the release checklist in
+   [shell/README.md](../shell/README.md) for what the end-to-end tests can't see.
 7. Record the build and results, then commit the pin, patch and API
    refreshes and the documentation as "Rebase onto <version>".
 

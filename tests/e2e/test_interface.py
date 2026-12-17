@@ -1,9 +1,9 @@
 """The window's interface recovers when it fails (7.1, M34).
 
-test.shell (shell-call only, never React) makes the interface fail on
-purpose: while drawing, which the window's error boundary catches, or from a
-timer, outside React, which React Native reports as fatal and the host
-answers by reloading the shared bridge. Each window's root reports when it
+test.shell (shell-call only) makes the interface fail on purpose: while
+drawing, which the window's error boundary catches, or from a timer,
+outside drawing, which the shell answers by rebuilding every window (the
+React Native host reloaded its shared bridge). Each window's root reports when it
 has drawn from the browser's state ("ready") and when its boundary caught a
 failure, and test.shell's state reads those counts back.
 """
@@ -70,8 +70,7 @@ class InterfaceRecoveryTest(MerlinTestCase):
     def test_a_failure_outside_react_reloads_the_bridge_instead_of_ending_merlin(self):
         tabs = self.tabs()
         ready = self.drawn()
-        # Without the host's fatal handler, React Native's release build
-        # raises an exception here, and the browser quits.
+        # Without the shell's recovery, a panic here would end the browser.
         self.ok("test.shell", {"action": "throwInTimer"})
         self.wait(lambda: all(self.state()["windows"][id]["ready"] > count for id, count in ready.items()),
                   "the interface to come back after the bridge reloads", timeout=30)

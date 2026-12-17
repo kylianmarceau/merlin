@@ -7,19 +7,17 @@ suite covers it, is in [CAPABILITIES.md](CAPABILITIES.md).
 
 | Command | Needs | What it proves |
 |---|---|---|
-| `scripts/check.sh` | Rust, Python, Node and pnpm, network | Everything below that needs no Chromium checkout: `cargo fmt`, Clippy with warnings as errors, the Rust core and bridge tests, the C++ router harness, the same three for the GPUI shell's workspace in `shell/` (its state rules, theme, components and the `merlin-ui` conventions test), `pnpm ui:check` and `ui:test`, the Python tool tests, page scripts parse, visual identity boundaries, bundled filter-list integrity, and that every patch applies to the pinned Chromium files. CI runs this same script on every push and pull request |
-| `pnpm ui:check` | Node, pnpm | Shell ABI headers match the overlay copies; TypeScript compiles |
-| `pnpm ui:test` | Node, pnpm | Shell state, protocol validation, design conventions (no colour, size or timing literals, no React Native shadows or `Modal`, imports only downwards) |
+| `scripts/check.sh` | Rust, Xcode's Metal toolchain, Python, Node (to parse scripts), network | Everything below that needs no Chromium checkout: `cargo fmt`, Clippy with warnings as errors, the Rust core and bridge tests, the C++ router harness, the same three for the GPUI shell's workspace in `shell/` (its state rules, protocol, theme, components and the `merlin-ui` conventions test: no colour, size or timing literals outside the theme, crates depending only downwards), the shell's ABI headers matching the overlay copies, the Python tool tests, page scripts parse, visual identity boundaries, bundled filter-list integrity, and that every patch applies to the pinned Chromium files. CI runs this same script on every push and pull request |
 | `cargo test --workspace` | Rust, Xcode's clang | The Rust core (modes, keys, commands, config, palette, hints, workspaces, `browserctl` protocol), the cxx bridge, and the C++ router harness below |
 | `python3 -m unittest discover -s scripts -p 'test_*.py'` | Python | Assembly refuses stale or colliding inputs, build stamps and dSYM matching, shipped notices, the shell vocabulary, the upstream checker |
 | `scripts/fuzz.sh` | Rust | The core's parsers (JSON, `config.toml`, the `browserctl` protocol, key notation, `:open` targets) never panic on any input, and what they accept reads back the same. CI runs each target for 60 seconds a day; `cargo test` runs the same checks over seeds and mutations. See [fuzz/README.md](../fuzz/README.md) |
 | `out/Release/modal_browser_unittests` | Chromium checkout | The parts of the overlay that need only `//base`: `config.toml` changes run read, change, write as one step on one sequence, so options set at once all land; a whole-file save from an older revision is refused; `SetOption` keeps the rest of the file |
 | `scripts/run_browser_tests.sh` | Chromium build with `merlin_adblock_browser_tests` or `browser_tests` | The ad blocker's browser tests inside Chromium. The aggregate executable also runs upstream suites under Chromium's defaults. |
 | `scripts/run_e2e_tests.sh` | Assembled `Merlin.app` | Tests through the real app: keys and modes, input methods and dead keys, hints, tabs and splits, config, `browserctl` and workspaces, private windows, session restore and crash recovery, the interface recovering from its own failures, the editor, downloads, prompts and page dialogs, the address field and site panel, ad blocking in each of its states, lean defaults, groups, Peek, WebKit tabs, picture in picture (opt-in) and identity. See [tests/e2e/README.md](../tests/e2e/README.md) |
-| Release checklist | Assembled app, by hand | React surfaces the end-to-end tests can't see (`apps/browser/README.md`, "Release checklist") and the install test in [RELEASE.md](RELEASE.md) and [install-qualification.md](install-qualification.md) |
+| Release checklist | Assembled app, by hand | Shell surfaces the end-to-end tests can't see ([shell/README.md](../shell/README.md), "Release checklist") and the install test in [RELEASE.md](RELEASE.md) and [install-qualification.md](install-qualification.md) |
 
 The desktop checklist covers visual layout, keyboard focus and spoken
-VoiceOver across the React surfaces. The release performance suite below
+VoiceOver across the shell's surfaces. The release performance suite below
 also exercises a loaded 100-tab session.
 
 ### Onboarding fixtures
@@ -54,11 +52,11 @@ node scripts/final_bench/bench.mjs --suites release --browsers merlin \
 
 `results.jsonl` records the app’s assembly commit and binary UUIDs, hardware,
 OS and power settings. Launch samples distinguish the first visible window,
-page first contentful paint and React’s first content. The React timestamp
+page first contentful paint and the shell's first content. The shell's timestamp
 starts at process creation. The first two start at the launch request.
 The first launch uses a new profile. Subsequent launches reuse it with
 one saved fixture tab and open a fresh URL. Each result records the page count.
-The output directory keeps each launch trace. If React omits a milestone the
+The output directory keeps each launch trace. If the shell omits a milestone the
 runner records a null value, completes the other measurements and reports
 the affected launch passes with a failing exit status.
 

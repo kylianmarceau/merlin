@@ -1,7 +1,10 @@
 # Merlin shell design
 
-How the React Native shell looks and moves, and the rules that keep it
-consistent. `src/conventions.test.ts` enforces the rules marked **(tested)**.
+How Merlin's shell looks and moves, and the rules that keep it consistent.
+`tests/conventions.rs` enforces the rules marked **(tested)**. Token,
+helper and component names are the React shell's, as the Rust ports'
+comments cite them: `merlin-theme` holds the tokens (`tokens.rs`,
+`palette.rs`, `chrome.rs`, `motion.rs`) and `merlin-ui` the components.
 
 ## Look: Tide
 
@@ -109,7 +112,7 @@ The stored accent names predate Tide and stay as the browser saves them:
   stronger. The sidebar puts a split's rows on the same pill.
   Dragging a tab, or a split as a whole, reorders it within its group a
   cell at a time and never into a split, the joined shape following it
-  (`stripLayout.ts`); pulled down past the strip it leaves the tabs, fading
+  (`merlin-state`'s `strip_layout.rs`); pulled down past the strip it leaves the tabs, fading
   while the others close up (see Tab drops).
   The command menu, Library, Settings and Downloads stay visible on the
   right. Downloads sits last so its panel hangs at the window's right edge.
@@ -126,7 +129,7 @@ The stored accent names predate Tide and stay as the browser saves them:
   86% white and draws ink from the same hue; *Vivid* darkens it until white
   text reaches 4.5:1; *White* ignores it. New tab and crashed pages are
   always white. "Tint the window with the site colour" replaces the
-  workspace tint of the shell too. `siteChrome()` in tokens.ts turns the
+  workspace tint of the shell too. `siteChrome()` (`merlin-theme`'s `chrome.rs`) turns the
   colour into roles that `PaletteScope` patches over the toolbar and the
   active tab, so components still only name roles.
 - **New tab page** keeps the search card just above the center of the viewport.
@@ -200,8 +203,8 @@ The stored accent names predate Tide and stay as the browser saves them:
 
 ## Surfaces
 
-Every raised surface is a `Panel`: one fill, a hairline edge and a native layer
-shadow. React Native's shadow props do nothing on macOS views. **(tested)**
+Every raised surface is a `Panel`: one fill, a hairline edge and a shadow
+from the surfaces, never one set by a component. **(tested)**
 Glass panels follow Settings › Appearance › Interface style:
 with **Glass** (macOS 26 and later) they are macOS Liquid Glass
 (`PopoverSurface`, drawn by the native `PopoverBubble`), with no extra edge
@@ -284,7 +287,7 @@ search field under it. Its history folds repeat visits to the same page
 within half an hour (a redirect, a reload) into one row (`foldRepeats`).
 
 Overlays are layers inside the window, never separate windows: content <
-sheets < dialogs < popovers < download activity. `Modal` is not used. **(tested)**
+sheets < dialogs < popovers < download activity.
 
 ## Which surface to use
 
@@ -324,7 +327,7 @@ directly. **(tested)**
 
 ## Colour
 
-Colours are named roles in `src/components/ui/tokens.ts`. Light mode uses
+Colours are named roles in `merlin-theme`'s `palette.rs`. Light mode uses
 sage-tinted neutrals and a workspace-tinted window. Dark mode uses neutral
 greys for its surfaces, with workspace colours for accents. Use
 roles by purpose: `textPrimary`/`textSecondary`/`textTertiary` for text,
@@ -349,7 +352,7 @@ size and space only with tokens. **(tested)**
 
 ## Motion
 
-All timings live in `src/components/ui/motion.ts`. **(tested)**
+All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
 
 - Popovers: 150 ms in with `curve.enter`, 100 ms out with `curve.exit`, from
   96% scale and 4 pt above.
@@ -422,18 +425,18 @@ history rows ask for a page's icon by its address (`favicons.page`,
 ## Code layout
 
 ```
-src/lib/          plain helpers (formatting, prompt labels)
-src/platform/     the only code that imports @merlin/engine and @merlin/shell
-src/state/        the window store, actions, hooks and surface rules
-src/components/ui/        tokens, motion and the component library
-src/components/<feature>/ tabs, omnibox, site, settings, library, …
+merlin-theme    tokens, motion, palette: the only colour, size and timing literals
+merlin-state    the window store, actions and surface rules; no GPUI, no AppKit
+merlin-protocol the engine bridge's types and vocabulary
+merlin-ui       the component library
+merlin-macos    AppKit, user defaults, native views and menus
+merlin-abi      the C ABI with Chromium
+merlin-shell    the executable and the features: tabs, omnibox, site, settings, …
 ```
 
-Controls press with `Pressable` from `components/ui`, never React Native's
-own: React Native macOS answers VoiceOver's press (VO-Space) only on views
-with `onAccessibilityTap`, which the shell's `Pressable` always sets.
+Controls press through `merlin-ui`'s `press.rs`, which keeps their
+pressed, hovered and focused state between frames.
 
-Imports go downwards only. Features build from `components/ui` (through its
-index), `state` and `lib`; they never import `platform/`, the engine or the
-store directly. `components/ui` may use `platform/shell` for AppKit views, and
-`components/page` alone hosts Chromium's page view. **(tested)**
+Crates depend downwards only, and only `merlin-macos` and `merlin-abi`
+touch AppKit or `unsafe` code. Components act through the shell, never on
+the engine. **(tested)**

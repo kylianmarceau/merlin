@@ -318,8 +318,8 @@ permissions and macOS 14.
   Settings row with a tooltip never knew it was hovered (the tooltip now
   watches the pointer on its own layer); and the gallery drew one text
   field twice, one accessibility node in two places.
-- [x] The release checklist in `apps/browser/README.md` is the GPUI
-  shell's. Running it is the maintainer's.
+- [x] The release checklist (then in `apps/browser/README.md`, now in
+  `shell/README.md`) is the GPUI shell's. Running it is the maintainer's.
 - [x] Soak (`tests/e2e/probe_soak.py`): each cycle opens five tabs,
   switches through them, navigates one twice and closes the rest, over
   twenty repeating addresses. On gpui104 the browser process went from

@@ -419,14 +419,15 @@ them all in one table, with how each is tested:
 ## Build from source
 
 This repository holds only Merlin's code: the Chromium overlay (`overlay/`),
-small patches to Chromium (`patches/`) and the React Native macOS interface
-(`apps/browser/`, `packages/`). The build links the overlay into a Chromium
+small patches to Chromium (`patches/`) and the interface, a Rust and GPUI
+shell (`shell/`). The build links the overlay into a Chromium
 checkout at the version pinned in [`UPSTREAM_PIN`](UPSTREAM_PIN), builds the
 engine and the interface separately, then assembles them into one app.
 
 **Requirements:** an Apple Silicon Mac, full Xcode, about 100 GB of free
-disk space and 16 GB of RAM, Python 3, Rust, Node 22.13 or later, pnpm 10.28
-and CocoaPods. The first Chromium checkout and build take several hours.
+disk space and 16 GB of RAM, Python 3, Rust and Xcode's Metal toolchain
+(`xcodebuild -downloadComponent MetalToolchain`). The first Chromium
+checkout and build take several hours.
 
 ```bash
 # Chromium's tools
@@ -467,13 +468,13 @@ refuses a product built from other sources, or rebuilt without its build
 script, and an output that already exists. It records both products' commits,
 the lockfiles' hashes and every binary's UUID, which the end-to-end tests
 (`scripts/run_e2e_tests.sh`) and packaging check. Packaging a release is covered in
-[docs/RELEASE.md](docs/RELEASE.md), and the interface's architecture and
-Metro development setup in [apps/browser/README.md](apps/browser/README.md).
+[docs/RELEASE.md](docs/RELEASE.md), and the interface's architecture in
+[shell/README.md](shell/README.md).
 
 ### Development
 
 ```bash
-pnpm ui:check && pnpm ui:test  # interface types, state, protocol and design rules
+(cd shell && cargo test)       # the interface's state, protocol, components and design rules
 scripts/check.sh               # formatting, lints, Rust and C++ tests, patch checks
 scripts/run_browser_tests.sh   # ad-blocker tests inside Chromium (needs a build)
 scripts/run_e2e_tests.sh       # end-to-end tests against the assembled app
@@ -487,10 +488,9 @@ interface's checks build and test without a Chromium checkout.
 | Path | Contents |
 |---|---|
 | `overlay/components/modal_browser/` | Rust modal core and its C++ bridge |
-| `overlay/chrome/browser/ui/modal_browser/` | Modal controller, the React window and its engine bridge, config, preferences |
+| `overlay/chrome/browser/ui/modal_browser/` | Modal controller, the shell's window and its engine bridge, config, preferences |
 | `overlay/components/merlin_adblock/`, `overlay/chrome/{browser,renderer}/merlin_adblock/` | Ad blocker: Brave's engine, request interception, list updates, cosmetic filtering and scriptlets |
-| `apps/browser/` | The React Native macOS interface and its host app |
-| `packages/` | Native modules: the engine bridge, AppKit views, WebKit pages |
+| `shell/` | The interface: a Rust and GPUI executable, the C ABI headers, and the Swift it keeps (WebKit pages, import, updates, the film, the Dock tile) |
 | `patches/` | Edits to Chromium's own files, one small patch each |
 | `tools/` | `merlin`, `modalctl` and a fake-browser test harness for the C++ router |
 | `tests/e2e/` | End-to-end tests that drive the assembled app ([how they work](tests/e2e/README.md)) |
@@ -500,8 +500,9 @@ interface's checks build and test without a Chromium checkout.
 
 | | |
 |---|---|
-| [Interface](apps/browser/README.md) | How the React Native shell, the engine bridge and Chromium fit together |
-| [Design](apps/browser/DESIGN.md) | The interface's surfaces, type, colours, spacing and motion |
+| [Interface](shell/README.md) | How the shell, the engine bridge and Chromium fit together |
+| [Design](shell/crates/merlin-ui/DESIGN.md) | The interface's surfaces, type, colours, spacing and motion |
+| [GPUI port](docs/gpui/README.md) | How the interface moved from React Native to Rust and GPUI |
 | [Architecture](docs/ARCHITECTURE.md) | The modal input core, its Rust and C++ split, and the Chromium hooks it uses |
 | [Capabilities](docs/CAPABILITIES.md) | What is supported, what falls back and what is unavailable, and how each is tested |
 | [Testing](docs/TESTING.md) | Every test suite, what it proves and what CI runs |

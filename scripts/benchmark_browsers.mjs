@@ -46,7 +46,7 @@ for (let i = 2; i < process.argv.length; i++) {
 }
 
 const BROWSERS = {
-  // The shipping product: the assembled app (engine plus React host).
+  // The shipping product: the assembled app (engine plus GPUI shell).
   "merlin-release": { kind: "cdp", app: ASSEMBLED, bin: "Merlin", merlin: true },
   "merlin-release-adblock": { kind: "cdp", app: ASSEMBLED, bin: "Merlin", merlin: true, extra: ["--enable-features=MerlinAdblock"] },
   // Controls: the engine alone, with Chromium's windows and no Merlin interface.

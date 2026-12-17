@@ -1,10 +1,13 @@
 # The GPUI shell
 
-Merlin's interface is being ported from React Native to Rust, drawn by
-[GPUI](https://gpui.rs/), on the `gpui-shell` branch. The browser engine,
-its overlay and its patches don't change: the Rust executable takes the
-React Native host's place behind the same C ABI (`MerlinShellGetAPI`,
-`MerlinEngineGetAPI`, ABI 1).
+Merlin's interface was ported from React Native to Rust, drawn by
+[GPUI](https://gpui.rs/), on the `gpui-shell` branch, and replaced the React
+Native shell in 0.6 (the last of that code is at the `rn-shell-final` tag).
+The browser engine, its overlay and its patches didn't change beyond names:
+the Rust executable took the React Native host's place behind the same C
+ABI (`MerlinShellGetAPI`, `MerlinEngineGetAPI`, ABI 1). The React sources
+these documents name are at that tag. How the shell works now is in
+[shell/README.md](../../shell/README.md).
 
 | Document | What it holds |
 |---|---|
@@ -31,7 +34,7 @@ Only `merlin-abi` and `merlin-macos` contain `unsafe` code.
 
 ## The Swift that stays
 
-Some native code already worked and isn't React, so it stays Swift for
+Some native code already worked and wasn't React, so it stays Swift for
 now, built into one static library (`MerlinNative`, from `shell/native`
 by `merlin-macos/build.rs`) and reached through `@_cdecl` C functions.
 Its views are hosted as native views in the GPUI window:

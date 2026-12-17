@@ -1,7 +1,7 @@
 # End-to-end tests
 
-These tests drive a real, assembled `Merlin.app`: Chromium, the React Native
-shell and Merlin's modal layer together, as people run it. They replace the
+These tests drive a real, assembled `Merlin.app`: Chromium, the GPUI shell
+and Merlin's modal layer together, as people run it. They replace the
 in-Chromium `ModalBrowserBrowserTest` and `MerlinIdentityBrowserTest` suites
 that were deleted with the Views interface in `5729e15`, and they need no
 Chromium checkout or `browser_tests` build.
@@ -27,7 +27,8 @@ the checkout's commit. Quote that header when reporting a result.
 
 `scripts/assemble_app.py` records `sourceCommit` and `sourceChanges` (a
 digest of uncommitted changes to the product sources: `overlay`, `patches`,
-`apps/browser`, `packages`, `tools` and the lockfiles) in the app's
+`shell`, `tools`, the root crates and the build inputs that
+`scripts/lib/source_state.py` lists) in the app's
 `Contents/Resources/merlin-shell-build.json`. The runner refuses an app whose
 product sources differ from the checkout's (an app from a commit that changed
 only tests, docs or scripts still matches), and one assembled before the
@@ -89,7 +90,7 @@ fixture page (`MerlinTestCase.reset`).
   dispatcher and returns its result; a request (`settings.*`, `bookmarks.*`,
   `downloads.list`...) answers once its reply event arrives, or fails after
   30 seconds. Method names are those in
-  `packages/engine/include/merlin_shell_vocabulary.json`. Merlin accepts it
+  `shell/include/merlin_shell_vocabulary.json`. Merlin accepts it
   only when started with `--merlin-test-shell-api` and a `--user-data-dir`,
   which the harness passes (a class sets `shell_api = False` to leave it
   out); a person's browser refuses it. Such an instance also leaves the
@@ -193,16 +194,15 @@ Twenty times, `background_app.m`'s `latency` hands `:` to the page as AppKit
 delivers a key, waits for a field the shell draws to take keys, hands it `x`
 and waits for `x` to show in the field. It prints the medians and p95s of
 both steps, timed on the main thread, and fails only if a press never reaches
-the field. The same code drives either shell: React's fields are AppKit text
-views, and GPUI's view answers for its focused field, as text input clients
-do.
+the field. The shell's view answers for its focused field, as text input
+clients do.
 
 ## Limits
 
 - **The A key can't be sent.** Its macOS key code is 0, which DevTools reads
   as "no native code", so the event skips Merlin. Tests use other letters, and
   hint tests set `hint_chars = "sdfjkl"`.
-- **React's own surfaces aren't visible to the tests**: the command palette,
+- **The shell's own surfaces aren't visible to the tests**: the command palette,
   hint labels, the status pill, Settings. Commands are run through browserctl
   instead of typed into the `:` line, and hints are chosen by label order.
   What those surfaces send can be: `shell_call` makes the same bridge calls,
@@ -239,7 +239,7 @@ do.
 | `test_external_links` | A clicked HTTP link redirects to `webcal:` and shows the native external-app confirmation while the original tab stays usable. Uses the Mac's registered calendar handler and exits without accepting the prompt. |
 | `test_input` | Input methods: keys an IME takes (`Process`), its marked and committed text and its Esc never run a command or leave Insert; dead keys (Option-E, E) reach the page in Normal mode, mid-sequence and in a field; focus from the page to the palette and back (a page key closes it and acts), to a field and back, and `:` typed in a field |
 | `test_crash` | A renderer crash (`Page.crash`): the tab says so and keeps its address, other tabs keep working, and after a reload (the shell's button or `:reload`) keys and hints work again; the GPU process ended with SIGKILL comes back, ends no page, and keys, hints and drawing carry on |
-| `test_interface` | A window's interface failing (`test.shell`, shell-call only): a failure while drawing reaches its error boundary, which Chromium logs, and `shell.reloadWindow` (Reload Interface) gives the window a new root with the same tabs, which then answers keys; a bridge reload brings every window back with its tabs; an uncaught error from a timer, which React Native's release build would raise as an exception that ends the browser, reloads the bridge instead |
+| `test_interface` | A window's interface failing (`test.shell`, shell-call only): a failure while drawing reaches its error boundary, which Chromium logs, and `shell.reloadWindow` (Reload Interface) gives the window a new root with the same tabs, which then answers keys; a reload of every window's interface brings each back with its tabs; a panic from a timer, outside drawing, rebuilds every window instead of ending the browser |
 | `test_tab_strip` | Tabs across the top under the pointer (`MERLIN_E2E_POINTER`, test-only: hit tests, posted presses and a pointer of the instance's own in `background_app.m`): the empty strip after the last tab, between tabs and above them is the window's drag region, not a tab, and a press there selects nothing while a press on a tab selects it; a tooltip or tab card whose control the pointer crossed before it was measured never opens, and one under a resting pointer opens and goes when the pointer leaves |
 | `test_adblock_states` | The ad blocker with rules of its own (`--merlin-test-adblock-rules`): off in Settings and back on, no lists, a list that fails to load (degraded, pages load, the site panel says why); while its rules load, requests wait for them, go ahead after two seconds, and a burst of 6,000 all settle with none ahead of the rules. The queue's fail-open past 2,048 waiting requests is out of a page's reach and untested |
 
@@ -247,6 +247,6 @@ do.
 
 Tests of the deleted Views surfaces (toolbar, tab bar, palette widget,
 which-key, status pill, find bar, popovers, snapshots) have no equivalent
-here. React's surfaces need a dev harness inside the shell (as Ardia has) to
+here. The shell's surfaces need a dev harness inside the shell (as Ardia has) to
 be tested end to end. Preferences only readable inside Chromium are read
 from Chromium's own pages instead (`test_defaults`).

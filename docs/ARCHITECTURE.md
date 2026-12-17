@@ -1,20 +1,21 @@
 # Architecture
 
-The browser's interface is the React Native macOS shell in `apps/browser`
-(see its README): Chromium windows without BrowserView, a React root per
-window, Chromium's pages embedded as native views. This document covers the
-engine side: the modal input core, its Rust/C++ split and Chromium hooks.
+The browser's interface is the GPUI shell in `shell/` (see its
+[README](../shell/README.md)): Chromium windows without BrowserView, a GPUI
+root per window, Chromium's pages embedded as native views. This document
+covers the engine side: the modal input core, its Rust/C++ split and
+Chromium hooks.
 
 When the interface fails, the pages don't: Chromium owns every tab, and a
-React root only shows them. A failure while drawing a window stops at that
-window's error boundary (`InterfaceBoundary.tsx`), which reports it to
-Chromium's log (`shell.report`) and offers Reload Interface: Chromium
-releases the window's root and creates another (`shell.reloadWindow`,
-`RemountReactShell`). A failure outside React (a timer, an event handler, the
-bundle) is fatal to React Native, whose release build would raise an
-exception and end the browser; the host's fatal handler reloads the shared
-bridge instead, at most three times a minute (`AppDelegate.mm`), and every
-root runs the app again with its window ID.
+shell root only shows them. A panic while a window's interface renders stops
+at that window's error boundary (`merlin-shell`'s `recovery.rs`), which
+reports it to Chromium's log (`shell.report`) and offers Reload Interface:
+Chromium releases the window's root and creates another
+(`shell.reloadWindow`, `RemountReactShell`). A panic elsewhere in the shell
+(input, a deferred task, an engine event) rebuilds every window from its
+latest snapshot, at most three times a minute; past that every window shows
+its boundary. A panic during GPUI's own layout or paint has no point to
+recover at and ends the browser, as a crash in Chromium would.
 
 A Chromium fork with a Rust core for the parts that make this browser
 different. Chromium (C++) keeps everything it already does well: rendering,
@@ -37,7 +38,7 @@ Merlin's settings are copied between every space's data; Home's
  Key press in a tab
       |
       v
- ReactBrowserWindow::PreHandleKeyboardEvent   (merlin_react_window_mac.mm)
+ ReactBrowserWindow::PreHandleKeyboardEvent   (merlin_shell_window_mac.mm)
       |  kRawKeyDown only, normal browser windows only
       v
  ModalBrowserController                        chrome/browser/ui/modal_browser/
@@ -60,7 +61,7 @@ Merlin's settings are copied between every space's data; Home's
       v
  ModalBrowserController implements BrowserOps with chrome::NewTab,
  BrowserWindowInterface::OpenGURL, NavigationController::GoToOffset, ...
- Its palette, status, which-key and hint state go to the React Native shell
+ Its palette, status, which-key and hint state go to the shell
  in each window snapshot (ShellModalState); the shell draws them.
  Per window: an ExternalEditor session for :edit, and a share of the
  process-wide BrowserctlServer.
@@ -119,8 +120,8 @@ the last two).
 
 Chromium-side files: `modal_browser_controller` (BrowserOps, observers),
 `modal_input_router` (portable glue), `page_scripts` (isolated-world scripts
-and result parsing), `merlin_shell_bridge_mac` and `merlin_react_*` (the React
-shell's engine API, window and Chromium's questions), `config_file` (path, I/O),
+and result parsing), `merlin_shell_bridge_mac` and the other `merlin_shell_*`
+files (the shell's engine API, window and Chromium's questions), `config_file` (path, I/O),
 `workspace_store` (workspace files, atomic writes), `external_editor`
 (temporary file, editor process, save watching), `browserctl_server`
 (Unix socket on the IO thread).
@@ -147,7 +148,7 @@ One `#[cxx::bridge(namespace = "modal_browser::ffi")]` in
   inside `ModalInputRouter`, which lives inside `ModalBrowserController`,
   which `EmbedderBrowserWindowFeatures` owns for exactly the window's
   lifetime: created in `InitPostWindowConstruction` for normal windows when
-  the React shell is on (`--merlin-react-shell`, passed by the host; patches
+  the shell is on (`--merlin-shell`, passed by the shell; patches
   0001 and 0068), destroyed in `TearDownPreBrowserWindowDestruction`. Pop-up,
   app and DevTools windows have no controller.
 * `ModalBrowserController::From(browser)` finds the controller through the
@@ -155,7 +156,7 @@ One `#[cxx::bridge(namespace = "modal_browser::ffi")]` in
   `FindBarController` pattern). `EmbedderBrowserWindowFeatures::From()`
   cannot be used: upstream never registers that class, so it returns null.
 * The controller draws nothing itself. Palette, status, which-key and hint
-  state travel to the React window in each snapshot (`ShellModalState`), at
+  state travel to the shell's window in each snapshot (`ShellModalState`), at
   most once a frame, and the shell draws them.
 * Calls go one way, C++ to Rust. Results are shared structs (`Outcome`,
   `Action`, `Completion`) copied across. Rust holds no C++ pointers, so there
@@ -177,15 +178,15 @@ Where keys enter, at the pinned 157.0.8103.26:
 
 * `Browser::PreHandleKeyboardEvent` hands key events headed to web content
   to the window's `BrowserWindow`, here `ReactBrowserWindow::PreHandleKeyboardEvent`
-  (`merlin_react_window_mac.mm`), before the page sees them. Control-Tab and
+  (`merlin_shell_window_mac.mm`), before the page sees them. Control-Tab and
   Control-Shift-Tab are taken first (the tab switcher), then the controller
   gets the key.
 * Returning `HANDLED` for a `kRawKeyDown` makes `RenderWidgetHostImpl` drop
   the matching char and key-up events (`content/browser/renderer_host/render_widget_host_impl.cc:1909-1940`).
 * IME composition events carry `skip_if_unhandled` and are never
   pre-handled at all (same lines). IME safety is structural, not a heuristic.
-* The address field, find bar, palette field and other React text fields are
-  AppKit views, so their keys never reach this hook.
+* The address field, find bar, palette field and the shell's other text
+  fields live in the shell's own view, so their keys never reach this hook.
 * WebKit tabs (for DRM video, which Merlin's Chromium can't play) are a `WKWebView`, not a `WebContents`: they get
   no modal keys. Their browser shortcuts reach the shell first.
 * Testing note: `content::SimulateKeyPress` and DevTools key events without a

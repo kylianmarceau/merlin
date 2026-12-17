@@ -6,7 +6,7 @@ Chromium (or as described). **Fallback** means it works another way, with
 the difference stated. **Unavailable** means Merlin doesn't offer it.
 The suites named in the last column are described in
 [TESTING.md](TESTING.md); "by hand" means the release checklist in
-`apps/browser/README.md`.
+[shell/README.md](../shell/README.md).
 
 ## WebKit tabs
 
@@ -18,7 +18,7 @@ Chromium.
 |---|---|---|
 | Playing DRM video (FairPlay) | Supported | By hand, on a DRM site |
 | Picture in picture: right-click a video to enter or exit, or let video playing with sound float when its tab is left (Settings › General › Float videos when you switch tabs) | Supported for videos WebKit can present in Picture in Picture | Automatic mode in e2e `test_auto_pip` (opt-in); Netflix by hand |
-| Choosing the engine per site; moving a site between engines (right-click a tab) | Supported | `pnpm ui:test` (routing and moving back to Chromium); e2e `test_webkit` (navigations behind a WebKit page) |
+| Choosing the engine per site; moving a site between engines (right-click a tab) | Supported | `merlin-state`'s `webkit_model` tests (routing and moving back to Chromium); e2e `test_webkit` (navigations behind a WebKit page) |
 | Private windows: an in-memory WebKit session per originating profile, released with its last private window | Supported | e2e `test_webkit` |
 | Clear browsing data and "Forget this site" | Supported in both engines at once | e2e `test_webkit` |
 | Site icons | Supported, fetched without cookies or credentials, kept apart from Chromium's | e2e `test_webkit` |
@@ -43,8 +43,8 @@ Chromium.
 
 ## The browser window
 
-Normal and pop-up windows are a React window with no `BrowserView`
-(`merlin_react_window_mac.mm`). It implements Chromium's `BrowserWindow`;
+Normal and pop-up windows are a shell window with no `BrowserView`
+(`merlin_shell_window_mac.mm`). It implements Chromium's `BrowserWindow`;
 these methods do nothing there because Merlin draws its own replacement or
 has no such feature:
 
@@ -87,5 +87,5 @@ the surfaces it can't see.
 | Site permission prompts and page dialogs (`alert`, `confirm`, `prompt`) | Supported, answered in the shell | e2e `test_prompts` |
 | Input methods and dead keys, in fields and in Normal mode | Supported: their keys always reach the page | e2e `test_input`, with the keys an input method sends; no real input method |
 | Recovery from a renderer or GPU process crash | Supported | e2e `test_crash` |
-| Recovery when the interface itself fails: a window's error boundary with Reload Interface and Copy Diagnostics, and a bridge reload after an error outside React | Supported: tabs stay open | e2e `test_interface` |
+| Recovery when the interface itself fails: a window's error boundary with Reload Interface and Copy Diagnostics, and every window rebuilt after a panic elsewhere in the shell | Supported: tabs stay open | e2e `test_interface` |
 | Passkeys and security keys, client certificates, proxy authentication, enterprise policies | Inherited from Chromium | Not tested: needs hardware or a matching setup |

@@ -1005,7 +1005,7 @@ async function suiteRelease(B) {
       const values = launches.map(s => s[k]).filter(v => v !== null);
       return [k, values.length ? timings(values) : { n: 0, median: null, p95: null }];
     })));
-    // Timing instrumentation writes React events to disk. Start the idle and
+    // Timing instrumentation writes the shell's events to disk. Start the idle and
     // tab-scaling passes without it, with the same warmed profile.
     const warmId = newId("warm");
     const idleLaunchAt = await d.launch({ url: cards(warmId), profile: runProfile });
@@ -1092,7 +1092,7 @@ async function suiteRelease(B) {
       await footprint("blocking", { enabled, pass, tabs: 1 });
       await d.quit();
     }
-    if (missingShell.length) throw Error(`React shell did not report its first content on launch passes ${missingShell.join(", ")}; see startup traces in ${OUT}`);
+    if (missingShell.length) throw Error(`The shell did not report its first content on launch passes ${missingShell.join(", ")}; see startup traces in ${OUT}`);
   } finally {
     if (d.pid) await d.quit();
     await dropProfile(profile);
