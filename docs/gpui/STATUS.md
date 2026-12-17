@@ -442,11 +442,11 @@ on 2026-12-17, after the beta was published.
   `merlin_shell_*`, `--merlin-react-shell` is `--merlin-shell` (in
   `merlin_shell_bridge_mac.mm` and patch 0094), the patches that include
   them follow, and the ABI headers moved to `shell/include`. Every patch
-  applies to 159.0.8154.34 (`verify_patches.sh`). Not rebuilt: the engine is
-  built from the maintainer's checkout, whose overlay link points there.
-  Until every engine in use is rebuilt, the shell passes both flag names;
-  each engine ignores the one it doesn't know. Drop `--merlin-react-shell`
-  from `merlin-abi/src/entry.rs` after the rebuild.
+  applies to 159.0.8154.34 (`verify_patches.sh`). The release engine was
+  rebuilt from `main` at `cb81283` on 2026-12-17, incrementally, with the
+  overlay linked to a clean worktree; it reads only `--merlin-shell`. Until
+  then the shell passed both names; since `9f17cbc` it passes only the new
+  one.
 - [x] The docs describe the GPUI shell (`a7c6e17`): `README.md`,
   `docs/ARCHITECTURE.md`, `TESTING.md`, `RELEASE.md`, `UPSTREAM.md`,
   `CAPABILITIES.md`, `tests/e2e/README.md`, the new `shell/README.md` (the
@@ -456,10 +456,11 @@ on 2026-12-17, after the beta was published.
 **Gate 7:**
 - [x] `scripts/check.sh` passes at `a7c6e17` with no pnpm, and the product
   build runs no Node.
-- [x] The full e2e suite passes on `main`'s shell (`a7c6e17`, assembled
-  with the engine built before the renames, hence `--allow-stale`): 223
-  tests, 15 picture-in-picture and desktop ones skipped. The assembled app
-  has no Hermes, JavaScript bundle or React file.
-- [ ] A stable release ships: the maintainer's, after rebuilding the engine
-  from `main` (`scripts/apply_overlay.sh`, `scripts/build_release.sh`), which
-  the renamed overlay needs.
+- [x] The full e2e suite passes on `main`: first on its shell with the
+  engine built before the renames (`a7c6e17`, `--allow-stale`), then on a
+  build whose engine and shell both match the checkout (`9f17cbc`, no
+  `--allow-stale` or `--allow-other-build`): 223 tests each time, 15
+  picture-in-picture and desktop ones skipped. The assembled app has no
+  Hermes, JavaScript bundle or React file.
+- [ ] A stable release ships: packaged from `main` and published with the
+  maintainer's approval.
