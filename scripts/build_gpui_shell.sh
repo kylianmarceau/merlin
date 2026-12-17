@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Explicit, maintainer-run build of the GPUI shell (shell/). Does not rebuild
 # Chromium. Writes MerlinShell.app beside Cargo's output, with the resources,
-# Dock tile plug-in and CLI the React host carried, and stamps it for
+# Dock tile plug-in and CLI, and stamps it for
 # scripts/assemble_app.py.
 #
 #   scripts/build_gpui_shell.sh              # release
@@ -51,7 +51,7 @@ plistlib.dump({
                                'NSExceptionDomains': {'localhost': {'NSExceptionAllowsInsecureHTTPLoads': True}}},
 }, open(sys.argv[1], 'wb'))
 PY
-# The resources packages/shell/MerlinShellViews.podspec gave the React host.
+# The pictures, film, fonts and privacy manifest the app carries.
 onboarding=packages/shell/macos/Onboarding
 for resource in packages/shell/macos/AppIcons/*.png "$onboarding/MerlinTutorial.html" "$onboarding/OnboardingFonts" \
     "$onboarding"/Merlin{Alpenglow,Aurora}.jpg "$onboarding/PageDissolve.msl" \

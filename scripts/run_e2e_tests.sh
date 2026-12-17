@@ -6,7 +6,7 @@
 #   scripts/run_e2e_tests.sh test_keys.KeysTest.test_counts_and_sequences
 #   MERLIN_APP=~/Downloads/Merlin.app scripts/run_e2e_tests.sh --allow-other-build
 #
-# The app defaults to apps/browser/build/assembled/Merlin.app, then
+# The app defaults to shell/target/assembled/Merlin.app, then
 # /Applications/Merlin.app. The log starts with the app's Mach-O UUIDs and the
 # commit it was assembled from. An app assembled from another commit, or with
 # other uncommitted product changes, than this checkout is refused unless

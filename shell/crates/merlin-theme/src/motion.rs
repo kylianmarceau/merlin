@@ -3,6 +3,9 @@
 //! `Animated.spring` exactly, so the GPUI shell moves as the React one did;
 //! `tests/motion.rs` compares them with curves taken from React Native's own
 //! code. With Reduce Motion everything lands at once.
+//!
+//! Setup's timings are adapted from Ardia's onboarding tokens.
+//! Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
 use std::time::Duration;
 

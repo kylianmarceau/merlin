@@ -15,7 +15,6 @@ class ShellVocabularyTest(unittest.TestCase):
         self.data = sync.load()
 
     def test_checked_in_copies_are_generated_from_the_table(self):
-        self.assertEqual(sync.TS_OUT.read_text(), sync.typescript(self.data))
         self.assertEqual(sync.CC_OUT.read_text(), sync.cpp(self.data))
         self.assertEqual(sync.RS_OUT.read_text(), sync.rust(self.data))
         self.assertEqual(sync.native_problems(self.data), [])
@@ -25,9 +24,6 @@ class ShellVocabularyTest(unittest.TestCase):
         self.assertEqual(sync.constant('hint_chars'), 'kHintChars')
         self.assertEqual(sync.constant('newTab'), 'kNewTab')
         self.assertEqual(sync.snake('downloadAction'), 'download_action')
-        self.assertEqual(sync.plural('downloadAction'), 'downloadActions')
-        self.assertEqual(sync.plural('security'), 'securities')
-        self.assertEqual(sync.plural('paletteKey'), 'paletteKeys')
         self.assertEqual(sync.screaming('modal.palette.text'), 'MODAL_PALETTE_TEXT')
         self.assertEqual(sync.screaming('tabs.keepAwake'), 'TABS_KEEP_AWAKE')
 

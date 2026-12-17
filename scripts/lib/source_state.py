@@ -11,14 +11,13 @@ import hashlib
 import subprocess
 from pathlib import Path
 
-# Everything that ends up in the engine or the React host. Tests, docs and
+# Everything that ends up in the engine or the GPUI shell. Tests, docs and
 # scripts are not product sources: changing them needs no new build.
-# The engine (Chromium with Merlin's overlay and patches) and the React host
+# The engine (Chromium with Merlin's overlay and patches) and the shell
 # are built separately, so each records the state of its own sources.
 ENGINE_SOURCES = ('build/adblock', 'build/args.release.gn', 'build/args.modal.gn', 'scripts/prepare_adblock_deps.py',
                   'overlay', 'patches', 'tools', 'Cargo.toml', 'Cargo.lock', 'UPSTREAM_PIN')
-SHELL_SOURCES = ('apps/browser', 'packages', 'pnpm-patches', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
-                 'shell')
+SHELL_SOURCES = ('apps/browser', 'packages', 'shell')
 PRODUCT_SOURCES = ENGINE_SOURCES + SHELL_SOURCES
 
 

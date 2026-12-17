@@ -3,6 +3,9 @@
 //! colour and size literals may appear in the shell (see
 //! `tests/conventions.rs`); features name a token, never a value.
 //! `DESIGN.md` describes how they are used.
+//!
+//! Setup's colours and sizes are adapted from Ardia's onboarding tokens.
+//! Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 #![allow(clippy::excessive_precision, clippy::approx_constant)]
 
 use crate::color::Rgba;

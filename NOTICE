@@ -9,27 +9,25 @@ suggestions, are adapted from Ardia
 licensed under the Apache License, Version 2.0
 (https://www.apache.org/licenses/LICENSE-2.0):
 
-- packages/shell/macos/ShellGlass.swift: Liquid Glass plates and the
-  popover bubble outline (from Ardia's GlassEffect, LiquidGlass and
-  PopoverBubble).
-- packages/shell/macos/ShellSystem.swift: ThinScrollBars.
+- shell/crates/merlin-ui/src/popover.rs: where the popover bubble goes
+  and its outline (from Ardia's PopoverBubble).
 - packages/shell/docktile/DockTilePlugIn.swift: the Dock tile plug-in
   (from Ardia's DockTilePlugIn).
-- packages/shell/macos/AppIcons.swift: in part, how the chosen icon is
-  stored, announced to the Dock tile and redrawn for the system icon style
-  (from Ardia's AppIcons).
-- pnpm-patches/: fixes to React Native macOS and Expo Modules Core.
-- apps/browser/src/components/ui/LoadingBar.tsx: the address-field loading
-  glow's gradient geometry (from Ardia's fieldLoadDrive and toolbar tokens).
-- apps/browser/src/components/ui/tokens.ts: Liquid Glass control and panel
-  tint calculations (from Ardia's Glass.tsx).
-- apps/browser/src/components/onboarding/previews/: setup's preview window,
-  its scenes, their timing and the window's layout morph (from Ardia's
-  onboarding previews: MockWindow.tsx, director.ts, WindowState.tsx,
-  Kit.tsx, Floating.tsx, StylePreview and scenes/).
-- apps/browser/src/components/onboarding/SetupParts.tsx and the setup
-  colours, sizes and scene timings in apps/browser/src/components/ui/tokens.ts
-  and motion.ts: setup's buttons, option cards, radios and checks (from
+- shell/crates/merlin-shell/src/app_icon.rs and
+  shell/crates/merlin-state/src/app_icons.rs: in part, how the chosen icon
+  is stored, announced to the Dock tile and redrawn for the system icon
+  style (from Ardia's AppIcons).
+- shell/crates/merlin-ui/src/feedback.rs: the address-field loading glow's
+  gradient geometry (from Ardia's fieldLoadDrive and toolbar tokens).
+- shell/crates/merlin-theme/src/chrome.rs: Liquid Glass control and panel
+  tint calculations (from Ardia's Glass.tsx, GlassEffect and LiquidGlass).
+- shell/crates/merlin-shell/src/setup_preview.rs: setup's preview window,
+  its scenes and the window's layout (from Ardia's onboarding previews:
+  MockWindow.tsx, director.ts, WindowState.tsx, Kit.tsx, Floating.tsx,
+  StylePreview and scenes/).
+- shell/crates/merlin-shell/src/setup_parts.rs and the setup colours,
+  sizes and timings in shell/crates/merlin-theme/src/tokens.rs and
+  motion.rs: setup's buttons, option cards, radios and checks (from
   Ardia's onboarding Buttons.tsx, OptionCard.tsx, ChoiceCard.tsx and
   Parts.tsx, and its onboarding tokens).
 - overlay/chrome/browser/ui/modal_browser/merlin_suggestion_order.cc: the
@@ -50,6 +48,9 @@ Apache-2.0. None comes from Ardia's engine patches (engine/), which are
 GPL-3.0.
 
 The adapted files carry a notice saying so. Changes: renamed, reduced to
-what Merlin uses, solid Classic surfaces, Merlin's colour handling, and
+what Merlin uses, solid Classic surfaces, Merlin's colour handling,
 setup's previews drawn with Merlin's own tabs, toolbar, pages and sites,
-and the suggestion order rewritten in C++ over Chromium's own matches.
+the suggestion order rewritten in C++ over Chromium's own matches, and the
+shell ported from React Native to Rust and GPUI. The React Native versions,
+with the fixes to React Native macOS and Expo Modules Core Merlin carried,
+are kept at the rn-shell-final tag.

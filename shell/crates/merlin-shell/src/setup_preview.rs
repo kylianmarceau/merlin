@@ -4,6 +4,10 @@
 //!
 //! React plays a short scene for each choice in this window
 //! (`previews/Scenes.tsx`); here the window shows the choice at rest.
+//!
+//! Adapted from Ardia's onboarding previews (MockWindow.tsx, director.ts,
+//! WindowState.tsx, Kit.tsx, Floating.tsx, StylePreview and scenes/).
+//! Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
 use gpui::{AnyElement, App, Div, FontWeight, SharedString, Window, div, prelude::*};
 use merlin_protocol::vocabulary::{AppearanceAccent, AppearanceMode};

@@ -3,6 +3,9 @@
 //! says. It grows out of its arrow, closes on Escape, on a press anywhere
 //! outside it (the page included) and when the window loses focus, and
 //! never dims or blocks the page.
+//!
+//! Where the bubble goes and its outline are adapted from Ardia's
+//! PopoverBubble. Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
 use std::rc::Rc;
 

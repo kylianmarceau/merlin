@@ -30,7 +30,7 @@ const HERE = new URL(".", import.meta.url).pathname;
 const REPO = resolve(HERE, "..");
 const HOME = homedir();
 const CHROMIUM = process.env.CHROMIUM_DIR || `${HOME}/chromium`;
-const ASSEMBLED = join(REPO, "apps/browser/build/assembled/Merlin.app");
+const ASSEMBLED = join(REPO, "shell/target/assembled/Merlin.app");
 
 const args = { skip: new Set(), extra: [] };
 for (let i = 2; i < process.argv.length; i++) {

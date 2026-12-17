@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packages the assembled Merlin.app for GitHub Releases.
 #
-#   MERLIN_APP="$PWD/apps/browser/build/assembled/Merlin.app" \
+#   MERLIN_APP="$PWD/shell/target/assembled/Merlin.app" \
 #   MERLIN_VERSION=0.2.0 scripts/package_mac.sh
 #
 # MERLIN_APP is required and must be an app from scripts/assemble_app.py.
@@ -60,7 +60,7 @@ die() { echo "package_mac: $*" >&2; exit 1; }
 
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
   die "set MERLIN_VERSION to a version such as 0.2.0 or 0.3.0-beta.1"
-assemble_hint="build it with scripts/build_release.sh and scripts/build_gpui_shell.sh, assemble it with scripts/assemble_app.py, then set MERLIN_APP to apps/browser/build/assembled/Merlin.app"
+assemble_hint="build it with scripts/build_release.sh and scripts/build_gpui_shell.sh, assemble it with scripts/assemble_app.py, then set MERLIN_APP to shell/target/assembled/Merlin.app"
 [[ -n "$APP" ]] || die "set MERLIN_APP to the assembled Merlin.app; $assemble_hint"
 [[ -d "$APP" ]] || die "no app at $APP; $assemble_hint"
 # Only the assembled product ships. out/Release/Merlin.app is the engine alone.

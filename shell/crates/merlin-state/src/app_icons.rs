@@ -1,6 +1,9 @@
 //! Merlin's app icons (`AppIcons.swift`): the painted falcon in eight
 //! colourways. The choice is a shell preference; the Dock shows it while
 //! Merlin runs and, through the Dock tile plug-in, after it quits.
+//!
+//! Adapted in part from Ardia's AppIcons.
+//! Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
 /// The shell preference holding the choice, without `MerlinShell.`.
 pub const KEY: &str = "appIcon";

@@ -48,7 +48,7 @@ checkout’s `src/chrome/app` directory if it lives outside `~/chromium`.
 
 ```sh
 node scripts/final_bench/bench.mjs --suites release --browsers merlin \
-  --merlin apps/browser/build/assembled/Merlin.app --out /tmp/merlin-release-bench \
+  --merlin shell/target/assembled/Merlin.app --out /tmp/merlin-release-bench \
   --launches 5
 ```
 

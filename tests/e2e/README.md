@@ -15,7 +15,7 @@ MERLIN_E2E_DESKTOP=1 scripts/run_e2e_tests.sh test_downloads  # opens a file and
 scripts/run_e2e_tests.sh --allow-other-build                # test a build of other sources
 ```
 
-The app defaults to `apps/browser/build/assembled/Merlin.app`, then
+The app defaults to `shell/target/assembled/Merlin.app`, then
 `/Applications/Merlin.app`. Requirements: the system `python3` (3.9 or later,
 no packages) and Xcode's command line tools.
 
@@ -107,7 +107,7 @@ fixture page (`MerlinTestCase.reset`).
 Run the snapshot probe against a specified assembled app.
 
 ```bash
-MERLIN_APP=apps/browser/build/assembled/Merlin.app MERLIN_E2E_DOMAIN_SUFFIX=downloads \
+MERLIN_APP=shell/target/assembled/Merlin.app MERLIN_E2E_DOMAIN_SUFFIX=downloads \
   scripts/run_e2e_tests.sh probe_download_snapshots
 ```
 

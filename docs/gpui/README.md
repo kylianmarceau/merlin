@@ -52,7 +52,7 @@ scripts/build_gpui_shell.sh        # shell/target/release/MerlinShell.app
 python3 scripts/assemble_app.py \
   --engine-app ~/chromium/src/out/Release/Merlin.app \
   --shell-app shell/target/release/MerlinShell.app \
-  --output apps/browser/build/assembled/Merlin.app
+  --output shell/target/assembled/Merlin.app
 (cd shell && cargo test --workspace)
 ```
 

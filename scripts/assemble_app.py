@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Assemble already-built Chromium and shell products; never build them.
 
-The shell is the GPUI shell (--shell gpui, the default,
-scripts/build_gpui_shell.sh) or, until it is retired, the React Native host
-(--shell react, scripts/build_react_shell.sh).
+The shell is the GPUI shell (scripts/build_gpui_shell.sh). The React
+Native host it replaced is at the rn-shell-final tag.
 
 The Chromium app is the base so its helpers, framework versions, URL handlers,
 icons and permission usage strings survive. Only the browser executable is
@@ -54,10 +53,7 @@ def require_early_allocator(executable, framework):
 
 
 REPO = Path(__file__).resolve().parent.parent
-SHELL_BUILDS = {'react': 'scripts/build_react_shell.sh', 'gpui': 'scripts/build_gpui_shell.sh'}
-SHELL_NAMES = {'react': 'React host', 'gpui': 'GPUI shell'}
-ARCHITECTURES = {'react': 'react-native-macos', 'gpui': 'gpui'}
-LOCKFILES = ('Cargo.lock', 'pnpm-lock.yaml', 'apps/browser/macos/Podfile.lock')
+LOCKFILES = ('Cargo.lock', 'shell/Cargo.lock')
 
 
 def product_problems(engine_app, shell_app):
@@ -93,7 +89,7 @@ def merge_directory(source, destination):
         subprocess.run(['ditto', str(item), str(target)], check=True)
 
 
-def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=False, shell='gpui'):
+def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=False):
     if destination.exists() or destination.is_symlink():
         raise ValueError(f'Destination already exists: {destination}. Choose a fresh output directory.')
     for source in (engine_app, shell_app):
@@ -107,22 +103,18 @@ def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=F
     executable = shell_app / 'Contents/MacOS' / shell_info['CFBundleExecutable']
     problems = product_problems(engine_app, shell_app)
     fixes = {'engine': 'rebuild it with scripts/build_release.sh',
-             'shell': f'rebuild it with {SHELL_BUILDS[shell]}'}
+             'shell': 'rebuild it with scripts/build_gpui_shell.sh'}
     stale = [product for product, (_, problem) in problems.items() if problem]
     if stale and not allow_stale:
         product = stale[0]
-        name = 'engine' if product == 'engine' else SHELL_NAMES[shell]
+        name = 'engine' if product == 'engine' else 'GPUI shell'
         raise ValueError(f'The {name} does not match this checkout: {problems[product][1]}; {fixes[product]}, '
                          'or pass --allow-stale to assemble it anyway')
     require_symbols(framework, ['_ChromeMain', '_MerlinEngineGetAPI'])
     require_symbols(executable, ['_MerlinShellGetAPI'])
     require_early_allocator(executable, framework)
-    if shell == 'react' and not (shell_app / 'Contents/Resources/main.jsbundle').is_file():
-        raise ValueError('React host has no packaged main.jsbundle; use a Release build or FORCE_BUNDLING=1')
-    if shell == 'react' and not (shell_app / 'Contents/Frameworks/hermes.framework').is_dir():
-        raise ValueError('React host has no Hermes framework')
-    if shell == 'gpui' and (shell_app / 'Contents/Resources/main.jsbundle').exists():
-        raise ValueError('That is the React host; pass --shell react or the GPUI shell')
+    if (shell_app / 'Contents/Resources/main.jsbundle').exists():
+        raise ValueError('That is the React Native host, retired at rn-shell-final; pass the GPUI shell')
     # Reject component builds whose dylibs live outside the app bundle.
     gn_args = engine_app.parent / 'args.gn'
     if gn_args.is_file():
@@ -142,9 +134,9 @@ def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=F
         # The Dock tile plug-in that keeps the chosen app icon after Merlin quits.
         merge_directory(shell_app / 'Contents/PlugIns', stage / 'Contents/PlugIns')
         merge_directory(shell_app / 'Contents/Helpers', stage / 'Contents/Helpers')
-        # Keep Chromium's version, identity and usage descriptions. React needs
-        # its own bridge settings but never the template's application delegate.
-        for key in ('NSAppTransportSecurity', 'RCTNewArchEnabled', 'NSDockTilePlugIn', 'ATSApplicationFontsPath'):
+        # Keep Chromium's version, identity and usage descriptions, and take
+        # only the keys the shell needs from its own.
+        for key in ('NSAppTransportSecurity', 'NSDockTilePlugIn', 'ATSApplicationFontsPath'):
             if key in shell_info:
                 engine_info[key] = shell_info[key]
         version = lambda text: tuple(int(part) for part in text.split('.'))
@@ -161,7 +153,7 @@ def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=F
         # products match them unless --allow-stale was needed (staleProducts).
         describe = lambda product: {**(problems[product][0] or {}), 'problem': problems[product][1]}
         (stage / 'Contents/Resources/merlin-shell-build.json').write_text(json.dumps({
-            'architecture': ARCHITECTURES[shell], 'abi': 1,
+            'architecture': 'gpui', 'abi': 1,
             'engineApp': str(engine_app), 'shellApp': str(shell_app),
             **source_state(REPO),
             'staleProducts': stale,
@@ -178,8 +170,6 @@ def main():
     parser.add_argument('--engine-app', type=Path, required=True)
     parser.add_argument('--shell-app', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--shell', choices=sorted(SHELL_BUILDS), default='gpui',
-                        help='which shell --shell-app is (default: gpui)')
     parser.add_argument('--check-only', action='store_true')
     parser.add_argument('--allow-stale', action='store_true',
                         help='assemble even if either product was built from other sources; '
@@ -187,7 +177,7 @@ def main():
     args = parser.parse_args()
     try:
         assemble(args.engine_app.resolve(), args.shell_app.resolve(), args.output.resolve(), args.check_only,
-                 args.allow_stale, args.shell)
+                 args.allow_stale)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'assemble_app: {error}\n')
 

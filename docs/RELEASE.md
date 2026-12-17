@@ -102,10 +102,10 @@ that Mac, or the next release changes the certificate again.
    python3 scripts/assemble_app.py \
      --engine-app ~/chromium/src/out/Release/Merlin.app \
      --shell-app shell/target/release/MerlinShell.app \
-     --output apps/browser/build/assembled/Merlin.app
+     --output shell/target/assembled/Merlin.app
    ```
 
-   The distribution app is `apps/browser/build/assembled/Merlin.app`.
+   The distribution app is `shell/target/assembled/Merlin.app`.
    (`--shell react` assembles the React Native host instead, for a stable
    release from `main` until the switch.)
 3. Test the assembled app: `scripts/check.sh`, then
@@ -125,7 +125,7 @@ that Mac, or the next release changes the certificate again.
    then package the app.
 
    ```bash
-   MERLIN_APP="$PWD/apps/browser/build/assembled/Merlin.app" \
+   MERLIN_APP="$PWD/shell/target/assembled/Merlin.app" \
    MERLIN_SIGN_IDENTITY="Merlin Release Signing" \
    MERLIN_VERSION=0.2.0 scripts/package_mac.sh
    ```

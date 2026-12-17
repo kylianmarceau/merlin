@@ -1,6 +1,9 @@
 //! The app icon chosen in Settings › Appearance (`AppIcons.swift`): shown
 //! in the Dock at launch and when it changes. The bundle is never changed,
 //! so its signature stays intact.
+//!
+//! Adapted in part from Ardia's AppIcons.
+//! Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
 use merlin_macos::{defaults, services};
 use merlin_state::app_icons::{KEY, file_name, restyles_icons, validated};

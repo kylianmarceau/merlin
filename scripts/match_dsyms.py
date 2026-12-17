@@ -21,10 +21,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'lib'))
 from build_stamp import app_uuids, macho_uuids  # noqa: E402
 
-# Prebuilt by their projects, without dSYMs in the products Merlin builds from.
-EXEMPT = {
-    'Contents/Frameworks/hermes.framework/*': 'Hermes, prebuilt by the hermes-engine pod',
-}
+# Binaries prebuilt by their projects, without dSYMs in the products Merlin
+# builds from: none since the React Native host (and its Hermes) retired.
+EXEMPT: dict[str, str] = {}
 
 
 def dsym_uuids(directories: list[Path]) -> dict[str, Path]:

@@ -115,28 +115,16 @@ class AssemblyTest(unittest.TestCase):
         (self.shell / 'Contents/Frameworks/hermes.framework').mkdir()
         (self.shell / 'Contents/Resources/main.jsbundle').write_text('bundle')
 
-    def test_the_gpui_shell_is_the_default_and_needs_no_javascript_bundle(self):
+    def test_the_gpui_shell_needs_no_javascript_bundle(self):
         import json
         assemble(self.engine, self.shell, self.output)
         manifest = json.loads((self.output / 'Contents/Resources/merlin-shell-build.json').read_text())
         self.assertEqual(manifest['architecture'], 'gpui')
         self.assertEqual((self.output / 'Contents/MacOS/Merlin').read_text(), 'MerlinShell')
 
-    def test_the_react_host_needs_its_bundle_and_hermes(self):
-        import json
-        with self.assertRaisesRegex(ValueError, 'main.jsbundle'):
-            assemble(self.engine, self.shell, self.output, shell='react')
-        (self.shell / 'Contents/Resources/main.jsbundle').write_text('bundle')
-        with self.assertRaisesRegex(ValueError, 'Hermes'):
-            assemble(self.engine, self.shell, self.output, shell='react')
-        (self.shell / 'Contents/Frameworks/hermes.framework').mkdir()
-        assemble(self.engine, self.shell, self.output, shell='react')
-        manifest = json.loads((self.output / 'Contents/Resources/merlin-shell-build.json').read_text())
-        self.assertEqual(manifest['architecture'], 'react-native-macos')
-
-    def test_the_react_host_is_not_taken_for_the_gpui_shell(self):
+    def test_the_retired_react_host_is_refused(self):
         self.react_host()
-        with self.assertRaisesRegex(ValueError, 'React host'):
+        with self.assertRaisesRegex(ValueError, 'React Native host'):
             assemble(self.engine, self.shell, self.output)
         self.assertFalse(self.output.exists())
 
@@ -222,12 +210,13 @@ class MatchDsymsTest(unittest.TestCase):
 
     def test_every_binary_matched(self):
         lines, keep, missing = self.match(
-            {'Contents/MacOS/Merlin': ['SHELL'], 'Contents/Frameworks/hermes.framework/Versions/0/hermes': ['H']},
-            {'SHELL': Path('/b/MerlinShell.app.dSYM'), 'UNUSED': Path('/b/protoc.dSYM')})
+            {'Contents/MacOS/Merlin': ['SHELL'], 'Contents/Frameworks/Prebuilt.framework/Versions/A/Prebuilt': ['P']},
+            {'SHELL': Path('/b/MerlinShell.app.dSYM'), 'UNUSED': Path('/b/protoc.dSYM')},
+            {'Contents/Frameworks/Prebuilt.framework/*': 'Prebuilt, shipped without symbols'})
         self.assertEqual(missing, [])
         self.assertEqual(keep, [Path('/b/MerlinShell.app.dSYM')])
         self.assertIn('SHELL  Contents/MacOS/Merlin  ->  MerlinShell.app.dSYM', lines)
-        self.assertTrue(any('no dSYM (Hermes' in line for line in lines))
+        self.assertTrue(any('no dSYM (Prebuilt' in line for line in lines))
 
     def test_a_missing_dsym_fails(self):
         # The engine's Merlin.dSYM describes the engine executable that assembly replaces.

@@ -2,10 +2,7 @@
 # Replay first launch in its own profile, settings and workspace.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-app="${1:-$root/apps/browser/build/silver-setup/Merlin.app}"
-if [[ $# -eq 0 && ! -d "$app" ]]; then
-  app="$root/apps/browser/build/assembled/Merlin.app"
-fi
+app="${1:-$root/shell/target/assembled/Merlin.app}"
 if [[ ! -x "$app/Contents/MacOS/Merlin" ]]; then
   echo "Pass the path to an assembled Merlin.app as the first argument." >&2
   exit 1

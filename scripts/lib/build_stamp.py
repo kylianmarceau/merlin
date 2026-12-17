@@ -1,7 +1,7 @@
 """What each built product records about its sources, in its own Info.plist.
 
 scripts/build_release.sh stamps the engine (out/Release/Merlin.app) and
-scripts/build_react_shell.sh stamps the React host right after building
+scripts/build_gpui_shell.sh stamps the GPUI shell right after building
 them. The stamp names the source commit, a digest of any uncommitted
 changes to that product's sources, and the Mach-O UUID of the binary that
 was built. Assembly compares the commit with the checkout and the UUID with

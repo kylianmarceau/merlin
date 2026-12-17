@@ -454,8 +454,8 @@ scripts/build_gpui_shell.sh
 python3 scripts/assemble_app.py \
   --engine-app ~/chromium/src/out/Release/Merlin.app \
   --shell-app shell/target/release/MerlinShell.app \
-  --output apps/browser/build/assembled/Merlin.app
-open apps/browser/build/assembled/Merlin.app
+  --output shell/target/assembled/Merlin.app
+open shell/target/assembled/Merlin.app
 ```
 
 Chromium is checked out to `~/chromium` by default; set `CHROMIUM_DIR` for
@@ -512,7 +512,6 @@ interface's checks build and test without a Chromium checkout.
 | [Privacy](docs/PRIVACY.md) | Every file, socket and piece of page data Merlin touches |
 | [Configuration example](docs/config.example.toml) | Every `config.toml` option, commented |
 | [Security policy](SECURITY.md) | Reporting problems and supported versions |
-| [Dependency patches](pnpm-patches/README.md) | Fixes carried for React Native macOS and Expo |
 
 ## Contributing
 

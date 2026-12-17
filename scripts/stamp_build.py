@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Record the sources a freshly built engine or React host came from.
+"""Record the sources a freshly built engine or GPUI shell came from.
 
     scripts/stamp_build.py snapshot engine state.json       # before building
     scripts/stamp_build.py engine ~/chromium/src/out/Release/Merlin.app --since state.json
-    scripts/stamp_build.py shell apps/browser/build/native/Build/Products/Release/MerlinShell.app
+    scripts/stamp_build.py shell shell/target/release/MerlinShell.app
 
-scripts/build_release.sh and scripts/build_react_shell.sh snapshot the
+scripts/build_release.sh and scripts/build_gpui_shell.sh snapshot the
 product's sources before building and stamp it after; with --since, a
 product whose sources changed during the build is not stamped. Run it
 yourself only right after building a product from this checkout by hand

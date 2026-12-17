@@ -1,5 +1,6 @@
 //! The Rust port against the React shell's own colours and React Native's
-//! own curves and springs (`fixtures/theme.json`, from `generate.mjs`).
+//! own curves and springs (`fixtures/theme.json`, written from the React
+//! shell's `tokens.ts` by a script kept with it at the `rn-shell-final` tag).
 
 use merlin_protocol::vocabulary::AppearanceAccent as Accent;
 use merlin_theme::Rgba;

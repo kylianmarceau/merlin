@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs every check that works without a Chromium checkout. CI runs this same
 # script (.github/workflows/check.yml), so local and CI results agree.
-# Needs cargo, python3, node and pnpm, and for the GPUI shell full Xcode with
-# its Metal toolchain; the patch check needs the network.
+# Needs cargo, python3 and node (to parse the benchmark scripts), and for the
+# GPUI shell full Xcode with its Metal toolchain; the patch check needs the
+# network. The product build needs no Node.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,15 +27,6 @@ echo "==> GPUI shell: cargo clippy (warnings are errors)"
 
 echo "==> GPUI shell: cargo test (state rules, theme, components, conventions)"
 (cd shell && cargo test --locked --workspace)
-
-echo "==> React shell: install, typecheck and unit tests"
-if ! command -v pnpm >/dev/null 2>&1; then
-  echo "pnpm is required (corepack enable, or see package.json's packageManager)" >&2
-  exit 1
-fi
-pnpm install --frozen-lockfile
-pnpm ui:check
-pnpm ui:test
 
 echo "==> fuzz targets build (scripts/fuzz.sh runs them)"
 cargo check --quiet --locked --manifest-path fuzz/Cargo.toml

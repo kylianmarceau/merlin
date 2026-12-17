@@ -49,7 +49,7 @@ from typing import Any, Callable, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_APPS = [
-    ROOT / "apps/browser/build/assembled/Merlin.app",
+    ROOT / "shell/target/assembled/Merlin.app",
     Path("/Applications/Merlin.app"),
 ]
 

@@ -4,10 +4,9 @@
 - The C ABI declarations are byte-identical in packages/engine/include and
   the overlay.
 - The shell vocabulary (packages/engine/include/merlin_shell_vocabulary.json:
-  every bridge method and the enum values its arguments take) generates
-  packages/engine/src/vocabulary.ts, the GPUI shell's
-  shell/crates/merlin-protocol/src/vocabulary.rs and the overlay's
-  merlin_shell_vocabulary.h.
+  every bridge method and the enum values its arguments take) generates the
+  GPUI shell's shell/crates/merlin-protocol/src/vocabulary.rs and the
+  overlay's merlin_shell_vocabulary.h.
 - Native shell code never spells a method name itself, and every vocabulary
   constant it uses exists, so renaming a name in one place fails the check.
 
@@ -23,7 +22,6 @@ ROOT = Path(__file__).resolve().parent.parent
 INCLUDE = ROOT / 'packages/engine/include'
 OVERLAY = ROOT / 'overlay/chrome/browser/ui/modal_browser'
 VOCABULARY = INCLUDE / 'merlin_shell_vocabulary.json'
-TS_OUT = ROOT / 'packages/engine/src/vocabulary.ts'
 CC_OUT = OVERLAY / 'merlin_shell_vocabulary.h'
 RS_OUT = ROOT / 'shell/crates/merlin-protocol/src/vocabulary.rs'
 ABI_PAIRS = {
@@ -52,11 +50,6 @@ def pascal(name):
     return ''.join(w[0].upper() + w[1:] for w in words(name))
 
 
-def plural(name):
-    """The TypeScript list's name: downloadActions, securities."""
-    return name[:-1] + 'ies' if name.endswith('y') and name[-2:-1] not in 'aeiou' else name + 's'
-
-
 def load():
     data = json.loads(VOCABULARY.read_text())
     problems = []
@@ -81,22 +74,6 @@ def load():
     if problems:
         sys.exit('merlin_shell_vocabulary.json: ' + '; '.join(problems))
     return data
-
-
-def typescript(data):
-    def array(name, values):
-        inline = f"export const {name} = [{', '.join(repr(v) for v in values)}] as const;"
-        if len(inline) <= 120:
-            return [inline]
-        return [f'export const {name} = [', *(f"  {v!r}," for v in values), '] as const;']
-    out = [f'// {NOTICE}', '']
-    for group, kind in METHOD_GROUPS.items():
-        out += array(f'{kind}Methods', data['methods'][group])
-        out.append(f'export type {pascal(kind)}Method = typeof {kind}Methods[number];')
-    for enum, values in data['enums'].items():
-        out += array(plural(enum), values)
-        out.append(f'export type {pascal(enum)} = typeof {plural(enum)}[number];')
-    return '\n'.join(out) + '\n'
 
 
 def cpp(data):
@@ -198,7 +175,7 @@ def main():
     args = parser.parse_args()
     data = load()
     wanted = {INCLUDE / source: (OVERLAY / target, None) for source, target in ABI_PAIRS.items()}
-    generated = {TS_OUT: typescript(data).encode(), CC_OUT: cpp(data).encode(), RS_OUT: rust(data).encode()}
+    generated = {CC_OUT: cpp(data).encode(), RS_OUT: rust(data).encode()}
     if args.check:
         stale = [target.name for source, (target, _) in wanted.items()
                  if not target.exists() or target.read_bytes() != source.read_bytes()]

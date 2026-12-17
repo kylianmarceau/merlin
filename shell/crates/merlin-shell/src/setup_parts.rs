@@ -2,6 +2,10 @@
 //! Ardia's onboarding: pill buttons, frosted answer cards, round radios and
 //! checks, drawn in setup's own ink. One size for every pill, one card for
 //! every answer, so the column reads as one piece.
+//!
+//! Adapted from Ardia's onboarding Buttons.tsx, OptionCard.tsx,
+//! ChoiceCard.tsx and Parts.tsx.
+//! Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
 use std::rc::Rc;
 
