@@ -321,7 +321,8 @@ permissions and macOS 14.
   watches the pointer on its own layer); and the gallery drew one text
   field twice, one accessibility node in two places.
 - [x] The release checklist (then in `apps/browser/README.md`, now in
-  `shell/README.md`) is the GPUI shell's. Running it is the maintainer's.
+  `shell/README.md`) is the GPUI shell's. The maintainer ran it by hand on
+  0.6.0 on 2026-12-17 and found nothing wrong.
 - [x] Soak (`tests/e2e/probe_soak.py`): each cycle opens five tabs,
   switches through them, navigates one twice and closes the rest, over
   twenty repeating addresses. On gpui104 the browser process went from
@@ -409,15 +410,17 @@ permissions and macOS 14.
     Latest (0.5.36 stays Latest, and the Homebrew tap ignores betas); the
     tag `v0.6.0-beta.1` names `cb0e927`, and the public checksum file
     matches the DMG. The install test on another Mac (`docs/RELEASE.md`,
-    "Every release") was not recorded before publishing.
+    "Every release") was not recorded before publishing; the maintainer
+    ran it on 0.6.0 on 2026-12-17 and found nothing wrong.
 - [x] Going back: `tests/e2e/probe_release_upgrade.py` replaced 0.5.36 with
   the packaged beta and the beta with 0.5.36, twice each way: bookmarks,
   history, cookies, the config file, saved workspaces, a credential in the
   test keychain, and a Space with its own data (its record in
   `MerlinShell.spaces`, its cookies) all came through.
-- [ ] Fix beta reports, once there is a beta. None yet: the published
-  beta had no downloads when Gate 6 was approved, and the only open
-  issues are the Chromium rebase reminders (#8, #9).
+- [x] Fix beta reports, once there is a beta. None were filed: the
+  published beta had no downloads when Gate 6 was approved, and by the
+  time 0.6.0 replaced it the only open issues were the Chromium rebase
+  reminders (#8, #9, #10).
 
 **Gate 6** is the maintainer's approval. Met: the maintainer approved it
 on 2026-12-17, after the beta was published.
