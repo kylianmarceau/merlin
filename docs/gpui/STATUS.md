@@ -378,26 +378,29 @@ permissions and macOS 14.
 
 - [ ] Ship the GPUI build as an ad-hoc signed GitHub prerelease. Ready for
   the maintainer, not published:
-  - `dist/0.6.0-beta.1` packaged again (as `MERLIN_PACKAGE_DEV=1`, ad
-    hoc) from commit `322a6e2`, the build that met Gate 5, for local
-    tests only: its build info records uncommitted changes outside the
-    shell, and its shaders came from an earlier build's identical library
-    (`GPUI_PREBUILT_SHADERS`) because this Mac's Metal toolchain was
-    removed. Package the published beta from a clean tree with the
-    toolchain installed (`xcodebuild -downloadComponent MetalToolchain`);
+  - `dist/0.6.0-beta.1` packaged, ad hoc and not in development mode,
+    from a clean checkout of `cb0e927` (the shell code of `322a6e2`, the
+    build that met Gate 5) with the Metal toolchain reinstalled, so its
+    shaders were compiled by this build. Its build info records the shell
+    and packaging commit `cb0e927` with no uncommitted changes; the DMG's
+    SHA-256 is `30b4ff2a…f35488a`. The extracted app passed all 223 e2e
+    tests (15 picture-in-picture and desktop ones skipped);
   - the notes, with how to go back, at the top of `docs/RELEASE_NOTES.md`,
     and `docs/RELEASE.md` builds the GPUI shell;
-  - the packaged app passed 223 e2e tests (the 15 picture-in-picture and
-    desktop ones skipped while the Mac was in use) with one failure:
+  - the earlier package of `322a6e2` passed 223 e2e tests (the 15
+    picture-in-picture and desktop ones skipped while the Mac was in use)
+    with one failure:
     `test_a_swipe_over_the_strip_slides_too` timed out waiting for Work
     to slide in, once. Its 160-point swipe is a sixth of the strip, so it
     switched only by speed, which the harness's polled steps lose under
     load; it now swipes two fifths of the strip and passed five runs, two
     of them under CPU load;
   - the packager's freshness check warns that Chromium 159.0.8154.34 lags
-    Mac Stable (160.0.8195.19), which the notes then open with.
-  Packaging with the release signing identity, uploading the draft and
-  publishing are the maintainer's (`docs/RELEASE.md`, "Every release").
+    Mac Stable (160.0.8195.45 at the last packaging), which the notes then
+    open with; packaging needs `MERLIN_ALLOW_STALE_CHROMIUM=1` until the
+    engine is moved to the new Stable.
+  Uploading the draft and publishing are the maintainer's
+  (`docs/RELEASE.md`, "Every release").
 - [x] Going back: `tests/e2e/probe_release_upgrade.py` replaced 0.5.36 with
   the packaged beta and the beta with 0.5.36, twice each way: bookmarks,
   history, cookies, the config file, saved workspaces, a credential in the
