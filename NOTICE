@@ -11,12 +11,12 @@ licensed under the Apache License, Version 2.0
 
 - shell/crates/merlin-ui/src/popover.rs: where the popover bubble goes
   and its outline (from Ardia's PopoverBubble).
-- packages/shell/docktile/DockTilePlugIn.swift: the Dock tile plug-in
+- shell/native/docktile/DockTilePlugIn.swift: the Dock tile plug-in
   (from Ardia's DockTilePlugIn).
-- shell/crates/merlin-shell/src/app_icon.rs and
-  shell/crates/merlin-state/src/app_icons.rs: in part, how the chosen icon
-  is stored, announced to the Dock tile and redrawn for the system icon
-  style (from Ardia's AppIcons).
+- shell/native/docktile/AppIcons.swift, shell/crates/merlin-shell/src/
+  app_icon.rs and shell/crates/merlin-state/src/app_icons.rs: in part, how
+  the chosen icon is stored, announced to the Dock tile and redrawn for the
+  system icon style (from Ardia's AppIcons).
 - shell/crates/merlin-ui/src/feedback.rs: the address-field loading glow's
   gradient geometry (from Ardia's fieldLoadDrive and toolbar tokens).
 - shell/crates/merlin-theme/src/chrome.rs: Liquid Glass control and panel

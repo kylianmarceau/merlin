@@ -28,7 +28,7 @@ On macOS, the import fixture runner builds synthetic profiles for Arc, Dia,
 Chrome, Safari, Firefox, Zen, Brave, Edge and Helium in a temporary directory.
 
 ```sh
-swiftc packages/engine/macos/SetupImport.swift tests/import/SetupImportFixtures.swift -o /tmp/merlin-import-fixtures
+swiftc shell/native/SetupImport.swift tests/import/SetupImportFixtures.swift -o /tmp/merlin-import-fixtures
 /tmp/merlin-import-fixtures
 ```
 

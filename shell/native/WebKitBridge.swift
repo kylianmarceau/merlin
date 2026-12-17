@@ -1,6 +1,6 @@
 import AppKit
 
-// The GPUI shell's way into WebKitPages (packages/webkit/macos), the Swift
+// The GPUI shell's way into WebKitPages (WebKitPages.swift), the Swift
 // that shows the sites Chromium can't play ("The Swift that stays" in
 // docs/gpui/README.md). Rust calls these C functions on the main thread;
 // WebKit's events come back through one listener as a name and a JSON body,

@@ -1,4 +1,4 @@
-//! WebKit's pages (`packages/webkit/macos`, through `shell/native`): the
+//! WebKit's pages (`shell/native`): the
 //! calls the shell makes, the host view a window's page slot shows them in,
 //! and WebKit's events.
 

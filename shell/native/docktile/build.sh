@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Builds MerlinDockTile.plugin into a built React host app and points the
+# Builds MerlinDockTile.plugin into a built GPUI shell app and points the
 # app's Info.plist at it (NSDockTilePlugIn), as Ardia does. The Dock loads the
 # plug-in to keep the chosen app icon after Merlin quits. scripts/
-# build_react_shell.sh runs this; scripts/assemble_app.py carries the
+# build_gpui_shell.sh runs this; scripts/assemble_app.py carries the
 # plug-in and the Info.plist key into Merlin.app. Signing is packaging's job
 # (scripts/package_mac.sh signs .plugin bundles); the linker's ad-hoc
 # signature is enough to load it locally.
 #
-#   packages/shell/docktile/build.sh path/to/MerlinShell.app
+#   shell/native/docktile/build.sh path/to/MerlinShell.app
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,7 +18,7 @@ info="$app/Contents/Info.plist"
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info").DockTilePlugIn"
 min_os="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$info" 2>/dev/null || echo 14.0)"
 plugin="$app/Contents/PlugIns/$name.plugin"
-sources=("$here/DockTilePlugIn.swift" "$here/../macos/AppIcons.swift")
+sources=("$here/DockTilePlugIn.swift" "$here/AppIcons.swift")
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 

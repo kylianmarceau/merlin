@@ -31,10 +31,14 @@ class BrandingBoundaries(unittest.TestCase):
                              (ROOT / 'shell/crates/merlin-state/src/app_icons.rs').read_text().split('];')[0])
         self.assertEqual(choices[0], ('default', 'Ice Blue'))
         self.assertEqual(len(choices), 8)
+        # The Dock tile plug-in keeps the same list, in the same order.
+        swift = re.findall(r'Variant\(id: "([^"]+)", name: "([^"]+)"\)',
+                           (ROOT / 'shell/native/docktile/AppIcons.swift').read_text())
+        self.assertEqual(swift, choices)
         expected = sorted(f'MerlinAppIcon-{id_}.png' for id_, _ in choices)
-        self.assertEqual(sorted(p.name for p in (ROOT / 'packages/shell/macos/AppIcons').glob('*.png')), expected)
+        self.assertEqual(sorted(p.name for p in (ROOT / 'shell/resources/AppIcons').glob('*.png')), expected)
         # The shell's build copies every one of them into the app.
-        self.assertIn('packages/shell/macos/AppIcons/*.png', (ROOT / 'scripts/build_gpui_shell.sh').read_text())
+        self.assertIn('shell/resources/AppIcons/*.png', (ROOT / 'scripts/build_gpui_shell.sh').read_text())
 
     def test_generated_falcon_assets_are_current(self):
         for path, expected in art.merlin_mark.outputs(ROOT).items():

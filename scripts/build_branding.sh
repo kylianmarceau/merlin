@@ -59,7 +59,7 @@ render_start_prompt merlin-prompt-light '#FFFFFF'
 # The artwork already has a small transparent border. Pad it to macOS's
 # standard icon footprint for the default Dock override and older systems.
 render_app_icon() { "$work/render_svg" "$TILE" "$1" "$2" 0.07; }
-render_app_icon "$ROOT/packages/shell/macos/AppIcons/MerlinAppIcon-default.png" 512
+render_app_icon "$ROOT/shell/resources/AppIcons/MerlinAppIcon-default.png" 512
 
 # Icon Composer supplies the background and system mask. Give it the painted
 # falcon alone so macOS can restyle the foreground and background separately.

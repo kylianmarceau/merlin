@@ -1,26 +1,25 @@
 //! Builds libMerlinNative.a, the Swift the GPUI shell keeps ("The Swift that stays" in
-//! docs/gpui/README.md): WebKit's pages from packages/webkit/macos, the
-//! first-run film and setup's macOS side from packages/shell/macos and
-//! packages/engine/macos, and the C interface in
-//! shell/native. Linked whole, so Chromium finds its
-//! Objective-C classes (MerlinWebKitData) by name.
+//! docs/gpui/README.md), all in shell/native: WebKit's pages, the first-run
+//! film, setup's macOS side, the update installer and the C interface to
+//! them. Linked whole, so Chromium finds its Objective-C classes
+//! (MerlinWebKitData) by name.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SOURCES: [&str; 13] = [
-    "../../../packages/webkit/macos/WebKitPages.swift",
-    "../../../packages/webkit/macos/WebKitPictureInPicture.swift",
-    "../../../packages/webkit/macos/WebKitIconCache.swift",
+    "../../native/WebKitPages.swift",
+    "../../native/WebKitPictureInPicture.swift",
+    "../../native/WebKitIconCache.swift",
     "../../native/WebKitBridge.swift",
-    "../../../packages/shell/macos/WelcomeFilmView.swift",
-    "../../../packages/shell/macos/FlightCanvas.swift",
-    "../../../packages/shell/macos/FlightRenderer.swift",
+    "../../native/WelcomeFilmView.swift",
+    "../../native/FlightCanvas.swift",
+    "../../native/FlightRenderer.swift",
     "../../native/FilmBridge.swift",
-    "../../../packages/shell/macos/SetupSystem.swift",
-    "../../../packages/engine/macos/SetupImport.swift",
+    "../../native/SetupSystem.swift",
+    "../../native/SetupImport.swift",
     "../../native/SetupBridge.swift",
-    "../../../packages/shell/macos/ShellUpdate.swift",
+    "../../native/ShellUpdate.swift",
     "../../native/UpdateBridge.swift",
 ];
 

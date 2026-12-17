@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 art=branding/onboarding/flight
-resources=packages/shell/macos/Onboarding
+resources=shell/resources/Onboarding
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 python3 "$art/sculpture.py"
@@ -13,7 +13,7 @@ if [ -n "${MERLIN_MARS_DOWNLOADS:-}" ]; then
   swiftc -O "$art/mars/bake.swift" -o "$work/bake"
   "$work/bake" "$art/mars/candor.json" "$MERLIN_MARS_DOWNLOADS" "$resources"
 fi
-swiftc -O packages/shell/macos/FlightRenderer.swift packages/shell/macos/PageDissolve.swift "$art/export.swift" -o "$work/render"
+swiftc -O shell/native/FlightRenderer.swift "$art/PageDissolve.swift" "$art/export.swift" -o "$work/render"
 python3 "$art/score.py" "$work/score.wav"
 "$work/render" 1600 1000 | ffmpeg -nostdin -hide_banner -loglevel error \
   -f rawvideo -pixel_format bgra -video_size 1600x1000 -framerate 60 -i - -i "$work/score.wav" \

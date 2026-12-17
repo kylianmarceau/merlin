@@ -1,6 +1,6 @@
 import AppKit
 
-// The GPUI shell's first-run film (WelcomeFilmView, packages/shell/macos),
+// The GPUI shell's first-run film (WelcomeFilmView.swift),
 // a native view a window hosts ("The Swift that stays" in docs/gpui/README.md).
 // Rust calls these on the main thread; the film's events come back through
 // the callback given when it was made, with the caller's context.

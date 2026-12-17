@@ -1,5 +1,6 @@
 //! The engine bridge's types: snapshots, events, calls and requests, and the
-//! generated vocabulary. A port of `packages/engine/src/protocol.ts`.
+//! generated vocabulary. A port of the React shell's
+//! `packages/engine/src/protocol.ts` (at the `rn-shell-final` tag).
 
 pub mod calls;
 pub mod client;

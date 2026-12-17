@@ -1,5 +1,6 @@
 //! The executable's `main`: a line-for-line port of the React Native host's
-//! `apps/browser/macos/MerlinShell-macOS/main.m`.
+//! `main.m` (`apps/browser/macos/MerlinShell-macOS`, at the `rn-shell-final`
+//! tag).
 //!
 //! Chromium supplies its allocator shim in `libaperitif.dylib`, which the
 //! executable links first (`merlin-shell/build.rs`). `main` calls

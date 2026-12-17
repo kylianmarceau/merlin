@@ -6,7 +6,7 @@ import struct
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
-assets = root / 'packages/shell/macos/Onboarding'
+assets = root / 'shell/resources/Onboarding'
 outline = re.findall(r'[ML]([\d.]+) ([\d.]+)', (root / 'branding/merlin-falcon.svg').read_text())
 points = [((float(x) - 585) * .00263, (680 - float(y)) * .00263) for x, y in outline]
 if points[0] == points[-1]:

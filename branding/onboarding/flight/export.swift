@@ -7,7 +7,7 @@ import Metal
     let args = CommandLine.arguments
     let width = Int(args[1])!, height = Int(args[2])!, fps = 60
     let device = MTLCreateSystemDefaultDevice()!
-    let resources = URL(fileURLWithPath: "packages/shell/macos/Onboarding")
+    let resources = URL(fileURLWithPath: "shell/resources/Onboarding")
     func texture(_ format: MTLPixelFormat, _ storage: MTLStorageMode) -> MTLTexture {
       let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
       desc.usage = .renderTarget

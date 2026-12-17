@@ -1,4 +1,4 @@
-// Run on macOS: swiftc packages/engine/macos/SetupImport.swift tests/import/SetupImportFixtures.swift -o /tmp/merlin-import-fixtures && /tmp/merlin-import-fixtures
+// Run on macOS: swiftc shell/native/SetupImport.swift tests/import/SetupImportFixtures.swift -o /tmp/merlin-import-fixtures && /tmp/merlin-import-fixtures
 import Compression
 import Foundation
 import SQLite3

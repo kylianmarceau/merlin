@@ -1,11 +1,11 @@
 {
   "$comment": [
-    "The names React and native code exchange over the shell bridge, defined once: method names, argument values and snapshot values.",
-    "scripts/sync_shell_headers.py generates packages/engine/src/vocabulary.ts and",
+    "The names the GPUI shell and native code exchange over the shell bridge, defined once: method names, argument values and snapshot values.",
+    "scripts/sync_shell_headers.py generates shell/crates/merlin-protocol/src/vocabulary.rs and",
     "overlay/chrome/browser/ui/modal_browser/merlin_shell_vocabulary.h from this file;",
-    "pnpm ui:check fails when either is stale, when protocol.ts's Calls or Requests",
-    "disagree with the method lists, or when native code spells a method name or uses",
-    "a constant this file doesn't define. Prompt action IDs aren't listed: native code",
+    "its --check (in scripts/check.sh) fails when either is stale, or when native code",
+    "spells a method name or uses a constant this file doesn't define, and",
+    "merlin-protocol's tests check its calls and requests. Prompt action IDs aren't listed: native code",
     "defines them per prompt, sends them in the snapshot and accepts only those."
   ],
   "methods": {

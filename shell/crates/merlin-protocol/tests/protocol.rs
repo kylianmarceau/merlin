@@ -1,4 +1,4 @@
-//! `packages/engine/src/protocol.test.ts`, case for case.
+//! `packages/engine/src/protocol.test.ts` (at the `rn-shell-final` tag), case for case.
 
 use std::cell::RefCell;
 use std::rc::Rc;

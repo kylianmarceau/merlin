@@ -125,7 +125,7 @@ def main():
             run("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
                 "-s", "-k", password, keychain, stdout=subprocess.DEVNULL)
             binary = work / "fixture"
-            run("xcrun", "swiftc", "-parse-as-library", REPO / "packages/shell/macos/ShellUpdate.swift",
+            run("xcrun", "swiftc", "-parse-as-library", REPO / "shell/native/ShellUpdate.swift",
                 REPO / "tests/updater/Fixture.swift", "-o", binary)
             root = work / "install"
             installed = make_app(root, binary, "1.0.1", keychain, identity)
