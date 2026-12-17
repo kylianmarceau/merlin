@@ -20,23 +20,6 @@ The desktop checklist covers visual layout, keyboard focus and spoken
 VoiceOver across the shell's surfaces. The release performance suite below
 also exercises a loaded 100-tab session.
 
-### Onboarding fixtures
-
-On macOS, the import fixture runner builds synthetic profiles for Arc, Dia,
-Chrome, Safari, Firefox, Zen, Brave, Edge and Helium in a temporary directory.
-
-```sh
-swiftc shell/native/SetupImport.swift tests/import/SetupImportFixtures.swift -o /tmp/merlin-import-fixtures
-/tmp/merlin-import-fixtures
-```
-
-Run the native onboarding regressions against an assembled build with
-`scripts/run_e2e_tests.sh test_welcome test_onboarding_behaviors`.
-Use `scripts/preview_onboarding.sh /path/to/Merlin.app` to inspect a fresh
-setup in its own profile. Check the sidebar and top-tab previews, keyboard
-and VoiceOver focus after Continue and Back, and immediate changes with
-Reduce Motion enabled. Narrow the window to check scrolling and the footer.
-
 ## Release performance
 
 Run on an idle Mac with its display awake. This uses an isolated, hardened
@@ -60,13 +43,11 @@ The output directory keeps each launch trace. If the shell omits a milestone the
 runner records a null value, completes the other measurements and reports
 the affected launch passes with a failing exit status.
 
-The suite measures the actual New Tab, a static page and the unattended
-welcome film. The static page is sampled again after the browser has been
+The suite measures the actual New Tab and a static page. The static page is sampled again after the browser has been
 open for two minutes so that startup disk and network activity can settle.
 The idle sampler checks whether the test window has the expected focus at
 both ends of each interval. If focus is wrong, it keeps that observation as
 `idle-focus-mismatch`, restores the requested state and repeats once.
-Use `--welcome-only 1` to repeat just the welcome film measurements.
 CPU energy comes from the macOS process ledger. An exit during the sample
 loses that process’s final interval. Each sample counts starts and exits.
 Whole-device battery measurements require a separate controlled run.

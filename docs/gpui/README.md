@@ -40,9 +40,7 @@ by `merlin-macos/build.rs`) and reached through `@_cdecl` C functions.
 Its views are hosted as native views in the GPUI window:
 
 - WebKit pages and picture in picture (`WebKitBridge.swift`);
-- browser import and setup's macOS helpers (`SetupBridge.swift`);
 - the update installer (`UpdateBridge.swift`);
-- the Metal and AVPlayer onboarding film (`FilmBridge.swift`);
 - the Dock tile plug-in, a separate bundle macOS loads.
 
 Porting them to Rust with `objc2` is optional, one at a time, each with

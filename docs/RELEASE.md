@@ -282,55 +282,8 @@ There is no need to disable Gatekeeper globally. If the exception is
 unavailable or the app still fails to launch, report the exact message,
 macOS version and release version.
 
-A fresh profile opens above a dune basin in West Candor Chasma on Mars. Wind
-carries sand over the foreground shelf and off the more distant crests. Piano strings swell as sand sweeps in
-from the ridges, sky and foreground. They curl into a ribbon, and a soft upright
-piano chord lands as the ribbon resolves into the falcon. Brush through the mark to leave a
-wake. Hold to pause the film clock and make a wide horizontal drag to morph
-between the mark and a ring. Release to let it finish. Merlin plays the filmed
-version if the live renderer is unavailable.
-The falcon stays interactive after the film. Scrolling dissolves the opening into the first setup question. Continue, Skip, and Back use the same scroll-driven transition between questions.
-Press **M** to toggle sound or **Escape** to scroll directly to the first question. The sound
-setting carries over to **Replay intro** on the source browser screen. With Reduce Motion on,
-Merlin goes straight to setup.
-
-The dune basin is an original landscape built into West Candor Chasma. Its
-bedrock uses HiRISE stereo elevation and orthoimage PSP_001918_1735
-(NASA/JPL/University of Arizona). The outer canyon uses MOLA elevation
-(NASA/GSFC, MOLA Science Team). The survey tools are in
-[`mars/`](../branding/onboarding/flight/mars). Two AI-generated material
-studies of the modeled terrain add exposed strata, scree and sand ripples.
-The live scene and the movie use the same 3D surface for the falcon's shadow,
-windblown sheets of sand and individual bouncing grains. The upright piano
-samples come from Simon Dalzell's recordings for the
-[VS Chamber Orchestra Community Edition](https://github.com/sgossner/VSCO-2-CE),
-released under CC0.
-
-Choose a familiar browser preset or **Start from scratch**. **Review every setting**
-opens every applicable question. **Continue** saves the current choices and
-**Skip** moves to the next group. Scroll back up to revisit a completed question. Setup resumes where you left off after
-quitting. The preview shows how your choices affect Merlin’s browser window.
-
-Use **Import from…** to choose an installed browser profile and import
-bookmarks, history, and saved open or pinned tabs where readable. macOS may
-require permission to read Safari data. Category results show imported and
-skipped items and let you retry errors. You can also open Merlin’s native
-importers for HTML bookmarks and CSV passwords exported from your source
-browser. Encrypted sessions may need to be exported by the source browser.
-
-Setup can set Merlin as your default browser, add it to the Dock, or register
-it as a login item after you select the option and continue. The seven-day
-default browser trial prompts you locally after the trial. Setup also offers
-to [install the CLI](#install-the-cli).
-
-Choose **Start browsing** when you’re ready or **Take the Tour** to open
-the offline keyboard guide. **Help › Keyboard Tutorial** opens it again.
-**Copy setup code** transfers browser preferences and catalog favorites
-between Merlin installations. Browser imports, the CLI install, and macOS
-changes are confirmed on each Mac.
-
-From a checkout, run `scripts/preview_onboarding.sh /path/to/Merlin.app`
-to replay first launch using a temporary profile, configuration and workspace.
+Merlin then opens straight to a browser window. To use the bundled
+command-line tool, [install the CLI](#install-the-cli).
 
 ### Updating from Settings
 

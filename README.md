@@ -68,22 +68,7 @@ Security**, click **Open Anyway** next to the message about Merlin, then
 **Open**. You only do this once per download, and there is no need to turn
 off Gatekeeper.
 
-On first launch, the camera settles above a wind-carved dune basin set in West
-Candor Chasma on Mars. Sand streams from the crests, and layered ridges fade
-into the dust beyond them. Sand lifts off the ground, curls
-into a ribbon and unwinds into the Merlin falcon, which rests over the dune and
-casts its shadow on it. Brush the mark to stir a current through the grains. Hold to
-linger, or drag horizontally across it to turn the mark into a ring.
-Release to continue the film. Scroll down from the falcon to enter setup, or press **Escape**.
-Scroll down from the falcon into setup. Each question clears through a diagonal band of drifting dust over the warm Martian haze. Scroll back to revisit an earlier choice.
-Choose a familiar browser or **Start from scratch**. A live preview shows where tabs, the address field and favorites will appear.
-Choose **Start browsing with defaults** to open a page immediately. You can also import data from a source browser on this first screen. **Customize
-more** opens the full set of questions when you choose a preset.
-
-Choose **Start browsing** to use your workspace or **Take the Tour** to
-try the offline keyboard guide. **Copy setup code** brings your preferences
-and favorite sites to another installation. You can replay the guide from
-**Help › Keyboard Tutorial**.
+Merlin then opens straight to a browser window.
 
 ### Updating
 
@@ -490,7 +475,7 @@ interface's checks build and test without a Chromium checkout.
 | `overlay/components/modal_browser/` | Rust modal core and its C++ bridge |
 | `overlay/chrome/browser/ui/modal_browser/` | Modal controller, the shell's window and its engine bridge, config, preferences |
 | `overlay/components/merlin_adblock/`, `overlay/chrome/{browser,renderer}/merlin_adblock/` | Ad blocker: Brave's engine, request interception, list updates, cosmetic filtering and scriptlets |
-| `shell/` | The interface: a Rust and GPUI executable, the C ABI headers, and the Swift it keeps (WebKit pages, import, updates, the film, the Dock tile) |
+| `shell/` | The interface: a Rust and GPUI executable, the C ABI headers, and the Swift it keeps (WebKit pages, updates, the Dock tile) |
 | `patches/` | Edits to Chromium's own files, one small patch each |
 | `tools/` | `merlin`, `modalctl` and a fake-browser test harness for the C++ router |
 | `tests/e2e/` | End-to-end tests that drive the assembled app ([how they work](tests/e2e/README.md)) |

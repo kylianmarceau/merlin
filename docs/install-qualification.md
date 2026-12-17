@@ -29,12 +29,7 @@ Groups > Add User), on the newest macOS. macOS version: ______
 - [ ] Quit and relaunch: no approval asked again.
 - [ ] Finder's Get Info on Merlin.app shows version {{VERSION}}.
 
-- [ ] Check the falcon intro, Get started and Reduce Motion. Go forward and
-  back through appearance and workspace, and verify the live tab and colour preview.
-- [ ] Quit partway and reopen at the saved step. Follow a real hint, jump to
-  the lookout with Shift-G and choose Finish practice. Confirm the finish
-  screen waits for Start browsing. Replay from Help › Keyboard Tutorial with
-  a mouse, and check that finishing removes only the practice tab.
+- [ ] A fresh profile opens straight to a browser window.
 
 ## 2. Replacing the previous version
 
@@ -88,10 +83,8 @@ fine, for example with UTM or Tart). macOS version: ______
 Use a dedicated test profile and test accounts. Record the macOS version,
 page engine and result for each check. Keep account details out of the record.
 
-- [ ] With VoiceOver speaking, finish the first setup screen using defaults.
-  In the full setup, each preview reads as a single summary. Open Settings
-  and Library by keyboard, traverse their contents, dismiss them and record
-  where focus returns.
+- [ ] With VoiceOver speaking, open Settings and Library by keyboard,
+  traverse their contents, dismiss them and record where focus returns.
 - [ ] With a Japanese or Chinese input source, compose and confirm text in
   the address field, a Settings search field and a web form. The unfinished
   composition survives suggestion updates.
