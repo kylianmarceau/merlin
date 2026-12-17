@@ -177,6 +177,27 @@ mod apple_build {
         let staged_shader_path = out_dir.join("shaders.metal");
         std::fs::copy(shader_path, &staged_shader_path).unwrap();
 
+        // GPUI_PREBUILT_SHADERS=<an earlier build's OUT_DIR>: on a machine
+        // whose Metal toolchain is missing, reuse the library compiled there,
+        // but only when this build's header and shader source are the very
+        // ones it was compiled from.
+        println!("cargo:rerun-if-env-changed=GPUI_PREBUILT_SHADERS");
+        if let Some(prebuilt) = env::var_os("GPUI_PREBUILT_SHADERS").map(PathBuf::from) {
+            let same = |name: &str| {
+                let theirs = std::fs::read(prebuilt.join(name)).ok();
+                theirs.is_some() && theirs == std::fs::read(out_dir.join(name)).ok()
+            };
+            if !(same("scene.h") && same("shaders.metal")) {
+                println!(
+                    "cargo::error=GPUI_PREBUILT_SHADERS ({}) was compiled from another header or shader source",
+                    prebuilt.display()
+                );
+                process::exit(1);
+            }
+            std::fs::copy(prebuilt.join("shaders.metallib"), &metallib_output_path).unwrap();
+            return;
+        }
+
         // When targeting macOS 12+, both `metal` and `metallib` also record
         // their working directory in the metallib. Run them from OUT_DIR so
         // that path isn't the checkout either.

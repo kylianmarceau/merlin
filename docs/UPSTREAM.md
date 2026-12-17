@@ -31,6 +31,7 @@ newest first:
 
 | Date | From | Change |
 |---|---|---|
+| 2026-12-17 | Merlin | `gpui_apple`'s build script reuses an earlier build's compiled shader library when `GPUI_PREBUILT_SHADERS` names its `OUT_DIR` and this build's generated header and shader source are byte-identical to the ones beside it, and fails otherwise: for a Mac whose Metal toolchain is missing (macOS removed it when the disk filled) |
 | 2026-12-16 | Merlin | Parking a window's drawables (occlusion or idleness) flushes the Core Animation transaction, so the render server lets go of the old-size pool at once: on an idle window it otherwise held two or three full-window drawables for seconds, and Gate 5 read the New Tab page up to 46 MiB over React's |
 | 2026-12-16 | Merlin | The macOS window's `debug_state` also says whether its drawables are parked (for occlusion or idleness), whether an idle park is scheduled and how long since its last frame, so a benchmark can tell a window holding its full drawable pool at rest from one drawing |
 | 2026-12-11 | Merlin | `attributedSubstringForProposedRange:actualRange:` (macOS): no write through a NULL `actualRange`, which AppKit allows and which crashed the browser when the range asked for ran past the text; the string it returns is autoreleased instead of leaked |
