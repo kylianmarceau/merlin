@@ -462,5 +462,10 @@ on 2026-12-17, after the beta was published.
   `--allow-stale` or `--allow-other-build`): 223 tests each time, 15
   picture-in-picture and desktop ones skipped. The assembled app has no
   Hermes, JavaScript bundle or React file.
-- [ ] A stable release ships: packaged from `main` and published with the
-  maintainer's approval.
+- [x] A stable release ships. Merlin 0.6.0, packaged from `main` at
+  `5e1f640` with no uncommitted changes, ad-hoc signed, was published as
+  Latest on 2026-12-17 with the maintainer's approval (`v0.6.0`, DMG
+  SHA-256 `a2744aa7…98f5`); the public download is byte for byte the tested
+  package, and the Homebrew cask follows it. Its Chromium, 159.0.8154.34,
+  lags Mac Stable (160.0.8195.45), so the notes open with the security
+  notice; the rebase is issues #8 and #9.
