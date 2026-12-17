@@ -19,15 +19,36 @@ struct Pictures {
 
 impl Global for Pictures {}
 
-/// The picture `bytes` (a PNG), named `name`, in `ink` when given: every
-/// pixel takes the ink's colour and keeps its own alpha.
+/// Decoded pictures at least this large (about a 512-pixel square) keep
+/// one copy, in the window's atlas, once drawn.
+const LARGE_PICTURE_BYTES: usize = 1 << 20;
+
+/// The picture `bytes` (a PNG or JPEG), named `name`, in `ink` when given:
+/// every pixel takes the ink's colour and keeps its own alpha.
+///
+/// A large picture is handed out decoded the first time only: the cache
+/// keeps a stand-in with the same ID and size but no pixels, so once the
+/// window has drawn it into its atlas the picture is not held twice (the
+/// welcome screen's snowfield and poster are about 14 MB decoded). A
+/// window that has not drawn it decodes it again.
 pub fn picture(name: &'static str, bytes: &'static [u8], ink: Option<Rgba>, cx: &mut App) -> Option<Arc<RenderImage>> {
     let key = (name, ink.map(|c| [c.r, c.g, c.b, (c.a * 255.0) as u8]));
     let pictures = cx.default_global::<Pictures>();
     if let Some(image) = pictures.images.get(&key) {
         return image.clone();
     }
-    let image = image::load_from_memory(bytes).ok().map(|decoded| {
+    let image = decode(bytes, ink).map(Arc::new);
+    let kept = image.as_ref().map(|image| match image.as_bytes(0) {
+        Some(pixels) if pixels.len() >= LARGE_PICTURE_BYTES => Arc::new(image.without_pixels(move || decode(bytes, ink))),
+        _ => image.clone(),
+    });
+    // A handful of pictures in a few colours each: kept as long as the app runs.
+    pictures.images.insert(key, kept);
+    image
+}
+
+fn decode(bytes: &[u8], ink: Option<Rgba>) -> Option<RenderImage> {
+    image::load_from_memory(bytes).ok().map(|decoded| {
         let mut pixels = decoded.to_rgba8();
         for pixel in pixels.pixels_mut() {
             let [r, g, b, a] = pixel.0;
@@ -37,11 +58,8 @@ pub fn picture(name: &'static str, bytes: &'static [u8], ink: Option<Rgba>, cx: 
                 None => [b, g, r, a],
             };
         }
-        Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(pixels), 1)))
-    });
-    // A handful of pictures in a few colours each: kept as long as the app runs.
-    pictures.images.insert(key, image.clone());
-    image
+        RenderImage::new(SmallVec::from_elem(Frame::new(pixels), 1))
+    })
 }
 
 /// Lets go of the picture `name` in every colour, here and in the window's

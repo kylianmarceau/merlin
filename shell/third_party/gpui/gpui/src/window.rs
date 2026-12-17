@@ -7112,20 +7112,30 @@ impl Window {
 
         let accepts_half_floats = self.sprite_atlas.accepts_half_float_images();
         let params = image_atlas_params(&data, frame_index, accepts_half_floats);
-        let tile = self
-            .sprite_atlas
-            .get_or_insert_with(params.into(), &mut || {
+        let Some(tile) = self.sprite_atlas.get_or_insert_with(params.into(), &mut || {
+            // An image without its pixels (`RenderImage::without_pixels`)
+            // that this atlas lacks is decoded again.
+            if let Some(reloaded) = data.reload() {
                 let bytes = if accepts_half_floats {
-                    data.as_bytes(frame_index).map(Cow::Borrowed)
+                    reloaded.as_bytes(frame_index).map(|bytes| Cow::Owned(bytes.to_vec()))
                 } else {
-                    data.bgra8_bytes(frame_index)
+                    reloaded.bgra8_bytes(frame_index).map(|bytes| Cow::Owned(bytes.into_owned()))
                 };
-                Ok(Some((
-                    data.size(frame_index),
-                    bytes.expect("It's the caller's job to pass a valid frame index"),
-                )))
-            })?
-            .expect("Callback above only returns Some");
+                return Ok(bytes.map(|bytes| (reloaded.size(frame_index), bytes)));
+            }
+            let bytes = if accepts_half_floats {
+                data.as_bytes(frame_index).map(Cow::Borrowed)
+            } else {
+                data.bgra8_bytes(frame_index)
+            };
+            Ok(Some((
+                data.size(frame_index),
+                bytes.expect("It's the caller's job to pass a valid frame index"),
+            )))
+        })?
+        else {
+            return Ok(());
+        };
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 

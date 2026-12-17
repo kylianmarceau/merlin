@@ -48,6 +48,14 @@ pub struct RenderImage {
     pub(crate) scale_factor: f32,
     data: SmallVec<[Frame; 1]>,
     half_floats: Option<HalfFloatPixels>,
+    released: Option<ReleasedPixels>,
+}
+
+/// What a [`RenderImage`] made by [`RenderImage::without_pixels`] keeps.
+struct ReleasedPixels {
+    sizes: SmallVec<[Size<DevicePixels>; 1]>,
+    half_float: bool,
+    reload: std::sync::Arc<dyn Fn() -> Option<RenderImage> + Send + Sync>,
 }
 
 struct HalfFloatPixels {
@@ -88,6 +96,7 @@ impl RenderImage {
             scale_factor: 1.0,
             data: data.into(),
             half_floats: None,
+            released: None,
         }
     }
 
@@ -111,12 +120,40 @@ impl RenderImage {
                 size: size(DevicePixels(width as i32), DevicePixels(height as i32)),
                 bytes: pixels.iter().flat_map(|bits| bits.to_le_bytes()).collect(),
             }),
+            released: None,
         })
     }
 
     #[allow(missing_docs)]
     pub fn is_half_float(&self) -> bool {
-        self.half_floats.is_some()
+        self.half_floats.is_some() || self.released.as_ref().is_some_and(|r| r.half_float)
+    }
+
+    /// The same image, with the same ID and sizes, without its pixels: for a
+    /// large picture already in a window's atlas, whose pixels would
+    /// otherwise stay in memory twice. A window whose atlas lacks it draws
+    /// it from `reload`, which decodes it again.
+    pub fn without_pixels(
+        &self,
+        reload: impl Fn() -> Option<RenderImage> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            id: self.id,
+            scale_factor: self.scale_factor,
+            data: SmallVec::new(),
+            half_floats: None,
+            released: Some(ReleasedPixels {
+                sizes: (0..self.frame_count()).map(|frame| self.size(frame)).collect(),
+                half_float: self.is_half_float(),
+                reload: std::sync::Arc::new(reload),
+            }),
+        }
+    }
+
+    /// The image with its pixels again, if [`Self::without_pixels`] made
+    /// this one.
+    pub fn reload(&self) -> Option<RenderImage> {
+        (self.released.as_ref()?.reload)()
     }
 
     /// Convert this image into a byte slice.
@@ -159,6 +196,9 @@ impl RenderImage {
 
     /// Get the size of this image, in pixels.
     pub fn size(&self, frame_index: usize) -> Size<DevicePixels> {
+        if let Some(released) = &self.released {
+            return released.sizes.get(frame_index).copied().unwrap_or_default();
+        }
         if let Some(half_floats) = &self.half_floats {
             return if frame_index == 0 {
                 half_floats.size
@@ -191,6 +231,9 @@ impl RenderImage {
 
     /// Get the number of frames for this image.
     pub fn frame_count(&self) -> usize {
+        if let Some(released) = &self.released {
+            return released.sizes.len();
+        }
         if self.half_floats.is_some() {
             1
         } else {

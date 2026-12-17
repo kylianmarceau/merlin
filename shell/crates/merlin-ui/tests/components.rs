@@ -210,6 +210,47 @@ fn the_caret_blinks_then_rests(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_large_picture_is_held_once_drawn(cx: &mut TestAppContext) {
+    // The welcome screen's snowfield, 1920 by 1080: about 8 MB decoded.
+    const SNOW: &[u8] = include_bytes!("../../../../apps/browser/src/components/onboarding/silver-mist.jpg");
+    let (_, cx) = cx.add_window_view(|_, cx| Gallery::new(cx));
+    cx.update(|window, cx| {
+        let first = merlin_ui::artwork::picture("test-snow", SNOW, None, cx).expect("the picture decodes");
+        let pixels = first.as_bytes(0).expect("handed out decoded the first time").to_vec();
+        assert_eq!(pixels.len(), 1920 * 1080 * 4);
+        let again = merlin_ui::artwork::picture("test-snow", SNOW, None, cx).expect("kept");
+        assert_eq!(again.as_bytes(0), None, "the cache keeps no second copy of a large picture");
+        assert_eq!(again.id, first.id, "the stand-in finds the drawn picture in the atlas");
+        assert_eq!(again.size(0), first.size(0));
+        assert_eq!(again.frame_count(), 1);
+        let reloaded = again.reload().expect("a window without it decodes it again");
+        assert_eq!(reloaded.as_bytes(0), Some(pixels.as_slice()));
+        merlin_ui::artwork::forget("test-snow", window, cx);
+        assert!(!merlin_ui::artwork::holds("test-snow", cx));
+    });
+}
+
+#[gpui::test]
+fn a_stand_in_draws_in_a_window_that_has_not_drawn_it(cx: &mut TestAppContext) {
+    const SNOW: &[u8] = include_bytes!("../../../../apps/browser/src/components/onboarding/silver-mist.jpg");
+    let (_, cx) = cx.add_window_view(|_, cx| Gallery::new(cx));
+    let stand_in = cx.update(|_, cx| {
+        merlin_ui::artwork::picture("test-snow-draw", SNOW, None, cx);
+        merlin_ui::artwork::picture("test-snow-draw", SNOW, None, cx).expect("kept")
+    });
+    assert_eq!(stand_in.as_bytes(0), None);
+    let picture = stand_in.clone();
+    cx.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(200.), gpui::px(120.)), move |_, _| {
+        div().size_full().child(merlin_ui::artwork::picture_element(picture).size_full())
+    });
+    cx.update(|window, cx| {
+        assert!(window.has_image_atlas_entry(&stand_in), "drawn from its pixels decoded again");
+        merlin_ui::artwork::forget("test-snow-draw", window, cx);
+        assert!(!window.has_image_atlas_entry(&stand_in));
+    });
+}
+
+#[gpui::test]
 fn a_forgotten_picture_is_let_go(cx: &mut TestAppContext) {
     // A bundled picture, drawn as it is and in a colour.
     const DOT: &[u8] = include_bytes!("../../../../apps/browser/src/components/start/merlin-prompt@2x.png");
