@@ -71,7 +71,8 @@ goes into phase 7's engine-change batch instead.
   is shaped and its last glyphs drawn more and more transparent, which
   holds over glass; the media player's lines and the gallery use it.
   WorkspaceTint came with the window frame in 3.1.
-- [ ] Text field on Japanese, Chinese and dead-key layouts, by hand.
+- [x] Text field on Japanese, Chinese and dead-key layouts, by hand: the
+  maintainer checked them on 0.6.0 on 2026-12-17 and found nothing wrong.
 - [x] Recovery (D6) and test hooks (D7): e2e `test_interface` 3/3 on the
   GPUI build.
 - [x] Gallery (`MERLIN_GPUI_GALLERY=1`) and the Rust conventions test
