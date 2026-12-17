@@ -376,8 +376,8 @@ permissions and macOS 14.
 
 ## Phase 6: beta
 
-- [ ] Ship the GPUI build as an ad-hoc signed GitHub prerelease. Ready for
-  the maintainer, not published:
+- [ ] Ship the GPUI build as an ad-hoc signed GitHub prerelease. Uploaded as a
+  draft, not published:
   - `dist/0.6.0-beta.1` packaged, ad hoc and not in development mode,
     from a clean checkout of `cb0e927` (the shell code of `322a6e2`, the
     build that met Gate 5) with the Metal toolchain reinstalled, so its
@@ -398,9 +398,13 @@ permissions and macOS 14.
   - the packager's freshness check warns that Chromium 159.0.8154.34 lags
     Mac Stable (160.0.8195.45 at the last packaging), which the notes then
     open with; packaging needs `MERLIN_ALLOW_STALE_CHROMIUM=1` until the
-    engine is moved to the new Stable.
-  Uploading the draft and publishing are the maintainer's
-  (`docs/RELEASE.md`, "Every release").
+    engine is moved to the new Stable;
+  - uploaded with the maintainer's approval as the draft prerelease
+    `v0.6.0-beta.1`, targeting `cb0e927`, with the DMG and its checksum
+    (no dSYMs); the draft's download matched its checksum and the local
+    DMG byte for byte.
+  The install test on another Mac (`docs/RELEASE.md`, "Every release") and
+  publishing the draft are the maintainer's.
 - [x] Going back: `tests/e2e/probe_release_upgrade.py` replaced 0.5.36 with
   the packaged beta and the beta with 0.5.36, twice each way: bookmarks,
   history, cookies, the config file, saved workspaces, a credential in the
