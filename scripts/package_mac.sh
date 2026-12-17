@@ -28,8 +28,11 @@
 # MERLIN_SIGN_IDENTITY names Merlin's self-signed certificate
 # (scripts/create_signing_identity.sh; MERLIN_SIGN_KEYCHAIN if it isn't in
 # the login keychain). Signed with it, every release has the same designated
-# requirement, so saved passwords and privacy grants survive updates.
-# Without it the signature is ad-hoc and packaging warns.
+# requirement, so saved passwords and privacy grants survive updates, and
+# Merlin's updater accepts the next release only if it has the same
+# certificate. Without it the signature is ad-hoc, which only development
+# packages may be: a release package refuses it unless
+# MERLIN_ALLOW_ADHOC_RELEASE=1.
 #
 # Needs out/Release from scripts/build_release.sh (which also writes
 # credits.html), the shell from scripts/build_gpui_shell.sh, and the two
@@ -198,9 +201,14 @@ identity="${MERLIN_SIGN_IDENTITY:--}"
 sign_args=(--identity "$identity")
 [[ -z "${MERLIN_SIGN_KEYCHAIN:-}" ]] || sign_args+=(--keychain "$MERLIN_SIGN_KEYCHAIN")
 if [[ "$identity" == - && -z "$suffix" ]]; then
-  echo "warning: ad-hoc signature. Each build then looks like a new app to macOS: the keychain" >&2
-  echo "         asks again about saved passwords and privacy grants reset. Set MERLIN_SIGN_IDENTITY" >&2
-  echo "         (docs/RELEASE.md, \"Signing identity\")." >&2
+  # 0.6.0 shipped this way: Update and Restart refused it, since the updater
+  # requires the running release's certificate, and an ad-hoc copy can't
+  # update itself at all.
+  [[ "${MERLIN_ALLOW_ADHOC_RELEASE:-}" == 1 ]] ||
+    die "a release needs MERLIN_SIGN_IDENTITY=\"Merlin Release Signing\" (docs/RELEASE.md, \"Signing identity\"):
+  ad-hoc, macOS treats each build as a new app and Merlin's updater refuses it"
+  echo "warning: ad-hoc signature for a release (MERLIN_ALLOW_ADHOC_RELEASE=1). Each build then looks" >&2
+  echo "         like a new app to macOS, and Merlin's updater refuses it." >&2
 fi
 python3 scripts/sign_app.py "$stage/Merlin.app" "${sign_args[@]}" \
   --runtime --entitlements "$(dirname "$(dirname "$BUILD")")/chrome/app"

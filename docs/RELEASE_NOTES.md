@@ -1,10 +1,17 @@
-Merlin 0.6.0, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.6.1, a keyboard-driven browser for macOS built on Chromium.
+
+> **Installed 0.6.0? Install 0.6.1 manually once.** 0.6.0 was published
+> without Merlin's release certificate, so it can't update itself, and
+> **Update and Restart** in 0.5.36 refused it. 0.6.1 is the same browser,
+> signed with the certificate again: quit Merlin with **⌘Q**, open the disk
+> image below and choose **Replace**. From 0.5.36, **Update and Restart**
+> works as usual.
 
 > **A new interface.** The sidebar, tab strip, address field, palette,
 > Settings, Library and setup are now drawn by a native shell written in
 > Rust with GPUI, in place of the React Native one. The pages, your data and
 > your settings are the same. If you ran 0.6.0-beta.1, this release has the
-> same interface; **Update and Restart** moves you to it.
+> same interface; install it manually once, as from 0.6.0.
 
 > **Going back to 0.5.36.** Quit Merlin with **⌘Q**, [install the 0.5.36 disk
 > image](https://github.com/kylianmarceau/merlin/releases/tag/v0.5.36)
@@ -15,6 +22,13 @@ Merlin 0.6.0, a keyboard-driven browser for macOS built on Chromium.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later. Intel Macs, Windows and Linux are not supported.
+
+## What's new in 0.6.1
+
+* Signed with Merlin's release certificate, as 0.5.36 was, so updating
+  keeps your saved passwords, cookies and camera and microphone
+  permissions without asking again, and **Update and Restart** works. The
+  browser itself is unchanged from 0.6.0.
 
 ## What's new in 0.6.0
 
@@ -39,8 +53,8 @@ or later. Intel Macs, Windows and Linux are not supported.
   with a tooltip, and a crash when macOS asked a text field for more text
   than it had.
 
-This release uses Chromium 159.0.8154.34, the same engine as 0.5.36 and
-0.6.0-beta.1.
+This release uses Chromium 159.0.8154.34, the same engine as 0.5.36,
+0.6.0-beta.1 and 0.6.0.
 
 These browser binaries passed 223 end-to-end tests in an isolated copy.
 0.6.0-beta.1, with the same interface, kept bookmarks, history, cookies,
