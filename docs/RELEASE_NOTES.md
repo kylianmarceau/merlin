@@ -1,26 +1,22 @@
-Merlin 0.6.0-beta.1, a keyboard-driven browser for macOS built on Chromium.
+Merlin 0.6.0, a keyboard-driven browser for macOS built on Chromium.
 
-> **This is a beta of Merlin's new interface.** The sidebar, tab strip,
-> address field, palette, Settings, Library and setup are drawn by a new
-> native shell written in Rust with GPUI, in place of the React Native one.
-> The pages, your data and your settings are the same. Stable releases stay
-> on the React Native interface until the new one has been through this
-> beta. To get it from Settings, choose **Beta** as the **Update channel**
-> in **Settings › General**; otherwise download it below.
+> **A new interface.** The sidebar, tab strip, address field, palette,
+> Settings, Library and setup are now drawn by a native shell written in
+> Rust with GPUI, in place of the React Native one. The pages, your data and
+> your settings are the same. If you ran 0.6.0-beta.1, this release has the
+> same interface; **Update and Restart** moves you to it.
 
 > **Going back to 0.5.36.** Quit Merlin with **⌘Q**, [install the 0.5.36 disk
 > image](https://github.com/kylianmarceau/merlin/releases/tag/v0.5.36)
 > manually and choose **Replace**. **Update and Restart** never installs an
 > older version. Both versions read the same browser profile and the same
 > interface settings, so your tabs, Spaces, bookmarks, history, saved
-> passwords, workspaces and configuration come back as you left them. If you
-> chose **Beta** as the **Update channel**, set it back to **Automatic** or
-> **Stable**, or Merlin offers the beta again.
+> passwords, workspaces and configuration come back as you left them.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later), macOS 14 Sonoma
 or later. Intel Macs, Windows and Linux are not supported.
 
-## What's new in 0.6.0-beta.1
+## What's new in 0.6.0
 
 * **A native interface.** Everything around the page is drawn by Merlin's
   own Rust shell, on the GPU, with no JavaScript engine behind it. It opens
@@ -43,15 +39,16 @@ or later. Intel Macs, Windows and Linux are not supported.
   with a tooltip, and a crash when macOS asked a text field for more text
   than it had.
 
-This beta uses Chromium 159.0.8154.34, the same engine as 0.5.36.
+This release uses Chromium 159.0.8154.34, the same engine as 0.5.36 and
+0.6.0-beta.1.
 
 These browser binaries passed 223 end-to-end tests in an isolated copy.
-Replacing 0.5.36 with this beta in a disposable profile, and this beta with
-0.5.36, kept bookmarks, history, cookies, workspaces, a saved credential in
-the test keychain, a custom scroll setting and a Space with its own data,
-in both directions. Fresh-account installation, real keychain and
-permission retention, and installation on macOS 14 Sonoma are awaiting
-hands-on verification.
+0.6.0-beta.1, with the same interface, kept bookmarks, history, cookies,
+workspaces, a saved credential in the test keychain, a custom scroll
+setting and a Space with its own data when it replaced 0.5.36 in a
+disposable profile, and when 0.5.36 replaced it. Fresh-account
+installation, real keychain and permission retention, and installation on
+macOS 14 Sonoma are awaiting hands-on verification.
 
 ## Merlin 0.5.36
 
