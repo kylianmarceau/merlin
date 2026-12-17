@@ -20,15 +20,19 @@ NAME = "Merlin Test Extension"
 
 
 class ExtensionsTest(MerlinTestCase):
-    extra_args = [f"--load-extension={EXTENSION}",
-                  # Chromium otherwise ignores --load-extension in branded builds.
-                  "--disable-features=DisableLoadExtensionCommandLineSwitch"]
-
     @classmethod
     def setUpClass(cls) -> None:
         cls.server = PageServer()
         cls.pointer_dir = Path(tempfile.mkdtemp(prefix="merlin-e2e-pointer-"))
         cls.pointer_file = cls.pointer_dir / "pointer"
+        # Loaded from a copy beside the app's own temporary files: macOS asks
+        # before an app reads the Documents folder, where a checkout often is,
+        # and the test's app, in the background, never shows the question.
+        extension = cls.pointer_dir / "extension"
+        shutil.copytree(EXTENSION, extension)
+        cls.extra_args = [f"--load-extension={extension}",
+                          # Chromium otherwise ignores --load-extension in branded builds.
+                          "--disable-features=DisableLoadExtensionCommandLineSwitch"]
         try:
             cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api, cls.local_state,
                                  extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file)},
