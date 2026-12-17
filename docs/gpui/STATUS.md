@@ -376,8 +376,8 @@ permissions and macOS 14.
 
 ## Phase 6: beta
 
-- [ ] Ship the GPUI build as an ad-hoc signed GitHub prerelease. Uploaded as a
-  draft, not published:
+- [x] Ship the GPUI build as an ad-hoc signed GitHub prerelease. Published
+  on 2026-12-17 as `v0.6.0-beta.1`:
   - `dist/0.6.0-beta.1` packaged, ad hoc and not in development mode,
     from a clean checkout of `cb0e927` (the shell code of `322a6e2`, the
     build that met Gate 5) with the Metal toolchain reinstalled, so its
@@ -402,9 +402,12 @@ permissions and macOS 14.
   - uploaded with the maintainer's approval as the draft prerelease
     `v0.6.0-beta.1`, targeting `cb0e927`, with the DMG and its checksum
     (no dSYMs); the draft's download matched its checksum and the local
-    DMG byte for byte.
-  The install test on another Mac (`docs/RELEASE.md`, "Every release") and
-  publishing the draft are the maintainer's.
+    DMG byte for byte;
+  - published with the maintainer's approval as a prerelease, not
+    Latest (0.5.36 stays Latest, and the Homebrew tap ignores betas); the
+    tag `v0.6.0-beta.1` names `cb0e927`, and the public checksum file
+    matches the DMG. The install test on another Mac (`docs/RELEASE.md`,
+    "Every release") was not recorded before publishing.
 - [x] Going back: `tests/e2e/probe_release_upgrade.py` replaced 0.5.36 with
   the packaged beta and the beta with 0.5.36, twice each way: bookmarks,
   history, cookies, the config file, saved workspaces, a credential in the
