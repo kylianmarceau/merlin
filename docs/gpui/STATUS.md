@@ -337,7 +337,7 @@ permissions and macOS 14.
   128 ms in React's, and a key to showing in the field 3.7 ms against
   5.0 ms. Writing it found a crash in GPUI's text input: AppKit may pass
   no `actualRange`, and GPUI wrote through it (fixed, `docs/UPSTREAM.md`).
-- [ ] **Gate 5**, section 9's targets: the first back-to-back pair
+- [x] **Gate 5**, section 9's targets: the first back-to-back pair
   (`docs/gpui/baseline.md`, "Gate 5") meets launch, tab switching and 100
   tabs, and the key probe above. It failed two Must rows. Memory at rest
   on the welcome screen was a race in the bench, which read the film's
@@ -361,13 +361,30 @@ permissions and macOS 14.
   memory at rest is still a few MiB over. What is left at New Tab is the
   frame on screen (14 MiB) where React keeps about 15 MiB of Core
   Animation backing, and about 5 MiB of Metal resources.
+  The sixth pair (2026-12-17, shell at `322a6e2`) meets every Must row:
+  launch 704 against 791 ms; memory at rest 222.4 against 250.7 MiB on
+  the welcome screen and 173.8 against 175.1 MiB after the New Tab
+  entrance; idle CPU 0.54 against 0.69%; the tab switch median 19.5
+  against 20 ms (p95 42 against 27); 100 tabs 2,330 against 2,385 MiB;
+  key to field 28.8 ms. A large bundled picture is now held only in the
+  window's atlas once drawn, and a parked window's atlas is volatile too.
+  Two rows hold narrowly (New Tab memory by 1.3 MiB, the switch median by
+  half a millisecond), so measure them again at every release. The same
+  package passed the e2e suite, 223 tests with the 14 picture-in-picture
+  and 1 desktop test skipped (they need `MERLIN_E2E_PIP=1` and
+  `MERLIN_E2E_DESKTOP=1`).
 
 ## Phase 6: beta
 
 - [ ] Ship the GPUI build as an ad-hoc signed GitHub prerelease. Ready for
   the maintainer, not published:
-  - `dist/0.6.0-beta.1` packaged (as `MERLIN_PACKAGE_DEV=1`, ad hoc) from
-    commit `614b56e`, shell and engine sources clean;
+  - `dist/0.6.0-beta.1` packaged again (as `MERLIN_PACKAGE_DEV=1`, ad
+    hoc) from commit `322a6e2`, the build that met Gate 5, for local
+    tests only: its build info records uncommitted changes outside the
+    shell, and its shaders came from an earlier build's identical library
+    (`GPUI_PREBUILT_SHADERS`) because this Mac's Metal toolchain was
+    removed. Package the published beta from a clean tree with the
+    toolchain installed (`xcodebuild -downloadComponent MetalToolchain`);
   - the notes, with how to go back, at the top of `docs/RELEASE_NOTES.md`,
     and `docs/RELEASE.md` builds the GPUI shell;
   - the packaged app passed 223 e2e tests (the 15 picture-in-picture and

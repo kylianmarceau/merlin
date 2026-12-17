@@ -277,6 +277,51 @@ from the temporary folder, blocks in `open()` on the fixture's
 the Documents folder, which a background test app never shows. The other
 221 tests pass (15 skipped).
 
+### Gate 5, sixth pair, 2026-12-17 (`reports/gpui/gate5i-rn`, `gate5i-gpui`)
+
+The candidate at `322a6e2`, packaged as `dist/0.6.0-beta.1` (ad hoc, a
+local test). Since the fifth pair it keeps a large bundled picture only
+in the window's atlas once drawn, and parking a window for idleness marks
+the atlas volatile as well as the spent drawables:
+
+| Measurement | 0.5.36 | GPUI |
+|---|---:|---:|
+| Warm launch, median (p95) | 791 ms (827) | 704 ms (705) |
+| Memory at rest, welcome screen | 250.7 MiB | 222.4 MiB |
+| Memory at rest, after the New Tab entrance | 175.1 MiB | 173.8 MiB |
+| Idle CPU after the New Tab entrance | 0.69% | 0.54% |
+| Tab switch, median (p95) | 20 ms (27) | 19.5 ms (42) |
+| Memory with 100 tabs | 2,385.1 / 2,397.0 MiB | 2,329.5 / 2,337.9 MiB |
+| 15 minutes after closing 99 tabs | 394.0 MiB | 327.6 MiB |
+| Tab open to first paint, median | 72.5 / 76.2 ms | 61.3 / 61.8 ms |
+
+Key to field, `probe_keys.py` against the same package: median 28.8 ms
+(p95 43.3), key to text 2.4 ms.
+
+Every Must row of the plan's section 9 holds in this pair. Two hold
+narrowly: memory after the New Tab entrance by 1.3 MiB, where short runs
+of the same build read 172.6 to 175.2 MiB, and the tab switch median by
+half a millisecond, with a slower p95 (42 against 27 ms).
+
+What changed at rest, from `vmmap` in the short runs (`reports/gpui/pic-gpui-*`,
+`atlas-gpui-*`):
+
+- The welcome screen held its snowfield (1920 by 1080) and the setup
+  film's poster both decoded and in the atlas, about 14 MiB twice. The
+  picture cache now keeps a stand-in with the same ID and size and no
+  pixels, which decodes again only for a window that has not drawn it.
+- A parked New Tab window's atlas (3.1 MiB of Metal textures) and 0.8
+  MiB of other GPU memory no longer count; the textures are made
+  ordinary again before any use. Forcing the system's side (the atlas
+  emptied at park) redraws the window from scratch, matching an
+  ordinary run within 6 of 255 in every pixel.
+- What is left at New Tab is the frame on screen (14 MiB), against about
+  15 MiB of Core Animation backing in React's, and the allocator's heap,
+  about 1 MiB over React's and varying as much between runs.
+
+`test_extensions` now loads its fixture from a copy in the temporary
+folder, and passes.
+
 **Key press to field** (`tests/e2e/probe_keys.py`, twenty presses, `:` at
 the page to the command field taking keys, then a key to it showing):
 
