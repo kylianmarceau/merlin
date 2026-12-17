@@ -1,3 +1,39 @@
+## Merlin 0.6.2
+
+**Echo is the new default when you open a tab.** The blue wings fold as
+you type. The search field stays at its familiar height, even when
+suggestions open.
+
+Choose a design in **Settings › Appearance › New Tab design**. You can
+preview all four there, and Merlin remembers your choice.
+
+* **Echo** pairs the falcon with a dark search field.
+* **Keycap** turns the search field into a key that presses down as you type.
+* **Merlin 98** opens a classic grey dialog on a teal desktop. Close the
+  dialog and start typing to bring it back.
+* **Signal** turns a dot-matrix wordmark into a waveform as you type.
+
+All four use your existing search engine. Tab and file shortcuts appear
+with suggestions. For less motion, turn on **Quiet New Tab**. If ⌘T opens
+a pop-up, turn off **Open new tabs as a pop-up** in the same section to
+see the full page.
+
+New installations now open directly to the browser. The setup tour has
+been removed.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac running macOS 14 Sonoma or later.
+From 0.6.1, open **Settings › General › Check Now** and choose **Update
+and Restart**. If you're on 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier,
+quit Merlin and [replace the app manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+once. This build uses the same release certificate as 0.6.1.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
+## Previous releases
+
 Merlin 0.6.1, a keyboard-driven browser for macOS built on Chromium.
 
 > **Installed 0.6.0? Install 0.6.1 manually once.** 0.6.0 was published
