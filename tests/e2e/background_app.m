@@ -149,6 +149,7 @@ static void AnswerVisiblePrompt(void) {
 //   probe X Y      "drag" (the window's drag region), "label:<accessible label
 //                  of the nearest labelled view>", or "none:<class of the view hit>"
 //   click X Y      a left press and release there
+//   rightclick X Y (GPUI) a secondary click for context menus
 //   find LABEL     "X Y W H" of the control with that accessible label
 //   selected LABEL (GPUI) the selected child's accessible label, or none
 //   hover LABEL MS the pointer rests on that control's middle for MS ms, then
@@ -339,11 +340,19 @@ static NSRect AxFrame(id element, NSWindow* window) {
 
 // A mouse event at `inWindow`, as the window server would send it.
 static NSEvent* PointerEvent(NSEventType kind, NSWindow* window, NSPoint inWindow) {
-  BOOL down = kind == NSEventTypeLeftMouseDown || kind == NSEventTypeLeftMouseDragged;
-  return [NSEvent mouseEventWithType:kind location:inWindow modifierFlags:0
+  BOOL down = kind == NSEventTypeLeftMouseDown || kind == NSEventTypeLeftMouseDragged || kind == NSEventTypeRightMouseDown;
+  NSEvent* event = [NSEvent mouseEventWithType:kind location:inWindow modifierFlags:0
                            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
                              context:nil eventNumber:0 clickCount:kind == NSEventTypeMouseMoved ? 0 : 1
                             pressure:down ? 1 : 0];
+  // GPUI reads buttonNumber, which AppKit leaves at zero on synthetic events.
+  if (kind == NSEventTypeRightMouseDown || kind == NSEventTypeRightMouseUp) {
+    CGEventRef right = CGEventCreateCopy(event.CGEvent);
+    CGEventSetIntegerValueField(right, kCGMouseEventButtonNumber, 1);
+    event = [NSEvent eventWithCGEvent:right];
+    CFRelease(right);
+  }
+  return event;
 }
 
 // A key press for the view, as the window server would send it.
@@ -695,6 +704,11 @@ static void WatchPointer(NSString* path) {
       BOOL away = words[1].doubleValue < 0 && words[2].doubleValue < 0;
       MoveTestPointer(away ? NSMakePoint(-100000, -100000) : [window convertPointToScreen:point], away ? 0 : window.windowNumber);
       MoveGpuiPointer(root, window, away ? NSMakePoint(-100000, -100000) : point);
+    } else if (gpui && [verb isEqualToString:@"rightclick"]) {
+      NSPoint point = at();
+      MoveGpuiPointer(root, window, point);
+      [root rightMouseDown:PointerEvent(NSEventTypeRightMouseDown, window, point)];
+      [root rightMouseUp:PointerEvent(NSEventTypeRightMouseUp, window, point)];
     } else if (gpui && [verb isEqualToString:@"click"]) {
       // A press GPUI's view gets as a background window's first click would.
       // The pointer gets there first, as a hand's would: GPUI presses what

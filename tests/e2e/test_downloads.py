@@ -224,6 +224,31 @@ class DownloadDragTest(MerlinTestCase):
         self.click("Close Library")
         self.wait(lambda: self.pointer("find Search downloads") == "none", "the Library to close")
 
+    def test_downloads_anchor_and_click_target_follow_tab_layout(self):
+        for side in (True, False):
+            self.browser.command(f"vertical-tabs {'on' if side else 'off'}")
+
+            def moved():
+                frame = self.pointer("find Downloads")
+                if frame == "none":
+                    return False
+                x, y, w, h = map(float, frame.split())
+                return (x < 500) == side and (w > h) == side
+
+            self.wait(moved, "sidebar label or compact downloads button")
+            x, y, w, h = self.frame("Downloads")
+            self.assertEqual(h, 28)
+            if side:
+                # The caption and mark are one button, clear of Extensions.
+                self.assertLess(x + w, self.frame("Extensions")[0])
+            else:
+                self.assertEqual(w, h)
+            self.pointer(f"click {x + w - h / 2} {y + h / 2}")
+            _, menu_y, _, _ = self.frame("View all downloads")
+            self.assertEqual(menu_y < y, side)
+            self.pointer(f"click {x + h / 2} {y + h / 2}")
+            self.wait(lambda: self.pointer("find View all downloads") == "none", "the same button to dismiss downloads")
+
 
 if __name__ == "__main__":
     unittest.main()

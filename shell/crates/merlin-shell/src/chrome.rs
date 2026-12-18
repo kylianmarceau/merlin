@@ -7,8 +7,8 @@ use merlin_protocol::Tab;
 use merlin_state::ShellPrefs;
 use merlin_state::format::is_start_url;
 use merlin_state::prefs::ToolbarColor as Style;
-use merlin_theme::chrome::{SiteChrome, ToolbarColor, site_chrome};
-use merlin_theme::{Role, Theme};
+use merlin_theme::Theme;
+use merlin_theme::chrome::{SiteChrome, ToolbarColor, site_chrome, workspace_chrome};
 
 fn toolbar_color(style: Style) -> ToolbarColor {
     match style {
@@ -21,11 +21,9 @@ fn toolbar_color(style: Style) -> ToolbarColor {
 }
 
 /// The active tab's chrome in `theme`.
-pub fn site_chrome_for(tab: Option<&Tab>, prefs: &ShellPrefs, theme: &Theme) -> SiteChrome {
+pub fn site_chrome_for(tab: Option<&Tab>, prefs: &ShellPrefs, theme: &Theme, space_colour: Option<&str>) -> SiteChrome {
     if prefs.toolbar_color == Style::Workspace {
-        // The space's colour, once spaces show (3.2); the accent until then.
-        let workspace = theme.colors.get(Role::Accent).to_hex();
-        return site_chrome(theme.mode, Some(&workspace), ToolbarColor::Soft, false, None);
+        return workspace_chrome(theme, space_colour);
     }
     if prefs.toolbar_color == Style::Match && tab.is_some_and(crate::start_page::on_start_page) {
         let surface = crate::start_page::palette(prefs.new_tab_design).surface;

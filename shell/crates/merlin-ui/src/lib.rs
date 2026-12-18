@@ -33,6 +33,7 @@ pub mod popover;
 pub mod press;
 pub mod rows;
 pub mod rule;
+pub mod sidebar;
 pub mod style;
 pub mod surface;
 pub mod tab_switcher;

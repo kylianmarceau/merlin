@@ -42,7 +42,7 @@ class MenusTest(MerlinTestCase):
             cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api, cls.local_state,
                                  extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file)},
                                  preferences=cls.preferences,
-                                 shell_preferences={"spaces": json.dumps(SPACES)})
+                                 shell_preferences={"spaces": json.dumps(SPACES), "sidebarWidth": "252"})
         except BaseException:
             cls.server.close()
             shutil.rmtree(cls.pointer_dir, ignore_errors=True)
@@ -71,12 +71,16 @@ class MenusTest(MerlinTestCase):
         x, y, w, h = self.frame(label)
         self.pointer(f"click {x + w / 2} {y + h / 2}")
 
-    def menu_from(self, label: str, pick: Optional[str] = None) -> list[str]:
+    def menu_from(self, label: str, pick: Optional[str] = None, *, secondary: bool = False) -> list[str]:
         """Presses the button and returns the menu it pops up, an item a line."""
         self.pointer("menu")
         if pick:
             self.pointer(f"pick {pick}")
-        self.press(label)
+        if secondary:
+            x, y, w, h = self.frame(label)
+            self.pointer(f"rightclick {x + w / 2} {y + h / 2}")
+        else:
+            self.press(label)
 
         def shown() -> str | None:
             answer = self.pointer("menu")
@@ -90,17 +94,38 @@ class MenusTest(MerlinTestCase):
         self.browser.command("vertical-tabs on")
         self.wait(lambda: self.browser.snapshot()["modal"].get("tabLayout") == "sidebar", "the tabs in the sidebar")
 
+    def test_a_header_switches_spaces_without_moving_the_address(self) -> None:
+        x, y, w, h = self.frame("Space Home")
+        address = self.frame("Address and search")
+        other = self.frame("Switch to Work")
+        self.assertGreaterEqual(x, 80, "the native window buttons have room")
+        self.assertLessEqual(y + h, address[1])
+        self.assertGreaterEqual(other[0], x + w)
+        self.assertLessEqual(other[0] + other[2], 252)
+        self.assertAlmostEqual(other[1] + other[3] / 2, y + h / 2, delta=1)
+        self.press("Switch to Work")
+        self.frame("Space Work")
+        # The field's text region adapts to the page's lock and favicon.
+        # Its vertical position and height must stay fixed.
+        self.assertEqual(self.frame("Address and search")[1::2], address[1::2])
+        choices = self.menu_from("Space Work", pick="Home")
+        self.assertIn("✓ Work [symbol]", choices)
+        self.assertIn("New Space… [symbol]", choices)
+        self.assertIn("This Space [symbol]", choices)
+        self.frame("Space Home")
+        self.wait(lambda: self.frame("Address and search") == address, "the original address frame on Home")
+
     def test_a_space_menu_has_submenus_ticks_and_disabled_items(self) -> None:
-        items = self.menu_from("Home menu")
+        items = self.menu_from("Space Home", secondary=True)
         for line in ("Rename Space… [symbol]", "Change Icon [symbol]", "  ✓ House [symbol]", "  Star [symbol]",
                      "Colour [symbol]", "  ✓ Use Appearance’s Colour", "  Edit Gradient… [symbol]",
                      "Move Left (off) [symbol]", "Move Right [symbol]", "-", "Close Space",
                      "Delete Space… [symbol]"):
             self.assertIn(line, items)
         # A choice is acted on: Home moves after Work.
-        self.menu_from("Home menu", pick="Move Right")
+        self.menu_from("Space Home", secondary=True, pick="Move Right")
         self.wait(lambda: saved_order() == ["work", "home"], "Home to move right")
-        self.assertIn("Move Right (off) [symbol]", self.menu_from("Home menu", pick="Move Left"))
+        self.assertIn("Move Right (off) [symbol]", self.menu_from("Space Home", secondary=True, pick="Move Left"))
         # Home first again, which is the order as seeded.
         self.wait(lambda: saved_order() in (None, ["home", "work"]), "Home to move back")
 

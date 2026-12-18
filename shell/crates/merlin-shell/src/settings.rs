@@ -548,11 +548,18 @@ impl SettingsView {
             }
             .into_any_element();
         }
+        // The layout can also change outside this sheet. Use the same
+        // snapshot that draws the window for both controls and search.
+        let top = model
+            .read(cx)
+            .snapshot()
+            .and_then(|s| s.modal.tab_layout)
+            .map_or_else(|| prefs.as_ref().is_some_and(|p| p.tabs == "top"), |layout| layout == merlin_protocol::TabLayout::Top);
         let highlight = highlight.map(|title| match section {
             Section::Appearance => merlin_state::settings::appearance_target(
                 title,
                 &crate::prefs::get(cx),
-                prefs.as_ref().is_some_and(|p| p.tabs == "top"),
+                top,
                 merlin_macos::system::liquid_glass(),
             ),
             Section::General
@@ -573,7 +580,7 @@ impl SettingsView {
             Section::Keys => ctx.keys(window, cx),
             Section::Config => crate::settings_panes::config(&ctx, &self.config_field, window, cx),
             Section::General => crate::settings_panes::general(&ctx, window, cx),
-            Section::Appearance => crate::settings_panes::appearance(&ctx, card_width, window, cx),
+            Section::Appearance => crate::settings_panes::appearance(&ctx, card_width, top, window, cx),
         };
         body.flex().flex_col().children(parts).into_any_element()
     }

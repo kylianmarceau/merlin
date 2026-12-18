@@ -95,8 +95,7 @@ pub mod geometry {
     pub const FAVOURITE: f32 = 41.0;
     pub const FAVOURITE_SMALL: f32 = 28.0;
     pub const SPACE_BUTTON: f32 = 22.0;
-    pub const SPACE_DOT: f32 = 6.0;
-    pub const SPACE_HEADING: f32 = 30.0;
+    pub const SPACE_ART: f32 = 21.0;
     pub const SPACE_SLIDE: f32 = 36.0;
     pub const SIDEBAR_INSET: f32 = 6.0;
     pub const TAB_ROW_GAP: f32 = 3.5;

@@ -4,6 +4,7 @@
 
 use merlin_protocol::vocabulary::AppearanceAccent as Accent;
 
+use crate::Theme;
 use crate::color::{Rgba, c, contrast_ratio, thousandths};
 use crate::palette::{Mode, Role, dark_ink, ink, scale, with_alpha};
 
@@ -133,6 +134,13 @@ pub struct SiteChrome {
     pub roles: Vec<(Role, Rgba)>,
     /// The bar is the page's own colour, so no rule separates them.
     pub seamless: bool,
+}
+
+/// Space mode takes the first stop of this window's gradient, just like
+/// the glass controls. A workspace without a gradient uses the accent.
+pub fn workspace_chrome(theme: &Theme, first_stop: Option<&str>) -> SiteChrome {
+    let colour = first_stop.and_then(Rgba::parse_opaque_hex).unwrap_or(theme.colors.accent);
+    site_chrome(theme.mode, Some(&colour.to_hex()), ToolbarColor::Workspace, false, None)
 }
 
 /// `site` is the site's brand colour and `surface` the colour along the top
@@ -378,4 +386,85 @@ pub fn shell_tint_for(tint: Rgba, look: &GlassLook) -> Rgba {
     }
     let alpha = if look.translucent { (tint.a as f64 + (0.5 - look.transparency) * 0.28).min(1.0) } else { 1.0 };
     with_alpha(tint, thousandths(alpha))
+}
+
+/// The two ends of the window's tint, shared by docked and floating tabs.
+/// The light palette already includes the accent. Give the neutral dark
+/// shell a little of it near the header unless a site or gradient takes over.
+pub fn shell_colours(theme: &Theme, site: Option<Rgba>, custom: bool) -> [Rgba; 2] {
+    let base = shell_tint_for(site.unwrap_or(theme.colors.shell_tint), &theme.glass);
+    if site.is_some() || custom || !theme.dark() || theme.accent == Accent::Graphite {
+        return [base; 2];
+    }
+    let wash = theme.colors.accent_soft;
+    [base.mix(wash, 0.9).with_alpha(base.a), base.mix(wash, 0.2).with_alpha(base.a)]
+}
+
+/// Keep custom colours as chosen until the tab labels would stop reading.
+/// The stored colour stays intact when switching between light and dark.
+pub fn workspace_paint(stop: Rgba, opacity: f64, base: Rgba, text: Rgba) -> Rgba {
+    let mut alpha = opacity;
+    while alpha > 0.0 && contrast_ratio(text, base.mix(stop, alpha)) < 4.5 {
+        alpha = (alpha - 0.025).max(0.0);
+    }
+    stop.with_alpha(alpha as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::palette::ACCENTS;
+    use merlin_protocol::Appearance;
+    use merlin_protocol::vocabulary::AppearanceMode;
+
+    fn look(accent: Accent, dark: bool) -> Theme {
+        let appearance = Appearance { mode: AppearanceMode::System, accent, reduce_motion: false };
+        Theme::resolve(&appearance, dark, false, classic_look())
+    }
+
+    #[test]
+    fn space_toolbar_follows_the_gradient_then_reverts_to_the_accent() {
+        for dark in [false, true] {
+            let theme = look(Accent::Ocean, dark);
+            let own = workspace_chrome(&theme, Some("#DE4279"));
+            let fallback = workspace_chrome(&theme, None);
+            assert_ne!(own.bar, fallback.bar);
+            assert_eq!(own, workspace_chrome(&look(Accent::Fern, dark), Some("#DE4279")));
+            assert_eq!(fallback, workspace_chrome(&theme, Some(&theme.colors.accent.to_hex())));
+            assert_eq!(own.shell, None);
+        }
+    }
+
+    #[test]
+    fn shell_respects_the_site_and_gradient_before_the_appearance_colour() {
+        for dark in [false, true] {
+            let theme = look(Accent::Ocean, dark);
+            let other = look(Accent::Fern, dark);
+            assert_ne!(shell_colours(&theme, None, false), shell_colours(&other, None, false));
+            let site = c("#915850");
+            assert_eq!(shell_colours(&theme, Some(site), true), [site; 2]);
+            assert_eq!(shell_colours(&theme, None, true), [theme.colors.shell_tint; 2]);
+            for accent in ACCENTS {
+                let mut theme = look(accent, dark);
+                theme.glass.translucent = false;
+                for tint in shell_colours(&theme, None, false) {
+                    assert_eq!(tint.a, 1.0);
+                    assert!(contrast_ratio(theme.colors.tab_text, tint) >= 4.5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_extreme_custom_gradient_keeps_tab_labels_legible() {
+        for dark in [false, true] {
+            let theme = look(Accent::Ocean, dark);
+            let (base, text) = (theme.colors.shell_tint, theme.colors.tab_text);
+            assert_eq!(workspace_paint(base, 0.5, base, text).a, 0.5);
+            for stop in [Rgba::BLACK, Rgba::WHITE, c("#F7FA3D"), c("#20347E")] {
+                let paint = workspace_paint(stop, 1.0, base, text);
+                assert!(contrast_ratio(text, base.mix(stop, f64::from(paint.a))) >= 4.5);
+            }
+        }
+    }
 }
