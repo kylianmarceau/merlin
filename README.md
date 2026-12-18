@@ -68,7 +68,11 @@ Security**, click **Open Anyway** next to the message about Merlin, then
 **Open**. You only do this once per download, and there is no need to turn
 off Gatekeeper.
 
-Merlin then opens straight to a browser window.
+On a fresh installation, Merlin plays a short film. Choose **Skip intro** to
+go straight to setup, or **Use defaults** at the end of the film to start
+browsing. Preview your tab layout, theme and New Tab design before saving
+them. Bringing data from another browser is optional. Updating an existing
+profile skips setup.
 
 ### Updating
 
@@ -331,9 +335,8 @@ commented example of everything.
 user can open. There is no network listener, and private windows are not
 visible to it.
 
-Choose **Install Merlin CLI** in setup to add `merlin` to `~/.local/bin`. If
-you already completed setup, follow the
-[CLI installation steps](docs/RELEASE.md#install-the-cli).
+Follow the [CLI installation steps](docs/RELEASE.md#install-the-cli) to
+add `merlin` to `~/.local/bin`.
 To build and install from a clone with Rust, run:
 
 ```bash

@@ -416,6 +416,8 @@ pub struct Snapshot {
     pub window_id: String,
     pub revision: f64,
     pub private: bool,
+    #[serde(default)]
+    pub onboarding: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -15,6 +15,9 @@ pub mod duration {
     use super::ms;
     use std::time::Duration;
 
+    /// Leave room for the first-run UI to paint between batches.
+    pub const IMPORT_SLICE: Duration = ms(8);
+    pub const IMPORT_YIELD: Duration = ms(1);
     pub const INSTANT: Duration = ms(0);
     pub const FAST: Duration = ms(100);
     pub const BASE: Duration = ms(150);

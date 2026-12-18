@@ -29,9 +29,13 @@ Groups > Add User), on the newest macOS. macOS version: ______
 - [ ] Quit and relaunch: no approval asked again.
 - [ ] Finder's Get Info on Merlin.app shows version {{VERSION}}.
 
-- [ ] A fresh profile opens straight to a browser window.
+- [ ] A fresh profile shows Voyager. Skip the film, change the layout and
+  New Tab design, review the choices and start browsing. Quit and reopen.
+  Confirm the new settings persist and setup stays closed.
 
 ## 2. Replacing the previous version
+
+- [ ] Updating an existing profile skips Voyager.
 
 On an account with the previous release installed and used: a saved
 password, a few bookmarks and history, two workspaces, a `config.toml`

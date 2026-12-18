@@ -300,6 +300,10 @@ Merlin $VERSION for Macs with Apple Silicon, macOS $min_macos or later.
 3. Open System Settings > Privacy & Security, scroll to the message about
    Merlin and click Open Anyway. Confirm Open.
 
+On your first installation, watch the short film or choose Skip intro.
+Review your choices and select Start browsing, or choose Use defaults
+at the end of the film. Existing profiles skip setup.
+
 To update later, open Settings > General and choose Check Now, then Update
 and Restart. You can also quit Merlin and replace it in Applications.
 Your bookmarks, passwords, workspaces and config are kept.

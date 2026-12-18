@@ -6,13 +6,16 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SOURCES: [&str; 6] = [
+const SOURCES: [&str; 9] = [
     "../../native/WebKitPages.swift",
     "../../native/WebKitPictureInPicture.swift",
     "../../native/WebKitIconCache.swift",
     "../../native/WebKitBridge.swift",
     "../../native/ShellUpdate.swift",
     "../../native/UpdateBridge.swift",
+    "../../native/Onboarding.swift",
+    "../../native/OnboardingImport.swift",
+    "../../native/OnboardingImportBridge.swift",
 ];
 
 /// The oldest macOS Merlin runs on (`LSMinimumSystemVersion`).
@@ -66,6 +69,8 @@ fn main() {
     let toolchain = Path::new(&swiftc_path).parent().and_then(Path::parent).expect("swiftc is in a toolchain's bin");
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     println!("cargo:rustc-link-search=native={}", toolchain.join("lib/swift/macosx").display());
+    println!("cargo:rustc-link-lib=sqlite3");
+    println!("cargo:rustc-link-lib=compression");
     for framework in ["WebKit", "CryptoKit", "AppKit", "Foundation", "Metal", "QuartzCore", "Security"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }

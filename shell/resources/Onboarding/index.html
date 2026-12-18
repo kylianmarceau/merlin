@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" class="voyager">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Welcome to Merlin</title>
+  <link rel="stylesheet" href="intro.css">
+  <link rel="stylesheet" href="setup.css">
+  <link rel="stylesheet" href="preview.css">
+  <script defer src="sound.js"></script>
+  <script defer src="film.js"></script>
+  <script defer src="preview.js"></script>
+  <script defer src="setup.js"></script>
+</head>
+<body class="intro">
+  <div id="scenery" aria-hidden="true">
+    <video src="assets/voyager-cut.mp4" preload="auto" poster="assets/gold.jpg" playsinline disablepictureinpicture></video>
+  </div>
+  <main></main>
+  <aside aria-label="Playback controls"></aside>
+</body>
+</html>

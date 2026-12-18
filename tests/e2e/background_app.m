@@ -535,6 +535,61 @@ static void MeasureTabLatency(NSWindow* window, NSString* title, NSString* answe
   dispatch_resume(poll);
 }
 
+// The first-run page runs in WebKit, outside Chromium DevTools. Exercise
+// its controls without exposing a JavaScript evaluator to the test client.
+static WKWebView* OnboardingView(NSView* root, NSURL* index) {
+  if ([root isKindOfClass:WKWebView.class]) {
+    WKWebView* web = (WKWebView*)root;
+    return [web.URL.absoluteURL isEqual:index.absoluteURL] ? web : nil;
+  }
+  for (NSView* child in root.subviews) {
+    WKWebView* web = OnboardingView(child, index);
+    if (web) return web;
+  }
+  return nil;
+}
+
+static void DriveOnboarding(NSString* command, NSString* answer) {
+  NSURL* index = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"Onboarding/index.html"];
+  for (NSWindow* window in NSApp.windows) {
+    WKWebView* web = OnboardingView(window.contentView, index);
+    if (!web) continue;
+    NSString* script =
+        @"const q = s => document.querySelector(s);"
+         "if (command === 'state') {"
+         "  if (q('.status')) return q('.status').textContent || 'review';"
+         "  if (!q('.setup-link')) return document.body?.className || 'loading';"
+         "  q('[data-do=sound][title=\"Mute sound\"]')?.click();"
+         "  const video = q('video');"
+         "  if (video.error) return video.error.message;"
+         "  return video.duration > 0 ? 'film' : 'loading';"
+         "}"
+         "if (command === 'engine') {"
+         "  const picker = q('select[data-name=engine]');"
+         "  const next = [...picker.options].find(option => !option.selected);"
+         "  if (picker.disabled || !next) return '';"
+         "  picker.value = next.value;"
+         "  picker.dispatchEvent(new Event('change', {bubbles:true}));"
+         "  return next.text;"
+         "}"
+         "const buttons = {next:'[data-do=next]', sidebar:'[data-value=Sidebar]', dark:'[data-value=Dark]',"
+         "  ember:'[data-value=Ember]', keycap:'[data-value=Keycap]', github:'[data-value=GitHub]',"
+         "  block:'[data-name=block]', modal:'[data-name=modal]', restore:'[data-name=restore]',"
+         "  finish:'[data-do=finish]', defaults:'[data-do=defaults]'};"
+         "const button = q(buttons[command]);"
+         "if (!button || button.disabled) return 'unavailable';"
+         "button.click(); return 'ok';";
+    [web callAsyncJavaScript:script arguments:@{@"command": command}
+                     inFrame:nil inContentWorld:WKContentWorld.pageWorld
+           completionHandler:^(id value, NSError* error) {
+      NSString* result = error.localizedDescription ?: value ?: @"no response";
+      [result writeToFile:answer atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }];
+    return;
+  }
+  [@"absent" writeToFile:answer atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 static void WatchPointer(NSString* path) {
   InstallTestPointer();
   [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer* timer) {
@@ -555,7 +610,10 @@ static void WatchPointer(NSString* path) {
     NSString* rest = words.count > 1 ? [action substringFromIndex:verb.length + 1] : @"";
     NSString* result = @"ok";
     BOOL gpui = IsGpuiRoot(root);
-    if (gpui && [verb isEqualToString:@"probe"]) {
+    if ([verb isEqualToString:@"onboarding"]) {
+      DriveOnboarding(rest, [path stringByAppendingString:@".result"]);
+      return;
+    } else if (gpui && [verb isEqualToString:@"probe"]) {
       // The empty strip and shell are the window's title bar, named for the
       // drag region React gave them.
       id hit = [root accessibilityHitTest:[window convertPointToScreen:at()]];

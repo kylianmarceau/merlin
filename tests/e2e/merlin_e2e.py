@@ -821,7 +821,8 @@ class Merlin:
     def __init__(self, server: PageServer, extra_args: Optional[list[str]] = None,
                  shell_api: bool = True, local_state: Optional[dict] = None,
                  extra_env: Optional[dict] = None, preferences: Optional[dict] = None,
-                 shell_preferences: Optional[dict[str, str]] = None) -> None:
+                 shell_preferences: Optional[dict[str, str]] = None,
+                 first_run: bool = False) -> None:
         self.server = server
         self.shell_api = shell_api
         self.app = app_path()
@@ -834,18 +835,20 @@ class Merlin:
         # Unix socket paths are limited to 104 bytes; keep this one short.
         self.socket_dir = Path(tempfile.mkdtemp(prefix="me2e-", dir="/tmp"))
         self.socket = self.socket_dir / "s.sock"
-        for path in (self.profile / "Default", self.config_dir, self.data_home, self.downloads):
+        for path in (self.profile, self.config_dir, self.data_home, self.downloads):
             path.mkdir(parents=True)
         self.config_file.write_text("")
-        # Downloads land in the throwaway folder, never in ~/Downloads, and
-        # never ask where to go.
-        # A test class's own profile preferences (MerlinTestCase.preferences) go with them.
-        (self.profile / "Default/Preferences").write_text(json.dumps({
-            "download": {"default_directory": str(self.downloads), "prompt_for_download": False,
-                         "directory_upgrade": True},
-            "savefile": {"default_directory": str(self.downloads)},
-            **(preferences or {}),
-        }))
+        # A true first launch needs an empty user data directory. Explicit
+        # preferences can simulate an upgrade even with first-run checks on.
+        if not first_run or preferences is not None:
+            (self.profile / "Default").mkdir()
+            (self.profile / "Default/Preferences").write_text(json.dumps({
+                # Downloads go in the throwaway folder, never in ~/Downloads.
+                "download": {"default_directory": str(self.downloads), "prompt_for_download": False,
+                             "directory_upgrade": True},
+                "savefile": {"default_directory": str(self.downloads)},
+                **(preferences or {}),
+            }))
         # Browser-wide preferences a test class starts with (MerlinTestCase.local_state).
         if local_state:
             (self.profile / "Local State").write_text(json.dumps(local_state))
@@ -853,7 +856,7 @@ class Merlin:
             f"--user-data-dir={self.profile}",
             "--remote-debugging-port=0",
             f"--modal-browser-socket={self.socket}",
-            "--no-first-run", "--no-default-browser-check",
+            *([] if first_run else ["--no-first-run"]), "--no-default-browser-check",
             # Never touch the login keychain of whoever runs the tests.
             "--use-mock-keychain", "--password-store=basic",
             f"--host-resolver-rules=MAP *.test 127.0.0.1, MAP pagead2.googlesyndication.com 127.0.0.1",
@@ -888,7 +891,10 @@ class Merlin:
         for key, value in {"newTabPopup": "off", **(shell_preferences or {})}.items():
             subprocess.run(["defaults", "write", E2E_BUNDLE_ID, f"MerlinShell.{key}", "-string", value], check=True)
         try:
-            self._launch("about:blank")
+            if first_run:
+                self._launch()
+            else:
+                self._launch("about:blank")
         except BaseException:
             self.close()
             raise

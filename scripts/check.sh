@@ -50,7 +50,11 @@ python3 scripts/check_doc_links.py
 echo "==> shell scripts parse"
 for script in scripts/*.sh; do bash -n "$script"; done
 
+echo "==> first-run import fixtures"
+tests/import/run.sh
+
 echo "==> page scripts parse"
+for script in shell/resources/Onboarding/*.js; do node --check "$script"; done
 scripts/check_page_scripts.py
 node --check scripts/benchmark_adblock.mjs
 node --check scripts/benchmark_adblock_realistic.mjs

@@ -9,6 +9,18 @@ ported, and every ported behaviour with its React and Rust sources, is in
 [docs/gpui](../docs/gpui/README.md). The release checklist at the end lists
 what each release is checked for by hand.
 
+## First launch
+
+Chromium marks a new regular profile as pending until setup completes.
+The GPUI window hosts the offline page in `resources/Onboarding` in a
+dedicated, non-persistent WebKit view. Its message handler is scoped to the
+bundled file. The preview animates captures of the native browser. The
+settings and import operations live in `crates/merlin-shell/src/onboarding*.rs`
+and `native/Onboarding*.swift`. No browser tab has access to this bridge.
+
+Run `scripts/run_e2e_tests.sh test_onboarding` on an assembled build for
+fresh-profile, restart and upgrade coverage.
+
 ## Ownership
 
 | Layer | Location | Owns |

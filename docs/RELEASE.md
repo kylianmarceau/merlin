@@ -282,8 +282,13 @@ There is no need to disable Gatekeeper globally. If the exception is
 unavailable or the app still fails to launch, report the exact message,
 macOS version and release version.
 
-Merlin then opens straight to a browser window. To use the bundled
-command-line tool, [install the CLI](#install-the-cli).
+On a new installation, Merlin opens with a short film. Choose **Skip intro**
+to go straight to setup. Preview the window and choose which browser data
+to bring over, if any. Select **Start browsing** to apply your choices.
+If you close the window before finishing, setup returns on the next launch.
+Existing profiles skip setup on update.
+
+To use the bundled command-line tool, [install the CLI](#install-the-cli).
 
 ### Updating from Settings
 

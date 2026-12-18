@@ -36,6 +36,8 @@ impl EngineOverlay {
 pub enum Call {
     #[serde(rename = "window.snapshot")]
     WindowSnapshot {},
+    #[serde(rename = "setup.finish")]
+    SetupFinish {},
     #[serde(rename = "find.query")]
     FindQuery { tab_id: String, text: String, forward: bool },
     #[serde(rename = "find.close")]

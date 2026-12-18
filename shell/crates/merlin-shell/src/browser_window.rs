@@ -40,7 +40,8 @@ use crate::toolbar::{ToolbarLayout, toolbar};
 
 pub struct BrowserWindow {
     window_id: String,
-    model: Entity<WindowModel>,
+    pub(crate) model: Entity<WindowModel>,
+    pub(crate) onboarding: Option<crate::onboarding::Onboarding>,
     holder: PageHolder,
     page: Option<NativeView>,
     /// The tab whose page is in the holder.
@@ -184,6 +185,7 @@ impl BrowserWindow {
         let this = Self {
             window_id,
             model: model.clone(),
+            onboarding: None,
             holder,
             page,
             attached: None,
@@ -234,6 +236,18 @@ impl BrowserWindow {
             this.window_facts(facts, cx);
         }
         model.update(cx, |model, cx| model.read_snapshot(cx));
+        if model.read(cx).snapshot().is_some_and(|s| s.onboarding) {
+            match crate::onboarding::Onboarding::new(window, cx) {
+                Ok(setup) => {
+                    window.focus(&setup.view.focus_handle(cx), cx);
+                    this.onboarding = Some(setup);
+                }
+                Err(error) => {
+                    log::error!("Could not open first-run setup: {error}");
+                    let _ = model.read(cx).engine().call(&Call::SetupFinish {});
+                }
+            }
+        }
         this
     }
 
@@ -256,7 +270,7 @@ impl BrowserWindow {
     fn shortcut(&mut self, key: Shortcut, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let model = self.model.read(cx);
         let Some(snapshot) = model.snapshot() else { return false };
-        if self.failure.is_some() || snapshot.kind == Some(merlin_protocol::WindowKind::Popup) {
+        if self.onboarding.is_some() || self.failure.is_some() || snapshot.kind == Some(merlin_protocol::WindowKind::Popup) {
             return false;
         }
         let state = model.state();
@@ -326,6 +340,11 @@ impl BrowserWindow {
 
     /// The window's state changed: follow it outside drawing.
     fn model_changed(&mut self, model: Entity<WindowModel>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding.is_some() && model.read(cx).snapshot().is_none_or(|s| s.onboarding) {
+            cx.notify();
+            return;
+        }
+        let finished_setup = self.onboarding.take().is_some();
         let (appearance, focus, revert, message) = {
             let state = model.read(cx).state();
             (
@@ -351,6 +370,9 @@ impl BrowserWindow {
         }
         self.sync_page(window, cx);
         self.sync_peek(cx);
+        if finished_setup {
+            self.restore_focus(window, cx);
+        }
         if focus != self.address_focus {
             self.address_focus = focus;
             // A new-tab pop-up takes it instead, and on a start page the
@@ -682,6 +704,10 @@ impl BrowserWindow {
         if self.failure.is_some() {
             return;
         }
+        if let Some(setup) = &self.onboarding {
+            window.focus(&setup.view.focus_handle(cx), cx);
+            return;
+        }
         let Some(tab) = self.active_tab(cx) else { return };
         if crate::start_page::on_start_page(&tab) {
             window.focus(&self.start.search.field.focus_handle(cx), cx);
@@ -1006,6 +1032,9 @@ impl BrowserWindow {
                 crate::trace::mark("content-appeared");
                 crate::host::content_appeared(&window_id);
             });
+        }
+        if let Some(setup) = &self.onboarding {
+            return div().size_full().child(setup.view.clone()).into_any_element();
         }
         if self.model.read(cx).snapshot().is_some_and(|s| s.kind == Some(merlin_protocol::WindowKind::Popup)) {
             return self.popup_window(window, cx);

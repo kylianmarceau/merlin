@@ -120,6 +120,8 @@ pub mod method {
     pub const TABS_SET_SPACE: &str = "tabs.setSpace";
     /// `spaces.activate` (call).
     pub const SPACES_ACTIVATE: &str = "spaces.activate";
+    /// `setup.finish` (call).
+    pub const SETUP_FINISH: &str = "setup.finish";
     /// `shell.report` (call).
     pub const SHELL_REPORT: &str = "shell.report";
     /// `shell.reloadWindow` (call).
@@ -184,10 +186,12 @@ pub mod method {
     pub const SPACES_DELETE_DATA: &str = "spaces.deleteData";
     /// `application.windows` (nativeOnly).
     pub const APPLICATION_WINDOWS: &str = "application.windows";
+    /// `setup.importBatch` (nativeOnly).
+    pub const SETUP_IMPORT_BATCH: &str = "setup.importBatch";
     /// `test.shell` (nativeOnly).
     pub const TEST_SHELL: &str = "test.shell";
     /// Every call method, in the table's order.
-    pub const CALLS: [&str; 59] = [
+    pub const CALLS: [&str; 60] = [
         WINDOW_SNAPSHOT,
         FIND_QUERY,
         FIND_CLOSE,
@@ -245,6 +249,7 @@ pub mod method {
         TABS_SET_ENGINE_OVERLAY,
         TABS_SET_SPACE,
         SPACES_ACTIVATE,
+        SETUP_FINISH,
         SHELL_REPORT,
         SHELL_RELOAD_WINDOW,
     ];
@@ -281,7 +286,7 @@ pub mod method {
         SPACES_DELETE_DATA,
     ];
     /// Every nativeOnly method, in the table's order.
-    pub const NATIVE_ONLY: [&str; 2] = [APPLICATION_WINDOWS, TEST_SHELL];
+    pub const NATIVE_ONLY: [&str; 3] = [APPLICATION_WINDOWS, SETUP_IMPORT_BATCH, TEST_SHELL];
 }
 
 /// `downloadAction` values.

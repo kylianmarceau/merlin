@@ -65,6 +65,7 @@
       "extensions.closePopup",
       "site.info",
       "tabs.setEngineOverlay", "tabs.setSpace", "spaces.activate",
+      "setup.finish",
       "shell.report",
       "shell.reloadWindow"
     ],
@@ -101,6 +102,7 @@
     ],
     "nativeOnly": [
       "application.windows",
+      "setup.importBatch",
       "test.shell"
     ]
   },

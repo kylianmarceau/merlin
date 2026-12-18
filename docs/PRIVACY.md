@@ -98,6 +98,14 @@ their new exceptions, list choices and blocked counts are not written to disk.
 
 ## Files read
 
+Choosing another browser during setup lists its local profiles. When you
+choose **Start browsing**, Merlin reads the selected categories from that
+profile. It can copy bookmarks, open tabs and up to 90 days of history.
+It reads SQLite databases from temporary local copies and removes the
+copies after reading. Passwords and cookies are excluded. Imported tabs
+and pinned sites can contact their sites when opened. The film and the
+window preview use files bundled with Merlin.
+
 `~/.config/modal_browser/config.toml` (or `$XDG_CONFIG_HOME`), workspace
 files on `:workspace open`, and the editor's temporary file while editing.
 The native blocker reads its validated profile cache and app-bundled fallback
