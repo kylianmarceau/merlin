@@ -1,3 +1,25 @@
+## Merlin 0.6.4
+
+**New-tab suggestions now match your design.** Echo keeps results inside
+the search field and glides between rows. Keycap gives each result a
+numbered key. Press ⌥ and the number to open it. Merlin 98 uses a classic
+inset list with pixel icons. Signal marks the selection with a dotted arrow.
+
+The extra row of shortcuts is gone. Matching open tabs still appear in the
+results. Choose a design under **Settings › Appearance › New Tab design**.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.3, open **Settings › General › Check Now** and choose
+**Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.3
 
 **Keyboard shortcuts work straight after a search.** Press ⌘S to toggle

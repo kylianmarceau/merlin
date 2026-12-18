@@ -211,7 +211,9 @@ sleep. In **Settings › Performance**, **Refresh** shows how many tabs in the
 current view are sleeping and when the count was taken.
 
 **New tabs.** Echo is the default. Choose Echo, Keycap, Merlin 98 or Signal
-in **Settings › Appearance › New Tab design**. Turn on **Quiet New Tab** to
+in **Settings › Appearance › New Tab design**. Each design has its own search
+suggestions list. In Keycap, press ⌥ and the number on a result to open it.
+Turn on **Quiet New Tab** to
 reduce motion. If ⌘T opens a search over the current page, turn off
 **Open new tabs as a pop-up** to see the full design.
 
