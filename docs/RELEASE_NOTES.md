@@ -1,3 +1,32 @@
+## Merlin 0.6.5
+
+**Meet Merlin on your first launch.** A 12-second film follows the Golden
+Record to the Pale Blue Dot. Watch, pause, mute or skip it. The film and
+setup run offline. With Reduce Motion on, the film waits for you to play it.
+
+Try top tabs or a sidebar, switch themes, choose a Space colour and see all
+four New Tab designs in a live preview. Choose your search engine, privacy
+settings and shortcuts, then review your choices before you start browsing.
+You can also use the defaults.
+
+Bringing data from another browser is optional. Choose a profile and select
+bookmarks, open tabs or up to 90 days of history. Saved passwords and cookies
+stay in the original browser.
+
+**Already using Merlin?** Updating skips setup and keeps your profile.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.4, open **Settings › General › Check Now** and choose
+**Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.4
 
 **New-tab suggestions now match your design.** Echo keeps results inside

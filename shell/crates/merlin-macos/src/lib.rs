@@ -14,6 +14,8 @@ pub mod defaults;
 pub mod files;
 pub mod input;
 pub mod menus;
+pub mod onboarding;
+pub mod onboarding_import;
 pub mod page;
 pub mod root;
 pub mod services;

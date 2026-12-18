@@ -1,0 +1,313 @@
+/* Keep the film and setup separate. The chosen appearance extends to the controls. */
+.voyager .setup {
+  --face:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+  --surface:#19191b;--ink:#f7f7f8;--muted:#ababaf;--hair:#ffffff1a;
+  --recess:#ffffff0b;--raised:#3b3b3e;--check:#151517;--chrome:#262626;
+  --glide:cubic-bezier(.22,.75,.22,1);
+  --theme-change:320ms ease-in-out;
+  background:var(--surface);transition:background-color var(--theme-change);
+}
+.voyager .setup[data-theme=light] {
+  color-scheme:light;
+  --surface:#f5f5f7;--ink:#1d1d1f;--muted:#646469;--hair:#1010141a;
+  --recess:#1111170e;--raised:white;--check:#fff;--chrome:#dedede;
+}
+/* The old setup stays opaque under the expanding light or dark surface. */
+.voyager::view-transition {pointer-events:none}
+.voyager::view-transition-old(root),.voyager::view-transition-new(root) {
+  animation:none;mix-blend-mode:normal;
+}
+.voyager::view-transition-new(root) {
+  mask-image:radial-gradient(circle,#000 64%,transparent 70%);mask-repeat:no-repeat;
+  mask-position:calc(50% + var(--origin-x)) calc(50% + var(--origin-y));
+  animation:change-theme 560ms cubic-bezier(.36,.1,.2,1) both;
+}
+@keyframes change-theme {
+  from {mask-size:0 0}
+  to {mask-size:var(--diameter) var(--diameter)}
+}
+.voyager .setup.changing-theme {--theme-change:0s}
+.voyager .setup[data-theme=light] .sheet {--accent:var(--light-accent)}
+.voyager .setup .sheet {
+  --accent:var(--dark-accent);
+  max-width:1680px;margin:auto;
+  grid-template-columns:minmax(0,1fr) clamp(394px,33vw,472px);
+  grid-template-rows:1fr auto auto 1fr;
+  column-gap:clamp(36px,6vw,112px);
+  padding:24px clamp(34px,5.75vw,108px);
+}
+.voyager .live {overflow:visible}
+.voyager .live:before,.voyager .live:after {content:none}
+.voyager .setup main,.voyager .setup aside button,.voyager .setup nav button,
+.voyager .setup footer button,.voyager .setup .group button {
+  transition:color var(--theme-change),background-color var(--theme-change),scale .2s var(--ease);
+}
+.voyager nav,.voyager nav button:before {
+  transition:background-color var(--theme-change),border-color var(--theme-change);
+}
+.voyager .setup aside {gap:4px}
+.voyager .setup .circle {
+  width:34px;height:34px;border:none;background:none;backdrop-filter:none;
+  color:var(--muted);box-shadow:none;
+}
+.voyager .setup .circle:hover {background:var(--recess);color:var(--ink)}
+.voyager nav,.voyager .panel {width:100%}
+.voyager nav {grid-row:2;margin:0 0 34px;border-bottom:1px solid var(--hair);gap:10px}
+.voyager nav button {
+  flex:none;padding:10px 0 14px;font-size:14px;letter-spacing:-.012em;
+}
+.voyager nav button:before {top:auto;bottom:-1px;background:none}
+.voyager nav .current:before {background:var(--accent)}
+.voyager nav button:hover,.voyager nav .current {color:var(--ink)}
+.voyager nav .current {font-weight:600}
+.voyager .panel {grid-row:3;min-height:484px}
+.voyager .finish .panel {min-height:0}
+.voyager .sheet h1 {font-size:clamp(32px,2.7vw,39px);line-height:1.13;font-weight:600;letter-spacing:-.042em}
+.voyager .options {margin:30px 0 34px}
+.voyager .options:has(.favorites,.toggle) {margin:22px 0 16px}
+.voyager .lesson+.toggle {margin-top:12px}
+.voyager .group {margin-top:16px;gap:12px}
+.voyager .options>.group:first-child {margin-top:0}
+.voyager .favorites button {padding:10px 4px}
+.voyager .checks {margin:16px 0 10px}
+.voyager .note {margin-block:12px}
+.voyager .toggle {padding-block:13px}
+.voyager .group>span {font-size:14px}
+.voyager .group>.segments,.voyager .group>.palette {flex-basis:73%}
+.voyager .segments {
+  position:relative;border-radius:10px;gap:2px;box-shadow:none;
+  transition:background-color var(--theme-change);
+}
+.voyager .segments:before {
+  content:"";position:absolute;inset:3px auto 3px 3px;
+  width:calc((100% - 8px) / 2);border-radius:8px;
+  background:var(--raised);box-shadow:0 1px 3px #0002,inset 0 0 0 1px #ffffff12;
+  transform:translateX(calc(var(--index) * (100% + 2px)));
+  transition:transform 390ms var(--glide),background-color var(--theme-change);
+}
+.voyager .segments:has(button:nth-child(3)):before {width:calc((100% - 10px) / 3)}
+.voyager .segments button {
+  position:relative;height:32px;flex:1;letter-spacing:-.01em;white-space:nowrap;font-size:13px;
+}
+.voyager .segments button[aria-pressed=true] {background:none;box-shadow:none}
+.voyager .palette {
+  display:grid;grid-template-columns:repeat(10,1fr);justify-items:center;
+  padding:6px 0;position:relative;--size:clamp(20px,1.8vw,25px);
+}
+.voyager .palette:before,.voyager .designs:before {
+  content:"";position:absolute;pointer-events:none;z-index:1;
+  outline:2px solid var(--accent);outline-offset:2px;
+  transition:transform 410ms var(--glide),outline-color var(--theme-change);
+}
+.voyager .palette:before {
+  top:50%;width:var(--size);aspect-ratio:1;border-radius:50%;
+  transform:translate(-50%,-50%);left:calc(5% + var(--index) * 10%);
+  transition:left 350ms var(--glide),outline-color var(--theme-change);
+}
+.voyager .swatch {
+  --color:var(--dark);--dot:var(--dark-dot);
+  width:var(--size);height:auto;aspect-ratio:1;position:relative;
+  box-shadow:inset 0 0 0 1px var(--hair);
+}
+.voyager [data-theme=light] .swatch {--color:var(--light);--dot:var(--light-dot)}
+.voyager .swatch:after {
+  content:"";position:absolute;bottom:0;right:0;width:35%;height:35%;
+  background:var(--dot);border-radius:50%;border:1px solid var(--surface);
+  transition:background-color var(--theme-change),border-color var(--theme-change);
+}
+.voyager .swatch[aria-pressed=true] {outline:none;scale:1}
+.voyager .swatch:focus-visible {outline:1px solid var(--ink);outline-offset:6px}
+.voyager .group.stack {margin-top:24px}
+.designs {display:grid;grid-template-columns:repeat(4,1fr);position:relative;--gap:12px;gap:var(--gap)}
+.voyager .designs:before {
+  top:0;left:0;width:calc((100% - 3 * var(--gap)) / 4);aspect-ratio:1.65;border-radius:10px;
+  transform:translateX(calc(var(--index) * (100% + var(--gap))));
+}
+.designs button {flex-direction:column;min-width:0;font-size:13px;color:var(--muted);gap:10px}
+.designs img {
+  display:block;width:100%;aspect-ratio:1.65;object-fit:cover;
+  border-radius:10px;outline:1px solid var(--hair);outline-offset:-1px;
+  transition:transform .32s var(--ease),outline-color .25s,box-shadow .3s;
+}
+.designs button:hover {color:var(--ink)}
+.designs button[aria-pressed=false]:hover img {
+  transform:translateY(-3px);outline-color:var(--muted);box-shadow:0 5px 12px #0002;
+}
+.designs button[aria-pressed=true] {color:var(--ink);font-weight:600}
+.voyager footer .primary {
+  border-radius:12px;font-weight:550;letter-spacing:-.01em;
+  height:42px;gap:14px;padding:0 18px;font-size:14px;
+  background:var(--ink);color:var(--surface);box-shadow:0 1px 2px #0002;
+}
+.voyager footer .primary:hover {translate:none;opacity:.9}
+.voyager footer button:not(.primary) {font-size:14px}
+.voyager .picker {background:var(--recess);box-shadow:inset 0 0 0 1px var(--hair)}
+.voyager [data-theme=light] .picker .logo {filter:none}
+.voyager [data-theme=light] .toggle i:before {background:white}
+
+/* The native renders measure 1024 × 666 points. Keep the two tab rails,
+   the navigation controls and the New Tab artwork at one consistent scale. */
+.native-window {
+  --travel:530ms cubic-bezier(.26,.75,.19,1);
+  grid-area:1/1;position:relative;width:min(100%,108svh);aspect-ratio:1024/666;
+  container-type:inline-size;border-radius:clamp(8px,1vw,17px);isolation:isolate;
+  overflow:hidden;background:var(--chrome);
+  box-shadow:0 1px 3px #0005,0 12px 26px -8px #0004,0 28px 65px -12px #0006,
+    0 0 100px 5px color-mix(in srgb,var(--reflection) 16%,transparent);
+  transition:background-color var(--theme-change),box-shadow .52s var(--glide);
+}
+[data-theme=light] .native-window {
+  box-shadow:0 1px 3px #0002,0 12px 22px -8px #0002,0 24px 56px -10px #0003,
+    0 0 100px 5px color-mix(in srgb,var(--reflection) 27%,transparent);
+}
+.native-window:after {
+  content:"";position:absolute;inset:0;border-radius:inherit;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--reflection) 38%,transparent);
+  transition:box-shadow var(--theme-change);
+}
+[data-theme=light] .native-window:after {box-shadow:inset 0 0 0 1px #0002}
+.native-window > * {position:absolute;--u:calc(100cqw / 1024)}
+.rail,.rail-art,.rail-layer,.native-frame,.native-page,.toolbar {
+  position:absolute;inset:0;
+}
+.rail {
+  transition:transform var(--travel),opacity .24s ease,visibility .53s;
+}
+.rail.top {clip-path:inset(0 0 calc(624 * var(--u)) 0)}
+.rail.side {clip-path:inset(0 calc(836 * var(--u)) 0 0)}
+[data-layout=side] .rail.top,[data-layout=top] .rail.side {opacity:0;visibility:hidden}
+[data-layout=side] .rail.top {transform:translateY(calc(-43 * var(--u)))}
+[data-layout=top] .rail.side {transform:translateX(calc(-182 * var(--u)))}
+.native-frame {width:100%;height:100%;display:block}
+
+/* Slide the captured New Tab row to make room for pinned sites. */
+.rail-layer:before,.rail-layer:after {content:"";position:absolute;z-index:1}
+.rail-layer:before {background:var(--chrome);transition:background-color var(--theme-change)}
+.rail-layer:after {
+  inset:0;background:var(--frame) center / 100% 100% no-repeat;
+  transition:transform 370ms var(--glide);
+}
+.top .rail-layer:before {left:6.8%;width:24%;height:6.45%}
+.top .rail-layer:after {
+  clip-path:inset(0 68% 93.55% 6.8%);transform:translateX(calc(var(--across) * var(--u)));
+}
+.side .rail-layer:before {left:0;top:14.5%;width:18%;height:18%}
+.side .rail-layer:after {
+  clip-path:inset(14.5% 81.7% 66% 0);transform:translateY(calc(var(--down) * var(--u)));
+}
+.pin-dock {position:absolute;display:grid;align-items:center;z-index:2}
+.pin-dock:empty {display:none}
+.pin-dock span {display:grid;place-items:center;animation:pin-in .34s var(--ease) both}
+@keyframes pin-in {from {opacity:0;transform:translateY(3px) scale(.75)}}
+.pin-dock .mark {width:calc(16 * var(--u));height:auto;aspect-ratio:1}
+.top .pin-dock {
+  top:calc(5 * var(--u));left:calc(88 * var(--u));height:calc(32 * var(--u));
+  grid-auto-flow:column;grid-auto-columns:calc(36 * var(--u));
+  border-radius:calc(10 * var(--u));background:#ffffff10;box-shadow:inset 0 0 0 .5px var(--hair);
+}
+.side .pin-dock {
+  left:calc(6 * var(--u));top:calc(101 * var(--u));gap:calc(6 * var(--u));
+  width:calc(168 * var(--u));grid-template-columns:repeat(var(--columns),1fr);
+  padding-bottom:calc(8 * var(--u));border-bottom:1px dashed var(--hair);
+}
+.side .pin-dock span {height:calc(41 * var(--u));border-radius:calc(10 * var(--u));background:#ffffff10}
+[data-theme=light] :is(.top .pin-dock,.side .pin-dock span) {background:#ffffff66}
+.space-tint {
+  inset:0;background:var(--reflection);opacity:.14;mix-blend-mode:color;
+  transition:background-color var(--theme-change),opacity var(--theme-change);
+}
+[data-theme=light] .space-tint {background:var(--tint);opacity:.84}
+
+/* The right and bottom edges stay put. As the other edges travel, the
+   artwork stays centred and the toolbar travels with the viewport. */
+.web-surface {
+  top:calc(43 * var(--u));left:calc(9 * var(--u));right:calc(9 * var(--u));bottom:calc(9 * var(--u));
+  border-radius:calc(12 * var(--u));overflow:hidden;
+  box-shadow:0 1px calc(13 * var(--u)) #0002;
+  transition:top var(--travel),left var(--travel);
+}
+[data-layout=side] .web-surface {left:calc(191 * var(--u));top:calc(6 * var(--u))}
+.native-page.echo {background:#0f1115}
+.native-page.keycap {background:#eae8e6}
+.native-page.merlin98 {background:#018080}
+.native-page.signal {background:#0c1110}
+.page-art,.toolbar:before,.toolbar:after,.url-bar {
+  position:absolute;background-size:calc(1024 * var(--u)) calc(666 * var(--u));background-repeat:no-repeat;
+}
+.page-art {
+  width:calc(756 * var(--u));height:calc(416 * var(--u));
+  left:50%;margin-left:calc(-378 * var(--u));top:calc(57 * var(--u));
+  background-image:var(--top);background-position:calc(-134 * var(--u)) calc(-100 * var(--u));
+  transition:translate var(--travel);
+}
+[data-layout=side] .page-art {translate:0 calc(10 * var(--u))}
+.toolbar:before,.toolbar:after {
+  content:"";top:1px;left:1px;width:calc(132 * var(--u));height:calc(42 * var(--u));
+  transition:opacity .22s ease,transform var(--travel);
+}
+.toolbar:before {
+  background-image:var(--top);background-position:calc(-9 * var(--u) - 1px) calc(-43 * var(--u) - 1px);
+}
+.toolbar:after {
+  background-image:var(--side);background-position:calc(-191 * var(--u) - 1px) calc(-6 * var(--u) - 1px);
+}
+[data-layout=side] .toolbar:before {opacity:0;transform:translateY(calc(-3 * var(--u)))}
+[data-layout=top] .toolbar:after {opacity:0;transform:translateY(calc(3 * var(--u)))}
+.url-bar {
+  top:calc(4 * var(--u));left:calc(133 * var(--u));
+  width:calc(871 * var(--u));height:calc(40 * var(--u));
+  background-image:var(--top);background-position:calc(-142 * var(--u)) calc(-47 * var(--u));
+  transform-origin:left center;transition:transform var(--travel),opacity .24s ease;
+}
+[data-layout=side] .url-bar {transform:scaleX(.791);opacity:0}
+.traffic {
+  display:flex;gap:calc(9 * var(--u));left:calc(13 * var(--u));top:calc(14 * var(--u));
+  transition:transform var(--travel);
+}
+[data-layout=side] .traffic {transform:translateY(calc(5 * var(--u)))}
+.traffic i {
+  width:calc(14 * var(--u));aspect-ratio:1;border-radius:50%;
+  background:linear-gradient(#fff2,transparent 58%,#0001),#ff5f57;
+  box-shadow:inset 0 0 0 .6px #0002,inset 0 -1px 1.5px #fff3;
+}
+.traffic i+i {background-color:#ffbd2e}
+.traffic i+i+i {background-color:#2ac840}
+.voyager .fallback {width:85%;border-radius:16px}
+
+@media(min-width:861px) and (max-width:1080px) {
+  .voyager .setup .sheet {padding-inline:3.75vw;column-gap:4.5vw}
+}
+@media(max-height:740px) {
+  .voyager nav {margin:0 0 25px}
+  .voyager .panel:not(.finish *) {min-height:466px;margin-bottom:0}
+  .voyager .options {margin:22px 0 24px}
+  .voyager .group {margin-top:12px}
+  .voyager .group.stack {margin-top:17px}
+  .voyager .toggle {padding-block:11px}
+}
+@media(min-width:861px) and (max-height:610px) {
+  .voyager .setup .sheet {padding-block:12px}
+  .voyager nav {margin-bottom:18px}
+}
+@media(max-width:860px) {
+  .voyager .setup .sheet {align-items:center;padding:32px 22px 82px}
+  .voyager .live {height:auto}
+  .native-window {width:min(440px,100%,46svh)}
+  .voyager nav,.voyager .sheet .panel {max-width:462px;margin-bottom:0;min-height:auto}
+  .voyager nav {margin:24px 0 25px}
+  .voyager .options {margin:22px 0}
+  .voyager .group {margin-top:14px}
+  .voyager .palette {--size:clamp(18px,4.4vw,25px)}
+  .designs {--gap:10px}
+}
+@media(max-width:450px) {
+  .voyager .setup .sheet {padding:24px 18px 78px}
+  .voyager .sheet h1 {font-size:28px}
+  .voyager nav button,.designs button {font-size:12px}
+  .voyager .group:has(.palette) {flex-direction:column;align-items:stretch}
+  .voyager .palette {--size:clamp(18px,6vw,24px)}
+  .voyager .segments button {font-size:12px}
+}
+@media(min-width:340px) and (max-width:390px) {
+  .voyager .group:has(.segments) {flex-direction:row;align-items:center}
+}
