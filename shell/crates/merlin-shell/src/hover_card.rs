@@ -191,6 +191,7 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
     let button = |id: &str, label: &str, symbol: &str| {
         IconButton::new(SharedString::from(format!("card-{id}")), label.to_owned(), symbol.to_owned())
             .size(IconButtonSize::Card)
+            .glass(true)
             .variant(ButtonVariant::Plate)
     };
     let id = tab.id.clone();
@@ -267,6 +268,7 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
     }
     let hold = model.clone();
     let body = Panel::new()
+        .glass(true)
         .fill(Role::SurfacePopoverSolid)
         .radius(Radius::Card)
         .elevation(Elevation::Menu)

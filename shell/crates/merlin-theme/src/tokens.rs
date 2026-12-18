@@ -381,6 +381,11 @@ pub mod shadow {
         pub offset_y: f32,
     }
     pub const NONE: Shadow = Shadow { opacity: 0.0, radius: 0.0, offset_y: 0.0 };
+    /// Soft ambient shadow followed by a tighter contact shadow.
+    pub const GLASS: [Shadow; 2] =
+        [Shadow { opacity: 0.10, radius: 8.0, offset_y: 2.0 }, Shadow { opacity: 0.08, radius: 2.0, offset_y: 1.0 }];
+    pub const GLASS_PANEL_SCALE: f32 = 1.25;
+    pub const GLASS_CONTROL_SCALE: f32 = 0.5;
     pub const CARD: Shadow = Shadow { opacity: 0.1, radius: 12.0, offset_y: 4.0 };
     pub const TAB: Shadow = Shadow { opacity: 0.12, radius: 2.0, offset_y: 1.0 };
     pub const SIDEBAR_TAB_GLOW: Shadow = Shadow { opacity: 0.15, radius: 15.0, offset_y: 0.5 };

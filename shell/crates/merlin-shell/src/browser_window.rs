@@ -1025,7 +1025,8 @@ impl BrowserWindow {
         );
         let colour = workspace.and_then(|space| space.stops.first()).map(String::as_str);
         let scoped = colour
-            .map(|colour| crate::look::glass_for(&prefs, Some(colour)))
+            .and_then(merlin_theme::color::Rgba::parse)
+            .map(|colour| merlin_theme::chrome::GlassLook { workspace_color: Some(colour), ..base.glass.clone() })
             .filter(|glass| *glass != base.glass)
             .map(|glass| base.with_glass(glass));
         let theme = scoped.as_ref().unwrap_or(&base);
@@ -1182,6 +1183,8 @@ impl BrowserWindow {
         let card = card.child(
             Panel::new()
                 .fill(Role::ContentBackground)
+                // Keep the card shadow out of the native strip's backing.
+                .when(theme.glass.on, |card| card.shadow_outside_only())
                 .radius(if framed { Radius::Window } else { Radius::None })
                 .border(framed.then_some(Role::ContentBorder))
                 .elevation(if framed { Elevation::Card } else { Elevation::None })
@@ -1284,6 +1287,7 @@ impl BrowserWindow {
             .child(self.extension_popup(window, cx))
             .child(crate::suggestions::suggestions(
                 &self.model,
+                navigation_only,
                 cx.listener(|this, index: &usize, window, cx| this.open_suggestion(*index, window, cx)),
                 window,
                 cx,

@@ -345,7 +345,7 @@ impl SettingsView {
         if field.read(cx).text() != page.query {
             field.update(cx, |f, cx| f.set_text_at_end(page.query.clone(), cx));
         }
-        let search = move || Field::new(field.clone()).icon("magnifyingglass").pill(true);
+        let search = move || Field::new(field.clone()).icon("magnifyingglass").pill(true).command_glass(true);
         let close_model = model.clone();
         let close = close_button(move |cx| close_model.update(cx, |model, cx| model.close_panel(cx)), window, cx);
         let release = release_version();

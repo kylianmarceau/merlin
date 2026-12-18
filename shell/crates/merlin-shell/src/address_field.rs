@@ -72,12 +72,13 @@ impl AddressField {
         let key = move |part: &str| gpui::ElementId::Name(format!("{id}-{part}").into());
         let hovered_state = window.use_keyed_state(key("hovered"), cx, |_, _| false);
         let hovered = *hovered_state.read(cx);
-        let (tab, insert, joined, top, bookmarks, waiting) = {
+        let dropdown = (self.editing && self.anchors).then(|| crate::suggestions::address_dropdown(model, self.shell, cx));
+        let joined = dropdown.as_ref().and_then(|d| d.joined);
+        let (tab, insert, top, bookmarks, waiting) = {
             let model_ref = model.read(cx);
             let tab: Option<Arc<Tab>> = model_ref.active_tab().cloned();
             let insert = model_ref.snapshot().is_some_and(|s| s.modal.modal_browsing != Some(false) && s.modal.mode == "Insert");
             let top = current_suggestions(model_ref.state().omnibox.as_ref()).first().cloned();
-            let joined = if self.editing && self.anchors { crate::suggestions::address_dropdown(model, cx).joined } else { None };
             // A quiet question waits on its chip until it is asked to show.
             let revealed = model_ref.state().revealed_prompt_id.as_deref();
             let waiting = model_ref
@@ -85,7 +86,7 @@ impl AddressField {
                 .and_then(|s| s.prompt.as_ref())
                 .filter(|p| p.quiet.unwrap_or(false) && Some(p.id.as_str()) != revealed)
                 .cloned();
-            (tab, insert, joined, top, crate::prefs::get(cx).show_bookmarks, waiting)
+            (tab, insert, top, crate::prefs::get(cx).show_bookmarks, waiting)
         };
         // A joined field shares the popover's colours, even on a site
         // whose toolbar has the opposite light/dark appearance.
@@ -124,7 +125,8 @@ impl AddressField {
         } else {
             geometry::CONTROL_LARGE
         };
-        let hair = if joined.is_some() { geometry::HAIRLINE } else { 0.0 };
+        let solid_join = joined.filter(|_| !theme.glass.on);
+        let hair = if solid_join.is_some() { geometry::HAIRLINE } else { 0.0 };
 
         // While not editing, the site reads first and the rest of the address
         // stays quiet, as Chromium formats it.
@@ -389,7 +391,7 @@ impl AddressField {
                     cx.notify();
                 })
             })
-            .children(joined.map(|(left, right)| {
+            .children(solid_join.map(|(left, right)| {
                 joined_field_surface(Role::SurfacePopoverSolid, radius::FIELD, left, right, theme).into_any_element()
             }))
             .children(if theme.glass.on && joined.is_none() {
@@ -407,8 +409,25 @@ impl AddressField {
             .children(bar)
             .children(search)
             .child(middle)
-            .children(trailing)
-            .children(probe);
+            .children(trailing);
+        if let Some(dropdown) = dropdown.filter(|_| theme.glass.on && joined.is_some()) {
+            // Leave the probe in the field's original slot, including its
+            // border inset. Only the live editor extends to the list width.
+            // Paint it above the shared lens without replacing its input.
+            let editor = field.absolute().left_0().top_0().w(pt(dropdown.width)).h_full().occlude();
+            return div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .when(self.shell, |f| f.w_full())
+                .h(pt(height))
+                .border(pt(geometry::HAIRLINE))
+                .border_color(merlin_ui::style::color(theme.colors.get(Role::FillTransparent)))
+                .children(probe)
+                .child(gpui::deferred(merlin_ui::style::ThemeScope::new(theme.clone(), editor)))
+                .into_any_element();
+        }
+        let field = field.children(probe);
         if joined.is_some() {
             merlin_ui::style::ThemeScope::new(theme.clone(), field).into_any_element()
         } else {

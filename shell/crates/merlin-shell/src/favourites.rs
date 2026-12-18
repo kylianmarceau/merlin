@@ -21,7 +21,7 @@ use merlin_state::pinned::away_from_home;
 use merlin_state::prefs::TabGlow;
 use merlin_state::store::CardSide;
 use merlin_state::unread::{Unread, unread_in, unread_label};
-use merlin_theme::chrome::{pinned_tile_ring, pinned_tile_tint};
+use merlin_theme::chrome::{glass_pin_tint, pinned_tile_ring, pinned_tile_tint};
 use merlin_theme::motion::spring;
 use merlin_theme::tokens::{geometry, radius, shadow};
 use merlin_theme::{Rgba, Role, Theme};
@@ -31,8 +31,9 @@ use merlin_ui::menu::context_menu;
 use merlin_ui::motion::{use_arrival, use_spring};
 use merlin_ui::popover::{Frame, Placement, Popover};
 use merlin_ui::press::Interaction;
+use merlin_ui::rows::row_state;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
-use merlin_ui::surface::{Elevation, Level, Panel, layer, shadow_of};
+use merlin_ui::surface::{Elevation, Level, Panel, control_plate, inset_control_plate, layer, shadow_of};
 
 use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
@@ -122,7 +123,7 @@ pub fn favourite_grid(
             GridItem::Tab { tab, .. } => {
                 let away = away_from_home(tab, homes.get(&tab.id));
                 let chosen = active.as_deref() == Some(tab.id.as_str());
-                (favourite_tile(model, tab, chosen, away, tile, prefs.selected_tab_glow, window, cx), chosen)
+                (favourite_tile(model, tab, chosen, away, tile, PinLayout::Sidebar, window, cx), chosen)
             }
             // The folder's own ID, not its slot's, which its menu and pop-over go by.
             GridItem::Folder { folder, tabs, .. } => {
@@ -296,6 +297,8 @@ fn grid_probe(model: &Entity<WindowModel>, slots: Arc<[String]>, place: impl Fn(
 pub(super) enum PinLayout {
     Sidebar,
     Strip,
+    /// Inside an open folder the popover supplies the glass.
+    Folder,
 }
 
 impl PinLayout {
@@ -308,7 +311,7 @@ impl PinLayout {
         theme: &Theme,
     ) -> impl IntoElement {
         let (corner, ring) = match self {
-            Self::Sidebar => (radius::TILE, geometry::FAVOURITE_RING),
+            Self::Sidebar | Self::Folder => (radius::TILE, geometry::FAVOURITE_RING),
             Self::Strip => (radius::TAB - geometry::STRIP_PIN_INSET, geometry::STRIP_PIN_RING),
         };
         let fill = if pressed {
@@ -320,6 +323,41 @@ impl PinLayout {
         } else {
             Role::TilePinned
         };
+        let frame = || div().absolute().inset_0().rounded(pt(corner));
+        if theme.glass.on {
+            // Groups are scoped to a native window. A strip has its own shared dock
+            // and adds a separate inset plate only to the pin being interacted with.
+            const GRID: u64 = u64::from_be_bytes(*b"merlpins");
+            let state = row_state(hovered, pressed, chosen.is_some());
+            let plate = match self {
+                Self::Sidebar => frame().child(control_plate(corner, state, Some(GRID), theme)),
+                Self::Strip => frame().child(inset_control_plate(corner, state, theme)),
+                Self::Folder => frame().fill(fill, theme),
+            };
+            let Some(tab) = chosen else { return plate };
+            let site = tab.color.as_deref();
+            let dark = theme.dark();
+            let accent = theme.colors.accent;
+            let source = site.and_then(Rgba::parse_opaque_hex).unwrap_or(accent);
+            let tint = glass_pin_tint(source, dark);
+            let rim = pinned_tile_ring(site, dark).unwrap_or(accent);
+            let sheen = Rgba::WHITE.with_alpha(if dark { 0.12 } else { 0.4 });
+            let halo = match glow {
+                TabGlow::Full => shadow::FAVOURITE_GLOW,
+                TabGlow::Soft => shadow::TAB,
+                TabGlow::Off => shadow::NONE,
+            };
+            return plate
+                .shadow(shadow_of(halo, rim, false))
+                .shadow_outside_only()
+                .child(frame().bg(color(tint)))
+                .child(frame().bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(color(sheen), 0.0),
+                    linear_color_stop(color(sheen.with_alpha(0.0)), 0.6),
+                )))
+                .child(frame().border(pt(geometry::STRIP_PIN_RING)).border_color(color(rim)));
+        }
         let idle = theme.colors.border_strong;
         let mut rim = if hovered || pressed { idle.with_alpha(idle.a * 1.65) } else { idle };
         let mut width = geometry::FAVOURITE_RIM;
@@ -338,21 +376,18 @@ impl PinLayout {
                 TabGlow::Off => shadow::NONE,
             };
             shadows.extend(shadow_of(halo, rim, false));
-            div().absolute().inset_0().rounded(pt(corner)).bg(linear_gradient(
+            frame().bg(linear_gradient(
                 180.0,
                 linear_color_stop(color(tint.with_alpha(tint.a * 0.3)), 0.0),
                 linear_color_stop(color(tint), 1.0),
             ))
         });
-        div()
-            .absolute()
-            .inset_0()
-            .rounded(pt(corner))
+        frame()
             .fill(fill, theme)
             .shadow(shadows)
             .shadow_outside_only()
             .children(wash)
-            .child(div().absolute().inset_0().rounded(pt(corner)).border(pt(width)).border_color(color(rim)))
+            .child(frame().border(pt(width)).border_color(color(rim)))
     }
 }
 
@@ -391,7 +426,7 @@ fn favourite_tile(
     active: bool,
     away: bool,
     width: f32,
-    selected_glow: TabGlow,
+    layout: PinLayout,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -419,7 +454,7 @@ fn favourite_tile(
         .flex()
         .items_center()
         .justify_center()
-        .child(PinLayout::Sidebar.face(active.then_some(tab.as_ref()), hovered, pressed, selected_glow, &theme))
+        .child(layout.face(active.then_some(tab.as_ref()), hovered, pressed, crate::prefs::get(cx).selected_tab_glow, &theme))
         .child(Favicon::new(tab.clone(), url, tone).busy(tab.loading && !active).badges(true))
         .children(unread.map(|unread| unread_badge(unread, &theme)))
         // A tile that has left its pinned page says so with a dot under the icon.
@@ -547,7 +582,6 @@ const FOLDER_COLUMNS: usize = 3;
 /// (press, hover card, menu with Remove from Folder). Choosing one of its
 /// tabs closes it; so does ungrouping it, or its going down to one tab.
 pub fn folder_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let prefs = crate::prefs::get(cx);
     let (open, bounds, item, active) = {
         let model = model.read(cx);
         let state = model.state();
@@ -611,7 +645,7 @@ pub fn folder_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut
             .map(|tab| {
                 let away = away_from_home(tab, homes.get(&tab.id));
                 let chosen = active.as_deref() == Some(tab.id.as_str());
-                favourite_tile(model, tab, chosen, away, tile, prefs.selected_tab_glow, window, cx)
+                favourite_tile(model, tab, chosen, away, tile, PinLayout::Folder, window, cx)
             })
             .collect();
         popover = popover.child(

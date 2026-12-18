@@ -11,14 +11,13 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, ElementId, Role as AxRole, SharedString, Window, div, prelude::*, px};
 use merlin_theme::Role;
-use merlin_theme::chrome::ANCHORED_GLASS;
 use merlin_theme::motion::{Presence, presence};
 use merlin_theme::tokens::{geometry, space};
 use smallvec::SmallVec;
 
 use crate::dismiss::{self, CloseReason, OnClose};
 use crate::motion::use_presence;
-use crate::style::{Radius, pt, theme};
+use crate::style::{Radius, ThemeScope, pt, theme};
 use crate::surface::{Arrow, Elevation, Panel, PopoverSurface};
 
 /// A rectangle in window points, top-left origin.
@@ -184,7 +183,7 @@ pub struct Popover {
     instant: bool,
     toggled_by_anchor: bool,
     corner_radius: Option<f32>,
-    joined_list: Option<(gpui::ScrollHandle, Option<f32>)>,
+    scroll_list: Option<(gpui::ScrollHandle, Option<f32>)>,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -215,7 +214,7 @@ impl Popover {
             instant: false,
             toggled_by_anchor: false,
             corner_radius: None,
-            joined_list: None,
+            scroll_list: None,
             children: SmallVec::new(),
         }
     }
@@ -265,10 +264,10 @@ impl Popover {
         self
     }
 
-    /// Track the joined dropdown's individual rows, including during its
+    /// Track the dropdown's individual rows, including during its
     /// opening animation. The panel remains responsible for window limits.
-    pub fn joined_list(mut self, handle: gpui::ScrollHandle, max_height: Option<f32>) -> Self {
-        self.joined_list = Some((handle, max_height));
+    pub fn scroll_list(mut self, handle: gpui::ScrollHandle, max_height: Option<f32>) -> Self {
+        self.scroll_list = Some((handle, max_height));
         self
     }
 }
@@ -287,13 +286,19 @@ impl RenderOnce for Popover {
         // same frame so an empty strip cannot flash under the anchor.
         let reduce = theme.reduce_motion || self.instant || !showing;
         let progress = use_presence((self.id.clone(), "presence"), showing, self.kind, reduce, window, cx);
-        let (Some(progress), Some(frame)) = (progress, self.anchor) else {
+        let (Some(progress), Some(mut frame)) = (progress, self.anchor) else {
             return div().into_any_element();
         };
         let close = self.on_close;
         dismiss::register((self.id.clone(), "dismiss"), !self.instant, close.clone(), window, cx);
         let (bw, bh) = self.bounds;
         let w = self.width.min(bw - 2.0 * space::SM).max(0.0);
+        let joined_glass = theme.glass.on && matches!(self.look, PopoverLook::Joined(..));
+        if joined_glass {
+            // The live editor spans the whole header while the list is
+            // open. A press anywhere in it may move the insertion point.
+            frame.width = w;
+        }
         let fill = self.fill.unwrap_or(Role::SurfacePopoverSolid);
         let content_pad = geometry::PANEL_ROW_INSET;
         let children = self.children;
@@ -315,7 +320,7 @@ impl RenderOnce for Popover {
                     .relative()
                     .pt(pt(top))
                     .pb(pt(bottom))
-                    .child(PopoverSurface::new().arrow(place.arrow, place.arrow_x).fill(fill).glass_floor(ANCHORED_GLASS))
+                    .child(PopoverSurface::dropdown().arrow(place.arrow, place.arrow_x).fill(fill))
                     .child(
                         div()
                             .id(scroll_id)
@@ -347,51 +352,60 @@ impl RenderOnce for Popover {
                             )
                             .into_any_element()
                     }
-                    PopoverLook::Joined(left, right) => {
-                        let room = (place.max_height - 2.0 * content_pad - geometry::HAIRLINE).max(0.0);
-                        let height = self.joined_list.as_ref().and_then(|(_, h)| *h).unwrap_or(room).clamp(0.0, room);
-                        div()
-                            .relative()
-                            .px(pt(geometry::HAIRLINE))
-                            .pt(pt(content_pad))
-                            .pb(pt(content_pad + geometry::HAIRLINE))
-                            .child(joined_surface(fill, self.corner_radius.unwrap_or(0.0), left, right, &theme))
-                            .child(
-                                div()
-                                    .id(scroll_id)
-                                    .overflow_y_scroll()
-                                    .max_h(pt(height))
-                                    .when_some(self.joined_list, |list, (handle, _)| list.track_scroll(&handle))
-                                    .children(children),
-                            )
-                            .into_any_element()
-                    }
                     _ => {
-                        let mut surface = PopoverSurface::new()
-                            .fill(fill)
-                            .elevation(if self.kind == presence::MENU { Elevation::Menu } else { Elevation::Popover })
-                            .glass_floor(ANCHORED_GLASS);
-                        if let Some(radius) = self.corner_radius {
-                            surface = surface.radius(radius);
-                        }
+                        let hair = if joined && !joined_glass { geometry::HAIRLINE } else { 0.0 };
+                        let room = (place.max_height - 2.0 * content_pad - hair).max(0.0);
+                        let height = self.scroll_list.as_ref().and_then(|(_, h)| *h).unwrap_or(room).clamp(0.0, room);
+                        let surface =
+                            if let PopoverLook::Joined(left, right) = look
+                                && !joined_glass
+                            {
+                                joined_surface(fill, self.corner_radius.unwrap_or(0.0), left, right, &theme).into_any_element()
+                            } else {
+                                let mut surface = PopoverSurface::dropdown()
+                                    .fill(fill)
+                                    .elevation(if self.kind == presence::MENU { Elevation::Menu } else { Elevation::Popover });
+                                if let Some(radius) = self.corner_radius {
+                                    surface = surface.radius(radius);
+                                }
+                                if joined_glass {
+                                    joined_glass_surface(surface, frame.height, &theme).into_any_element()
+                                } else {
+                                    surface.into_any_element()
+                                }
+                            };
                         div()
                             .relative()
-                            .py(pt(content_pad))
+                            .px(pt(hair))
+                            .pt(pt(content_pad))
+                            .pb(pt(content_pad + hair))
                             .child(surface)
                             .child(
                                 div()
                                     .id(scroll_id)
                                     .overflow_y_scroll()
-                                    .max_h(pt((place.max_height - 2.0 * content_pad).max(0.0)))
+                                    .max_h(pt(height))
+                                    .when_some(self.scroll_list, |list, (handle, _)| list.track_scroll(&handle))
                                     .children(children),
                             )
                             .into_any_element()
                     }
                 };
-                (positioned(place.left, place.top, place.bottom, w), upward, body)
+                // The sidebar field can be closer to the window edge than
+                // the standard popover margin. Its left edge wins here.
+                let left = if joined_glass { frame.x } else { place.left };
+                (positioned(left, place.top, place.bottom, w), upward, body)
             }
         };
 
+        // A detail line can span both the sidebar and a bright page.
+        // Keep its contrast close to the title without changing Classic.
+        let body = if theme.glass.on && self.look != PopoverLook::Flush {
+            let secondary = theme.colors.text_secondary.mix(theme.colors.text_primary, 0.6);
+            ThemeScope::new(theme.with_roles(&[(Role::TextSecondary, secondary)]), body).into_any_element()
+        } else {
+            body
+        };
         let (opacity, shift, scale) = self.kind.style(progress, upward);
         container
             .id(self.id)
@@ -404,7 +418,10 @@ impl RenderOnce for Popover {
             .on_mouse_down_out(move |event, window, cx| {
                 let button =
                     gpui::Bounds::new(gpui::point(pt(frame.x), pt(frame.y)), gpui::size(pt(frame.width), pt(frame.height)));
-                if !(self.toggled_by_anchor && event.button == gpui::MouseButton::Left && button.contains(&event.position)) {
+                if !((self.toggled_by_anchor || joined_glass)
+                    && event.button == gpui::MouseButton::Left
+                    && button.contains(&event.position))
+                {
                     close(CloseReason::Press, window, cx);
                 }
             })
@@ -422,6 +439,19 @@ fn positioned(left: f32, top: Option<f32>, bottom: Option<f32>, width: f32) -> g
         container = container.bottom(pt(bottom));
     }
     container
+}
+
+/// Extend the same lens up behind the editor. Only the background crosses
+/// the join, so the results keep their own hit area and scroll viewport.
+fn joined_glass_surface(surface: PopoverSurface, header: f32, theme: &merlin_theme::Theme) -> impl IntoElement {
+    let separator = div()
+        .absolute()
+        .left(pt(space::MD))
+        .right(pt(space::MD))
+        .top(pt(header))
+        .h(pt(geometry::HAIRLINE / 2.0))
+        .bg(crate::style::color(theme.colors.get(Role::SurfaceBorder)));
+    div().absolute().inset_0().top(pt(-header)).child(surface).child(separator)
 }
 
 /// The address field's half of a joined surface (`JoinedSurface.tsx`

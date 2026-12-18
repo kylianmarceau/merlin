@@ -83,8 +83,8 @@ choice!(
 pub const PAGE_FRAME: (f64, f64, f64) = (0.0, 12.0, 8.0);
 /// Limits of the sidebar's width, in points: (min, max, default).
 pub const SIDEBAR_WIDTH: (f64, f64, f64) = (180.0, 400.0, 190.0);
-/// The glass's default tint amount and transparency.
-pub const GLASS_DEFAULTS: (f64, f64) = (0.8, 0.5);
+/// Default tint amount, transparency and dropdown blur strength.
+pub const GLASS_DEFAULTS: (f64, f64, f64) = (0.8, 0.5, 0.8);
 
 /// How a value is saved.
 trait Codec<T> {
@@ -250,8 +250,10 @@ shell_prefs! {
     glass_tint_with_theme: bool = false, "glassTintWithTheme", Flag;
     /// How much of the workspace colour, 0 to 1.
     glass_tint_amount: f64 = GLASS_DEFAULTS.0, "glassTintAmount", Amount(0.0, 1.0);
-    /// How see-through glass is: 0 frosted, 1 clear.
+    /// How see-through the glass is, from 0 to 1.
     glass_transparency: f64 = GLASS_DEFAULTS.1, "glassTransparency", Amount(0.0, 1.0);
+    /// Strength of the extra blur behind dropdowns, from 0 to 1.
+    glass_blur: f64 = GLASS_DEFAULTS.2, "glassBlur", Amount(0.0, 1.0);
     address_bar: AddressBarPlace = AddressBarPlace::Sidebar, "addressBar", OneOf;
     command_bar_placement: CommandBarPlace = CommandBarPlace::Field, "commandBarPlacement", OneOf;
     compact_toolbar: bool = false, "compactToolbar", Flag;
@@ -383,6 +385,27 @@ mod tests {
             prefs.save_simple(*key, &store);
         }
         assert!(store.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn dropdown_blur_persists_independently_of_transparency() {
+        let store = Defaults::default();
+        store.write("glassTransparency", Some("0.25"));
+        let mut prefs = ShellPrefs::load(&store);
+        assert_eq!(prefs.glass_blur, 0.8);
+        for (blur, raw) in [(0.0, Some("0")), (0.43, Some("0.43")), (1.0, Some("1")), (0.8, None)] {
+            prefs.glass_blur = blur;
+            prefs.save_simple(SimpleKey::glass_blur, &store);
+            assert_eq!(store.read("glassBlur").as_deref(), raw);
+            let loaded = ShellPrefs::load(&store);
+            let look = crate::glass::glass_look(&loaded, true, None);
+            assert_eq!(look.blur, blur);
+            assert_eq!(look.transparency, 0.25);
+        }
+        for (raw, expected) in [("-1", 0.0), ("1.5", 1.0), ("NaN", 0.8)] {
+            prefs.reread("glassBlur", Some(raw));
+            assert_eq!(prefs.glass_blur, expected);
+        }
     }
 
     #[test]

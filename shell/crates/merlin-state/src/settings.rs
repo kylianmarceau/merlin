@@ -152,7 +152,7 @@ pub fn appearance_target<'a>(title: &'a str, prefs: &crate::ShellPrefs, top: boo
     use crate::prefs::{InterfaceStyle, ToolbarColor};
     match title {
         "Colour scheme" | "Interface style" => "Appearance",
-        "Transparency" | "Tint glass with the space colour" | "Tint amount"
+        "Transparency" | "Dropdown blur" | "Tint glass with the space colour" | "Tint amount"
             if !liquid || prefs.interface_style != InterfaceStyle::Glass =>
         {
             "Appearance"
@@ -191,6 +191,7 @@ pub const INDEX: &[Hit] = &[
     hit(A, "Reduce motion", "animation accessibility"),
     hit(A, "Interface style", "glass classic liquid"),
     hit(A, "Transparency", "glass clear frosted"),
+    hit(A, "Dropdown blur", "glass frosted suggestions address bar downloads popover"),
     hit(A, "Tint glass with the space colour", ""),
     hit(A, "Tint amount", ""),
     hit(A, "New Tab design", "page start theme style echo keycap merlin 98 signal"),
@@ -343,7 +344,10 @@ mod tests {
         assert_eq!(appearance_target("Frame around the page", &prefs, false, true), "Borderless mode");
         assert_eq!(appearance_target("Tint the window with the site colour", &prefs, false, true), "Site colour");
         assert_eq!(appearance_target("Tint amount", &prefs, false, true), "Appearance");
+        assert_eq!(appearance_target("Dropdown blur", &prefs, false, true), "Appearance");
         prefs.interface_style = InterfaceStyle::Glass;
+        assert_eq!(appearance_target("Dropdown blur", &prefs, false, false), "Appearance");
+        assert_eq!(appearance_target("Dropdown blur", &prefs, false, true), "Dropdown blur");
         assert_eq!(appearance_target("Tint amount", &prefs, false, true), "Tint glass with the space colour");
         prefs.glass_tint_with_theme = true;
         assert_eq!(appearance_target("Tint amount", &prefs, false, true), "Tint amount");
@@ -381,6 +385,7 @@ mod tests {
         assert!(search("").is_empty());
         assert_eq!(search("tab pos")[0].title, "Tab position");
         assert_eq!(search("dark")[0].title, "Colour scheme");
+        assert_eq!(search("blur suggestions")[0].title, "Dropdown blur");
         assert_eq!(search("ctrl-tab recent")[0].title, "Control-Tab order");
         for query in ["ctrl tab preview", "tab switcher", "control-tab release", "immediately"] {
             let hit = search(query)[0];

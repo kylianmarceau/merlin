@@ -5,7 +5,8 @@
 //! of them, while the window isn't in front, an opaque lighter cover.
 
 use gpui::{
-    AnyElement, App, Bounds, PathBuilder, Pixels, VisualEffectBlending, VisualEffectMaterial, Window, canvas, div, fill,
+    AnyElement, App, BackdropAppearance, BackdropGradient, BackdropGradients, Bounds, DEFAULT_GRAIN_SEED, GrainLayer,
+    GrainTexture, PathBuilder, Pixels, VisualEffectBlending, VisualEffectLayers, VisualEffectMaterial, Window, canvas, div, fill,
     linear_color_stop, linear_gradient, point, prelude::*, visual_effect,
 };
 use merlin_state::workspace_theme::{WorkspaceTheme, stretched_ramp};
@@ -27,6 +28,20 @@ pub fn shell_backdrop(
     let space = space.filter(|_| chrome.shell.is_none()).cloned();
     let [start, end] = shell_colours(&theme, chrome.shell, space.is_some());
     let ink = theme.colors.tab_text;
+    if theme.glass.on {
+        // A painted tint between native vibrancy and a half-strength plate
+        // forces GPUI to substitute a painted fallback. Keep the colour,
+        // texture and inactive wash inside the native backdrop instead.
+        let mut cover = theme.colors.get(Role::ShellInactive);
+        cover.a *= inactive as f32;
+        return visual_effect(VisualEffectMaterial::Sidebar)
+            .blending(blending)
+            .appearance(if theme.dark() { BackdropAppearance::Dark } else { BackdropAppearance::Light })
+            .layers(backdrop_layers(space.as_ref(), start, end, ink, cover))
+            .absolute()
+            .inset_0()
+            .into_any_element();
+    }
     let tint = if start == end {
         gpui::solid_background(color(start))
     } else {
@@ -46,6 +61,51 @@ pub fn shell_backdrop(
             layers.child(div().absolute().inset_0().bg(color(theme.colors.get(Role::ShellInactive))).opacity(inactive as f32))
         })
         .into_any_element()
+}
+
+/// Native gradients use unit coordinates with the origin at bottom left.
+/// Match the stretched Space gradient, including its middle stop and angle.
+fn backdrop_layers(space: Option<&WorkspaceTheme>, start: Rgba, end: Rgba, ink: Rgba, cover: Rgba) -> VisualEffectLayers {
+    let rgba = |c| gpui::Rgba::from(color(c));
+    let ramp = |stops: &[gpui::Rgba], angle: f64| {
+        let (sin, cos) = (angle.to_radians() as f32).sin_cos();
+        BackdropGradient::even(stops, [0.5 - sin / 2.0, 0.5 - cos / 2.0], [0.5 + sin / 2.0, 0.5 + cos / 2.0])
+    };
+    let mut layers = VisualEffectLayers {
+        tint: Some(rgba(start)),
+        gradients: BackdropGradients { overlay: (cover.a > 0.0).then(|| ramp(&[rgba(cover); 2], 0.0)), ..Default::default() },
+        ..Default::default()
+    };
+    if let Some(space) = space {
+        let mut stops: Vec<_> = space
+            .stops
+            .iter()
+            .filter_map(|s| Rgba::parse(s))
+            .map(|stop| rgba(workspace_paint(stop, space.opacity(), start, ink)))
+            .collect();
+        if let [one] = stops.as_slice() {
+            stops.push(*one);
+        }
+        if !stops.is_empty() {
+            layers.gradients.base = Some(ramp(&stops, space.angle));
+        }
+        if space.noise > 0.0 {
+            layers.grain = Some(GrainLayer {
+                texture: match space.texture.as_str() {
+                    "sand" => GrainTexture::Sand,
+                    "denim" => GrainTexture::Denim,
+                    "tweed" => GrainTexture::Tweed,
+                    _ => GrainTexture::Grain,
+                },
+                intensity: (space.noise * space.opacity()) as f32,
+                seed: DEFAULT_GRAIN_SEED,
+            });
+        }
+    } else if start != end {
+        layers.tint = None;
+        layers.gradients.base = Some(ramp(&[rgba(start), rgba(end)], 135.0));
+    }
+    layers
 }
 
 /// The sidebar's material, filling its parent.

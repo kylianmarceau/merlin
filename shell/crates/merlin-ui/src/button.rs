@@ -3,16 +3,20 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ClickEvent, ElementId, FontWeight, Role as AxRole, SharedString, Window, div, prelude::*};
-use merlin_theme::Role;
+use gpui::{
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Role as AxRole, SharedString, Stateful, Window, div, prelude::*,
+};
 use merlin_theme::motion::{press_scale, spring};
 use merlin_theme::tokens::{font, geometry, opacity, space};
+use merlin_theme::{Role, Theme};
 
 use crate::icon::{IconSize, IconWeight, icon};
-use crate::motion::use_spring;
+use crate::motion::{use_hover_fade, use_spring};
 use crate::popover::Frame;
 use crate::press::Interaction;
+use crate::rows::row_state;
 use crate::style::{Radius, TextVariant, Tokens, color, pt, text, theme};
+use crate::surface::inset_control_plate;
 use crate::tooltip::{TooltipSpec, with_tooltip};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -69,6 +73,26 @@ impl ButtonVariant {
 /// hover fill is applied separately, as a hover style.
 fn fill(look: Look, selected: Option<Role>, pressed: bool) -> Role {
     selected.unwrap_or(if pressed { look.pressed } else { look.fill })
+}
+
+/// Transparent controls on glass fade a single wash in and out. Press and
+/// selection take effect immediately, as they do on the solid buttons.
+fn hover_wash(
+    button: Stateful<Div>,
+    id: &ElementId,
+    look: Look,
+    hovered: bool,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let mut hover = color(theme.colors.get(look.hover));
+    if theme.glass.on && look.fill == Role::FillTransparent {
+        hover.a *= use_hover_fade((id.clone(), "wash"), hovered, theme.reduce_motion, window, cx) as f32;
+        button.bg(hover)
+    } else {
+        button.hover(move |s| s.bg(hover))
+    }
 }
 
 /// A labelled button's height.
@@ -219,8 +243,7 @@ impl RenderOnce for Button {
             })))
             .when(self.disabled, |b| b.opacity(opacity::DISABLED))
             .when(!self.disabled && selected.is_none() && !pressed, |b| {
-                let hover = color(theme.colors.get(look.hover));
-                b.hover(move |s| s.bg(hover))
+                hover_wash(b, &self.id, look, interaction.hovered(cx), &theme, window, cx)
             })
             .child(contents);
         let button = interaction.wire(button, !self.disabled);
@@ -269,6 +292,7 @@ pub struct IconButton {
     symbol: SharedString,
     variant: ButtonVariant,
     size: IconButtonSize,
+    glass: bool,
     selected: bool,
     selected_fill: Role,
     tone: Option<Role>,
@@ -279,7 +303,7 @@ pub struct IconButton {
     on_click: Option<OnClick>,
 }
 
-debug_fields!(IconButton { id, label, symbol, variant, size, selected, disabled, tip });
+debug_fields!(IconButton { id, label, symbol, variant, size, glass, selected, disabled, tip });
 
 impl IconButton {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, symbol: impl Into<SharedString>) -> Self {
@@ -290,6 +314,7 @@ impl IconButton {
             symbol: symbol.into(),
             variant: ButtonVariant::Ghost,
             size: IconButtonSize::default(),
+            glass: false,
             selected: false,
             selected_fill: Role::FillSelected,
             tone: None,
@@ -324,6 +349,11 @@ impl IconButton {
     }
     pub fn size(mut self, size: IconButtonSize) -> Self {
         self.size = size;
+        self
+    }
+    /// Tab hover-card actions share the material used by the pinned tiles.
+    pub fn glass(mut self, enabled: bool) -> Self {
+        self.glass = enabled;
         self
     }
     pub fn selected(mut self, selected: bool) -> Self {
@@ -376,6 +406,7 @@ impl RenderOnce for IconButton {
             None => icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, &theme, window, cx).into_any_element(),
         };
         let side = pt(self.size.side());
+        let glass = self.glass && theme.glass.on;
         let button = div()
             .id(self.id.clone())
             .role(AxRole::Button)
@@ -388,13 +419,19 @@ impl RenderOnce for IconButton {
             .flex()
             .items_center()
             .justify_center()
-            .bg(color(theme.colors.get(fill(look, selected, pressed))))
+            .map(|b| {
+                if glass {
+                    let state = row_state(!self.disabled && interaction.hovered(cx), pressed, self.selected);
+                    b.relative().child(inset_control_plate(Radius::Control.value(), state, &theme))
+                } else {
+                    b.fill(fill(look, selected, pressed), &theme)
+                }
+            })
             .border(pt(geometry::FOCUS_RING))
             .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
             .when(self.disabled, |b| b.opacity(opacity::DISABLED))
-            .when(!self.disabled && selected.is_none() && !pressed, |b| {
-                let hover = color(theme.colors.get(look.hover));
-                b.hover(move |s| s.bg(hover))
+            .when(!glass && !self.disabled && selected.is_none() && !pressed, |b| {
+                hover_wash(b, &self.id, look, interaction.hovered(cx), &theme, window, cx)
             })
             .child(div().scale(scale as f32).child(glyph))
             .when_some(self.on_frame, |button, report| button.child(frame_probe(report)));

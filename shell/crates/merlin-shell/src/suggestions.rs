@@ -1,7 +1,6 @@
 //! Chromium's suggestions for what is typed in the address field
 //! (`omnibox/Suggestions.tsx`, `useAddressDropdown.ts`). They unfold out of
-//! the field, joined to it, as Dia's command bar grows out of it, while the
-//! field and its text hold still.
+//! the field. In Glass the editor and its results share a single lens.
 
 use gpui::{AnyElement, App, Entity, ParentElement, Window, prelude::*};
 use merlin_protocol::{Suggestion, SuggestionKind};
@@ -22,13 +21,12 @@ pub struct Dropdown {
     pub anchor: Option<Frame>,
     pub bounds: (f32, f32),
     pub width: f32,
-    /// Whether its left and right edges line up with the field's; `None`
-    /// while it isn't showing.
+    /// The edges shared with the field, or None when closed.
     pub joined: Option<(bool, bool)>,
 }
 
 /// What the address field's dropdown shows (`useAddressDropdown`).
-pub fn address_dropdown(model: &Entity<WindowModel>, cx: &App) -> Dropdown {
+pub fn address_dropdown(model: &Entity<WindowModel>, sidebar: bool, cx: &App) -> Dropdown {
     let state = model.read(cx).state();
     let popup = matches!(state.panel, Some(Panel::NewTab | Panel::Location));
     let items =
@@ -40,8 +38,15 @@ pub fn address_dropdown(model: &Entity<WindowModel>, cx: &App) -> Dropdown {
         height: r.height as f32,
     });
     let bounds = (state.window_size.0 as f32, state.window_size.1 as f32);
-    let width = (bounds.0 - space::SM * 2.0).min(anchor.map_or(0.0, |a| a.width).max(geometry::DIALOG_WIDE));
+    let glass = theme(cx).glass.on;
+    // The sidebar editor has room to extend over the page. A toolbar
+    // editor must stay between its buttons even in a narrow window.
+    let minimum = if glass && !sidebar { 0.0 } else { geometry::DIALOG_WIDE };
+    let width = (bounds.0 - space::SM * 2.0).min(anchor.map_or(0.0, |a| a.width).max(minimum));
     let joined = anchor.filter(|_| !items.is_empty() && width > 0.0).map(|anchor| {
+        if glass {
+            return (true, true);
+        }
         let left = place_popover(anchor, width, bounds, Placement::BelowStart, 0.0).left;
         ((left - anchor.x).abs() < geometry::HAIRLINE, (left + width - anchor.x - anchor.width).abs() < geometry::HAIRLINE)
     });
@@ -62,12 +67,13 @@ fn icon(kind: SuggestionKind) -> &'static str {
 /// list would flash on every keystroke.
 pub fn suggestions(
     model: &Entity<WindowModel>,
+    sidebar: bool,
     on_open: impl Fn(&usize, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let on_open = std::rc::Rc::new(on_open);
-    let dropdown = address_dropdown(model, cx);
+    let dropdown = address_dropdown(model, sidebar, cx);
     let omnibox = model.read(cx).state().omnibox.clone();
     let pending = current_suggestions(omnibox.as_ref()).is_empty();
     let waiting = pending && !dropdown.items.is_empty();
@@ -119,9 +125,9 @@ pub fn suggestions(
     .look(PopoverLook::Joined(left, right))
     .instant()
     .menu()
-    .corner_radius(radius::POPOVER)
+    .corner_radius(if theme(cx).glass.on { radius::FIELD } else { radius::POPOVER })
     .width(dropdown.width)
-    .joined_list(scroll, (unfold < 1.0).then_some(natural * unfold as f32))
+    .scroll_list(scroll, (unfold < 1.0).then_some(natural * unfold as f32))
     .children(rows)
     .into_any_element()
 }

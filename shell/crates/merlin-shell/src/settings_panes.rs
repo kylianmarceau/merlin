@@ -588,6 +588,14 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
             |v, cx| crate::prefs::set(cx, SimpleKey::glass_transparency, |p| p.glass_transparency = v),
             cx,
         ));
+        rows.push(percent_row(
+            pane,
+            "Dropdown blur",
+            prefs.glass_blur,
+            Some(GLASS_DEFAULTS.2),
+            |v, cx| crate::prefs::set(cx, SimpleKey::glass_blur, |p| p.glass_blur = v),
+            cx,
+        ));
         rows.push(toggle_row(pane, "Tint glass with the space colour", None, prefs.glass_tint_with_theme, false, |on, cx| {
             crate::prefs::set(cx, SimpleKey::glass_tint_with_theme, |p| p.glass_tint_with_theme = on)
         }));
@@ -1263,7 +1271,10 @@ fn percent_row(
         text(percent, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight(font::weight::REGULAR));
     let amount = div()
         .id(ElementId::Name(format!("settings-amount-reset-{title}").into()))
-        .min_w(pt(space::XL + space::MD))
+        // Reserve room for 100% and the reset target's two insets.
+        // This keeps adjacent tracks aligned as the values change.
+        .w(pt(space::XL + space::MD + if reset.is_some() { 2.0 * space::XS } else { 0.0 }))
+        .flex_none()
         .flex()
         .justify_end()
         .child(amount)

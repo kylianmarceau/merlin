@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, KeyDownEvent, Keystroke, Role as AxRole, SharedString, Window, div,
     prelude::*,
 };
-use merlin_theme::chrome::{CONTROL_GLASS_STRENGTH, GlassState};
+use merlin_theme::chrome::GlassState;
 use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
 use smallvec::SmallVec;
@@ -18,7 +18,6 @@ use crate::icon::{IconSize, IconWeight, icon};
 use crate::motion::use_eased;
 use crate::press::Interaction;
 use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
-use crate::surface::glass_fill;
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// Runs a row action.
@@ -65,17 +64,15 @@ pub const fn row_state(hovered: bool, pressed: bool, selected: bool) -> GlassSta
     }
 }
 
-/// The row highlight: glass with Glass, a soft wash with Classic.
+/// The panel supplies the material. Rows paint one wash over it.
 pub fn row_fill(state: GlassState, selected_role: Role, theme: &Theme) -> Option<AnyElement> {
-    if state == GlassState::Rest {
-        return None;
-    }
-    let classic = match state {
+    let wash = match state {
+        GlassState::Rest => return None,
+        GlassState::Lit => Role::RowHover,
         GlassState::Pressed => Role::RowPressed,
         GlassState::Active => selected_role,
-        _ => Role::RowHover,
     };
-    glass_fill(Radius::BubbleRow.value(), state, Some(classic), None, CONTROL_GLASS_STRENGTH, theme)
+    Some(div().absolute().inset_0().radius(Radius::BubbleRow).fill(wash, theme).into_any_element())
 }
 
 /// A command inside a popover or menu: its label first, then a shortcut or

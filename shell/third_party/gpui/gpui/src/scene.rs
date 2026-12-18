@@ -1916,6 +1916,8 @@ pub enum LiquidGlassStyle {
     #[default]
     Regular,
     Clear,
+    /// Clear material with native interaction feedback when available.
+    InteractiveClear,
 }
 
 #[allow(missing_docs)]

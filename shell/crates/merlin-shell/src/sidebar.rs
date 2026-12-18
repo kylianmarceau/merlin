@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ElementId, Entity, IntoElement, MouseButton, ParentElement, ScrollHandle, SharedString, Styled, Window,
-    canvas, div, prelude::*,
+    AnyElement, App, ElementId, Entity, IntoElement, MouseButton, ParentElement, PathBuilder, ScrollHandle, SharedString, Styled,
+    Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*,
 };
 use merlin_protocol::vocabulary::GroupColor;
 use merlin_protocol::{Tab, TabGroup};
@@ -15,7 +15,7 @@ use merlin_state::splits::tab_units;
 use merlin_state::store::CardSide;
 use merlin_state::tab_groups::{group_open, group_title, tab_blocks};
 use merlin_state::visible_rows::{Slot, visible_rows};
-use merlin_theme::chrome::{SidebarSelection, sidebar_selection};
+use merlin_theme::chrome::{SidebarSelection, sidebar_selection, tab_wash};
 use merlin_theme::tokens::{geometry, opacity, radius, shadow};
 use merlin_theme::{Rgba, Role};
 use merlin_ui::button::{IconButton, IconButtonSize};
@@ -33,9 +33,66 @@ use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
 use crate::row_drag::RowPlace;
 
+/// The light appearance has a bright upper edge and a faint lower shadow.
+/// Stroke a single path so the fill and shadow show through its centre.
+fn selection_rim(top: Rgba, bottom: Rgba) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let stroke = pt(geometry::HAIRLINE / 2.0);
+            let inset = stroke / 2.0;
+            let (left, right) = (bounds.left() + inset, bounds.right() - inset);
+            let (y, foot) = (bounds.top() + inset, bounds.bottom() - inset);
+            let r = pt(radius::SIDEBAR_TAB) - inset;
+            let arc = point(r, r);
+            let mut rim = PathBuilder::stroke(stroke);
+            rim.move_to(point(left + r, y));
+            rim.line_to(point(right - r, y));
+            rim.arc_to(arc, pt(0.0), false, true, point(right, y + r));
+            rim.line_to(point(right, foot - r));
+            rim.arc_to(arc, pt(0.0), false, true, point(right - r, foot));
+            rim.line_to(point(left + r, foot));
+            rim.arc_to(arc, pt(0.0), false, true, point(left, foot - r));
+            rim.line_to(point(left, y + r));
+            rim.arc_to(arc, pt(0.0), false, true, point(left + r, y));
+            rim.close();
+            if let Ok(path) = rim.build() {
+                window.paint_path(
+                    path,
+                    linear_gradient(180.0, linear_color_stop(color(top), 0.0), linear_color_stop(color(bottom), 1.0)),
+                );
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// Keep the tint outside the face so changing glow never changes text contrast.
 fn selection_face(paint: SidebarSelection, glow: TabGlow) -> gpui::Div {
     let full = shadow::SIDEBAR_TAB_GLOW;
+    if let Some(bottom) = paint.bottom_edge {
+        let (strength, spread) = match glow {
+            TabGlow::Full => (1.0, 1.0),
+            TabGlow::Soft => (0.45, 0.6),
+            TabGlow::Off => (0.0, 1.0),
+        };
+        let halo = shadow::Shadow { opacity: full.opacity * strength, radius: full.radius * spread, offset_y: 0.0 };
+        return div()
+            .absolute()
+            .inset_0()
+            .rounded(pt(radius::SIDEBAR_TAB))
+            .bg(color(paint.fill))
+            .shadow(shadow_of(halo, paint.glow, false))
+            .shadow_outside_only()
+            .map(|face| {
+                if paint.edge == bottom {
+                    face.border(pt(geometry::HAIRLINE / 2.0)).border_color(color(paint.edge))
+                } else {
+                    face.child(selection_rim(paint.edge, bottom))
+                }
+            });
+    }
     let halo = match glow {
         TabGlow::Full => full,
         TabGlow::Soft => shadow::Shadow { radius: full.radius / 2.0, opacity: full.opacity * 0.75, ..full },
@@ -138,7 +195,8 @@ fn tab_row(
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
     let reduce = theme.reduce_motion;
-    let wash = use_eased((id.clone(), "wash"), !active && (hovered || place.lifted), reduce, window, cx);
+    let wash =
+        use_eased((id.clone(), "wash"), !active && (hovered || place.lifted), reduce || (theme.glass.on && active), window, cx);
     let title = tab_title(tab, "New Tab");
     let (url, tone) = {
         let state = model.read(cx).state();
@@ -231,8 +289,8 @@ fn tab_row(
         .items_center()
         .min_h(pt(geometry::TAB_ROW))
         .rounded(pt(radius::SIDEBAR_TAB))
-        .child(cover().fill(Role::TabHover, &theme).opacity(wash as f32))
-        .when(pressed && !active, |row| row.child(cover().fill(Role::TabPressed, &theme)))
+        .child(cover().bg(color(tab_wash(&theme, false, false))).opacity(wash as f32))
+        .when(pressed && !active, |row| row.child(cover().bg(color(tab_wash(&theme, true, false)))))
         .when_some(selection, |row, paint| {
             row.child(reveal_selection("sidebar-active-row", &tab.id, scroll, window, cx))
                 .child(selection_face(paint, crate::prefs::get(cx).selected_tab_glow))
