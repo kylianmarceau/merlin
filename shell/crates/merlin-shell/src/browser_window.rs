@@ -13,6 +13,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, NativeView,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
 };
+use merlin_macos::input::{Shortcut, Shortcuts};
 use merlin_macos::page::PageHolder;
 use merlin_macos::root::HostWindow;
 use merlin_macos::window_state::{WindowFacts, WindowWatch};
@@ -96,6 +97,7 @@ pub struct BrowserWindow {
     pub(crate) welcome: crate::welcome::WelcomeState,
     /// The default browser trial's check-in was asked for.
     trial_checked: bool,
+    _shortcuts: Shortcuts,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -168,14 +170,21 @@ impl BrowserWindow {
                 this.palette.on_command_event(&this.model, event, cx)
             }),
             cx.observe_in(&model, window, Self::model_changed),
-            cx.observe_window_activation(window, |_, window, cx| {
+            cx.on_focus_lost(window, Self::restore_focus),
+            cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.model.update(cx, |model, cx| model.tab_cycle_cancel(cx));
                     merlin_ui::dismiss::blur(window, cx);
                 }
                 cx.notify();
             }),
             cx.observe_window_appearance(window, |_, _, cx| crate::look::system_appearance_changed(cx)),
         ];
+        let me = cx.weak_entity();
+        let app = cx.to_async();
+        let shortcuts = Shortcuts::new(host, move |key| {
+            me.update_in(&mut app.clone(), |this, window, cx| this.shortcut(key, window, cx)).unwrap_or(false)
+        });
         let this = Self {
             window_id,
             model: model.clone(),
@@ -213,6 +222,7 @@ impl BrowserWindow {
             mac_full_screen: false,
             welcome: crate::welcome::WelcomeState::default(),
             trial_checked: false,
+            _shortcuts: shortcuts,
             _subscriptions: subscriptions,
         };
         let mut this = this;
@@ -247,6 +257,58 @@ impl BrowserWindow {
 
     pub fn handle_event(&mut self, event: EngineEvent, _window: &mut Window, cx: &mut Context<Self>) {
         self.model.update(cx, |model, cx| model.handle_event(event, cx));
+    }
+
+    fn shortcut(&mut self, key: Shortcut, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let model = self.model.read(cx);
+        let Some(snapshot) = model.snapshot() else { return false };
+        if self.failure.is_some()
+            || snapshot.kind == Some(merlin_protocol::WindowKind::Popup)
+            || crate::welcome::WelcomeState::stage(&self.model, cx).is_some()
+        {
+            return false;
+        }
+        let state = model.state();
+        let preview = model.tab_switcher().is_some();
+        if matches!(key, Shortcut::TabUp | Shortcut::ControlUp) && state.tab_cycle.is_none() {
+            return false;
+        }
+        if matches!(key, Shortcut::Cancel | Shortcut::Commit | Shortcut::Move { .. }) && !preview {
+            return false;
+        }
+        // Control-T also cycles from a page. In a text field leave the
+        // standard macOS transpose binding alone.
+        if matches!(key, Shortcut::Cycle { letter: true, .. }) && !preview {
+            let page_focused = self.page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window));
+            if !page_focused || snapshot.modal.mode != "Normal" || snapshot.modal.modal_browsing == Some(false) {
+                return false;
+            }
+        }
+        let overlays =
+            merlin_state::surfaces::overlays(snapshot, state.panel, state.popover, state.revealed_prompt_id.as_deref());
+        if overlays.prompt.is_some() {
+            self.model.update(cx, |model, cx| model.tab_cycle_cancel(cx));
+            return false;
+        }
+        self.model.update(cx, |model, cx| match key {
+            Shortcut::Cycle { forward, .. } | Shortcut::Move { forward } => model.tab_cycle_step(forward, cx),
+            Shortcut::TabUp => model.tab_cycle_tab_up(cx),
+            Shortcut::ControlUp => model.tab_cycle_end(cx),
+            Shortcut::Commit => model.tab_cycle_commit(cx),
+            Shortcut::Cancel => model.tab_cycle_cancel(cx),
+            Shortcut::NewTab => {
+                model.tab_cycle_cancel(cx);
+                model.dismiss_for_tab_change(cx);
+                model.open_new_tab(cx);
+            }
+            Shortcut::ToggleTabs => {
+                model.command("sidebar", cx);
+            }
+            Shortcut::CommandMenu => {
+                model.command("palette menu", cx);
+            }
+        });
+        true
     }
 
     /// Window activity, screen edges and the title bar's clickable depth.
@@ -296,7 +358,7 @@ impl BrowserWindow {
         if let Some(appearance) = appearance {
             crate::look::set_appearance(appearance, cx);
         }
-        self.sync_page(cx);
+        self.sync_page(window, cx);
         self.sync_peek(cx);
         if focus != self.address_focus {
             self.address_focus = focus;
@@ -325,7 +387,7 @@ impl BrowserWindow {
     }
 
     /// Puts the active tab's page in the holder.
-    fn sync_page(&mut self, cx: &mut Context<Self>) {
+    fn sync_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The page is in place whenever the tab isn't on the start page, as
         // the page area shows it: a page left from the start page stays
         // covered (`Tab.start`) until it draws, which it can only do here.
@@ -342,6 +404,18 @@ impl BrowserWindow {
         if !self.holder.in_window() {
             return;
         }
+        let switched = self.attached.is_some();
+        if switched {
+            if self.editing {
+                self.end_editing(cx);
+            }
+            if matches!(
+                self.model.read(cx).state().panel,
+                Some(merlin_state::store::Panel::NewTab | merlin_state::store::Panel::Location)
+            ) {
+                self.model.update(cx, |model, cx| model.close_panel(cx));
+            }
+        }
         if let Some(old) = self.attached.take() {
             engine.detach_page(&self.window_id, &old, self.holder.raw());
         }
@@ -350,6 +424,9 @@ impl BrowserWindow {
         {
             self.holder.fit();
             self.attached = Some(tab);
+            if window.focused(cx).is_none() || (switched && self.address.focus_handle(cx).is_focused(window)) {
+                self.focus_page(window, cx);
+            }
         }
     }
 
@@ -606,15 +683,44 @@ impl BrowserWindow {
         });
     }
 
+    /// GPUI keeps the handle of a removed field alive. Once its last frame
+    /// goes away, restore the underlying page unless another field took
+    /// focus in the meantime. This also covers clicks on suggestions,
+    /// dismissal of the command bar and the end of Find.
+    fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.failure.is_some() || crate::welcome::WelcomeState::stage(&self.model, cx).is_some() {
+            return;
+        }
+        let Some(tab) = self.active_tab(cx) else { return };
+        if crate::start_page::on_start_page(&tab) {
+            window.focus(&self.start.search.field.focus_handle(cx), cx);
+        } else if tab.crashed != Some(true) {
+            self.focus_page(window, cx);
+        }
+    }
+
     /// Gives the keyboard back to the page: GPUI's focus first, which moves
     /// AppKit's first responder, then Chromium's own focus.
     fn focus_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab(cx)
+            && tab.engine == Some(TabEngine::Webkit)
+        {
+            let side = self
+                .model
+                .read(cx)
+                .snapshot()
+                .and_then(|s| s.split.as_ref())
+                .and_then(|split| split.tabs.iter().position(|id| id == &tab.id))
+                .unwrap_or(0);
+            if let Some(Some(page)) = self.webkit_pages.get(side) {
+                window.focus(&page.focus_handle(cx), cx);
+                if crate::webkit::focus(&tab.id, cx) {
+                    return;
+                }
+            }
+        }
         if let Some(page) = &self.page {
             window.focus(&page.focus_handle(cx), cx);
-        }
-        let active = self.model.read(cx).active_tab().map(|t| t.id.clone());
-        if active.is_some_and(|id| crate::webkit::focus(&id, cx)) {
-            return;
         }
         self.run(Call::PageFocus {}, cx);
     }
@@ -1144,13 +1250,14 @@ impl BrowserWindow {
                 Some(Sheet::Updates | Sheet::Settings | Sheet::History | Sheet::Bookmarks | Sheet::Downloads)
             )
         };
+        let switcher = crate::tab_switcher::overlay(&self.model, window, cx);
         let shell_layer = div()
             .id("shell-layer")
             .relative()
             .size_full()
             .flex()
             .map(|layer| if top { layer.flex_col() } else { layer.flex_row() })
-            .aria_hidden(sheet_open)
+            .aria_hidden(sheet_open || switcher.is_some())
             .children(backdrop)
             .when(shell, |layer| layer.child(merlin_ui::gesture::drag_region("shell-drag").absolute().inset_0()))
             .children(sidebar)
@@ -1182,6 +1289,7 @@ impl BrowserWindow {
             .children(self.naming.render(&self.model.clone(), window, cx))
             .children(self.palette.render(&self.model.clone(), window, cx))
             .children(self.new_tab.render(&self.model.clone(), window, cx))
+            .children(switcher.map(|cards| layer(Level::Activity, cards)))
             .children(self.prompt.render(&self.model.clone(), window, cx))
             .children(crate::downloads::download_flights(&self.model, window, cx));
         content.into_any_element()

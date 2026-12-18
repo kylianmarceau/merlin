@@ -35,4 +35,5 @@ pub mod rows;
 pub mod rule;
 pub mod style;
 pub mod surface;
+pub mod tab_switcher;
 pub mod tooltip;

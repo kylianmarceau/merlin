@@ -7,7 +7,7 @@
 //! The store never calls Chromium. Handling an event returns the
 //! [`Effect`]s its owner carries out, so it is tested without a window.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use merlin_protocol::vocabulary::{PaletteKey, Panel as NativePanel};
@@ -19,6 +19,7 @@ use crate::omnibox::{Omnibox, accept_results};
 use crate::pinned::PinnedHome;
 use crate::prefs::{CommandBarPlace, ShellPrefs};
 use crate::spaces::{own_spaces, space_view};
+use crate::tab_cycle::TabCycle;
 use crate::tab_drag::{TabDrag, remember_active};
 use crate::tab_looks::{TabLooks, dress_snapshot};
 use crate::workspace_theme::WorkspaceTheme;
@@ -168,6 +169,8 @@ pub struct BrowserState {
     pub pin_drop: Option<(String, usize)>,
     /// Tabs most recently active first.
     pub recent_tabs: Vec<String>,
+    /// A Control-Tab gesture, including the time between presses.
+    pub tab_cycle: Option<TabCycle>,
     pub group_dialog: Option<GroupDialog>,
     pub open_folder: Option<OpenFolder>,
     pub hover_card: Option<HoverCard>,
@@ -221,6 +224,7 @@ impl Default for BrowserState {
             favourite_zone: None,
             pin_drop: None,
             recent_tabs: Vec::new(),
+            tab_cycle: None,
             group_dialog: None,
             open_folder: None,
             hover_card: None,
@@ -378,9 +382,24 @@ impl BrowserStore {
             Some(current) => share_unchanged(current, next),
             None => next,
         });
-        let ids: Vec<String> = engine.tabs.iter().map(|t| t.id.clone()).collect();
-        if let Some(recent) = remember_active(&self.state.recent_tabs, engine.active_tab_id.as_deref(), &ids) {
-            self.state.recent_tabs = recent;
+        // A load, favicon or title change leaves the history and any
+        // Control-Tab gesture alone. Only a change of tabs needs this work.
+        if current.as_ref().is_none_or(|old| old.session != engine.session) {
+            self.state.recent_tabs.clear();
+            self.state.tab_cycle = None;
+        }
+        if current.as_ref().is_none_or(|old| {
+            old.session != engine.session
+                || old.active_tab_id != engine.active_tab_id
+                || self.state.recent_tabs.first() != engine.active_tab_id.as_ref()
+                || old.tabs.len() != engine.tabs.len()
+                || old.tabs.iter().zip(&engine.tabs).any(|(a, b)| a.id != b.id || a.shared_from != b.shared_from)
+        }) {
+            let open: HashSet<_> = engine.tabs.iter().filter(|t| t.shared_from.is_none()).map(|t| t.id.as_str()).collect();
+            remember_active(&mut self.state.recent_tabs, engine.active_tab_id.as_deref(), &open);
+            if self.state.tab_cycle.as_mut().is_some_and(|cycle| !cycle.retain(&open)) {
+                self.state.tab_cycle = None;
+            }
         }
         let (snapshot, all_tabs) = self.present(&engine, prefs);
         if let Some(homes) = remember_pinned_homes(&self.state.pinned_homes, &snapshot.tabs) {

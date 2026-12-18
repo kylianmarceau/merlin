@@ -173,7 +173,23 @@ One `#[cxx::bridge(namespace = "modal_browser::ffi")]` in
 
 ## Key dispatch and focus policy
 
-Where keys enter, at the pinned 157.0.8103.26:
+In the Rust shell, `merlin-macos/src/input.rs` routes browser shortcuts
+through the hosted window across changes of first responder. Command-T and
+Control-Tab work while a shell field has focus. Command-S and Command-K
+give the usual responder path first refusal. When a focused field
+disappears, `BrowserWindow` restores focus to the start page or the active
+native page. The window tests in `tests/e2e/test_shortcuts.py` send
+AppKit key events through this path, including releases.
+
+The window freezes the tab order for one Control gesture. Each press moves
+the selection locally, and only a committed choice activates a tab in the
+engine. The shell records successful activations immediately because
+Chromium can combine several in a single snapshot. Tab previews draw with
+titles and icons first, then load cached page images for the visible cards.
+Settings stores the order in Chromium and the timing in shell preferences.
+
+Keys that reach Chromium follow the engine's dispatch path at the pinned
+157.0.8103.26.
 
 * `Browser::PreHandleKeyboardEvent` hands key events headed to web content
   to the window's `BrowserWindow`, here `ReactBrowserWindow::PreHandleKeyboardEvent`

@@ -35,6 +35,7 @@ pub mod splits;
 pub mod store;
 pub mod strip_layout;
 pub mod surfaces;
+pub mod tab_cycle;
 pub mod tab_drag;
 pub mod tab_groups;
 pub mod tab_looks;

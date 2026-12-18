@@ -121,11 +121,12 @@ unsafe fn run_in_pool(argc: c_int, argv: *const *const c_char, host: impl FnOnce
     }
 
     let mut arguments = args.clone();
-    if arguments.try_reserve(2).is_err() {
+    if arguments.try_reserve(3).is_err() {
         return EXIT_NO_MEMORY;
     }
-    // Chromium switches into shell mode on this flag (merlin_shell_bridge_mac.mm,
-    // patch 0094); phase 7 of the port renames it to --merlin-shell.
+    // Both generations of the ABI 1 framework need to start the host.
+    // Frameworks built before the React host was retired use the older name.
+    arguments.push(c"--merlin-shell".as_ptr());
     arguments.push(c"--merlin-react-shell".as_ptr());
     // Chromium's stack sampling profiler only feeds usage metrics, which
     // Merlin doesn't send: without it the browser runs no sampling thread at

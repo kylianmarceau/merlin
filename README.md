@@ -159,8 +159,12 @@ Markdown and `yc` copies a code block.
 Split the window with `<C-w>v` or `<C-w>s`, or drag a tab onto either half
 of the page. Pin tabs with `gp`. Group tabs from a tab's menu or with
 `:group research`; a group can be renamed, recoloured and collapsed.
-Control-Tab goes to the tab you used last; hold Control to see every tab as
-a card.
+Hold Control and tap Tab to preview tabs. Shift-Tab goes back, Escape
+cancels, and releasing Control opens the highlighted tab. In the Rust shell,
+Control-T also opens the switcher on a page in Normal mode. In **Settings
+→ General → Tabs and links**, choose recent tabs or tab order. **Control-Tab
+timing** lets you switch on Control release (the default), on each Tab
+release, or immediately on each press.
 
 **Spaces.** A window keeps its tabs in spaces, as Arc and Zen do: each
 has a name, an icon and its own colour, and the sidebar shows one at a time,
