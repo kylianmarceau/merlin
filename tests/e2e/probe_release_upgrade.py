@@ -51,7 +51,10 @@ class ReleaseUpgrade(PasswordManagerCase):
                     backup.rename(current)
                     raise
 
+            # Exercise the real upgrade path with the first-run check enabled.
+            self.browser._launch_command.remove("--no-first-run")
             self.browser.restart(replace_after_exit)
+            self.assertFalse(self.browser.snapshot().get("onboarding", False))
         self.assertEqual(info(current)["MerlinVersion"], after["MerlinVersion"])
         print(f"Profile reopened after replacing {before['MerlinVersion']} with {after['MerlinVersion']}", flush=True)
 
