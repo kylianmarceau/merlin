@@ -218,11 +218,10 @@ steps. Missing a selection fails the probe.
 - **The A key can't be sent.** Its macOS key code is 0, which DevTools reads
   as "no native code", so the event skips Merlin. Tests use other letters, and
   hint tests set `hint_chars = "sdfjkl"`.
-- **The shell's own surfaces aren't visible to the tests**: the command palette,
-  hint labels, the status pill, Settings. Commands are run through browserctl
-  instead of typed into the `:` line, and hints are chosen by label order.
-  What those surfaces send can be: `shell_call` makes the same bridge calls,
-  and `window.snapshot` returns what they are drawn from.
+- **DevTools only sees the web page.** The window tests use the GPUI
+  accessibility tree to inspect shell controls and AppKit events to
+  exercise focus and shortcuts. Other tests can run commands through
+  browserctl and inspect the state returned by `window.snapshot`.
 - **Labels typed within a couple of milliseconds of `f`** arrive before the
   page's hints are collected and are dropped, so hint tests pause 150 ms after
   `f`. 20 ms was always enough when measured, well below how fast people type.

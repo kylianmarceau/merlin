@@ -1,3 +1,38 @@
+## Merlin 0.6.3
+
+**Keyboard shortcuts work straight after a search.** Press ⌘S to toggle
+the tabs, ⌘T to open a new tab or ⌘K to open the command bar. You can do
+this while the result is loading, without clicking the page.
+
+**Hold Control and tap Tab to preview tabs.** Repeated taps move through
+the cards, even when they arrive before the next frame. Shift-Tab goes
+back, Escape cancels and releasing Control opens the highlighted tab.
+You can also click a card or press Return. Control-T opens the switcher
+from a Chromium page in Normal mode.
+
+Under **Settings › General › Tabs and links**, choose recent tabs or tab
+order. **Control-Tab timing** gives you three choices.
+
+* **On Control release** previews tabs until you let go of Control. This is the default.
+* **On Tab release** opens each tab when you lift your finger from Tab.
+* **Immediately** switches on each Tab press.
+
+This update also fixes a crash when opening clickable rows in Downloads.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 or 0.6.2, open **Settings › General › Check Now** and choose
+**Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
+## Previous releases
+
 ## Merlin 0.6.2
 
 **Echo is the new default when you open a tab.** The blue wings fold as
@@ -32,7 +67,6 @@ once. This build uses the same release certificate as 0.6.1.
 [Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
 or [report a problem](https://github.com/kylianmarceau/merlin/issues).
 
-## Previous releases
 
 Merlin 0.6.1, a keyboard-driven browser for macOS built on Chromium.
 
