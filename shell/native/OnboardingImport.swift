@@ -513,10 +513,9 @@ enum SetupImport {
       if FileManager.default.fileExists(atPath: database.path) || refused == nil {
         do {
           var result = [[String: Any]]()
-          try query(database, [
-            "SELECT url FROM bookmarks WHERE type = 0 AND deleted = 0 AND url LIKE 'http%' ORDER BY parent, order_index",
-            "SELECT url FROM bookmarks WHERE url LIKE 'http%'",
-          ]) { row in
+          // Ordering varies by schema. Never relax the open-tab filter.
+          let openTabs = "SELECT url FROM bookmarks WHERE type = 0 AND deleted = 0 AND url LIKE 'http%'"
+          try query(database, [openTabs + " ORDER BY parent, order_index", openTabs]) { row in
             if let url = webURL(column(row, 0)) { result.append(["url": url, "pinned": false]) }
           }
           return result

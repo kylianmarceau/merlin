@@ -59,6 +59,7 @@ struct SetupImportFixtures {
       }
       fatalError("Refuse to read profiles outside the picker")
     } catch is SetupImport.ImportFailure {}
+    try safariTabsWithoutOrdering(library)
     try manager.removeItem(at: library.appendingPathComponent("Safari/History.db"))
     try SetupImport.read(browser: "safari", profile: "default", categories: ["history"], library: library) { _ in
       fatalError("A missing database is an empty category")
@@ -184,6 +185,24 @@ struct SetupImportFixtures {
       """)
     try writePlist(["SessionWindows": [["TabStates": [["TabURL": "https://example.test/tab"]]]]],
                    root.appendingPathComponent("LastSession.plist"))
+  }
+
+  static func safariTabsWithoutOrdering(_ library: URL) throws {
+    try manager.removeItem(at: library.appendingPathComponent("Safari/LastSession.plist"))
+    let container = library.appendingPathComponent("Containers/com.apple.Safari/Data/Library/Safari")
+    try manager.createDirectory(at: container, withIntermediateDirectories: true)
+    database(container.appendingPathComponent("SafariTabs.db"), """
+      CREATE TABLE bookmarks(type INTEGER, deleted INTEGER, url TEXT);
+      INSERT INTO bookmarks VALUES(0,0,'https://example.test/open'),
+                                  (0,1,'https://example.test/deleted'),
+                                  (1,0,'https://example.test/group');
+      """)
+    var urls = [String]()
+    try SetupImport.read(browser: "safari", profile: "default", categories: ["tabs"], library: library) { args in
+      let batch = try! JSONSerialization.jsonObject(with: Data(args.utf8)) as! [String: Any]
+      urls += (batch["entries"] as! [[String: Any]]).map { $0["url"] as! String }
+    }
+    precondition(urls == ["https://example.test/open"], "Only open Safari tabs may be imported")
   }
 
   // Arc's archive stores lists as alternating identifiers and objects.
