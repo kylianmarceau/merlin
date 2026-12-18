@@ -101,8 +101,10 @@ The stored accent names predate Tide and stay as the browser saves them:
   titles), and past that the tabs scroll sideways behind a faded edge
   (`ScrolledLane`), bringing the active tab into view. After a close under
   the pointer the tabs keep their widths, so the next close button comes
-  under it, until the pointer leaves the strip. Pinned tabs are icons in a
-  soft group. While tabs slide after a close, a tab's close button fades and
+  under it, until the pointer leaves the strip. Pinned tabs share a glass
+  background. Only the selected pin gets a 2 pt ring and the sidebar pin's
+  tint and glow. The inset highlight leaves the full 34 pt cell clickable.
+  While tabs slide after a close, a tab's close button fades and
   moves with it, and the hover card follows the tab that ends up under the
   pointer. A background tab that is loading breathes its icon
   (`useBreathe`); the active tab's loading is the bar under the address.

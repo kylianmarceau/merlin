@@ -1,3 +1,24 @@
+## Merlin 0.6.9
+
+**Selected pins are easier to spot in top tabs.** The active pin now
+has a coloured ring and tint, just like a selected sidebar pin. It uses
+the site's colour when available and your accent colour otherwise.
+The ring stays visible even when you turn off the glow in Appearance.
+
+The pinned group, regular tabs and address bar keep their positions.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.8, open **Settings › General › Check Now** and choose
+**Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.8
 
 **A quieter sidebar.** The current Space name and a small chevron sit

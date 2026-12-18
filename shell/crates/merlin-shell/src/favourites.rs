@@ -23,7 +23,7 @@ use merlin_state::store::CardSide;
 use merlin_state::unread::{Unread, unread_in, unread_label};
 use merlin_theme::chrome::{pinned_tile_ring, pinned_tile_tint};
 use merlin_theme::motion::spring;
-use merlin_theme::tokens::{geometry, shadow};
+use merlin_theme::tokens::{geometry, radius, shadow};
 use merlin_theme::{Rgba, Role, Theme};
 use merlin_ui::button::frame_probe;
 use merlin_ui::favicon::Favicon;
@@ -291,51 +291,69 @@ fn grid_probe(model: &Entity<WindowModel>, slots: Arc<[String]>, place: impl Fn(
     }))
 }
 
-/// Pins and folders use the same face. Keep its rim and wash separate
-/// from the icon so the selected state never shifts the hit target.
-fn tile_face(chosen: Option<&Tab>, hovered: bool, pressed: bool, glow: TabGlow, theme: &Theme) -> impl IntoElement {
-    let fill = if pressed {
-        Role::TilePinnedPressed
-    } else if chosen.is_some() {
-        Role::TilePinnedActive
-    } else if hovered {
-        Role::TilePinnedHover
-    } else {
-        Role::TilePinned
-    };
-    let idle = theme.colors.border_strong;
-    let mut rim = if hovered || pressed { idle.with_alpha(idle.a * 1.65) } else { idle };
-    let mut width = geometry::FAVOURITE_RIM;
-    let mut shadows = shadow_of(shadow::FAVOURITE, theme.colors.shadow_color, false);
-    shadows.extend(shadow_of(shadow::FAVOURITE_GLINT, Rgba::WHITE, false).into_iter().map(|shadow| shadow.inset()));
-    let wash = chosen.map(|tab| {
-        let site = tab.color.as_deref();
-        let dark = theme.dark();
-        let accent = theme.colors.accent;
-        let tint = pinned_tile_tint(site, dark).unwrap_or(accent.with_alpha(if dark { 0.3 } else { 0.2 }));
-        rim = pinned_tile_ring(site, dark).unwrap_or(accent);
-        width = geometry::FAVOURITE_RING;
-        let halo = match glow {
-            TabGlow::Full => shadow::FAVOURITE_GLOW,
-            TabGlow::Soft => shadow::TAB,
-            TabGlow::Off => shadow::NONE,
+/// Both layouts share the same tint, rim and glow. The compact inset
+/// in the top strip leaves the full cell available for clicks and drags.
+pub(super) enum PinLayout {
+    Sidebar,
+    Strip,
+}
+
+impl PinLayout {
+    pub(super) fn face(
+        self,
+        chosen: Option<&Tab>,
+        hovered: bool,
+        pressed: bool,
+        glow: TabGlow,
+        theme: &Theme,
+    ) -> impl IntoElement {
+        let (corner, ring) = match self {
+            Self::Sidebar => (radius::TILE, geometry::FAVOURITE_RING),
+            Self::Strip => (radius::TAB - geometry::STRIP_PIN_INSET, geometry::STRIP_PIN_RING),
         };
-        shadows.extend(shadow_of(halo, rim, false));
-        div().absolute().inset_0().radius(Radius::Tile).bg(linear_gradient(
-            180.0,
-            linear_color_stop(color(tint.with_alpha(tint.a * 0.3)), 0.0),
-            linear_color_stop(color(tint), 1.0),
-        ))
-    });
-    div()
-        .absolute()
-        .inset_0()
-        .radius(Radius::Tile)
-        .fill(fill, theme)
-        .shadow(shadows)
-        .shadow_outside_only()
-        .children(wash)
-        .child(div().absolute().inset_0().radius(Radius::Tile).border(pt(width)).border_color(color(rim)))
+        let fill = if pressed {
+            Role::TilePinnedPressed
+        } else if chosen.is_some() {
+            Role::TilePinnedActive
+        } else if hovered {
+            Role::TilePinnedHover
+        } else {
+            Role::TilePinned
+        };
+        let idle = theme.colors.border_strong;
+        let mut rim = if hovered || pressed { idle.with_alpha(idle.a * 1.65) } else { idle };
+        let mut width = geometry::FAVOURITE_RIM;
+        let mut shadows = shadow_of(shadow::FAVOURITE, theme.colors.shadow_color, false);
+        shadows.extend(shadow_of(shadow::FAVOURITE_GLINT, Rgba::WHITE, false).into_iter().map(|shadow| shadow.inset()));
+        let wash = chosen.map(|tab| {
+            let site = tab.color.as_deref();
+            let dark = theme.dark();
+            let accent = theme.colors.accent;
+            let tint = pinned_tile_tint(site, dark).unwrap_or(accent.with_alpha(if dark { 0.3 } else { 0.2 }));
+            rim = pinned_tile_ring(site, dark).unwrap_or(accent);
+            width = ring;
+            let halo = match glow {
+                TabGlow::Full => shadow::FAVOURITE_GLOW,
+                TabGlow::Soft => shadow::TAB,
+                TabGlow::Off => shadow::NONE,
+            };
+            shadows.extend(shadow_of(halo, rim, false));
+            div().absolute().inset_0().rounded(pt(corner)).bg(linear_gradient(
+                180.0,
+                linear_color_stop(color(tint.with_alpha(tint.a * 0.3)), 0.0),
+                linear_color_stop(color(tint), 1.0),
+            ))
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(pt(corner))
+            .fill(fill, theme)
+            .shadow(shadows)
+            .shadow_outside_only()
+            .children(wash)
+            .child(div().absolute().inset_0().rounded(pt(corner)).border(pt(width)).border_color(color(rim)))
+    }
 }
 
 /// A count at the tile's corner leaves the centred icon unobstructed.
@@ -401,7 +419,7 @@ fn favourite_tile(
         .flex()
         .items_center()
         .justify_center()
-        .child(tile_face(active.then_some(tab.as_ref()), hovered, pressed, selected_glow, &theme))
+        .child(PinLayout::Sidebar.face(active.then_some(tab.as_ref()), hovered, pressed, selected_glow, &theme))
         .child(Favicon::new(tab.clone(), url, tone).busy(tab.loading && !active).badges(true))
         .children(unread.map(|unread| unread_badge(unread, &theme)))
         // A tile that has left its pinned page says so with a dot under the icon.
@@ -490,7 +508,13 @@ fn folder_tile(
         .flex()
         .items_center()
         .justify_center()
-        .child(tile_face(chosen.map(Arc::as_ref), hovered, pressed, crate::prefs::get(cx).selected_tab_glow, &theme))
+        .child(PinLayout::Sidebar.face(
+            chosen.map(Arc::as_ref),
+            hovered,
+            pressed,
+            crate::prefs::get(cx).selected_tab_glow,
+            &theme,
+        ))
         .child(div().w(pt(grid)).flex().flex_row().flex_wrap().gap(pt(Space::Hair.value())).children(icons))
         .children(unread.map(|unread| unread_badge(unread, &theme)));
     // Where the tile is, for the pop-over to open under.
