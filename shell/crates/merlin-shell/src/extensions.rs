@@ -3,11 +3,14 @@
 //! switch it off, and an extension's own popup page in place under its
 //! button.
 
+use std::time::Instant;
+
 use gpui::{AnyElement, App, Entity, NativeView, Window, div, prelude::*};
 use merlin_protocol::{Answer, ExtensionInfo, Request};
 use merlin_state::store::{AnchorName, PopoverName};
 use merlin_state::surfaces::PopoverLayer;
 use merlin_theme::Role;
+use merlin_theme::motion::duration;
 use merlin_theme::tokens::geometry;
 use merlin_ui::controls::Toggle;
 use merlin_ui::feedback::{NoticeTone, notice, spinner};
@@ -204,7 +207,7 @@ pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: 
 /// An extension's own popup page, in place under its toolbar button.
 /// Chromium sizes the page to its content; the popover follows. It stays
 /// covered until its first load so it does not visibly resize.
-pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, _window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
     let popup = model.read(cx).snapshot().and_then(|s| s.extension_popup.clone());
     let open = popup.is_some() && model.read(cx).shown_popover() == Some(PopoverLayer::ExtensionPopup);
@@ -220,6 +223,16 @@ pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, _w
     .width(width)
     .look(PopoverLook::Flush);
     if let (true, Some(popup)) = (open, popup) {
+        // Chromium can announce OnLoaded before its first auto-resize. Keep
+        // dismissal active without flashing a tiny panel or attaching the
+        // page at kMinSize. A genuinely minimum-sized popup still opens.
+        if popup.width == 25.0 && popup.height == 25.0 {
+            let since = window.use_keyed_state("extension-popup-measuring", cx, |_, _| Instant::now());
+            if since.read(cx).elapsed() < duration::FAST {
+                window.request_animation_frame();
+                return div().absolute().inset_0().opacity(0.).child(popover).into_any_element();
+            }
+        }
         let radius = pt(Radius::Card.value() - geometry::HAIRLINE);
         popover = popover.child(
             div()
