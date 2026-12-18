@@ -166,6 +166,61 @@ fn a_button_is_pressed_by_voiceover(cx: &mut TestAppContext) {
     assert_eq!(*value.borrow(), 1);
 }
 
+#[gpui::test]
+fn clickable_popover_rows_draw_and_respond(cx: &mut TestAppContext) {
+    let (clicked, cx) = harness(cx, false, |_, clicked| {
+        merlin_ui::rows::PopoverRow::new("download", "Open download")
+            .on_click(move |_, _, _| *clicked.borrow_mut() = true)
+            .into_any_element()
+    });
+    let tree = spoken(cx);
+    act(cx, only(&tree, "Open download").0, Action::Click);
+    assert!(*clicked.borrow());
+}
+
+#[gpui::test]
+fn tab_switcher_shows_the_highlight_and_clicks_use_absolute_indices(cx: &mut TestAppContext) {
+    use merlin_protocol::{Tab, TabSwitcher};
+    use merlin_ui::tab_switcher::{Grid, overlay};
+
+    let (picked, cx) = harness(cx, None::<usize>, |_, picked| {
+        let mut state = merlin_state::BrowserState::default();
+        let tabs: Vec<_> = (0..20).map(|i| i.to_string()).collect();
+        // The switcher can reach tabs in another space, outside the visible sidebar.
+        for id in &tabs {
+            state.all_tabs.push(Arc::new(Tab {
+                id: id.clone(),
+                title: format!("Page {id}"),
+                url: format!("https://{id}.test/"),
+                ..Tab::default()
+            }));
+        }
+        let grid = Grid::new(600.0, 400.0, tabs.len(), 19);
+        let switcher = TabSwitcher { tabs, selected: 19.0, recent: true };
+        overlay(&state, &switcher, grid, &Default::default(), move |index, _| *picked.borrow_mut() = index, &Theme::default())
+    });
+    let tree = spoken(cx);
+    assert_eq!(only(&tree, "Recent tabs").1.role(), AxRole::Dialog);
+    assert!(named(&tree, "Page 15").is_empty());
+    assert_eq!(only(&tree, "Page 19").1.is_selected(), Some(true));
+    let (other, card) = only(&tree, "Page 16");
+    assert_eq!(card.role(), AxRole::Tab);
+    assert_ne!(card.is_selected(), Some(true));
+    act(cx, other, Action::Click);
+    assert_eq!(*picked.borrow(), Some(16));
+    // macOS reports a click while Control is held as a right click.
+    let bounds = only(&tree, "Page 17").1.bounds().expect("visible card");
+    let scale = cx.update(|window, _| window.scale_factor());
+    let middle = |a: f64, b: f64| gpui::px((a + b) as f32 / (2.0 * scale));
+    let point = gpui::point(middle(bounds.x0, bounds.x1), middle(bounds.y0, bounds.y1));
+    cx.simulate_mouse_down(point, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.simulate_mouse_up(point, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(*picked.borrow(), Some(17));
+    act(cx, only(&tree, "Cancel tab switch").0, Action::Click);
+    assert_eq!(*picked.borrow(), None);
+}
+
 /// A window holding one text field.
 struct FieldHost(gpui::Entity<TextField>);
 

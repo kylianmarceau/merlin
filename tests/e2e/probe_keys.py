@@ -7,7 +7,8 @@ background_app.m's `latency` sends ':' to the window as AppKit delivers a
 key, waits for a field the shell draws to have the keyboard, sends 'x' and
 waits for it to show in the field, timing both on the main thread. The same
 code drives the React and the GPUI shell. Prints the medians and p95s of
-RUNS presses; it fails only if a press never reaches the field.
+RUNS presses. On GPUI it also times each Tab press to the selected card
+in the accessibility tree while Control stays down.
 """
 from __future__ import annotations
 
@@ -21,6 +22,12 @@ from pathlib import Path
 from merlin_e2e import Merlin, MerlinTestCase, PageServer, wait_until
 
 RUNS = 20
+
+
+def summary(values: list[float]) -> dict:
+    ordered = sorted(values)
+    return {"median": round(statistics.median(ordered), 2),
+            "p95": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))], 2)}
 
 
 class KeyLatency(MerlinTestCase):
@@ -66,8 +73,21 @@ class KeyLatency(MerlinTestCase):
             self.wait(lambda: self.mode() == "Normal", "the command field to close")
             time.sleep(0.3)
 
-        def summary(values: list[float]) -> dict:
-            ordered = sorted(values)
-            return {"median": round(statistics.median(ordered), 2),
-                    "p95": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))], 2)}
         print("\n" + json.dumps({"runs": RUNS, "key_to_field_ms": summary(focus), "key_to_text_ms": summary(typing)}))
+
+    def test_tab_to_highlight(self) -> None:
+        if self.pointer("unlabelled") == "unknown":
+            self.skipTest("the tab preview probe needs GPUI")
+        self.browser.open("/icon-page?name=Alpha")
+        for title in ("Beta", "Gamma", "Delta"):
+            self.browser.browserctl("open", url=self.server.url(f"/icon-page?name={title}"), where="tab")
+            self.wait(lambda: self.browser.active_tab()["title"] == title, f"{title} to open")
+        self.addCleanup(self.pointer, "shortcut escape ctrl-up")
+        self.pointer("shortcut ctrl-down")
+        timings = []
+        for i in range(RUNS):
+            title = ("Gamma", "Beta", "Alpha", "Delta")[i % 4]
+            answer = self.pointer(f"tab-latency {title}")
+            self.assertNotEqual(answer, "no highlight", f"missed {title} on Tab press {i + 1}")
+            timings.append(float(answer))
+        print("\n" + json.dumps({"runs": RUNS, "first_preview_ms": timings[0], "tab_to_highlight_ms": summary(timings[1:])}))

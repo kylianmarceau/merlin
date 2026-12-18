@@ -27,5 +27,5 @@ serde_json.workspace = true
 objc2.workspace = true
 block2.workspace = true
 objc2-foundation = { workspace = true, features = ["std", "NSString", "NSGeometry", "NSObject", "NSUserDefaults", "NSArray", "NSValue"] }
-objc2-app-kit = { workspace = true, features = ["std", "NSView", "NSResponder", "NSWindow", "NSGraphics", "NSGraphicsContext", "NSImage", "NSColor", "NSFontDescriptor", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSView", "NSResponder", "NSWindow", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSColor", "NSFontDescriptor", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-core-graphics = { workspace = true, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }

@@ -58,6 +58,10 @@ choice!(ScrollBars { System = "system", Thin = "thin" });
 choice!(BarSize { Default = "default", Large = "large" });
 choice!(SearchPreference { Website = "website", Search = "search" });
 choice!(
+    /// Activate a selection on Control release, on each Tab release or on each press.
+    CtrlTabMode { Preview = "preview", OnTabRelease = "tabRelease", Immediate = "immediate" }
+);
+choice!(
     /// When the bookmarks bar shows.
     BookmarksBarWhen { Always = "always", NewTab = "newTab", Never = "never" }
 );
@@ -258,6 +262,8 @@ shell_prefs! {
     sidebar_bookmarks_folded: bool = false, "sidebarBookmarksFolded", Flag;
     /// The sidebar's width in points.
     sidebar_width: f64 = SIDEBAR_WIDTH.2, "sidebarWidth", Amount(SIDEBAR_WIDTH.0, SIDEBAR_WIDTH.1);
+    /// When to activate a tab. Chromium's separate ctrlTab preference chooses the order.
+    ctrl_tab_mode: CtrlTabMode = CtrlTabMode::Preview, "ctrlTabMode", OneOf;
     /// Chromium reads `MerlinShell.newTabPosition` itself.
     new_tab_position: NewTabPosition = NewTabPosition::End, "newTabPosition", OneOf;
     tab_tidy_hours: TabTidyHours = TabTidyHours::Off, "tabTidyHours", OneOf;
@@ -405,6 +411,23 @@ mod tests {
         assert_eq!(read.tab_tidy_hours, TabTidyHours::Day);
         assert!(!read.warn_before_closing_window);
         assert!(read.spaces_loaded);
+    }
+
+    #[test]
+    fn control_tab_previews_by_default_and_remembers_immediate_switching() {
+        let store = Defaults::default();
+        let mut prefs = ShellPrefs::load(&store);
+        assert_eq!(prefs.ctrl_tab_mode, CtrlTabMode::Preview);
+        for (mode, raw) in [(CtrlTabMode::OnTabRelease, "tabRelease"), (CtrlTabMode::Immediate, "immediate")] {
+            prefs.ctrl_tab_mode = mode;
+            prefs.save_simple(SimpleKey::ctrl_tab_mode, &store);
+            assert_eq!(store.read("ctrlTabMode").as_deref(), Some(raw));
+            assert_eq!(ShellPrefs::load(&store).ctrl_tab_mode, mode);
+        }
+        prefs.reread("ctrlTabMode", Some("unknown"));
+        assert_eq!(prefs.ctrl_tab_mode, CtrlTabMode::Preview);
+        prefs.save_simple(SimpleKey::ctrl_tab_mode, &store);
+        assert!(store.read("ctrlTabMode").is_none());
     }
 
     #[test]

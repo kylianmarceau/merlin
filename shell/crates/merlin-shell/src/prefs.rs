@@ -5,9 +5,11 @@
 
 #![allow(dead_code, reason = "the window's views call the rest as phase 3 ports them")]
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Global};
+use merlin_protocol::{Answer, Preferences, Request};
 use merlin_state::engines::{PageEngine, SiteEngines};
 use merlin_state::favourite_folders::FavouriteFolder;
 use merlin_state::prefs::{SimpleKey, keys};
@@ -15,6 +17,7 @@ use merlin_state::private_site_prefs::{SitePrefsChange, change_private_site_pref
 use merlin_state::spaces::Space;
 use merlin_state::{PreferenceStore, ShellPrefs};
 
+use crate::engine::Engine;
 use crate::platform::UserDefaults;
 
 /// Every window's preferences. Cloning the `Arc` is how a window reads them
@@ -23,6 +26,43 @@ use crate::platform::UserDefaults;
 pub struct Prefs(pub Arc<ShellPrefs>);
 
 impl Global for Prefs {}
+
+/// Chromium shares Control-Tab order and automatic Picture in Picture
+/// across spaces. Read both on startup so the first keystroke needs no
+/// settings request, then follow Settings' confirmed changes.
+struct BrowserPrefs {
+    recent_tabs_first: bool,
+}
+
+impl Global for BrowserPrefs {}
+
+pub fn load_browser_prefs(engine: &Rc<Engine>, cx: &mut App) {
+    if cx.has_global::<BrowserPrefs>() {
+        return;
+    }
+    cx.set_global(BrowserPrefs { recent_tabs_first: true });
+    let answer = engine.request(&Request::SettingsGet {}, cx);
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(Answer::Preferences(p)) => follow_browser_prefs(&p, cx),
+            _ => {
+                // Retry when the next window opens.
+                cx.remove_global::<BrowserPrefs>();
+            }
+        });
+    })
+    .detach();
+}
+
+pub fn follow_browser_prefs(prefs: &Preferences, cx: &mut App) {
+    cx.set_global(BrowserPrefs { recent_tabs_first: prefs.ctrl_tab == "recent" });
+    crate::webkit::follow_auto_pip(prefs.auto_pip);
+}
+
+pub fn recent_tabs_first(cx: &App) -> bool {
+    cx.try_global::<BrowserPrefs>().is_none_or(|p| p.recent_tabs_first)
+}
 
 /// Reads the saved preferences once, at boot.
 pub fn install(cx: &mut App) {

@@ -161,6 +161,11 @@ static void AnswerVisiblePrompt(void) {
 //   type TEXT      (GPUI) TEXT typed, a key at a time, into what has focus
 //   key NAME       (GPUI) one key: up, down, tab, return, escape or backspace,
 //                  "cmd-" before it for ⌘
+//   shortcut KEYS  (GPUI) one or more strokes through the host NSWindow,
+//                  e.g. "ctrl-down tab shift-tab ctrl-up". "tab-down" and
+//                  "tab-up" leave time to inspect a held Tab.
+//   tab-latency TITLE  time from pressing Tab to TITLE being highlighted
+//   responder      the class with keyboard focus in the host window
 //   texts          every piece of text drawn, one per line (a tooltip's too)
 //   increment LABEL, decrement LABEL (GPUI) VoiceOver's step on that control
 //   unlabelled     (GPUI) each control VoiceOver would speak without a name,
@@ -348,6 +353,50 @@ static NSEvent* KeyEvent(NSWindow* window, NSString* characters, unsigned short 
                          isARepeat:NO keyCode:code];
 }
 
+// Unlike "key", exercise the window's real shortcut routing, even while the
+// test app is hidden and has no key window. Never activate or refocus it.
+// A sequence in one command runs without a frame between keystrokes.
+static NSString* SendShortcuts(NSWindow* window, NSArray<NSString*>* strokes) {
+  static NSEventModifierFlags held = 0;
+  for (NSString* stroke in strokes) {
+    if ([stroke isEqual:@"ctrl-down"] || [stroke isEqual:@"ctrl-up"]) {
+      held = [stroke isEqual:@"ctrl-down"] ? NSEventModifierFlagControl : 0;
+      [window sendEvent:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:held
+                                         timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                                           context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:59]];
+      continue;
+    }
+    NSDictionary<NSString*, NSArray*>* keys = @{
+      @"cmd-s": @[@"s", @1, @(NSEventModifierFlagCommand)],
+      @"cmd-t": @[@"t", @17, @(NSEventModifierFlagCommand)],
+      @"cmd-k": @[@"k", @40, @(NSEventModifierFlagCommand)],
+      @"t": @[@"t", @17, @0],
+      @"z": @[@"z", @6, @0],
+      @"tab": @[@"\t", @48, @0],
+      @"shift-tab": @[@"\x19", @48, @(NSEventModifierFlagShift)],
+      @"escape": @[@"\x1b", @53, @0],
+      @"return": @[@"\r", @36, @0],
+      @"left": @[@"\uF702", @123, @(NSEventModifierFlagFunction | NSEventModifierFlagNumericPad)],
+      @"right": @[@"\uF703", @124, @(NSEventModifierFlagFunction | NSEventModifierFlagNumericPad)],
+    };
+    BOOL downOnly = [stroke isEqual:@"tab-down"], upOnly = [stroke isEqual:@"tab-up"];
+    NSArray* key = keys[downOnly || upOnly ? @"tab" : stroke];
+    if (!key) return [@"unknown shortcut " stringByAppendingString:stroke];
+    NSEventModifierFlags flags = held | [key[2] unsignedIntegerValue];
+    unsigned short code = [key[1] unsignedShortValue];
+    if (!upOnly) {
+      NSEvent* event = KeyEvent(window, key[0], code, flags);
+      if (!flags || ![window performKeyEquivalent:event]) [window sendEvent:event];
+    }
+    if (!downOnly) {
+      [window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:flags
+                                         timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                                           context:nil characters:key[0] charactersIgnoringModifiers:key[0] isARepeat:NO keyCode:code]];
+    }
+  }
+  return @"ok";
+}
+
 // GPUI follows the pointer through the events its view's tracking area
 // gets, which a background window posted to never sees: the view is told
 // directly, as the tracking area would tell it.
@@ -458,6 +507,26 @@ static void MeasureKeyLatency(NSWindow* window, NSString* answer) {
       NSString* result = typedAt ? [NSString stringWithFormat:@"%.2f %.2f", (focused - start) * 1000, (typedAt - focused) * 1000]
                                  : [NSString stringWithFormat:@"%@ (%@)", focused ? @"no text" : @"no field", NSStringFromClass([window.firstResponder class])];
       [(field ?: window.firstResponder) keyDown:key([NSString stringWithFormat:@"%C", (unichar)27], 53, 0)];
+      [result writeToFile:answer atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+  });
+  dispatch_resume(poll);
+}
+
+// Measure on the main thread so the 50 ms file polling interval doesn't
+// count towards switcher latency. Hold Control across successive samples.
+static void MeasureTabLatency(NSWindow* window, NSString* title, NSString* answer) {
+  const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  SendShortcuts(window, @[@"tab"]);
+  dispatch_source_t poll = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  dispatch_source_set_timer(poll, DISPATCH_TIME_NOW, NSEC_PER_MSEC, 0);
+  dispatch_source_set_event_handler(poll, ^{
+    id card = AxFind(ShellRoot(window), title, 0);
+    BOOL selected = [[card accessibilityValue] isEqual:@YES];
+    double ms = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6;
+    if (selected || ms > 5000) {
+      dispatch_source_cancel(poll);
+      NSString* result = selected ? [NSString stringWithFormat:@"%.2f", ms] : @"no highlight";
       [result writeToFile:answer atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
   });
@@ -597,6 +666,13 @@ static void WatchPointer(NSString* path) {
         NSString* character = [rest substringWithRange:NSMakeRange(i, 1)];
         [root keyDown:KeyEvent(window, character, 0, 0)];
       }
+    } else if (gpui && [verb isEqualToString:@"shortcut"]) {
+      result = SendShortcuts(window, [rest componentsSeparatedByString:@" "]);
+    } else if (gpui && [verb isEqualToString:@"tab-latency"]) {
+      MeasureTabLatency(window, rest, [path stringByAppendingString:@".result"]);
+      result = nil;
+    } else if ([verb isEqualToString:@"responder"]) {
+      result = NSStringFromClass(window.firstResponder.class) ?: @"none";
     } else if (gpui && [verb isEqualToString:@"key"]) {
       BOOL command = [rest hasPrefix:@"cmd-"];
       NSString* name = command ? [rest substringFromIndex:4] : rest;

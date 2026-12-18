@@ -9,6 +9,7 @@ Chromium checkout or `browser_tests` build.
 ```bash
 scripts/run_e2e_tests.sh                    # complete default suite
 scripts/run_e2e_tests.sh test_hints         # one module
+scripts/run_e2e_tests.sh test_shortcuts     # GPUI window shortcuts and Control-Tab
 MERLIN_APP=/path/to/Merlin.app scripts/run_e2e_tests.sh
 MERLIN_E2E_PIP=1 scripts/run_e2e_tests.sh test_auto_pip   # shows a floating window
 MERLIN_E2E_DESKTOP=1 scripts/run_e2e_tests.sh test_downloads  # opens a file and Finder
@@ -78,6 +79,16 @@ fixture page (`MerlinTestCase.reset`).
   path: `Browser::PreHandleKeyboardEvent` → `ReactBrowserWindow` →
   `ModalBrowserController`. A key without a native code would be marked
   `skip_if_unhandled` and never reach Merlin.
+- **Window shortcuts.** `test_shortcuts` gives the hidden GPUI window
+  AppKit key equivalents, key-down and key-up events and Control changes
+  through `background_app.m`. Sending keys directly to Chromium would skip
+  the focus change from New Tab to the page. The shim can send several
+  strokes in one turn of the event loop or pause with Tab or Control held.
+  The tests check the highlighted card through accessibility and the
+  active tab through browserctl. One test pauses a real search request
+  using DevTools, sends Command-S while the result is loading, then
+  supplies the fixture page and verifies that it receives the next
+  unbound key without a click.
 - **Observations** come from the page (DevTools `Runtime.evaluate`: scroll
   position, focus, a log of the keys the page received, visibility), from
   browserctl (tabs, pins, windows) and from the local server (which requests
@@ -197,6 +208,11 @@ both steps, timed on the main thread, and fails only if a press never reaches
 the field. The shell's view answers for its focused field, as text input
 clients do.
 
+On GPUI the probe also holds Control across twenty Tab presses. It measures
+how long each press takes to highlight the expected card in the window's
+accessibility tree. The first preview is reported separately from subsequent
+steps. Missing a selection fails the probe.
+
 ## Limits
 
 - **The A key can't be sent.** Its macOS key code is 0, which DevTools reads
@@ -216,6 +232,7 @@ clients do.
 | Module | Covers |
 |---|---|
 | `test_keys` | Typing in fields and rich editors is never a command; Esc; counts and sequences; unbound keys reach the page; Insert and Passthrough; inner scroll panels; `H`/`L`; `gu`; `]]`/`[[`; marks, and a mark whose page answers after a tab switch keeps that page's address; macros |
+| `test_shortcuts` | GPUI keyboard focus after Return on New Tab and in the pop-up, Command-S, Command-T, Command-K, repeated Control-Tab, Control-Shift-Tab, Control-T, preview selection by arrow keys, Return, Escape, clicking a card, rapid cycling and the three Control-Tab timing settings in General |
 | `test_hints` | `f` follows, `F` opens in the background, a field hint enters Insert, `gi`, Esc cancels, hints in same-site and cross-site frames; an `F` answered after a tab switch opens nothing |
 | `test_tabs` | `t`, `d`/`u`, `J`/`K`, `gp`, `:vsplit` with both halves visible, `<C-w>w`, `<C-w>o`, background tabs hidden |
 | `test_config` | Bindings, `[unmap]`, `scroll_step`, a bad line keeps the rest, aliases, `passthrough_sites`, `modal_browsing = false` |

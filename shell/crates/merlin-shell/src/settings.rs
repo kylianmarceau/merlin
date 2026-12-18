@@ -123,7 +123,12 @@ pub fn ask_within(
         data.update(cx, |d, cx| {
             d.busy = false;
             match answer {
-                Ok(answer) => then(d, answer),
+                Ok(answer) => {
+                    if let Answer::Preferences(prefs) = &answer {
+                        crate::prefs::follow_browser_prefs(prefs, cx);
+                    }
+                    then(d, answer);
+                }
                 Err(error) => d.action_error = Some(error.0),
             }
             cx.notify();
@@ -134,18 +139,12 @@ pub fn ask_within(
 
 /// Changes a preference; Chromium answers with them all.
 pub fn set(data: &Data, model: &Entity<WindowModel>, key: PreferenceKey, value: serde_json::Value, cx: &mut App) {
-    let follow_pip = key == PreferenceKey::AutoPip;
-    let model_ = model.clone();
     ask(
         data,
         model,
         Request::SettingsSet { key, value },
         move |d, answer| {
             if let Answer::Preferences(prefs) = answer {
-                if follow_pip {
-                    let on = prefs.auto_pip == Some(true);
-                    let _ = (&model_, on);
-                }
                 d.prefs = Some(*prefs);
             }
         },
@@ -161,6 +160,7 @@ pub fn load_prefs(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
         data.update(cx, |d, cx| {
             match answer {
                 Ok(Answer::Preferences(prefs)) => {
+                    crate::prefs::follow_browser_prefs(&prefs, cx);
                     d.prefs = Some(*prefs);
                     d.prefs_error = None;
                 }

@@ -46,8 +46,6 @@ struct WebKit {
     declined: HashSet<String>,
     pending_sleep: HashSet<String>,
     trimming: bool,
-    /// Settings' Automatic Picture in Picture has been read for WebKit.
-    auto_pip_read: bool,
     /// Each private window's registered space data.
     private: HashMap<String, String>,
     refresh_queued: bool,
@@ -85,18 +83,6 @@ pub fn attach(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
     let window_id = model.window_id().to_owned();
     let me = cx.entity().downgrade();
     cx.global_mut::<WebKit>().windows.insert(window_id, me);
-    if !cx.global::<WebKit>().auto_pip_read {
-        cx.global_mut::<WebKit>().auto_pip_read = true;
-        let answer = model.engine().clone().request(&Request::SettingsGet {}, cx);
-        cx.spawn(async move |_, cx| {
-            let answer = answer.await;
-            cx.update(|cx| match answer {
-                Ok(Answer::Preferences(p)) => follow_auto_pip(p.auto_pip),
-                _ => cx.global_mut::<WebKit>().auto_pip_read = false,
-            });
-        })
-        .detach();
-    }
 }
 
 /// A window closed: its private session lets go, and its tabs' pages close

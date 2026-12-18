@@ -5,6 +5,8 @@
 //! with the tab used most recently before it. Anywhere else on the page, or
 //! outside the window, the tab leaves for a window of its own.
 
+use std::collections::HashSet;
+
 use merlin_protocol::{Split, SplitLayout};
 
 use crate::geometry::{Panes, Rect, pane};
@@ -129,19 +131,23 @@ pub fn split_partner(dragged: &str, tab_ids: &[String], recent: &[String]) -> Op
     at.checked_sub(1).and_then(|i| tab_ids.get(i)).or_else(|| tab_ids.get(at + 1)).cloned()
 }
 
-/// How many recently used tabs are remembered.
-const RECENT_LIMIT: usize = 32;
-
-/// Tabs most recently active first; closed tabs leave. `None`: unchanged.
-pub fn remember_active(recent: &[String], active_id: Option<&str>, tab_ids: &[String]) -> Option<Vec<String>> {
-    let open = |id: &str| tab_ids.iter().any(|t| t == id);
-    let mut next: Vec<String> = Vec::new();
-    if let Some(active) = active_id.filter(|a| open(a)) {
-        next.push(active.to_owned());
+/// Most recently active first. Keep every visited tab for Control-Tab,
+/// forgetting closed tabs and tabs moved to another window.
+pub fn remember_active(recent: &mut Vec<String>, active_id: Option<&str>, open: &HashSet<&str>) {
+    recent.retain(|id| open.contains(id.as_str()));
+    if let Some(active) = active_id.filter(|id| open.contains(id)) {
+        record_activation(recent, active);
     }
-    next.extend(recent.iter().filter(|id| Some(id.as_str()) != active_id && open(id)).cloned());
-    next.truncate(RECENT_LIMIT);
-    (next != recent).then_some(next)
+}
+
+/// Record each accepted switch even if Chromium coalesces several of them
+/// into one snapshot.
+pub fn record_activation(recent: &mut Vec<String>, active: &str) {
+    if let Some(at) = recent.iter().position(|id| id == active) {
+        recent[..=at].rotate_right(1);
+    } else {
+        recent.insert(0, active.to_owned());
+    }
 }
 
 /// Where each page on screen is within the page area: both sides of a
@@ -322,12 +328,16 @@ mod tests {
 
     #[test]
     fn recent_tabs_follow_activation_forget_closed_tabs_and_keep_their_list_when_nothing_changes() {
-        let recent = remember_active(&[], Some("a"), &ids(&["a", "b"])).unwrap();
-        let recent = remember_active(&recent, Some("b"), &ids(&["a", "b"])).unwrap();
+        let both = HashSet::from(["a", "b"]);
+        let mut recent = Vec::new();
+        remember_active(&mut recent, Some("a"), &both);
+        remember_active(&mut recent, Some("b"), &both);
+        remember_active(&mut recent, Some("b"), &both);
         assert_eq!(recent, ids(&["b", "a"]));
-        assert_eq!(remember_active(&recent, Some("b"), &ids(&["a", "b"])), None);
-        assert_eq!(remember_active(&recent, Some("b"), &ids(&["b"])), Some(ids(&["b"])));
-        assert_eq!(remember_active(&recent, None, &ids(&["a"])), Some(ids(&["a"])));
+        remember_active(&mut recent, None, &HashSet::from(["a"]));
+        assert_eq!(recent, ids(&["a"]));
+        remember_active(&mut recent, Some("b"), &HashSet::from(["b"]));
+        assert_eq!(recent, ids(&["b"]));
     }
 
     #[test]

@@ -68,8 +68,10 @@ impl WindowModel {
                 this.sync_spaces(cx);
                 crate::webkit::reconcile(this, cx);
             })];
+            let engine = Engine::new(window_id.clone());
+            prefs::load_browser_prefs(&engine, cx);
             Self {
-                engine: Engine::new(window_id.clone()),
+                engine,
                 store: BrowserStore::new(window_id),
                 last_closed: None,
                 favicon_loads: std::collections::HashSet::new(),

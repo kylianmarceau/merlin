@@ -427,7 +427,6 @@ impl RenderOnce for PopoverRow {
             .children(self.trailing)
             .children(hover_trailing);
         let mut row = div().id(self.id.clone()).mx(pt(geometry::PANEL_ROW_INSET)).child(body);
-        row = interaction.watch_hover(row);
         if let Some(handler) = self.on_click {
             row = interaction
                 .wire(row, true)
@@ -435,6 +434,9 @@ impl RenderOnce for PopoverRow {
                 .aria_label(self.label.unwrap_or(self.title))
                 .aria_selected(self.selected)
                 .on_click(move |event, window, cx| handler(event, window, cx));
+        } else {
+            // Clickable rows already register their hover listener in wire.
+            row = interaction.watch_hover(row);
         }
         match self.with_press {
             Some(add) => add(row),

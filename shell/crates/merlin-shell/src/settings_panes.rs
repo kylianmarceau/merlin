@@ -8,7 +8,9 @@ use merlin_protocol::validate::Answer;
 use merlin_protocol::vocabulary::{BooleanOption, PreferenceKey};
 use merlin_state::app_icons::VARIANTS;
 use merlin_state::bookmarks::{ExportOutcome, export_status};
-use merlin_state::prefs::{Choice, ExternalLinks, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours};
+use merlin_state::prefs::{
+    Choice, CtrlTabMode, ExternalLinks, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours,
+};
 use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::settings::tilde;
 use merlin_theme::Role;
@@ -120,17 +122,6 @@ pub fn general(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement
         false,
         shell(SimpleKey::warn_before_closing_window, |p, on| p.warn_before_closing_window = on),
     ));
-    let (data, model) = (pane.data.clone(), pane.model.clone());
-    launch.push(segmented_row(
-        pane,
-        "Control-Tab switches",
-        "Control-Tab order",
-        Some("Between tabs in the order they appear, or most recently used first.".into()),
-        false,
-        p.ctrl_tab.clone(),
-        vec![Segment::new("recent".to_owned(), "Recent first"), Segment::new("order".to_owned(), "In order")],
-        move |value, cx| set(&data, &model, PreferenceKey::CtrlTab, serde_json::json!(value), cx),
-    ));
     if let Some(auto_pip) = p.auto_pip {
         launch.push(toggle_row(
             pane,
@@ -161,7 +152,32 @@ pub fn general(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement
         cx,
     ));
 
+    let (data, model) = (pane.data.clone(), pane.model.clone());
     let tabs = vec![
+        segmented_row(
+            pane,
+            "Control-Tab order",
+            "Control-Tab order",
+            Some("Visit recently used tabs first or follow the order they appear in.".into()),
+            false,
+            p.ctrl_tab.clone(),
+            vec![Segment::new("recent".to_owned(), "Recent first"), Segment::new("order".to_owned(), "In order")],
+            move |value, cx| set(&data, &model, PreferenceKey::CtrlTab, serde_json::json!(value), cx),
+        ),
+        segmented_row(
+            pane,
+            "Control-Tab timing",
+            "Control-Tab timing",
+            Some("Hold Control and tap Tab to preview tabs, or switch on each Tab release or press.".into()),
+            true,
+            prefs.ctrl_tab_mode,
+            vec![
+                Segment::new(CtrlTabMode::Preview, "On Control release"),
+                Segment::new(CtrlTabMode::OnTabRelease, "On Tab release"),
+                Segment::new(CtrlTabMode::Immediate, "Immediately"),
+            ],
+            shell(SimpleKey::ctrl_tab_mode, |p, mode| p.ctrl_tab_mode = mode),
+        ),
         popup_row(
             pane,
             "Tidy inactive tabs",

@@ -18,12 +18,15 @@
 //! quit, in KVO's setters and its dealloc).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use gpui_platform::macos_hosted_window as hosted;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Method, Sel};
 use objc2::{msg_send, sel};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
 
 use crate::root::HostWindow;
 
@@ -51,6 +54,133 @@ type PanicHandler = Box<dyn Fn(String)>;
 thread_local! {
     static HOOKED: RefCell<Vec<Hooked>> = const { RefCell::new(Vec::new()) };
     static ON_PANIC: RefCell<Option<PanicHandler>> = const { RefCell::new(None) };
+    static SHORTCUTS: RefCell<HashMap<NonNull<c_void>, Rc<ShortcutHandler>>> = RefCell::new(HashMap::new());
+}
+
+/// Window commands that must work across changes of first responder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    NewTab,
+    ToggleTabs,
+    CommandMenu,
+    Cycle { forward: bool, letter: bool },
+    TabUp,
+    ControlUp,
+    Move { forward: bool },
+    Commit,
+    Cancel,
+}
+
+struct ShortcutHandler {
+    dispatch: Box<dyn Fn(Shortcut) -> bool>,
+    /// Pair releases with the window that consumed the press. In particular,
+    /// an ordinary Tab in a field must still reach that field.
+    pressed: RefCell<HashMap<u16, Shortcut>>,
+}
+
+/// Removes a window's shortcuts when its GPUI interface goes away.
+pub struct Shortcuts {
+    window: NonNull<c_void>,
+    handler: Rc<ShortcutHandler>,
+}
+
+impl std::fmt::Debug for Shortcuts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shortcuts").field("window", &self.window).finish_non_exhaustive()
+    }
+}
+
+impl Shortcuts {
+    pub fn new(window: HostWindow, dispatch: impl Fn(Shortcut) -> bool + 'static) -> Self {
+        let window = window.as_non_null();
+        let handler = Rc::new(ShortcutHandler { dispatch: Box::new(dispatch), pressed: RefCell::default() });
+        SHORTCUTS.with_borrow_mut(|all| all.insert(window, handler.clone()));
+        Self { window, handler }
+    }
+}
+
+impl Drop for Shortcuts {
+    fn drop(&mut self) {
+        let _ = SHORTCUTS.try_with(|all| {
+            let mut all = all.borrow_mut();
+            if all.get(&self.window).is_some_and(|handler| Rc::ptr_eq(handler, &self.handler)) {
+                all.remove(&self.window);
+            }
+        });
+    }
+}
+
+// Use macOS virtual key codes for non-printing keys (Shift-Tab can be
+// either a tab or a backtab), and the current layout for letters.
+fn shortcut(code: u16, flags: Flags, letter: impl FnOnce() -> String) -> Option<Shortcut> {
+    let modifiers = flags & (Flags::Control | Flags::Command | Flags::Option | Flags::Shift);
+    if modifiers == Flags::Command {
+        return match letter().to_ascii_lowercase().as_str() {
+            "t" => Some(Shortcut::NewTab),
+            "s" => Some(Shortcut::ToggleTabs),
+            "k" => Some(Shortcut::CommandMenu),
+            _ => None,
+        };
+    }
+    if modifiers - Flags::Shift != Flags::Control {
+        return None;
+    }
+    let forward = !modifiers.contains(Flags::Shift);
+    match code {
+        48 => Some(Shortcut::Cycle { forward, letter: false }),
+        53 => Some(Shortcut::Cancel),
+        36 | 76 => Some(Shortcut::Commit),
+        123 | 126 => Some(Shortcut::Move { forward: false }),
+        124 | 125 => Some(Shortcut::Move { forward: true }),
+        _ if letter().eq_ignore_ascii_case("t") => Some(Shortcut::Cycle { forward, letter: true }),
+        _ => None,
+    }
+}
+
+/// AppKit asks performKeyEquivalent: first for shortcuts, but can send a
+/// Control key straight through sendEvent:. Handle either path exactly once.
+fn route_shortcut(window: &AnyObject, event: &NSEvent, after_responder: bool) -> bool {
+    let kind = event.r#type();
+    if !matches!(kind, NSEventType::KeyDown | NSEventType::KeyUp | NSEventType::FlagsChanged) {
+        return false;
+    }
+    let Some(handler) = SHORTCUTS.with_borrow(|all| all.get(&non_null(window)).cloned()) else { return false };
+    let flags = event.modifierFlags();
+    if kind == NSEventType::FlagsChanged {
+        // Only a release of the last Control key (left or right) commits.
+        if matches!(event.keyCode(), 59 | 62) && !flags.contains(Flags::Control) {
+            (handler.dispatch)(Shortcut::ControlUp);
+        }
+        return false; // The page and GPUI must see modifier changes too.
+    }
+    let code = event.keyCode();
+    if kind == NSEventType::KeyUp {
+        let previous = handler.pressed.borrow_mut().remove(&code);
+        if matches!(previous, Some(Shortcut::Cycle { .. })) {
+            (handler.dispatch)(Shortcut::TabUp);
+        }
+        return previous.is_some();
+    }
+    if !after_responder {
+        // Command key-ups may be handled by the system. Never let a
+        // previous press swallow the release of a new, unrelated key.
+        handler.pressed.borrow_mut().remove(&code);
+    }
+    let Some(command) = shortcut(code, flags, || event.charactersIgnoringModifiers().map(|s| s.to_string()).unwrap_or_default())
+    else {
+        return false;
+    };
+    // Web editors have first refusal on ⌘S and ⌘K. Chromium handles them
+    // when the renderer declines. Shell fields have no such fallback.
+    if after_responder != matches!(command, Shortcut::ToggleTabs | Shortcut::CommandMenu) {
+        return false;
+    }
+    let suppress_repeat = event.isARepeat() && matches!(command, Shortcut::NewTab | Shortcut::ToggleTabs | Shortcut::CommandMenu);
+    if !suppress_repeat && !(handler.dispatch)(command) {
+        return false;
+    }
+    handler.pressed.borrow_mut().insert(code, command);
+    true
 }
 
 /// Calls `handler` with the message when handling a window's input panics
@@ -140,6 +270,9 @@ fn send_event_inner(this: &AnyObject, sel: Sel, event: *mut AnyObject) {
     // SAFETY: `this` is a live window and `event` a live NSEvent; the closure
     // calls the class's own implementation exactly as AppKit would.
     unsafe {
+        if route_shortcut(this, event_ptr.cast().as_ref(), false) {
+            return;
+        }
         hosted::send_event(non_null(this), event_ptr, || call_void(hooked.send_event, this, sel, event));
     }
 }
@@ -166,7 +299,12 @@ fn perform_key_equivalent_inner(this: &AnyObject, sel: Sel, event: *mut AnyObjec
     let Some(event_ptr) = NonNull::new(event.cast::<c_void>()) else { return Bool::NO };
     // SAFETY: As in `send_event`.
     let handled = unsafe {
-        hosted::perform_key_equivalent(non_null(this), event_ptr, || call_bool(hooked.perform_key_equivalent, this, sel, event))
+        let key = event_ptr.cast().as_ref();
+        route_shortcut(this, key, false)
+            || hosted::perform_key_equivalent(non_null(this), event_ptr, || {
+                call_bool(hooked.perform_key_equivalent, this, sel, event)
+            })
+            || route_shortcut(this, key, true)
     };
     Bool::new(handled)
 }
@@ -272,4 +410,33 @@ pub fn route_through_gpui(window: HostWindow) -> bool {
     };
     HOOKED.with_borrow_mut(|all| all.push(hooked));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_uses_the_physical_key_but_letters_follow_the_layout() {
+        let control = Flags::Control;
+        assert_eq!(shortcut(48, control, || unreachable!()), Some(Shortcut::Cycle { forward: true, letter: false }));
+        assert_eq!(
+            shortcut(48, control | Flags::Shift, || unreachable!()),
+            Some(Shortcut::Cycle { forward: false, letter: false })
+        );
+        assert_eq!(shortcut(2, Flags::Command, || "T".into()), Some(Shortcut::NewTab));
+        assert_eq!(shortcut(1, Flags::Command, || "s".into()), Some(Shortcut::ToggleTabs));
+        assert_eq!(shortcut(40, Flags::Command, || "k".into()), Some(Shortcut::CommandMenu));
+        assert_eq!(shortcut(17, control, || "t".into()), Some(Shortcut::Cycle { forward: true, letter: true }));
+    }
+
+    #[test]
+    fn ordinary_tab_and_other_shortcuts_pass_through() {
+        for flags in [Flags::empty(), Flags::Shift, Flags::Control | Flags::Command, Flags::Control | Flags::Option] {
+            assert_eq!(shortcut(48, flags, || "\t".into()), None);
+        }
+        assert_eq!(shortcut(17, Flags::Command | Flags::Shift, || "t".into()), None);
+        assert_eq!(shortcut(17, Flags::Command, || "x".into()), None);
+        assert_eq!(shortcut(53, Flags::empty(), || unreachable!()), None);
+    }
 }
