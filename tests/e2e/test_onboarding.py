@@ -38,9 +38,6 @@ class OnboardingTest(unittest.TestCase):
 
     def assert_setup_open(self):
         self.assertTrue(self.browser.snapshot()["onboarding"])
-        time.sleep(2)
-        print("DEBUG", self.drive("debug")[:1800], flush=True)
-        print("DEBUG", self.browser.snapshot()["onboarding"], self.browser.shell_call("test.shell", {"action":"state"}), flush=True)
         self.wait_state("film")
 
     def assert_choices(self):

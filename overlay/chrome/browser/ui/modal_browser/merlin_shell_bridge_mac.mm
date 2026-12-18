@@ -489,8 +489,12 @@ class Registry : public BrowserCollectionObserver {
         !std::ranges::any_of(windows, [](const auto& entry) { return entry.second->onboarding; })) {
       auto* prefs = profile->GetPrefs();
       const auto& status = prefs->GetString("merlin.voyager");
+      // Profile::IsNewProfile() also returns true for an existing profile
+      // when the first-run sentinel is missing. Check the actual prefs store.
+      const bool new_store = prefs->GetInitializationStatus() ==
+                             PrefService::INITIALIZATION_STATUS_CREATED_NEW_PREF_STORE;
       if (status == "pending" ||
-          (status.empty() && first_run::IsChromeFirstRun() && profile->IsNewProfile())) {
+          (status.empty() && first_run::IsChromeFirstRun() && new_store)) {
         state->onboarding = true;
         prefs->SetString("merlin.voyager", "pending");
       }
