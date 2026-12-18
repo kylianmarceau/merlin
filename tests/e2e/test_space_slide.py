@@ -4,7 +4,7 @@ other way, the one before. The same over the tabs on top.
 
 The swipe is a trackpad's phased scroll, posted to the window's real view
 by background_app.m (MERLIN_E2E_POINTER). Which space shows is read from
-the heading over its tabs, or the strip's chip.
+the sidebar header or the strip’s chip.
 """
 
 from __future__ import annotations
@@ -72,10 +72,11 @@ class SpaceSlideTest(MerlinTestCase):
             self.skipTest("the harness swipes only in the GPUI shell")
         self.browser.command("vertical-tabs on")
         self.wait(lambda: self.browser.snapshot()["modal"].get("tabLayout") == "sidebar", "the tabs in the sidebar")
-        self.wait(lambda: self.showing("Home"), "Home's heading")
-        x, y, w, h = (float(v) for v in self.pointer("find Space Home").split())
-        # Over the tab list, below the heading.
-        x, y = x + w / 2, y + h + 60
+        self.wait(lambda: self.showing("Home"), "Home in the sidebar header")
+        # The Space picker now stays above the address and favourites.
+        # Swipe over the tab list, using its New Tab row as the landmark.
+        x, y, w, h = map(float, self.pointer("find New tab").split())
+        x, y = x + w / 2, y + h / 2
         # Short of a quarter, it springs back.
         self.swipe(x, y, 10)
         time.sleep(1)

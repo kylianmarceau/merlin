@@ -353,7 +353,9 @@ pub fn download_flights(model: &Entity<WindowModel>, window: &mut Window, cx: &m
         return None;
     }
     let from = (size.0 / 2.0, size.1 / 2.0);
-    let to = (anchor.x + anchor.width / 2.0, anchor.y + anchor.height / 2.0);
+    // Both layouts put the glyph in the button's leading square. The
+    // sidebar's wider hit target also includes the label.
+    let to = (anchor.x + anchor.height / 2.0, anchor.y + anchor.height / 2.0);
     let side = geometry::FLYING_ICON;
     let mut landed = 0;
     let mut icons = Vec::new();

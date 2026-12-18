@@ -10,7 +10,7 @@ use gpui::{
 };
 use merlin_state::workspace_theme::{WorkspaceTheme, stretched_ramp};
 use merlin_theme::Role;
-use merlin_theme::chrome::{SiteChrome, shell_tint_for, texture_ink};
+use merlin_theme::chrome::{SiteChrome, shell_colours, texture_ink, workspace_paint};
 use merlin_theme::color::Rgba;
 use merlin_ui::style::{color, pt, theme};
 
@@ -19,20 +19,28 @@ pub fn shell_backdrop(
     chrome: &SiteChrome,
     space: Option<&WorkspaceTheme>,
     inactive: f64,
-    _window: &mut Window,
-    cx: &mut App,
+    blending: VisualEffectBlending,
+    cx: &App,
 ) -> AnyElement {
     let theme = theme(cx);
-    let tint = shell_tint_for(chrome.shell.unwrap_or_else(|| theme.colors.get(Role::ShellTint)), &theme.glass);
     // A site's own shell colour stands in for the space's.
     let space = space.filter(|_| chrome.shell.is_none()).cloned();
+    let [start, end] = shell_colours(&theme, chrome.shell, space.is_some());
+    let ink = theme.colors.tab_text;
+    let tint = if start == end {
+        gpui::solid_background(color(start))
+    } else {
+        linear_gradient(135.0, linear_color_stop(color(start), 0.0), linear_color_stop(color(end), 1.0))
+    };
     div()
         .absolute()
         .inset_0()
         // Glass lets the desktop through the shell; Classic is solid.
-        .when(theme.glass.translucent, |layers| layers.child(vibrancy(VisualEffectBlending::BehindWindow)))
-        .child(div().absolute().inset_0().bg(color(tint)).children(space.map(|space| {
-            canvas(|_, _, _| {}, move |bounds, (), window, _| paint_workspace(&space, bounds, window)).absolute().inset_0()
+        .when(theme.glass.translucent, |layers| layers.child(vibrancy(blending)))
+        .child(div().absolute().inset_0().bg(tint).children(space.map(|space| {
+            canvas(|_, _, _| {}, move |bounds, (), window, _| paint_workspace(&space, start, ink, bounds, window))
+                .absolute()
+                .inset_0()
         })))
         .when(inactive > 0.0, |layers| {
             layers.child(div().absolute().inset_0().bg(color(theme.colors.get(Role::ShellInactive))).opacity(inactive as f32))
@@ -41,20 +49,16 @@ pub fn shell_backdrop(
 }
 
 /// The sidebar's material, filling its parent.
-pub fn vibrancy(blending: VisualEffectBlending) -> impl IntoElement {
+fn vibrancy(blending: VisualEffectBlending) -> impl IntoElement {
     visual_effect(VisualEffectMaterial::Sidebar).blending(blending).absolute().inset_0()
 }
 
 /// The space's gradient, one to three colours at its angle, and its texture's lines.
-fn paint_workspace(space: &WorkspaceTheme, bounds: Bounds<Pixels>, window: &mut Window) {
+fn paint_workspace(space: &WorkspaceTheme, base: Rgba, text: Rgba, bounds: Bounds<Pixels>, window: &mut Window) {
     let stops: Vec<Rgba> = space.stops.iter().filter_map(|stop| Rgba::parse(stop)).collect();
     let Some(&first) = stops.first() else { return };
-    let opacity = space.opacity() as f32;
-    let shown = |c: Rgba| {
-        let mut c = color(c);
-        c.a *= opacity;
-        c
-    };
+    let opacity = space.opacity();
+    let shown = |c| color(workspace_paint(c, opacity, base, text));
     let (width, height) = (f64::from(f32::from(bounds.size.width)), f64::from(f32::from(bounds.size.height)));
     let (angle, from, to) = stretched_ramp(space.angle, width, height);
     let (angle, from, to) = (angle as f32, from as f32, to as f32);
@@ -73,16 +77,15 @@ fn paint_workspace(space: &WorkspaceTheme, bounds: Bounds<Pixels>, window: &mut 
             ));
             let mut clear = shown(*b);
             clear.a = 0.0;
-            let mut over = shown(*c);
-            over.a = opacity;
-            // Over an opaque middle colour the second half mixes towards the last.
+            let behind = base.mix(*b, f64::from(shown(*b).a));
+            let over = color(workspace_paint(*c, opacity, behind, text));
             window
                 .paint_quad(fill(bounds, linear_gradient(angle, linear_color_stop(clear, middle), linear_color_stop(over, to))));
         }
         [] => {}
     }
     let Some(stripes) = space.stripes() else { return };
-    let ink = color(texture_ink(stripes.alpha * f64::from(opacity)));
+    let ink = color(texture_ink(stripes.alpha * opacity));
     let mut lines = PathBuilder::stroke(pt(stripes.width as f32));
     let (left, top) = (bounds.origin.x, bounds.origin.y);
     let at = |x: f64, y: f64| point(left + pt(x as f32), top + pt(y as f32));

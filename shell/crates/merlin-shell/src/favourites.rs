@@ -157,6 +157,8 @@ pub fn favourite_grid(
             .relative()
             .flex_none()
             .h(pt(height))
+            .radius(Radius::Tile)
+            .fill(Role::TilePinned, &theme(cx))
             .children(cells)
             .child(crate::tile_drag::tile_follow(model, window, cx))
             .child(zone_probe(model, |frame| frame))
@@ -295,7 +297,7 @@ fn tile_fill(chosen: bool, hovered: bool, pressed: bool) -> Role {
     } else if hovered {
         Role::TilePinnedHover
     } else {
-        Role::TilePinned
+        Role::FillTransparent
     }
 }
 

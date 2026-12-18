@@ -556,7 +556,7 @@ pub fn new_tab_row(model: &Entity<WindowModel>, window: &mut Window, cx: &mut Ap
             cx,
         )))
         .child(div().flex_1().child(text(if pending { "New tab…" } else { "New Tab" }, TextVariant::Body, Some(tone), &theme)))
-        .when(hovered, |row| row.child(text("⌘T", TextVariant::Caption, Some(Role::TextTertiary), &theme)))
+        .child(text("⌘T", TextVariant::Caption, Some(Role::TextTertiary), &theme))
         .on_click(move |_, _, cx| press.update(cx, |model, cx| model.open_new_tab(cx)));
     interaction.wire(row, true).into_any_element()
 }

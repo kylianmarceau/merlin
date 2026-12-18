@@ -109,7 +109,13 @@ pub struct SpaceManager {
 
 /// An icon no other space uses yet, so new spaces are told apart.
 fn fresh_icon(spaces: &[Space]) -> String {
-    SPACE_ICONS.iter().find(|icon| !spaces.iter().any(|s| s.icon == **icon)).copied().unwrap_or("circle.fill").to_owned()
+    // Use the illustrated set first. Never rewrite a saved choice.
+    ["house", "leaf", "sun.max"]
+        .into_iter()
+        .chain(SPACE_ICONS.iter().copied())
+        .find(|icon| !spaces.iter().any(|s| s.icon == *icon))
+        .unwrap_or("circle.fill")
+        .to_owned()
 }
 
 /// A space's data as a field: none for Home's.

@@ -1,8 +1,5 @@
-//! Spaces on screen (`components/tabs/Spaces.tsx`) and their menus
-//! (`spaceSwitchMenu`, `spaceMenu` and `moreMenu` in `state/actions.ts`):
-//! the switcher in the sidebar's bottom row, New Space, the heading over a
-//! space's tabs and the chip at the end of the strip. The items and choices
-//! are `merlin_state::space_menu`'s.
+//! Space menus, the sidebar header and the chip at the end of the tab strip.
+//! Both layouts use the same switch, creation and management actions.
 
 use std::collections::HashSet;
 
@@ -13,18 +10,19 @@ use gpui::{
 use merlin_protocol::Request;
 use merlin_state::favourite_folders::forget_data_folders;
 use merlin_state::space_menu::{SpaceAction, Swatch, delete_question, next_swatch, space_action, space_menu, switch_menu};
-use merlin_state::spaces::{MAX_SPACES, SPACE_ICONS, Space, data_left_unused, data_of};
+use merlin_state::spaces::{SPACE_ICONS, Space, data_left_unused, data_of};
 use merlin_state::store::{GroupDialog, Panel};
 use merlin_state::workspace_theme::WorkspaceTheme;
 use merlin_theme::palette::{ACCENTS, accent_label, accent_swatch};
-use merlin_theme::tokens::{geometry, space};
+use merlin_theme::tokens::{geometry, opacity, space};
 use merlin_theme::{Role, Theme};
-use merlin_ui::button::{IconButton, IconButtonSize};
+use merlin_ui::artwork::{picture, picture_element};
+use merlin_ui::button::IconButton;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::{MenuItem, context_menu, show_menu};
-use merlin_ui::motion::use_hover_fade;
 use merlin_ui::press::Interaction;
-use merlin_ui::style::{Radius, TextVariant, Tokens, pt, spoken, text, text_width, theme};
+use merlin_ui::sidebar::shortcut_count;
+use merlin_ui::style::{Radius, TextVariant, Tokens, color, pt, spoken, text, text_width, theme};
 use merlin_ui::tooltip::{TooltipSpec, with_tooltip};
 
 use crate::model::WindowModel;
@@ -76,7 +74,7 @@ impl WindowModel {
         self.with_spaces(cx, |manager, facts| manager.switch_to(facts, &id, None));
     }
 
-    /// The spaces to choose from, and New Space: the strip's chip.
+    /// The spaces to choose from, and New Space: both tab layouts.
     pub fn space_switch_menu(&mut self, cx: &mut Context<Self>) {
         let prefs = prefs::get(cx);
         let active = self.state().active_space.clone();
@@ -84,7 +82,7 @@ impl WindowModel {
         self.space_choice(items.into_iter().map(menu_item).collect(), active.unwrap_or_default(), cx);
     }
 
-    /// A space's own menu, from its switcher button, heading or chip.
+    /// A space's own menu, from a header button or the top chip.
     pub fn space_menu(&mut self, space_id: String, cx: &mut Context<Self>) {
         let prefs = prefs::get(cx);
         let active = self.state().active_space.clone();
@@ -221,8 +219,7 @@ impl WindowModel {
         .detach();
     }
 
-    /// The sidebar's ⋯ beside the spaces, as Arc keeps its bottom row to
-    /// them: the command menu, the Library, Settings and saved spaces.
+    /// Commands and saved Spaces in the sidebar footer.
     pub fn more_menu(&mut self, cx: &mut Context<Self>) {
         let action = |id: &str, title: &str, symbol: &str| MenuItem::Action {
             id: id.to_owned().into(),
@@ -279,188 +276,141 @@ fn active_space(model: &Entity<WindowModel>, cx: &App) -> Option<(Vec<Space>, Sp
     Some((spaces, space))
 }
 
-const DOT_BUTTON: f32 = geometry::SPACE_BUTTON / 2.0 + space::HAIR;
-
-#[derive(Debug, PartialEq, Eq)]
-enum Switcher {
-    Icons,
-    Dots,
-    Menu,
-}
-
-fn switcher_layout(count: usize, room: f32) -> Switcher {
-    if count as f32 * geometry::SPACE_BUTTON <= room {
-        Switcher::Icons
-    } else if count as f32 * DOT_BUTTON <= room {
-        Switcher::Dots
-    } else {
-        Switcher::Menu
+/// The sidebar's three illustrated symbols. Top tabs and native menus
+/// still use the corresponding SF Symbols. Preserve other icons and emoji.
+fn header_art(item: &Space, active: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+    let size = pt(if active { geometry::SPACE_ART } else { geometry::SPACE_ART - space::HAIR });
+    let illustration: Option<(&str, &[u8])> = match item.icon.as_str() {
+        "house" => Some(("space-lake", include_bytes!("../../../assets/spaces/lake.png"))),
+        "leaf" => Some(("space-forest", include_bytes!("../../../assets/spaces/forest.png"))),
+        "sun.max" => Some(("space-dunes", include_bytes!("../../../assets/spaces/dunes.png"))),
+        _ => None,
+    };
+    if let Some((name, bytes)) = illustration
+        && let Some(image) = picture(name, bytes, None, cx)
+    {
+        return picture_element(image).size(size).flex_none().into_any_element();
     }
-}
-
-/// One space's button in the switcher: its icon, bright when it shows; a
-/// dot when they don't all fit.
-fn space_button(
-    model: &Entity<WindowModel>,
-    item: &Space,
-    active: bool,
-    dot: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
     let theme = theme(cx);
-    let id = ElementId::from(SharedString::from(format!("space-{}", item.id)));
-    let interaction = Interaction::of(&id, window, cx);
-    let hovered = interaction.hovered(cx);
-    let tone = if active {
-        Role::IconPrimary
-    } else if hovered {
-        Role::IconSecondary
-    } else {
-        Role::IconDisabled
-    };
-    let mark = if dot {
-        div().size(pt(geometry::SPACE_DOT)).radius(Radius::Pill).fill(tone, &theme).into_any_element()
-    } else {
-        space_icon(&item.icon, tone, IconSize::Small, &theme, window, cx)
-    };
-    let button = div()
-        .id(id.clone())
-        .role(gpui::Role::Tab)
-        .aria_label(SharedString::from(item.name.clone()))
-        .aria_selected(active)
+    let prefs = prefs::get(cx);
+    let accent = item
+        .theme
+        .as_ref()
+        .or(prefs.workspace_theme.as_ref())
+        .and_then(|workspace| workspace.stops.first())
+        .and_then(|stop| merlin_theme::Rgba::parse(stop))
+        .unwrap_or_else(|| theme.colors.get(Role::Accent));
+    div()
+        .size(size)
         .flex_none()
-        .w(pt(if dot { DOT_BUTTON } else { geometry::SPACE_BUTTON }))
-        .h(pt(geometry::SPACE_BUTTON))
-        .radius(Radius::Sm)
         .flex()
         .items_center()
         .justify_center()
-        .when(!dot && hovered, |button| button.fill(Role::TabHover, &theme))
-        .child(mark);
-    let button = interaction.wire(button, true);
-    let button = with_tooltip(button, (id, "tip"), Some(TooltipSpec::new(item.name.clone())), window, cx);
+        .radius(Radius::Sm)
+        .bg(color(accent.with_alpha(opacity::GROUP_WASH)))
+        .child(space_icon(&item.icon, Role::IconPrimary, IconSize::Small, &theme, window, cx))
+        .into_any_element()
+}
+
+fn header_button(model: &Entity<WindowModel>, item: &Space, active: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = theme(cx);
+    let id = ElementId::from(SharedString::from(format!("space-{}", item.id)));
+    let interaction = Interaction::of(&id, window, cx);
+    let focus = window.last_input_was_keyboard() && interaction.focus.is_focused(window);
+    let label = if active { format!("Space {}", item.name) } else { format!("Switch to {}", item.name) };
+    let button = div()
+        .id(id.clone())
+        .role(gpui::Role::Button)
+        .aria_label(SharedString::from(label))
+        .flex_none()
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(pt(geometry::BUTTON))
+        .radius(Radius::Control)
+        .when(interaction.hovered(cx), |button| button.fill(Role::TabHover, &theme))
+        .when(interaction.pressed(cx), |button| button.fill(Role::TabPressed, &theme))
+        .when(focus, |button| {
+            button.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .radius(Radius::Control)
+                    .border(pt(geometry::FOCUS_RING))
+                    .border_color(color(theme.colors.get(Role::FocusRing))),
+            )
+        })
+        .child(header_art(item, active, window, cx))
+        .map(|button| {
+            if active {
+                button
+                    .min_w_0()
+                    .flex_shrink(1.0)
+                    .px(pt(space::XS))
+                    .gap(pt(space::XS))
+                    .child(text(item.name.clone(), TextVariant::BodyStrong, Some(Role::TextPrimary), &theme).min_w_0().truncate())
+                    .child(icon("chevron.down", Role::IconSecondary, IconSize::Chevron, IconWeight::Semibold, &theme, window, cx))
+            } else {
+                button.w(pt(geometry::CONTROL))
+            }
+        });
+    let tip = if active {
+        TooltipSpec::new(item.name.clone()).detail("Switch or create a Space. Right-click to edit.")
+    } else {
+        TooltipSpec::new(item.name.clone())
+    };
+    let button = with_tooltip(interaction.wire(button, true), (id, "tip"), Some(tip), window, cx);
     let (go, to) = (model.clone(), item.id.clone());
-    let button = button.on_click(move |_, _, cx| go.update(cx, |model, cx| model.switch_space(to.clone(), cx)));
+    let button = button.on_click(move |_, _, cx| {
+        go.update(cx, |model, cx| {
+            if active {
+                model.space_switch_menu(cx);
+            } else {
+                model.switch_space(to.clone(), cx);
+            }
+        })
+    });
     let (menu, of) = (model.clone(), item.id.clone());
     context_menu(button, move |_, cx| menu.update(cx, |model, cx| model.space_menu(of.clone(), cx))).into_any_element()
 }
 
-/// Arc's space switcher, in the sidebar's bottom row: a button per space,
-/// the one showing brightest; dots once the icons no longer fit in `room`.
-pub fn space_switcher(model: &Entity<WindowModel>, room: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-    let Some((spaces, active)) = active_space(model, cx) else { return div().flex_1().into_any_element() };
-    let layout = switcher_layout(spaces.len(), room);
-    // At the minimum sidebar width even the dots can run out of room.
-    // Use the strip's space menu so every space is still reachable.
-    if layout == Switcher::Menu {
-        let list = model.clone();
-        return div()
-            .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                IconButton::new("switch-spaces", "Switch space", "square.stack")
-                    .tip(Some(TooltipSpec::new("Switch space").detail(active.name)))
-                    .on_click(move |_, _, cx| list.update(cx, |model, cx| model.space_switch_menu(cx))),
-            )
-            .into_any_element();
-    }
-    let dot = layout == Switcher::Dots;
-    let buttons: Vec<AnyElement> =
-        spaces.iter().map(|item| space_button(model, item, item.id == active.id, dot, window, cx)).collect();
-    div()
-        .id("space-switcher")
-        .role(gpui::Role::TabList)
-        .aria_label("Spaces")
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .overflow_hidden()
-        .children(buttons)
-        .into_any_element()
-}
-
-/// New Space, beside the switcher, as in Arc: names it, with the next colour.
-pub fn new_space_button(model: &Entity<WindowModel>, cx: &App) -> Option<AnyElement> {
-    let (spaces, _) = active_space(model, cx)?;
-    let model = model.clone();
+/// The same picker as the tab strip, with room for two one-click shortcuts.
+/// A private window has no Spaces and leaves this part of the title bar free.
+pub fn space_header(model: &Entity<WindowModel>, room: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let prefs = prefs::get(cx);
+    let active = model.read(cx).state().active_space.as_deref()?;
+    let current = prefs.spaces.iter().find(|item| item.id == active)?;
+    let name = text_width(&SharedString::from(current.name.clone()), TextVariant::BodyStrong, window);
+    let count = shortcut_count(room, name, prefs.spaces.len() - 1);
+    let picker = header_button(model, current, true, window, cx);
+    let others = prefs
+        .spaces
+        .iter()
+        .filter(|item| item.id != current.id)
+        .take(count)
+        .map(|item| header_button(model, item, false, window, cx));
     Some(
-        IconButton::new("new-space", "New Space", "plus")
-            .tip(Some(TooltipSpec::new("New Space")))
-            .disabled(spaces.len() >= MAX_SPACES)
-            .on_click(move |_, _, cx| {
-                model.update(cx, |model, cx| model.apply_space_action(SpaceAction::New { own_data: false }, cx));
-            })
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w(pt(room))
+            .flex_none()
+            .child(picker)
+            .child(div().flex_1().min_w_0())
+            .children(others)
             .into_any_element(),
     )
 }
 
-/// The command menu, the Library, Settings and saved spaces in one ⋯
-/// beside the spaces.
+/// The sidebar menu for commands, Library, Settings and saved Spaces.
 pub fn more_button(model: &Entity<WindowModel>) -> AnyElement {
     let model = model.clone();
     IconButton::new("footer-more", "More", "ellipsis")
         .tip(Some(TooltipSpec::new("Command menu, Library and Settings")))
         .on_click(move |_, _, cx| model.update(cx, |model, cx| model.more_menu(cx)))
         .into_any_element()
-}
-
-/// The space's heading over its tabs, as in Arc: its icon and name.
-/// Double-click renames it; right-click, or the ⋯ that shows on hover,
-/// opens its menu.
-pub fn space_heading(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let (_, current) = active_space(model, cx)?;
-    let theme = theme(cx);
-    let id = ElementId::from("space-heading");
-    let interaction = Interaction::of(&id, window, cx);
-    let more = use_hover_fade("space-heading-more", interaction.hovered(cx), theme.reduce_motion, window, cx);
-    let open = {
-        let (model, of) = (model.clone(), current.id.clone());
-        move |cx: &mut App| model.update(cx, |model, cx| model.space_menu(of.clone(), cx))
-    };
-    let menu_button = {
-        let open = open.clone();
-        IconButton::new("space-heading-menu", format!("{} menu", current.name), "ellipsis")
-            .size(IconButtonSize::Small)
-            .tip(Some(TooltipSpec::new("Space menu")))
-            .on_click(move |_, _, cx| open(cx))
-    };
-    let (rename, of) = (model.clone(), current.id.clone());
-    let heading = div()
-        .id(id)
-        .role(gpui::Role::Heading)
-        .aria_label(SharedString::from(format!("Space {}", current.name)))
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(pt(geometry::TAB_ROW_TITLE_GAP))
-        .h(pt(geometry::SPACE_HEADING))
-        .pl(pt(geometry::TAB_ROW_INSET))
-        .pr(pt(space::XS))
-        .radius(Radius::Row)
-        .child(crate::sidebar::sidebar_icon(space_icon(&current.icon, Role::IconSecondary, IconSize::Small, &theme, window, cx)))
-        .child(
-            text(current.name.clone(), TextVariant::BodyStrong, Some(Role::TextSecondary), &theme)
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap(),
-        )
-        .child(div().opacity(more as f32).child(menu_button))
-        .on_click(move |event, _, cx| {
-            if event.click_count() == 2 {
-                rename.update(cx, |model, cx| model.name_group(GroupDialog::RenameSpace { space_id: of.clone() }, cx));
-            }
-        });
-    let heading = interaction.watch_hover(heading);
-    Some(context_menu(heading, move |_, cx| open(cx)).into_any_element())
 }
 
 /// The chip's width for the space showing, so the strip can leave it room.

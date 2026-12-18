@@ -1,3 +1,31 @@
+## Merlin 0.6.7
+
+**Switch Spaces from the sidebar header.** Click the Space name beside
+the window buttons to switch or create a Space. Right-click it to rename
+it, change its icon or edit its colours. Wider sidebars show up to two
+other Spaces for one-click switching.
+
+* **Sidebar** groups pinned tabs on one background, shows ⌘T beside New
+  Tab and keeps the address bar in place.
+* **Downloads** has a new Ripple icon in both layouts. The arrow dips on
+  hover and the ring shows progress as files arrive. Reduce Motion keeps
+  the arrow still.
+* **Appearance** carries your Space colours through layout changes and
+  into hidden bars when they slide into view. The open settings panel
+  follows along when you switch between side and top tabs.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.6, open **Settings › General › Check Now** and choose
+**Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.6
 
 **A smoother address bar and better spacing throughout Merlin.** The blue

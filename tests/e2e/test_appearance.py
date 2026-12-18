@@ -73,6 +73,55 @@ class AppearanceTest(MerlinTestCase):
             self.skipTest("the harness types keys only in the GPUI shell")
         self.press("Appearance")
 
+    def test_space_colour_survives_switching_layouts_with_appearance_open(self) -> None:
+        original = self.browser.snapshot()
+        self.addCleanup(self.browser.shell_call, "appearance.set", original["appearance"])
+        if original["modal"].get("tabLayout") == "top":
+            self.addCleanup(self.browser.command, "vertical-tabs off")
+            self.browser.command("vertical-tabs on")
+        self.open_appearance()
+        self.press("Dark")
+        self.wait(lambda: self.browser.snapshot()["appearance"]["mode"] == "dark", "Dark mode")
+
+        # The accessibility tree includes controls outside the viewport.
+        def reveal(title: str, button: str) -> None:
+            self.press("Search Settings")
+            self.pointer(f"type {title.lower()}")
+            self.wait(lambda: self.shown(f"{title}, in Appearance"), "the matching Settings result")
+            self.pointer("key return")
+
+            def visible() -> bool:
+                frame = self.pointer(f"find {button}")
+                if frame == "none":
+                    return False
+                header = float(self.pointer("find Close Settings").split()[1])
+                return header + 40 < float(frame.split()[1]) < header + 420
+
+            self.wait(visible, f"{title} to scroll into view")
+
+        reveal("Space colour", "Ruby")
+        self.press("Ruby")
+        self.wait(lambda: self.browser.snapshot()["appearance"]["accent"] == "ruby", "the Ruby accent")
+        reveal("Tab position", "Top")
+        self.assertTrue(self.shown("Address bar"))
+        self.press("Space")
+        self.wait(lambda: saved("toolbarColor") == "workspace", "Space to colour the toolbar")
+        self.press("Top")
+        self.wait(lambda: self.browser.snapshot()["modal"]["tabLayout"] == "top", "tabs on top")
+        self.wait(lambda: not self.shown("Address bar"), "top tabs to use the toolbar for the address")
+
+        # An external layout change must be reflected even while the sheet
+        # is open, without overwriting the user's theme or toolbar choice.
+        self.browser.command("vertical-tabs on")
+        self.wait(lambda: self.shown("Address bar"), "the sidebar address controls to return")
+        appearance = self.browser.snapshot()["appearance"]
+        self.assertEqual((appearance["mode"], appearance["accent"]), ("dark", "ruby"))
+        self.assertEqual(saved("toolbarColor"), "workspace")
+        self.press("Match")
+        self.wait(lambda: saved("toolbarColor") in (None, "match"), "the default toolbar colour")
+        self.press("Close Settings")
+        self.wait(lambda: self.shown("Downloads"), "the sidebar to return")
+
     def test_new_tab_designs_save_the_choice_and_open_the_typed_address(self) -> None:
         self.assertIsNone(saved("newTabDesign"))
         field = "Search or enter an address"

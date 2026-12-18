@@ -22,12 +22,14 @@ The stored accent names predate Tide and stay as the browser saves them:
 
 - **Shell**: vibrancy under `shellTint` fills the window whenever tabs show;
   its empty space drags the window.
-- **Sidebar** (252 pt by default, 200–400 pt by dragging its right edge;
-  double-click the edge to reset. Settings > Appearance > Tabs, or
-  `tabs = "side"`): the top 40 pt row holds the traffic lights, hide-sidebar,
-  back, forward and reload. Under it, the address as a white pill
-  (`fillShellControl`) showing the site, a waiting-request chip and the
-  site-controls button; pinned tabs as favourite tiles (`FavouriteGrid`,
+- **Sidebar** starts at 190 pt and resizes from 180 to 400 pt by dragging
+  its right edge. Double-click the edge to reset. In regular windows the
+  header places the current Space beside the traffic lights. Click the
+  picker to create or switch Spaces, or right-click to edit. Up to two
+  shortcuts fit after the name. Shortcuts disappear before the name
+  truncates. The address field retains its position below the header
+  when shown here. Pinned tabs share one rounded background
+  (`FavouriteGrid`,
   44 pt tall, sharing the width as in Ardia: one tile fills the row, two take
   half each, up to four across, then rows of four; lit almost white on hover
   and deeper while pressed, as in Dia; the chosen one tinted with its site's
@@ -48,10 +50,9 @@ The stored accent names predate Tide and stay as the browser saves them:
   whose page title carries an unread count ("(3) …", "Inbox (12)", "5
   unread") shows it as a red dock badge at its icon's corner (`unreadIn`),
   a dot when the title only marks it; a folder adds its tiles' counts.
-  A dashed rule closes the tiles (`DashedRule`); the
-  Bookmarks section (the Bookmarks Bar folder, six rows, folding at its
-  heading); then, under Dia's hairline, the open tabs with New Tab after
-  the last (34 pt rows 3 pt apart, Dia's 37 pt pitch; the active one a
+  The optional Bookmarks section follows the tiles. Next come
+  the open tabs with New Tab after
+  the last and ⌘T at the trailing edge (34 pt rows 3 pt apart, Dia's 37 pt pitch; the active one a
   white card with `shadow.tab`; a row is chosen as the button goes down and
   shows Dia's deeper pressed fill). With nothing above the tabs, the
   hairline fades in only once the list scrolls; a "Current tab" pill points to the active
@@ -79,10 +80,11 @@ The stored accent names predate Tide and stay as the browser saves them:
   media session), the whole card going to the tab; a playing tab comes
   before a paused one, then the most recent. Its × (on hover) puts it away
   until that tab plays again. An engine that describes no media gets the
-  sounding tab with its mute button. Downloads stays visible on the left of
-  the footer. Workspaces, extensions, the command menu, the Library and
-  Settings sit on the right. The page card has **no toolbar** in
-  this layout.
+  sounding tab with its mute button. Downloads sits on the left of
+  the footer with a text label when space permits. Extensions sits on the
+  right when absent from the toolbar. More opens the command menu,
+  Library, Settings and saved Spaces. Private windows keep the individual
+  controls. Navigation stays in the page toolbar.
 - **Tabs on top** (`tabs = "top"`): the "Joined" strip, 48 pt after 84 pt
   for the traffic lights, drawn over the card so the active tab can overlap
   its edge. Tabs sit on the bottom of the strip. The active one is a 38 pt
@@ -247,7 +249,9 @@ a file in Finder (`FileDragArea`), to the desktop, Mail or a page.
   bottom edge, inset by the field's corner radius (`LoadingBar`): to 28% in
   320 ms, then creeping towards 90% over 9 s, then to 100% and fading in
   260 ms once the page has loaded. No spinners in tabs.
-- **Downloads button**: while files arrive a 2 pt `ProgressRing` around the
+- **Downloads button** uses the same Ripple drawing in both layouts.
+  The arrow dips into an open oval on hover unless Reduce Motion is on.
+  While files arrive a 2 pt `ProgressRing` around the smaller
   arrow fills with their combined progress (circling until every size is
   known; muted while all are paused), with a count badge from two files up;
   it holds full for 900 ms as the last one finishes. A new download's Finder
@@ -407,10 +411,10 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
 
 ## Icons
 
-SF Symbols only, tinted with a colour role (`iconPrimary`, `iconSecondary`,
-`iconDisabled` or a status role), chosen to avoid Chromium's look: chevrons
-for navigation, `shippingbox` for extensions, `arrow.down.to.line` for
-downloads. Settings uses Merlin's own set: a window with its sidebar, a
+Controls use SF Symbols tinted by role. Navigation uses chevrons, sidebar
+extensions use `puzzlepiece` and Downloads uses a custom path. The sidebar
+has landscape artwork for House, Leaf and Sun. Other Space icons keep
+their chosen symbol or emoji. Settings uses Merlin's own set: a window with its sidebar, a
 switch, a closed eye, a no-entry sign, a speedometer, a box, stacked cards,
 ⌘, braces and the M. Native menus give each item a symbol, as Ardia's do. Every
 small icon button (each ×, a row's mute) has the same 22 pt hover square. Page favicons are

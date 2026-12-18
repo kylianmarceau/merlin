@@ -514,11 +514,9 @@ fn command_line(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement {
 /// Reduce Motion, the toolbar, tabs, bookmarks, the page frame, the
 /// selected tab's glow, scroll bars, the space colour and its gradient.
 /// The interface style and its glass rows come with glass windows.
-pub fn appearance(pane: &Pane, card_width: f32, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let prefs = crate::prefs::get(cx);
     let Some(look) = pane.model.read(cx).snapshot().map(|s| s.appearance) else { return Vec::new() };
-    let p = pane.prefs.clone();
-    let top = p.as_ref().is_some_and(|p| p.tabs == "top");
     let mut parts = Vec::new();
 
     // Liquid Glass needs macOS 26: before it the style isn't offered.
@@ -681,7 +679,7 @@ pub fn appearance(pane: &Pane, card_width: f32, window: &mut Window, cx: &mut Ap
     ));
 
     let mut tabs = Vec::new();
-    if let Some(p) = &p {
+    if pane.prefs.is_some() {
         let (data, model) = (pane.data.clone(), pane.model.clone());
         tabs.push(segmented_row(
             pane,
@@ -689,7 +687,7 @@ pub fn appearance(pane: &Pane, card_width: f32, window: &mut Window, cx: &mut Ap
             "Tab position",
             Some("Press ⌘S to show or hide your tabs.".into()),
             false,
-            p.tabs.clone(),
+            if top { "top" } else { "side" }.to_owned(),
             vec![
                 Segment::new("side".to_owned(), "Sidebar").icon("sidebar.left"),
                 Segment::new("top".to_owned(), "Top").icon("rectangle.topthird.inset.filled"),
@@ -702,9 +700,9 @@ pub fn appearance(pane: &Pane, card_width: f32, window: &mut Window, cx: &mut Ap
         "Site colour",
         "Site colour",
         Some(if top {
-            "The active tab and toolbar take the site's colour. Match continues the top of the page. Soft and Vivid use the site's brand colour."
+            "Match extends the page into the toolbar and active tab. Soft and Vivid use the site's brand colour. Space uses your Space colour."
         } else {
-            "The toolbar takes the site's colour, as can the window. Match continues the top of the page. Soft and Vivid use the site's brand colour."
+            "Match extends the page into the toolbar. Soft and Vivid use the site's brand colour. Space uses your Space colour."
         }
         .into()),
         true,
@@ -764,7 +762,7 @@ pub fn appearance(pane: &Pane, card_width: f32, window: &mut Window, cx: &mut Ap
                 .into_any_element(),
         );
     }
-    if let Some(p) = &p {
+    if let Some(p) = &pane.prefs {
         let zooms: Vec<(String, String)> =
             p.zoom_choices.iter().filter(|z| (75.0..=150.0).contains(*z)).map(|z| (format!("{z}"), format!("{z}%"))).collect();
         let zoom_options: Vec<(&str, &str)> = zooms.iter().map(|(v, t)| (v.as_str(), t.as_str())).collect();
@@ -928,7 +926,7 @@ pub fn appearance(pane: &Pane, card_width: f32, window: &mut Window, cx: &mut Ap
             FormRow::new(row_id("Space colour"), "Space colour")
                 .lit(pane.lit("Space colour"))
                 .stacked(true)
-                .detail("Colours highlights in both modes and tints the window in Light mode, for spaces without a colour of their own.")
+                .detail("Colours highlights and tints the sidebar and top tabs in both modes. A Space gradient or site tint takes priority.")
                 .control(swatches)
                 .into_any_element(),
         ],
