@@ -37,15 +37,16 @@ pub fn install(cx: &mut App) {
     refresh(cx);
 }
 
-/// The glass a window draws with (`useGlassLook`); `space_color` is the
-/// colour of the space it shows, if that space has its own.
-pub fn glass_for(prefs: &ShellPrefs, space_color: Option<&str>) -> GlassLook {
-    let choice = merlin_state::glass::glass_look(prefs, system::liquid_glass(), space_color);
+/// Accessibility settings override the material without changing the saved style.
+fn glass_for(prefs: &ShellPrefs, options: DisplayOptions) -> GlassLook {
+    let choice = merlin_state::glass::glass_look(prefs, system::liquid_glass(), None);
+    let allowed = !options.increase_contrast && !options.reduce_transparency;
     GlassLook {
-        on: choice.on,
-        translucent: choice.translucent,
+        on: allowed && choice.on,
+        translucent: allowed && choice.translucent,
         tint: choice.tint,
         transparency: choice.transparency,
+        blur: choice.blur,
         workspace_color: choice.workspace_color.as_deref().and_then(Rgba::parse),
     }
 }
@@ -76,7 +77,7 @@ fn resolve(appearance: Option<Appearance>, system_dark: bool, options: DisplayOp
 fn refresh(cx: &mut App) {
     let Some(look) = cx.try_global::<Look>() else { return };
     let system_dark = matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
-    let glass = glass_for(&crate::prefs::get(cx), None);
+    let glass = glass_for(&crate::prefs::get(cx), look.options);
     let theme = resolve(look.appearance, system_dark, look.options, glass);
     let root = match look.appearance.map(|a| a.mode) {
         Some(AppearanceMode::Light) => RootAppearance::Light,

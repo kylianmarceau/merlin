@@ -1,3 +1,33 @@
+## Merlin 0.6.10
+
+**Adjust how much of the page shows through dropdowns.** On macOS 26
+or later, select **Glass** in **Settings › Appearance**. The new
+**Dropdown blur** slider starts at 80%. Raise it to soften text behind
+menus, or lower **Transparency** to let less of the page show through.
+Both sliders now follow your pointer throughout a drag.
+
+* **Address suggestions** join the address bar in a single panel in both
+  tab layouts. The sidebar field widens while suggestions are open, then
+  returns to its usual size.
+* **Downloads, Extensions and site controls** use the same blur setting.
+* **Pinned and selected tabs** pick up the Glass treatment in both layouts.
+  Your Space colours and tint settings carry through when you switch.
+
+Classic remains available. Reduce Transparency and Increase Contrast turn
+off Glass without changing your saved preference.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.9, open **Settings › General › Check Now** and choose
+**Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.9
 
 **Selected pins are easier to spot in top tabs.** The active pin now

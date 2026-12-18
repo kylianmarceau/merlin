@@ -4,10 +4,13 @@
 //! vibrancy, and the overlay layers.
 
 use gpui::{
-    AnyElement, App, BoxShadow, Div, Hsla, LiquidGlassStyle, PathBuilder, Pixels, VisualEffectBlending, VisualEffectMaterial,
-    Window, canvas, deferred, div, liquid_glass, point, prelude::*, px, visual_effect,
+    AnyElement, App, BackdropAppearance, BoxShadow, Div, Hsla, LiquidGlassStyle, PathBuilder, Pixels, VisualEffect,
+    VisualEffectBlending, VisualEffectMaterial, VisualEffectState, Window, canvas, deferred, div, liquid_glass, point,
+    prelude::*, px, visual_effect,
 };
-use merlin_theme::chrome::{GlassState, LEGIBLE_GLASS, control_glass, panel_glass};
+use merlin_theme::chrome::{
+    ANCHORED_GLASS, GlassState, LEGIBLE_GLASS, control_glass, dropdown_glass, native_panel_glass, panel_glass,
+};
 use merlin_theme::tokens::{geometry, layer, shadow};
 use merlin_theme::{Rgba, Role, Theme};
 use smallvec::SmallVec;
@@ -88,9 +91,10 @@ pub struct PopoverSurface {
     fill: Role,
     elevation: Elevation,
     glass_floor: f64,
+    dropdown: bool,
 }
 
-debug_fields!(PopoverSurface { arrow, arrow_x, radius, fill, elevation, glass_floor });
+debug_fields!(PopoverSurface { arrow, arrow_x, radius, fill, elevation, glass_floor, dropdown });
 
 impl Default for PopoverSurface {
     fn default() -> Self {
@@ -101,6 +105,7 @@ impl Default for PopoverSurface {
             fill: Role::SurfacePopoverSolid,
             elevation: Elevation::Popover,
             glass_floor: 0.0,
+            dropdown: false,
         }
     }
 }
@@ -108,6 +113,12 @@ impl Default for PopoverSurface {
 impl PopoverSurface {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Anchored dropdowns share a clear material, including the arrow.
+    /// Keep a denser colour layer where macOS cannot composite the lens.
+    pub fn dropdown() -> Self {
+        Self { dropdown: true, glass_floor: ANCHORED_GLASS, ..Self::default() }
     }
 
     /// An arrow on `edge`, its tip `x` from the left.
@@ -141,14 +152,35 @@ impl PopoverSurface {
 }
 
 impl RenderOnce for PopoverSurface {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let glass = theme.glass.on;
-        let tinted = panel_glass(theme.mode, theme.accent, &theme.glass, self.glass_floor);
+        let native = glass && window.composites_liquid_glass();
+        let tinted = if native && self.dropdown {
+            dropdown_glass(&theme)
+        } else if native {
+            native_panel_glass(&theme, false)
+        } else {
+            panel_glass(theme.mode, theme.accent, &theme.glass, self.glass_floor)
+        };
         let fill = if glass { color(tinted.fill) } else { color(theme.colors.get(self.fill)) };
-        let edge = color(theme.colors.get(Role::SurfaceBorder));
+        let edge = color(if native { Rgba::TRANSPARENT } else { theme.colors.get(Role::SurfaceBorder) });
         let arrow_h = pt(geometry::ARROW_HEIGHT);
         let radius = pt(self.radius);
+        // Clear glass refracts the page but leaves large type recognizable.
+        // Mix in the system's in-window blur *below* the lens so its rim,
+        // the search editor and the menu rows all remain sharp.
+        let blur = || {
+            (native && self.dropdown && theme.glass.blur > 0.0).then(|| {
+                visual_effect(VisualEffectMaterial::Popover)
+                    .blending(VisualEffectBlending::WithinWindow)
+                    .state(VisualEffectState::Active)
+                    .appearance(if theme.dark() { BackdropAppearance::Dark } else { BackdropAppearance::Light })
+                    .absolute()
+                    .inset_0()
+                    .opacity(theme.glass.blur.clamp(0.0, 1.0) as f32)
+            })
+        };
 
         let mut body = div().absolute().left_0().right_0().top_0().bottom_0().rounded(radius);
         match self.arrow {
@@ -156,10 +188,14 @@ impl RenderOnce for PopoverSurface {
             Arrow::Bottom => body = body.bottom(arrow_h),
             Arrow::None => {}
         }
-        let mut body = body.shadow(drop_shadow(self.elevation, &theme));
+        let mut body = body.shadow(if native && self.elevation != Elevation::None {
+            material_shadow(true, theme.dark())
+        } else {
+            drop_shadow(self.elevation, &theme)
+        });
         if glass {
-            body = body.shadow_outside_only();
-            // Regular glass fades into the clear one as Transparency rises.
+            body = body.shadow_outside_only().when_some(blur(), |body, effect| body.child(effect.rounded(radius)));
+            // Native panels use just one style. Only the fallback crossfades.
             let fade = tinted.fade as f32;
             let tint = gpui::Rgba::from(color(tinted.tint));
             if fade < 1.0 {
@@ -174,7 +210,8 @@ impl RenderOnce for PopoverSurface {
 
         let mut surface = div().absolute().inset_0().child(body);
         if self.arrow != Arrow::None {
-            surface = surface.child(arrow(self.arrow, self.arrow_x, fill, edge, glass, tinted.tint));
+            let style = if tinted.fade == 1.0 { LiquidGlassStyle::Clear } else { LiquidGlassStyle::Regular };
+            surface = surface.child(arrow(self.arrow, self.arrow_x, fill, edge, glass.then_some((style, tinted.tint)), blur()));
         }
         surface
     }
@@ -186,7 +223,14 @@ fn glass_layer(style: LiquidGlassStyle, tint: gpui::Rgba, alpha: f32, radius: Pi
 
 /// The arrow: a triangle in the surface's fill whose two outer sides
 /// carry its edge, so it reads as part of one outline.
-fn arrow(edge: Arrow, x: f32, fill: Hsla, line: Hsla, glass: bool, tint: Rgba) -> AnyElement {
+fn arrow(
+    edge: Arrow,
+    x: f32,
+    fill: Hsla,
+    line: Hsla,
+    glass: Option<(LiquidGlassStyle, Rgba)>,
+    blur: Option<VisualEffect>,
+) -> AnyElement {
     let w = geometry::ARROW_WIDTH;
     let h = geometry::ARROW_HEIGHT + geometry::HAIRLINE;
     let up = edge == Arrow::Top;
@@ -195,9 +239,13 @@ fn arrow(edge: Arrow, x: f32, fill: Hsla, line: Hsla, glass: bool, tint: Rgba) -
     let tip_y = if up { 0.0 } else { h };
     let mut strip = div().absolute().left(pt(x - w / 2.0)).w(pt(w)).h(pt(h));
     strip = if up { strip.top_0() } else { strip.bottom_0() };
-    if glass {
+    if let Some((style, tint)) = glass {
         let corners = if up { [[0.0, 1.0], [0.5, 0.0], [1.0, 1.0]] } else { [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]] };
-        strip = strip.child(liquid_glass().absolute().inset_0().tint(gpui::Rgba::from(color(tint))).triangle(corners));
+        if let Some(blur) = blur {
+            strip = strip.child(blur.triangle(corners));
+        }
+        strip =
+            strip.child(liquid_glass().absolute().inset_0().style(style).tint(gpui::Rgba::from(color(tint))).triangle(corners));
     }
     let shape = canvas(
         |_, _, _| {},
@@ -351,6 +399,81 @@ pub fn glass(
         glass = glass.child(div().absolute().inset_0().rounded(r).fill(tint, theme));
     }
     glass
+}
+
+/// Two shadows sit outside the material, so they never muddy its centre.
+fn material_shadow(panel: bool, dark: bool) -> Vec<BoxShadow> {
+    let scale = if panel { shadow::GLASS_PANEL_SCALE } else { shadow::GLASS_CONTROL_SCALE };
+    let tint = Rgba::BLACK.with_alpha(if panel || dark { 1.0 } else { 0.5 });
+    shadow::GLASS
+        .into_iter()
+        .flat_map(|mut drop| {
+            drop.offset_y *= scale;
+            drop.radius *= scale;
+            shadow_of(drop, tint, false)
+        })
+        .collect()
+}
+
+/// Resolve the tint during layout. This is when the window's Space theme
+/// is in scope, even for tiles built eagerly by the tab strip.
+#[derive(IntoElement)]
+struct ControlGlass {
+    radius: f32,
+    state: GlassState,
+    group: Option<u64>,
+    strength: f32,
+}
+
+impl RenderOnce for ControlGlass {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = theme(cx);
+        let tint = control_glass(theme.mode, theme.accent, &theme.glass, self.state);
+        liquid_glass()
+            .absolute()
+            .inset_0()
+            .style(LiquidGlassStyle::InteractiveClear)
+            .tint(gpui::Rgba::from(color(tint)))
+            .alpha(self.strength)
+            .corner_radius(pt(self.radius))
+            .when_some(self.group, |plate, group| plate.group_id(group))
+    }
+}
+
+/// A single clear plate. Sibling tiles can share a native container.
+pub fn control_plate(radius: f32, state: GlassState, group: Option<u64>, theme: &Theme) -> AnyElement {
+    clear_plate(radius, state, group, CONTROL_GLASS_STRENGTH as f32, theme)
+}
+
+/// For controls over a rounded glass panel or dock, let AppKit blend
+/// the clear material. Partial opacity here would flatten the two layers.
+pub fn inset_control_plate(radius: f32, state: GlassState, theme: &Theme) -> AnyElement {
+    clear_plate(radius, state, None, 1.0, theme)
+}
+
+fn clear_plate(radius: f32, state: GlassState, group: Option<u64>, strength: f32, theme: &Theme) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(pt(radius))
+        .shadow(material_shadow(false, theme.dark()))
+        .shadow_outside_only()
+        .child(ControlGlass { radius, state, group, strength })
+        .into_any_element()
+}
+
+/// Search on the solid Settings navigation rail uses a stronger tint.
+pub fn command_plate(radius: f32, theme: &Theme) -> AnyElement {
+    let panel = native_panel_glass(theme, true);
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(pt(radius))
+        .shadow(material_shadow(false, theme.dark()))
+        .shadow_outside_only()
+        .child(glass_layer(LiquidGlassStyle::Regular, color(panel.tint).into(), 1.0, pt(radius)))
+        .child(div().absolute().inset_0().rounded(pt(radius)).bg(color(panel.fill)))
+        .into_any_element()
 }
 
 /// How much of a control's glass plate shows by default.

@@ -19,6 +19,7 @@ use merlin_theme::tokens::{font, geometry, opacity};
 use crate::editing::{Motion, TextBuffer};
 use crate::icon::{IconSize, IconWeight, icon};
 use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, theme};
+use crate::surface::command_plate;
 
 actions!(
     text_field,
@@ -1097,14 +1098,24 @@ pub struct Field {
     size: FieldSize,
     mono: bool,
     pill: bool,
+    command_glass: bool,
     min_height: Option<f32>,
 }
 
-debug_fields!(Field { input, icon, size, mono, pill, min_height });
+debug_fields!(Field { input, icon, size, mono, pill, command_glass, min_height });
 
 impl Field {
     pub fn new(input: Entity<TextField>) -> Self {
-        Self { input, icon: None, trailing: None, size: FieldSize::Regular, mono: false, pill: false, min_height: None }
+        Self {
+            input,
+            icon: None,
+            trailing: None,
+            size: FieldSize::Regular,
+            mono: false,
+            pill: false,
+            command_glass: false,
+            min_height: None,
+        }
     }
     /// At least this tall (a multiline field's room), in points.
     pub fn min_height(mut self, points: f32) -> Self {
@@ -1131,6 +1142,11 @@ impl Field {
         self.pill = pill;
         self
     }
+    /// Settings navigation search can carry its own glass on a solid sidebar.
+    pub fn command_glass(mut self, enabled: bool) -> Self {
+        self.command_glass = enabled;
+        self
+    }
 }
 
 impl RenderOnce for Field {
@@ -1149,6 +1165,7 @@ impl RenderOnce for Field {
         };
         let focus = field.focus_handle.clone();
         let multiline = field.multiline;
+        let radius = if self.pill { Radius::Pill } else { Radius::Field };
         div()
             .flex()
             .flex_row()
@@ -1157,8 +1174,14 @@ impl RenderOnce for Field {
             .gap_t(Space::Sm)
             .min_h(pt(self.min_height.unwrap_or(height).max(height)))
             .pad_x(Space::Md)
-            .radius(if self.pill { Radius::Pill } else { Radius::Field })
-            .fill(if focused { Role::FillFieldFocus } else { Role::FillField }, &theme)
+            .radius(radius)
+            .map(|frame| {
+                if self.command_glass && theme.glass.on {
+                    frame.relative().child(command_plate(radius.value(), &theme))
+                } else {
+                    frame.fill(if focused { Role::FillFieldFocus } else { Role::FillField }, &theme)
+                }
+            })
             .border(pt(geometry::HAIRLINE))
             .border_color(color(theme.colors.get(if focused { Role::BorderDefault } else { Role::FillTransparent })))
             .when(!editable, |frame| frame.opacity(opacity::DIM))

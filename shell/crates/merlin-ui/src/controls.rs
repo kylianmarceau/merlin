@@ -5,8 +5,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Entity, FontWeight, KeyDownEvent, Pixels, Render, Role as AxRole, SharedString, Toggled,
-    Window, canvas, div, fill, prelude::*,
+    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Pixels, Role as AxRole, SharedString, Toggled, Window, canvas, div, fill, prelude::*,
 };
 use merlin_theme::Role;
 use merlin_theme::motion::spring;
@@ -484,18 +484,6 @@ pub fn slider_value_at(x: f32, width: f32) -> f64 {
     f64::from((x - thumb / 2.0) / (width - thumb).max(1.0)).clamp(0.0, 1.0)
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct SliderDrag(ElementId);
-
-/// What a slider shows under the pointer while dragged: nothing.
-struct NoDragImage;
-
-impl Render for NoDragImage {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
 /// A 0 to 1 slider. It reports while dragged; `label` and `value_text` are
 /// read by VoiceOver, and the arrow keys move it by a tenth.
 #[derive(IntoElement)]
@@ -537,9 +525,6 @@ impl RenderOnce for Slider {
         let thumb = geometry::SLIDER_THUMB;
         let travel = (width - thumb).max(1.0);
         let value = self.value.clamp(0.0, 1.0) as f32;
-        // Where the slider was drawn, for a press on its track.
-        let frame: Entity<Option<Bounds<Pixels>>> = window.use_keyed_state((self.id.clone(), "frame"), cx, |_, _| None);
-        let record = frame.clone();
         let slider = div()
             .id(self.id.clone())
             .role(AxRole::Slider)
@@ -577,29 +562,49 @@ impl RenderOnce for Slider {
                     .fill(Role::FillThumb, &theme)
                     .border(pt(geometry::HAIRLINE))
                     .border_color(color(theme.colors.get(Role::BorderStrong))),
-            )
-            .child(
-                gpui::canvas(
-                    move |bounds, _, cx| {
-                        record.update(cx, |frame, _| *frame = Some(bounds));
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
             );
-        let slider = interaction.wire(slider, !self.disabled);
+        let slider = slider.track_focus(&interaction.focus);
         let (Some(change), false) = (self.on_change, self.disabled) else {
             return slider;
         };
-        let id = self.id.clone();
         let current = self.value;
         let on_key = change.clone();
-        let on_drag = change.clone();
         let (on_increment, on_decrement) = (change.clone(), change.clone());
+        // A slider follows the pointer from the first movement, including
+        // outside its bounds. Keep the track from mouse-down across redraws
+        // so a changing percentage label cannot move the thumb under it.
+        let frame = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let record = frame.clone();
+        let drag: Entity<Option<(Bounds<Pixels>, Pixels)>> = window.use_keyed_state((self.id, "drag"), cx, |_, _| None);
+        let active = drag.clone();
+        let update = change.clone();
+        let follow = move |x: Pixels, release: bool, window: &mut Window, cx: &mut App| {
+            let Some((track, last)) = *active.read(cx) else { return };
+            active.update(cx, |drag, _| *drag = (!release).then_some((track, x)));
+            if x != last {
+                update(slider_value_at((x - track.origin.x).into(), track.size.width.into()), window, cx);
+            }
+        };
+        let tracking = canvas(
+            move |bounds, _, _| record.set(Some(bounds)),
+            move |_, _, window, _| {
+                let moving = follow.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && event.dragging() {
+                        moving(event.position.x, false, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        follow(event.position.x, true, window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
         slider
+            .child(tracking)
             // VoiceOver's increment and decrement step it as the arrow keys do.
             .on_a11y_action(gpui::accesskit::Action::Increment, move |_, window, cx| {
                 if let Some(next) = stepped_value(current, true, false) {
@@ -611,21 +616,13 @@ impl RenderOnce for Slider {
                     on_decrement(next, window, cx);
                 }
             })
-            .on_mouse_down(gpui::MouseButton::Left, {
-                // A press on the track jumps there; a drag then moves from it.
-                move |event, window, cx| {
-                    let Some(bounds) = *frame.read(cx) else { return };
-                    let x = f32::from(event.position.x - bounds.origin.x);
-                    change(slider_value_at(x, f32::from(bounds.size.width)), window, cx);
-                }
-            })
-            .on_drag(SliderDrag(id.clone()), |_, _, _, cx| cx.new(|_| NoDragImage))
-            .on_drag_move::<SliderDrag>(move |event, window, cx| {
-                if event.drag(cx).0 != id {
-                    return;
-                }
-                let x = f32::from(event.event.position.x - event.bounds.origin.x);
-                on_drag(slider_value_at(x, f32::from(event.bounds.size.width)), window, cx);
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                let Some(bounds) = frame.get() else { return };
+                cx.stop_propagation();
+                window.focus(&interaction.focus, cx);
+                drag.update(cx, |drag, _| *drag = Some((bounds, event.position.x)));
+                let x = f32::from(event.position.x - bounds.origin.x);
+                change(slider_value_at(x, bounds.size.width.into()), window, cx);
             })
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let up = match event.keystroke.key.as_str() {

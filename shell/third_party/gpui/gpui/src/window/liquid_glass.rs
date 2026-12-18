@@ -288,7 +288,7 @@ impl FrostedLook {
         let white = |alpha| hsla(0., 0., 1., alpha);
         let frost = match style {
             LiquidGlassStyle::Regular => 1.,
-            LiquidGlassStyle::Clear => 0.5,
+            LiquidGlassStyle::Clear | LiquidGlassStyle::InteractiveClear => 0.5,
         };
         if dark {
             Self {

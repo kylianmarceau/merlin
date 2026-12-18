@@ -37,6 +37,7 @@ fn look(v: &Value) -> GlassLook {
         translucent: v["translucent"].as_bool().unwrap(),
         tint: v["tint"].as_f64().unwrap(),
         transparency: v["transparency"].as_f64().unwrap(),
+        blur: 0.0,
         workspace_color: v.get("workspaceColor").and_then(Value::as_str).and_then(Rgba::parse),
     }
 }

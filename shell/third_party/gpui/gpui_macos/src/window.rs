@@ -94,6 +94,7 @@ mod underlay;
 mod visual_effect;
 
 const WINDOW_STATE_IVAR: &CStr = c"windowState";
+const TITLEBAR_DRAG_IVAR: &CStr = c"appOwnsTitlebarDrag";
 const PRESENT_RETRIES: u32 = 3;
 
 static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
@@ -127,6 +128,7 @@ unsafe fn build_classes() {
         VIEW_CLASS = {
             let mut decl = ClassBuilder::new(c"GPUIView", class!(NSView)).unwrap();
             decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
+            decl.add_ivar::<Bool>(TITLEBAR_DRAG_IVAR);
             decl.add_method(sel!(dealloc), dealloc_view as extern "C" fn(_, Sel));
 
             decl.add_method(
@@ -719,11 +721,6 @@ struct MacWindowState {
     external_files_dragged: bool,
     // Whether the next left-mouse click is also the focusing click.
     first_mouse: bool,
-    // When true, the whole content view is reported as app-owned titlebar content via
-    // `_opaqueRectForWindowMoveWhenInTitlebar`, so AppKit does not drag the window from
-    // the titlebar or delay titlebar clicks (a delay first observed on macOS 27). Such
-    // windows draw their own titlebar and move the window via `start_window_move`.
-    app_owns_titlebar_drag: bool,
     fullscreen_restore_bounds: Bounds<Pixels>,
     is_exiting_fullscreen: bool,
     simple_fullscreen_state: Option<SimpleFullscreenState>,
@@ -1449,7 +1446,6 @@ impl MacWindow {
                 do_command_handled: None,
                 external_files_dragged: false,
                 first_mouse: false,
-                app_owns_titlebar_drag,
                 fullscreen_restore_bounds: Bounds::default(),
                 is_exiting_fullscreen: false,
                 simple_fullscreen_state: None,
@@ -1508,6 +1504,12 @@ impl MacWindow {
                     .write(Rc::into_raw(window.0.clone()).cast_mut().cast());
                 let _: () = msg_send![native_window, setDelegate: native_window];
             }
+            (*native_view)
+                .class()
+                .instance_variable(TITLEBAR_DRAG_IVAR)
+                .expect("GPUI titlebar drag ivar")
+                .load_ptr::<Bool>(&*native_view)
+                .write(app_owns_titlebar_drag.to_objc());
             (*native_view)
                 .class()
                 .instance_variable(WINDOW_STATE_IVAR)
@@ -5392,8 +5394,16 @@ extern "C" fn accepts_first_mouse(this: &AnyObject, _: Sel, _: *mut AnyObject) -
 // enabled regardless.
 extern "C" fn opaque_rect_for_window_move_when_in_titlebar(this: &AnyObject, _: Sel) -> NSRect {
     let zero_rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
-    let window_state = unsafe { get_window_state(this) };
-    let app_owns_titlebar_drag = window_state.as_ref().lock().app_owns_titlebar_drag;
+    // Parking drawables flushes Core Animation with the window locked. AppKit
+    // can ask for drag regions during that flush. Read this immutable option
+    // directly from the view so the callback never re-enters the window lock.
+    let app_owns_titlebar_drag = unsafe {
+        this.class()
+            .instance_variable(TITLEBAR_DRAG_IVAR)
+            .expect("GPUI titlebar drag ivar")
+            .load::<Bool>(this)
+            .as_bool()
+    };
     if app_owns_titlebar_drag {
         unsafe { msg_send![this, bounds] }
     } else {

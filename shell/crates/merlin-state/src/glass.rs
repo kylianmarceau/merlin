@@ -13,6 +13,7 @@ pub struct GlassChoice {
     pub translucent: bool,
     pub tint: f64,
     pub transparency: f64,
+    pub blur: f64,
     pub workspace_color: Option<String>,
 }
 
@@ -25,6 +26,7 @@ pub fn glass_look(prefs: &ShellPrefs, liquid_glass: bool, space_color: Option<&s
         translucent: glass,
         tint: if prefs.glass_tint_with_theme { prefs.glass_tint_amount } else { 0.0 },
         transparency: prefs.glass_transparency,
+        blur: prefs.glass_blur,
         workspace_color: space_color.map(Into::into).or(workspace),
     }
 }

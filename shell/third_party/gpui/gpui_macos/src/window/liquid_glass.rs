@@ -1605,9 +1605,14 @@ fn style_glass(view: &NSView, placement: &GlassPlacement) {
             if responds(sel!(setStyle:)) {
                 let style: isize = match placement.style {
                     LiquidGlassStyle::Regular => 0,
-                    LiquidGlassStyle::Clear => 1,
+                    LiquidGlassStyle::Clear | LiquidGlassStyle::InteractiveClear => 1,
                 };
                 let _: () = msg_send![view, setStyle: style];
+            }
+            // Views are pooled. Reset the flag when a control becomes a panel.
+            if responds(sel!(setEffectIsInteractive:)) {
+                let active = placement.style == LiquidGlassStyle::InteractiveClear;
+                let _: () = msg_send![view, setEffectIsInteractive: Bool::new(active)];
             }
         }
         return;

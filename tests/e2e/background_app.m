@@ -151,6 +151,11 @@ static void AnswerVisiblePrompt(void) {
 //   click X Y      a left press and release there
 //   rightclick X Y (GPUI) a secondary click for context menus
 //   find LABEL     "X Y W H" of the control with that accessible label
+//   glass          (GPUI) one "X Y W H GROUPED STYLE INTERACTIVE" per
+//                  visible AppKit glass view, none, or reduced when
+//                  accessibility settings suppress all glass. Style is 0 for
+//                  regular and 1 for clear. Missing getters return -1.
+//   glass blur     "X Y W H ALPHA" for each active in-window popover material
 //   selected LABEL (GPUI) the selected child's accessible label, or none
 //   hover LABEL MS the pointer rests on that control's middle for MS ms, then
 //                  leaves the window
@@ -160,6 +165,7 @@ static void AnswerVisiblePrompt(void) {
 //                  ended) makes it a step of a two-finger gesture
 //   drag X1 Y1 X2 Y2 [MS] (GPUI) a press carried from one point to another,
 //                  held there MS ms before it lets go
+//   dragwait X1 Y1 X2 Y2 (GPUI) the same gesture, answering after mouse-up
 //   type TEXT      (GPUI) TEXT typed, a key at a time, into what has focus
 //   key NAME       (GPUI) one key: up, down, tab, return, escape or backspace,
 //                  "cmd-" before it for ⌘
@@ -336,6 +342,37 @@ static NSRect AxFrame(id element, NSWindow* window) {
   NSView* content = window.contentView;
   NSRect frame = [content convertRect:[window convertRectFromScreen:[element accessibilityFrame]] fromView:nil];
   return NSMakeRect(NSMinX(frame), NSHeight(content.bounds) - NSMaxY(frame), NSWidth(frame), NSHeight(frame));
+}
+
+// GPUI keeps spare glass views hidden and hosts live ones beside its own
+// view. Walk the content hierarchy to include both standalone and grouped plates.
+static void CollectGlass(NSView* view, NSView* content, BOOL grouped, BOOL blur, NSMutableArray<NSString*>* out) {
+  if (view.hidden || view.alphaValue <= 0 || (view.layer && view.layer.opacity <= 0)) return;
+  if ([view isKindOfClass:NSClassFromString(@"NSGlassEffectView")]) {
+    if (blur) return;  // Ignore any internal effects of the glass itself.
+    NSRect frame = [view convertRect:view.bounds toView:content];
+    if (!NSIntersectsRect(frame, content.bounds)) return;
+    SEL style = NSSelectorFromString(@"style");
+    SEL interactive = NSSelectorFromString(@"effectIsInteractive");
+    NSInteger kind = [view respondsToSelector:style] ? ((NSInteger (*)(id, SEL))objc_msgSend)(view, style) : -1;
+    int active = [view respondsToSelector:interactive] ? ((BOOL (*)(id, SEL))objc_msgSend)(view, interactive) : -1;
+    [out addObject:[NSString stringWithFormat:@"%g %g %g %g %d %ld %d", NSMinX(frame),
+                     NSHeight(content.bounds) - NSMaxY(frame), NSWidth(frame), NSHeight(frame), grouped, (long)kind, active]];
+    return;
+  }
+  if (blur && [view isKindOfClass:NSVisualEffectView.class]) {
+    NSVisualEffectView* effect = (NSVisualEffectView*)view;
+    if (effect.material == NSVisualEffectMaterialPopover && effect.blendingMode == NSVisualEffectBlendingModeWithinWindow &&
+        effect.state == NSVisualEffectStateActive) {
+      NSRect frame = [view convertRect:view.bounds toView:content];
+      if (NSIntersectsRect(frame, content.bounds)) {
+        [out addObject:[NSString stringWithFormat:@"%g %g %g %g %g", NSMinX(frame),
+                         NSHeight(content.bounds) - NSMaxY(frame), NSWidth(frame), NSHeight(frame), view.alphaValue]];
+      }
+    }
+  }
+  grouped = grouped || [view isKindOfClass:NSClassFromString(@"NSGlassEffectContainerView")];
+  for (NSView* child in view.subviews) CollectGlass(child, content, grouped, blur, out);
 }
 
 // A mouse event at `inWindow`, as the window server would send it.
@@ -609,10 +646,10 @@ static void WatchPointer(NSString* path) {
     if (!window) return;
     [NSFileManager.defaultManager removeItemAtPath:path error:nil];
     NSView* root = ShellRoot(window);
-    root.hidden = NO;
     NSView* content = window.contentView;
     NSArray<NSString*>* words = [action componentsSeparatedByString:@" "];
     NSString* verb = words.firstObject;
+    if (![verb isEqualToString:@"glass"]) root.hidden = NO;
     NSPoint (^at)(void) = ^{
       CGFloat x = words[1].doubleValue, y = words[2].doubleValue;
       return [content convertPoint:NSMakePoint(x, NSHeight(content.bounds) - y) toView:nil];
@@ -623,6 +660,12 @@ static void WatchPointer(NSString* path) {
     if ([verb isEqualToString:@"onboarding"]) {
       DriveOnboarding(rest, [path stringByAppendingString:@".result"]);
       return;
+    } else if (gpui && [verb isEqualToString:@"glass"]) {
+      NSMutableArray<NSString*>* plates = [NSMutableArray array];
+      CollectGlass(content, content, NO, [rest isEqualToString:@"blur"], plates);
+      NSWorkspace* workspace = NSWorkspace.sharedWorkspace;
+      BOOL reduced = workspace.accessibilityDisplayShouldReduceTransparency || workspace.accessibilityDisplayShouldIncreaseContrast;
+      result = plates.count ? [plates componentsJoinedByString:@"\n"] : (reduced ? @"reduced" : @"none");
     } else if (gpui && [verb isEqualToString:@"probe"]) {
       // The empty strip and shell are the window's title bar, named for the
       // drag region React gave them.
@@ -717,10 +760,13 @@ static void WatchPointer(NSString* path) {
       MoveGpuiPointer(root, window, point);
       [root mouseDown:PointerEvent(NSEventTypeLeftMouseDown, window, point)];
       [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
-    } else if (gpui && [verb isEqualToString:@"drag"] && (words.count == 5 || words.count == 6)) {
+    } else if (gpui && ([verb isEqualToString:@"drag"] || [verb isEqualToString:@"dragwait"])
+               && (words.count == 5 || words.count == 6)) {
       // A press at one point carried to another over a fifth of a second, as
       // a hand drags, then held there for the milliseconds given, if any:
-      // the moves come a frame apart, after this answers.
+      // the moves come a frame apart. A second drag needs to wait until
+      // the first one ends even if the slider has already reached its limit.
+      BOOL waitForRelease = [verb isEqualToString:@"dragwait"];
       NSPoint from = at();
       CGFloat x = words[3].doubleValue, y = words[4].doubleValue;
       NSPoint to = [content convertPoint:NSMakePoint(x, NSHeight(content.bounds) - y) toView:nil];
@@ -735,9 +781,13 @@ static void WatchPointer(NSString* path) {
           if (step < steps) return;
           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hold * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
             [root mouseUp:PointerEvent(NSEventTypeLeftMouseUp, window, point)];
+            if (waitForRelease) {
+              [@"ok" writeToFile:[path stringByAppendingString:@".result"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            }
           });
         });
       }
+      if (waitForRelease) return;
     } else if (gpui && [verb isEqualToString:@"type"]) {
       // A background window gets no keys from the window server: its view
       // is handed them, a character at a time, as a keyboard would send them.

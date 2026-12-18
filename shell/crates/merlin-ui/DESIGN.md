@@ -28,7 +28,10 @@ The stored accent names predate Tide and stay as the browser saves them:
   title or its chevron to create or switch Spaces, or right-click to
   edit. Long names truncate and the chevron stays visible. The address
   field retains its position below the header when shown here.
-  Pinned tabs each have a translucent, outlined tile 45 pt high. The
+  Pinned tiles are 45 pt high. Glass groups them in a native container
+  and changes each tile's tint on hover, press and selection. Classic
+  keeps the outlined tiles. Inside an open folder, the panel supplies
+  the material. The
   adaptive grid fits up to four tiles across and centres a short last
   row. Five tiles sit in rows of three and two. A dashed line separates
   the grid from the list. The chosen tile shows the site's colour in
@@ -101,8 +104,9 @@ The stored accent names predate Tide and stay as the browser saves them:
   titles), and past that the tabs scroll sideways behind a faded edge
   (`ScrolledLane`), bringing the active tab into view. After a close under
   the pointer the tabs keep their widths, so the next close button comes
-  under it, until the pointer leaves the strip. Pinned tabs share a glass
-  background. Only the selected pin gets a 2 pt ring and the sidebar pin's
+  under it, until the pointer leaves the strip. With Glass, pins share one
+  background and the hovered, pressed or active pin gets an inset plate.
+  Only the selected pin gets a 2 pt ring and the sidebar pin's
   tint and glow. The inset highlight leaves the full 34 pt cell clickable.
   While tabs slide after a close, a tab's close button fades and
   moves with it, and the hover card follows the tab that ends up under the
@@ -208,16 +212,23 @@ The stored accent names predate Tide and stay as the browser saves them:
 
 Every raised surface is a `Panel`: one fill, a hairline edge and a shadow
 from the surfaces, never one set by a component. **(tested)**
-Glass panels follow Settings › Appearance › Interface style:
-with **Glass** (macOS 26 and later) they are macOS Liquid Glass
-(`PopoverSurface`, drawn by the native `PopoverBubble`), with no extra edge
-or shadow. Liquid Glass has only a regular and a clear look, and tint barely
-changes the regular one, so `panelGlass()` maps Transparency in two halves:
-below the middle a colour layer over the glass thickens it towards solid,
-above it the regular glass cross-fades into clear; with **Classic** they are `surfacePopoverSolid` with a
-half-point edge and a layer shadow, nothing showing through. Controls light
-up the same way: `GlassFill` is a glass plate with Glass and a flat wash
-(`rowHover`, `rowPressed`) with Classic.
+Settings › Appearance › Interface style controls the material. On macOS
+26 or later, **Glass** gives each floating panel a native glass surface
+with a soft outside shadow. Anchored dropdowns, including Downloads and
+Extensions, use clear glass with a matching arrow. The address field and
+its suggestions share a single rounded surface while the list is open.
+**Dropdown blur** adjusts the strength of the macOS popover material
+behind the glass, starting at 80%. At zero, only the clear glass remains.
+**Transparency** controls the colour layer over the glass. Zero gives
+an opaque fill. Other panels use regular glass with a lighter tint above
+the midpoint. Rows and buttons use simple hover, press and selection fills.
+Tab preview actions have their own clear plates, like
+the pinned tiles. The Settings search field has a stronger tint. The page,
+Settings content, library, tooltips and badges stay solid.
+
+In **Classic**, panels use the solid background with a half-point edge
+and a shadow. Reduce Transparency and Increase Contrast also switch off
+glass and sidebar vibrancy without changing the saved style.
 
 On macOS 14 and 15 there is no Liquid Glass and Settings hides the choice:
 panels and controls are always Classic, while the window around the page
@@ -235,9 +246,8 @@ so the desktop still shows faintly through the tinted shell.
 
 Popover content follows Ardia's downloads panel: popovers are 300 pt wide,
 centred on their control with a 20 × 9 pt arrow pointing at it, and grow
-out of the arrow (scale 0.94 to 1). An anchored popover's glass keeps at
-least an 82% colour layer (`anchoredGlass`), so a saturated page never
-smears through its text and dark-mode text keeps its contrast. An uppercase `MenuSection` label
+out of the arrow (scale 0.94 to 1). When native compositing is unavailable,
+anchored popovers keep at least an 82% colour layer over the fallback. An uppercase `MenuSection` label
 (24 pt, with a quiet text action such as Clear), rows inset 6 pt with 10 pt
 of padding and a 6 pt corner (text 16 pt from the edge), a `row` title at
 13/16 and a `rowDetail` line at 11/14, a half-point `MenuSeparator` and a

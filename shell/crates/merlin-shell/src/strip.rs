@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, Entity, IntoElement, MouseButton, ParentElement, PathBuilder, Pixels, ScrollHandle,
-    SharedString, Styled, Window, canvas, div, point, prelude::*,
+    SharedString, Styled, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*,
 };
 use merlin_protocol::{Tab, TabGroup};
 use merlin_state::format::tab_title;
@@ -23,7 +23,7 @@ use merlin_state::strip_layout::{
     Chip, Slot, StripDrag, StripItem, StripLayout, StripMetrics, drag_slots, item_slot, layout_strip,
 };
 use merlin_state::tab_groups::group_title;
-use merlin_theme::chrome::SiteChrome;
+use merlin_theme::chrome::{GlassState, SiteChrome, glass_tab_edges, tab_wash};
 use merlin_theme::motion::{presence, spring};
 use merlin_theme::tokens::{geometry, opacity, radius, space};
 use merlin_theme::{Role, Theme};
@@ -35,7 +35,7 @@ use merlin_ui::menu::context_menu;
 use merlin_ui::motion::{use_eased, use_presence, use_spring};
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
-use merlin_ui::surface::{Elevation, Panel};
+use merlin_ui::surface::{Elevation, Panel, control_plate};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::favourites::PinLayout;
@@ -332,14 +332,19 @@ fn tabs_drawn(
 ) -> AnyElement {
     let band = |x: f32, width: f32| div().absolute().top(pt(ROW_TOP)).h(pt(geometry::STRIP_TAB_HEIGHT)).left(pt(x)).w(pt(width));
     let mut layer = div().absolute().inset_0();
+    // Place native glass directly over the backdrop. The adjacent tab's
+    // concave ear extends into the dock's bounds and can force a fallback.
+    if !layout.pinned.is_empty() && theme.glass.on {
+        layer = layer.child(band(0.0, layout.pinned_end).child(control_plate(radius::TAB, GlassState::Rest, None, theme)));
+    }
     for chip in layout.chips.iter().filter(|c| drawn.drag.is_none() && c.end > c.x + c.width) {
         let wash = color(theme.colors.get(group_role(chip.group.color)));
         layer = layer.child(band(chip.x, chip.end - chip.x).radius(Radius::Tab).bg(wash).opacity(opacity::GROUP_WASH));
     }
     if let Some(slot) = joined {
-        layer = layer.child(joined_shape(slot, color(chrome.bar), color(theme.colors.get(Role::StripTabRim))));
+        layer = layer.child(joined_shape(slot, color(chrome.bar), theme));
     }
-    if !layout.pinned.is_empty() {
+    if !layout.pinned.is_empty() && !theme.glass.on {
         layer = layer.child(
             band(0.0, layout.pinned_end)
                 .radius(Radius::Tab)
@@ -396,7 +401,9 @@ fn tabs_drawn(
 /// The active tab's outline, in the toolbar's colour, joined to the toolbar
 /// with a concave ear at each bottom corner, so tab and toolbar read as one
 /// piece. It reaches a point below the strip to cover the card's top edge.
-fn joined_shape(slot: Slot, fill: gpui::Hsla, rim_color: gpui::Hsla) -> AnyElement {
+fn joined_shape(slot: Slot, fill: gpui::Hsla, theme: &Theme) -> AnyElement {
+    let glass = theme.glass.on;
+    let rim_color = color(if glass { glass_tab_edges(theme.dark())[0] } else { theme.colors.get(Role::StripTabRim) });
     let top = geometry::STRIP - geometry::JOINED_TAB;
     let height = geometry::JOINED_TAB + geometry::HAIRLINE;
     canvas(
@@ -424,12 +431,26 @@ fn joined_shape(slot: Slot, fill: gpui::Hsla, rim_color: gpui::Hsla) -> AnyEleme
             // A fine rim along the top, as on a folder's tab.
             let (sl, sr, st) = (ox + rim / 2.0, ox + f32::from(bounds.size.width) - rim / 2.0, oy + rim / 2.0);
             let mut edge = PathBuilder::stroke(pt(rim));
-            edge.move_to(p(sl, st + r));
+            let side = if glass { b - e } else { st + r };
+            edge.move_to(p(sl, side));
+            if glass {
+                edge.line_to(p(sl, st + r));
+            }
             edge.cubic_bezier_to(p(sl + r, st), p(sl, st + r - k * r), p(sl + r - k * r, st));
             edge.line_to(p(sr - r, st));
             edge.cubic_bezier_to(p(sr, st + r), p(sr - r + k * r, st), p(sr, st + r - k * r));
+            if glass {
+                edge.line_to(p(sr, side));
+            }
             if let Ok(path) = edge.build() {
-                window.paint_path(path, rim_color);
+                if glass {
+                    window.paint_path(
+                        path,
+                        linear_gradient(180.0, linear_color_stop(rim_color, 0.0), linear_color_stop(rim_color.opacity(0.0), 1.0)),
+                    );
+                } else {
+                    window.paint_path(path, rim_color);
+                }
             }
         },
     )
@@ -640,6 +661,14 @@ fn strip_tab(
         .opacity(there as f32)
         .when_some(marks.drag_fill, |view, fill| view.child(face(face_inset).bg(fill)))
         .when(marks.pill && !pinned && !dragging, |view| {
+            if theme.glass.on {
+                return view.child(
+                    face(0.0)
+                        .fill(Role::SurfaceSolid, theme)
+                        .border(pt(geometry::STRIP_TAB_RIM_WIDTH))
+                        .border_color(color(glass_tab_edges(theme.dark())[1])),
+                );
+            }
             view.child(
                 Panel::new()
                     .fill(Role::TabActive)
@@ -651,20 +680,24 @@ fn strip_tab(
             )
         })
         .map(|view| {
-            if pinned && active && !dragging {
+            if pinned && !dragging && (active || (theme.glass.on && (hovered || pressed))) {
                 let glow = crate::prefs::get(cx).selected_tab_glow;
                 view.child(face(face_inset).bottom(pt(face_inset + geometry::HAIRLINE)).child(PinLayout::Strip.face(
-                    Some(tab),
+                    active.then_some(tab.as_ref()),
                     hovered,
                     pressed,
                     glow,
                     theme,
                 )))
+            } else if pinned && theme.glass.on {
+                view
             } else {
                 view.child(
-                    face(face_inset)
-                        .fill(if pressed { Role::TabPressed } else { Role::TabHoverInset }, theme)
-                        .opacity(if pressed && !dragging && !active { 1.0 } else { wash as f32 }),
+                    face(face_inset).bg(color(tab_wash(theme, pressed, true))).opacity(if pressed && !dragging && !active {
+                        1.0
+                    } else {
+                        wash as f32
+                    }),
                 )
             }
         })
