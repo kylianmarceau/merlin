@@ -25,16 +25,14 @@ The stored accent names predate Tide and stay as the browser saves them:
 - **Sidebar** starts at 190 pt and resizes from 180 to 400 pt by dragging
   its right edge. Double-click the edge to reset. In regular windows the
   header places the current Space beside the traffic lights. Click the
-  picker to create or switch Spaces, or right-click to edit. Up to two
-  shortcuts fit after the name. Shortcuts disappear before the name
-  truncates. The address field retains its position below the header
-  when shown here. Pinned tabs share one rounded background
-  (`FavouriteGrid`,
-  44 pt tall, sharing the width as in Ardia: one tile fills the row, two take
-  half each, up to four across, then rows of four; lit almost white on hover
-  and deeper while pressed, as in Dia; the chosen one tinted with its site's
-  colour, `pinnedTileTint`, and ringed with it, `pinnedTileRing`, neutral
-  for a near-black or near-white colour). A tile drags to a new slot: it
+  title or its chevron to create or switch Spaces, or right-click to
+  edit. Long names truncate and the chevron stays visible. The address
+  field retains its position below the header when shown here.
+  Pinned tabs each have a translucent, outlined tile 45 pt high. The
+  adaptive grid fits up to four tiles across and centres a short last
+  row. Five tiles sit in rows of three and two. A dashed line separates
+  the grid from the list. The chosen tile shows the site's colour in
+  its fill and ring. A tile drags to a new slot. It
   lifts with a shadow, without scaling, and follows the pointer while the
   others spring aside, then settles into its slot on the `snappy` spring. A
   row dragged up over the tiles (or, with none yet, past the top of the
@@ -48,13 +46,14 @@ The stored accent names predate Tide and stay as the browser saves them:
   menu; a tile leaves from its own menu. Folders are kept with the shell's
   preferences by their pinned home pages (`favouriteFolders`). A tile
   whose page title carries an unread count ("(3) …", "Inbox (12)", "5
-  unread") shows it as a red dock badge at its icon's corner (`unreadIn`),
+  unread") shows it as a red badge in the tile's upper-right corner (`unreadIn`),
   a dot when the title only marks it; a folder adds its tiles' counts.
   The optional Bookmarks section follows the tiles. Next come
-  the open tabs with New Tab after
-  the last and ⌘T at the trailing edge (34 pt rows 3 pt apart, Dia's 37 pt pitch; the active one a
-  white card with `shadow.tab`; a row is chosen as the button goes down and
-  shows Dia's deeper pressed fill). With nothing above the tabs, the
+  the open tabs with New Tab after the last and ⌘T at the trailing edge.
+  Rows are 36 pt tall with 4 pt gaps. The selected tab has a translucent
+  fill, a fine rim and a glow that follows the window colour and the
+  tab shadow setting. Pressing a row selects it immediately.
+  With nothing above the tabs, the
   hairline fades in only once the list scrolls; a "Current tab" pill points to the active
   row when it is out of sight; double-clicking the empty space under the
   rows opens a tab; once the rows overflow, New Tab stays put under the
@@ -412,9 +411,9 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
 ## Icons
 
 Controls use SF Symbols tinted by role. Navigation uses chevrons, sidebar
-extensions use `puzzlepiece` and Downloads uses a custom path. The sidebar
-has landscape artwork for House, Leaf and Sun. Other Space icons keep
-their chosen symbol or emoji. Settings uses Merlin's own set: a window with its sidebar, a
+extensions use `puzzlepiece` and Downloads uses a custom path. The current
+Space uses a text title in the sidebar. The top strip and menus retain
+Space icons. Settings uses Merlin's own set of symbols, including a window with its sidebar, a
 switch, a closed eye, a no-entry sign, a speedometer, a box, stacked cards,
 ⌘, braces and the M. Native menus give each item a symbol, as Ardia's do. Every
 small icon button (each ×, a row's mute) has the same 22 pt hover square. Page favicons are

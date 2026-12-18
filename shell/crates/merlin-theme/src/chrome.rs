@@ -400,6 +400,35 @@ pub fn shell_colours(theme: &Theme, site: Option<Rgba>, custom: bool) -> [Rgba; 
     [base.mix(wash, 0.9).with_alpha(base.a), base.mix(wash, 0.2).with_alpha(base.a)]
 }
 
+/// The selected sidebar row lets the window show through its cool glass.
+/// The light around it picks up the site's or Space's hue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SidebarSelection {
+    pub fill: Rgba,
+    pub edge: Rgba,
+    pub glint: Rgba,
+    pub glow: Rgba,
+}
+
+pub fn sidebar_selection(theme: &Theme, tint: Option<Rgba>) -> SidebarSelection {
+    let tint = tint.unwrap_or(theme.colors.accent);
+    if theme.dark() {
+        SidebarSelection {
+            fill: Rgba::hexa(0xB0C9FF, 0x21),
+            edge: Rgba::hexa(0xE3ECFF, 0x50),
+            glint: Rgba::hexa(0xFFFFFF, 0x28),
+            glow: tint.mix(Rgba::WHITE, 0.8),
+        }
+    } else {
+        SidebarSelection {
+            fill: Rgba::new(248, 251, 255, 0.76),
+            edge: Rgba::new(56, 83, 125, 0.24),
+            glint: Rgba::WHITE.with_alpha(0.65),
+            glow: tint.mix(Rgba::hex(0x314260), 0.62),
+        }
+    }
+}
+
 /// Keep custom colours as chosen until the tab labels would stop reading.
 /// The stored colour stays intact when switching between light and dark.
 pub fn workspace_paint(stop: Rgba, opacity: f64, base: Rgba, text: Rgba) -> Rgba {
@@ -464,6 +493,34 @@ mod tests {
             for stop in [Rgba::BLACK, Rgba::WHITE, c("#F7FA3D"), c("#20347E")] {
                 let paint = workspace_paint(stop, 1.0, base, text);
                 assert!(contrast_ratio(text, base.mix(stop, f64::from(paint.a))) >= 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_selection_tints_only_the_glow_and_keeps_titles_readable() {
+        for dark in [false, true] {
+            for accent in ACCENTS {
+                let theme = look(accent, dark);
+                let selection = sidebar_selection(&theme, None);
+                assert_eq!(selection, sidebar_selection(&theme, Some(theme.colors.accent)));
+                let red = sidebar_selection(&theme, Some(Rgba::hex(0xBB2541)));
+                let blue = sidebar_selection(&theme, Some(Rgba::hex(0x226FCC)));
+                assert_ne!(red.glow, blue.glow);
+                assert_eq!(red.fill, blue.fill);
+                let fill = selection.fill;
+                let check = |base: Rgba| {
+                    let face = base.mix(fill, f64::from(fill.a));
+                    assert!(contrast_ratio(theme.colors.tab_text_active, face) >= 4.5);
+                };
+                for base in shell_colours(&theme, None, false) {
+                    check(base);
+                }
+                for stop in [Rgba::BLACK, Rgba::WHITE, Rgba::hex(0xAA2478), Rgba::hex(0x37AFE0)] {
+                    let base = theme.colors.shell_tint;
+                    let layer = workspace_paint(stop, 1.0, base, theme.colors.tab_text);
+                    check(base.mix(stop, f64::from(layer.a)));
+                }
             }
         }
     }

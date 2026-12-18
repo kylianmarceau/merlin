@@ -97,13 +97,15 @@ class MenusTest(MerlinTestCase):
     def test_a_header_switches_spaces_without_moving_the_address(self) -> None:
         x, y, w, h = self.frame("Space Home")
         address = self.frame("Address and search")
-        other = self.frame("Switch to Work")
+        self.assertEqual(self.pointer("find Switch to Work"), "none")
         self.assertGreaterEqual(x, 80, "the native window buttons have room")
+        self.assertLessEqual(x, 90)
+        self.assertGreater(w, 40)
+        self.assertLess(w, 75, "only the title and chevron occupy the header")
         self.assertLessEqual(y + h, address[1])
-        self.assertGreaterEqual(other[0], x + w)
-        self.assertLessEqual(other[0] + other[2], 252)
-        self.assertAlmostEqual(other[1] + other[3] / 2, y + h / 2, delta=1)
-        self.press("Switch to Work")
+        choices = self.menu_from("Space Home", pick="Work")
+        self.assertIn("✓ Home [symbol]", choices)
+        self.assertIn("Work [symbol]", choices)
         self.frame("Space Work")
         # The field's text region adapts to the page's lock and favicon.
         # Its vertical position and height must stay fixed.

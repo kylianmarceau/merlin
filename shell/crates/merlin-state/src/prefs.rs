@@ -268,7 +268,7 @@ shell_prefs! {
     new_tab_position: NewTabPosition = NewTabPosition::End, "newTabPosition", OneOf;
     tab_tidy_hours: TabTidyHours = TabTidyHours::Off, "tabTidyHours", OneOf;
     shared_tabs: bool = false, "sharedTabs", Flag;
-    adaptive_favorites: bool = false, "adaptiveFavorites", Flag;
+    adaptive_favorites: bool = true, "adaptiveFavorites", Flag;
     peek_modifier: PeekModifier = PeekModifier::Off, "peekModifier", OneOf;
     undo_reopens_tab: bool = false, "undoReopensTab", Flag;
     group_link_tabs: bool = false, "groupLinkTabs", Flag;
@@ -383,6 +383,17 @@ mod tests {
             prefs.save_simple(*key, &store);
         }
         assert!(store.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn favourite_rows_adapt_by_default_and_remember_a_fixed_grid() {
+        let store = Defaults::default();
+        let mut prefs = ShellPrefs::load(&store);
+        assert!(prefs.adaptive_favorites);
+        prefs.adaptive_favorites = false;
+        prefs.save_simple(SimpleKey::adaptive_favorites, &store);
+        assert_eq!(store.read("adaptiveFavorites").as_deref(), Some("off"));
+        assert!(!ShellPrefs::load(&store).adaptive_favorites);
     }
 
     #[test]

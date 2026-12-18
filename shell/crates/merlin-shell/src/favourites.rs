@@ -1,8 +1,8 @@
 //! Pinned tabs as favourite tiles above the tab list
 //! (`tabs/FavouriteGrid.tsx`, `FavouriteTile` and `FolderTile` in
 //! `tabs/TabRow.tsx`). They share the sidebar's width, up to four
-//! across. A tile lights almost to white under the pointer, deeper while
-//! pressed, and the chosen one takes its site's colour with a ring of it.
+//! across. Each tile has its own translucent face. The current one
+//! takes its site's colour, or the theme accent when there is none.
 //! A tile is dragged to move it, or onto another to make a folder
 //! (`tile_drag`); a folder opens in a pop-over under its tile.
 
@@ -11,11 +11,11 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ElementId, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    StatefulInteractiveElement, Styled, Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder,
 };
 use merlin_protocol::Tab;
 use merlin_state::favourite_folders::{GridItem, favourite_folder_key, folder_title, grid_items};
-use merlin_state::favourite_grid::{GridShape, GridZone, columns_for, grid_height, slot_origin, tile_width};
+use merlin_state::favourite_grid::{GridShape, GridZone, grid_height, tile_width};
 use merlin_state::format::tab_title;
 use merlin_state::pinned::away_from_home;
 use merlin_state::prefs::TabGlow;
@@ -23,8 +23,8 @@ use merlin_state::store::CardSide;
 use merlin_state::unread::{Unread, unread_in, unread_label};
 use merlin_theme::chrome::{pinned_tile_ring, pinned_tile_tint};
 use merlin_theme::motion::spring;
-use merlin_theme::tokens::geometry;
-use merlin_theme::{Mode, Role, Theme};
+use merlin_theme::tokens::{geometry, shadow};
+use merlin_theme::{Rgba, Role, Theme};
 use merlin_ui::button::frame_probe;
 use merlin_ui::favicon::Favicon;
 use merlin_ui::menu::context_menu;
@@ -32,7 +32,7 @@ use merlin_ui::motion::{use_arrival, use_spring};
 use merlin_ui::popover::{Frame, Placement, Popover};
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
-use merlin_ui::surface::{Elevation, Level, Panel, layer};
+use merlin_ui::surface::{Elevation, Level, Panel, layer, shadow_of};
 
 use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
@@ -84,15 +84,15 @@ pub fn favourite_grid(
         order.insert((*at).min(order.len()), INCOMING.to_owned());
     }
     let count = order.len().max(1);
-    let columns = columns_for(count, prefs.adaptive_favorites.then_some(f64::from(width)));
-    let tile = tile_width(f64::from(width), columns, f64::from(TILE_GAP)) as f32;
-    let shape = GridShape {
-        columns,
-        tile: (f64::from(tile), f64::from(geometry::FAVOURITE)),
-        gap: f64::from(TILE_GAP),
-        width: f64::from(width),
-        adaptive: prefs.adaptive_favorites,
-    };
+    let shape = GridShape::new(count, width.into(), geometry::FAVOURITE.into(), TILE_GAP.into(), prefs.adaptive_favorites);
+    let tile = shape.tile.0 as f32;
+    let slots: Arc<[String]> = items
+        .iter()
+        .map(|item| match item {
+            GridItem::Tab { tab, .. } => tab.id.clone(),
+            GridItem::Folder { tabs, .. } => tabs[0].id.clone(),
+        })
+        .collect();
     model.update(cx, |model, _| model.tile_grid(items.clone(), shape));
     let active = snapshot.active_tab_id.clone();
     // Width changes take effect in one frame. Keep tile origins in sync
@@ -133,7 +133,7 @@ pub fn favourite_grid(
         // Scroll to the destination slot, independent of the tile's
         // spring and of any pointer drag underway.
         if selected && moving.is_none() && incoming.is_none() {
-            let (_, y) = slot_origin(index, columns, shape.tile, shape.gap);
+            let (_, y) = shape.origin(index);
             cells.push(
                 div()
                     .absolute()
@@ -151,17 +151,15 @@ pub fn favourite_grid(
         let marks = Marks { lifted: dragged.is_some(), solid, ring, fresh: fresh.contains(id) };
         cells.push(cell(id, slot, offset, marks, shape, content, reduce, window, cx));
     }
-    let height = grid_height(count, shape.tile.1, shape.gap, columns) as f32;
+    let height = grid_height(count, shape.tile.1, shape.gap, shape.columns) as f32;
     Some(
         div()
             .relative()
             .flex_none()
             .h(pt(height))
-            .radius(Radius::Tile)
-            .fill(Role::TilePinned, &theme(cx))
             .children(cells)
             .child(crate::tile_drag::tile_follow(model, window, cx))
-            .child(zone_probe(model, |frame| frame))
+            .child(grid_probe(model, slots, |frame| frame))
             .into_any_element(),
     )
 }
@@ -196,7 +194,7 @@ fn cell(
     cx: &mut App,
 ) -> AnyElement {
     let theme = theme(cx);
-    let (x, y) = slot_origin(index, shape.columns, shape.tile, shape.gap);
+    let (x, y) = shape.origin(index);
     let (dx, dy) = offset.unwrap_or_default();
     let key = ElementId::from(SharedString::from(format!("tile-cell-{id}")));
     // A lifted tile follows the pointer at once; the others spring.
@@ -258,7 +256,7 @@ fn incoming_tile(model: &Entity<WindowModel>, tab: &Arc<Tab>, cx: &mut App) -> A
         .flex()
         .items_center()
         .justify_center()
-        .child(Favicon::new(tab.clone(), url, tone).large(true))
+        .child(Favicon::new(tab.clone(), url, tone))
         .into_any_element()
 }
 
@@ -267,6 +265,10 @@ fn incoming_tile(model: &Entity<WindowModel>, tab: &Arc<Tab>, cx: &mut App) -> A
 /// zone (with no tiles, the band just above the list). It is measured
 /// when no tab is being dragged, so it stays put through a drag.
 pub fn zone_probe(model: &Entity<WindowModel>, place: impl Fn(Frame) -> Frame + 'static) -> impl IntoElement {
+    grid_probe(model, Arc::default(), place)
+}
+
+fn grid_probe(model: &Entity<WindowModel>, slots: Arc<[String]>, place: impl Fn(Frame) -> Frame + 'static) -> impl IntoElement {
     let model = model.clone();
     frame_probe(std::rc::Rc::new(move |frame: Frame, _: &mut Window, cx: &mut App| {
         let frame = place(frame);
@@ -279,67 +281,87 @@ pub fn zone_probe(model: &Entity<WindowModel>, place: impl Fn(Frame) -> Frame + 
             gap: TILE_GAP.into(),
             tile_height: geometry::FAVOURITE.into(),
             adaptive,
+            slots: slots.clone(),
         };
         // Held while a tab is dragged: the tile it would become pushes the list down.
         let state = model.read(cx).state();
-        if state.tab_drag.is_none() && state.favourite_zone != Some(zone) {
+        if state.tab_drag.is_none() && state.favourite_zone.as_ref() != Some(&zone) {
             model.update(cx, |model, cx| model.update_state(cx, |state| state.favourite_zone = Some(zone)));
         }
     }))
 }
 
-/// The tile's fill at rest, lit or pressed; none for the chosen tile, whose card shows.
-fn tile_fill(chosen: bool, hovered: bool, pressed: bool) -> Role {
-    if chosen {
-        Role::FillTransparent
-    } else if pressed {
+/// Pins and folders use the same face. Keep its rim and wash separate
+/// from the icon so the selected state never shifts the hit target.
+fn tile_face(chosen: Option<&Tab>, hovered: bool, pressed: bool, glow: TabGlow, theme: &Theme) -> impl IntoElement {
+    let fill = if pressed {
         Role::TilePinnedPressed
+    } else if chosen.is_some() {
+        Role::TilePinnedActive
     } else if hovered {
         Role::TilePinnedHover
     } else {
-        Role::FillTransparent
-    }
+        Role::TilePinned
+    };
+    let idle = theme.colors.border_strong;
+    let mut rim = if hovered || pressed { idle.with_alpha(idle.a * 1.65) } else { idle };
+    let mut width = geometry::FAVOURITE_RIM;
+    let mut shadows = shadow_of(shadow::FAVOURITE, theme.colors.shadow_color, false);
+    shadows.extend(shadow_of(shadow::FAVOURITE_GLINT, Rgba::WHITE, false).into_iter().map(|shadow| shadow.inset()));
+    let wash = chosen.map(|tab| {
+        let site = tab.color.as_deref();
+        let dark = theme.dark();
+        let accent = theme.colors.accent;
+        let tint = pinned_tile_tint(site, dark).unwrap_or(accent.with_alpha(if dark { 0.3 } else { 0.2 }));
+        rim = pinned_tile_ring(site, dark).unwrap_or(accent);
+        width = geometry::FAVOURITE_RING;
+        let halo = match glow {
+            TabGlow::Full => shadow::FAVOURITE_GLOW,
+            TabGlow::Soft => shadow::TAB,
+            TabGlow::Off => shadow::NONE,
+        };
+        shadows.extend(shadow_of(halo, rim, false));
+        div().absolute().inset_0().radius(Radius::Tile).bg(linear_gradient(
+            180.0,
+            linear_color_stop(color(tint.with_alpha(tint.a * 0.3)), 0.0),
+            linear_color_stop(color(tint), 1.0),
+        ))
+    });
+    div()
+        .absolute()
+        .inset_0()
+        .radius(Radius::Tile)
+        .fill(fill, theme)
+        .shadow(shadows)
+        .shadow_outside_only()
+        .children(wash)
+        .child(div().absolute().inset_0().radius(Radius::Tile).border(pt(width)).border_color(color(rim)))
 }
 
-/// The chosen tile's tint and ring in its site's colour.
-fn site_marks(site: Option<&str>, theme: &Theme) -> Vec<AnyElement> {
-    let dark = theme.mode == Mode::Dark;
-    let cover = || div().absolute().inset_0().radius(Radius::Tile);
-    let tint = pinned_tile_tint(site, dark).map(|tint| cover().bg(color(tint)).into_any_element());
-    let ring = pinned_tile_ring(site, dark)
-        .map(|ring| cover().border(pt(geometry::TILE_RING)).border_color(color(ring)).into_any_element());
-    tint.into_iter().chain(ring).collect()
-}
-
-fn glow(glow: TabGlow) -> Elevation {
-    match glow {
-        TabGlow::Full => Elevation::TabGlow,
-        TabGlow::Soft => Elevation::Tab,
-        TabGlow::Off => Elevation::None,
-    }
-}
-
-/// A favourite's unread count, red as a dock badge, at its icon's corner;
-/// a dot when the title says only that something is unread.
-fn unread_badge(unread: Unread, width: f32, icon: f32, theme: &Theme) -> AnyElement {
+/// A count at the tile's corner leaves the centred icon unobstructed.
+fn unread_badge(unread: Unread, theme: &Theme) -> AnyElement {
     let dot = unread == Unread::Dot;
     let size = if dot { geometry::DOT } else { geometry::UNREAD_BADGE };
     div()
         .absolute()
-        // Let long counts grow inward, including on the outermost tile.
-        .top(pt(((geometry::FAVOURITE - icon - size) / 2.0).max(Space::Hair.value())))
-        .right(pt(((width - icon - size) / 2.0).max(Space::Hair.value())))
+        .top(pt(geometry::UNREAD_BADGE_INSET))
+        .right(pt(Space::Xs.value()))
         .whitespace_nowrap()
         .min_w(pt(size))
         .h(pt(size))
         .radius(Radius::Pill)
-        .when(!dot, |badge| badge.px(pt(Space::Xs.value() - Space::Hair.value())))
+        .when(!dot, |badge| badge.px(pt(geometry::UNREAD_BADGE_INSET)))
         .flex()
         .items_center()
         .justify_center()
         .fill(Role::UnreadBadge, theme)
         .when_some(if let Unread::Count(n) = unread { Some(n) } else { None }, |badge, n| {
-            badge.child(text(unread_label(n), TextVariant::Micro, Some(Role::TextOnUnread), theme).weight(Weight::Semibold))
+            badge.child(
+                text(unread_label(n), TextVariant::Micro, Some(Role::TextOnUnread), theme)
+                    .weight(Weight::Semibold)
+                    .text_size(pt(geometry::UNREAD_BADGE_TYPE))
+                    .line_height(pt(geometry::UNREAD_BADGE)),
+            )
         })
         .into_any_element()
 }
@@ -379,21 +401,9 @@ fn favourite_tile(
         .flex()
         .items_center()
         .justify_center()
-        .fill(tile_fill(active, hovered, pressed), &theme)
-        .when(active, |tile| {
-            tile.child(
-                Panel::new()
-                    .fill(Role::TilePinnedActive)
-                    .radius(Radius::Tile)
-                    .elevation(glow(selected_glow))
-                    .border(Some(Role::TabActiveBorder))
-                    .absolute()
-                    .inset_0(),
-            )
-            .children(site_marks(tab.color.as_deref(), &theme))
-        })
-        .child(Favicon::new(tab.clone(), url, tone).large(true).busy(tab.loading && !active).badges(true))
-        .children(unread.map(|unread| unread_badge(unread, width, geometry::ICON_LARGE, &theme)))
+        .child(tile_face(active.then_some(tab.as_ref()), hovered, pressed, selected_glow, &theme))
+        .child(Favicon::new(tab.clone(), url, tone).busy(tab.loading && !active).badges(true))
+        .children(unread.map(|unread| unread_badge(unread, &theme)))
         // A tile that has left its pinned page says so with a dot under the icon.
         .when(away, |tile| {
             tile.child(
@@ -480,21 +490,9 @@ fn folder_tile(
         .flex()
         .items_center()
         .justify_center()
-        .fill(tile_fill(chosen.is_some(), hovered, pressed), &theme)
-        .when_some(chosen, |tile, chosen| {
-            tile.child(
-                Panel::new()
-                    .fill(Role::TilePinnedActive)
-                    .radius(Radius::Tile)
-                    .elevation(Elevation::Tab)
-                    .border(Some(Role::TabActiveBorder))
-                    .absolute()
-                    .inset_0(),
-            )
-            .children(site_marks(chosen.color.as_deref(), &theme))
-        })
+        .child(tile_face(chosen.map(Arc::as_ref), hovered, pressed, crate::prefs::get(cx).selected_tab_glow, &theme))
         .child(div().w(pt(grid)).flex().flex_row().flex_wrap().gap(pt(Space::Hair.value())).children(icons))
-        .children(unread.map(|unread| unread_badge(unread, width, grid, &theme)));
+        .children(unread.map(|unread| unread_badge(unread, &theme)));
     // Where the tile is, for the pop-over to open under.
     let frame = window.use_keyed_state(SharedString::from(format!("folder-frame-{id}")), cx, |_, _| Frame::default());
     let (seen, opened) = (frame.clone(), frame);
@@ -580,7 +578,7 @@ pub fn folder_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut
         .width(geometry::POPOVER);
     if let Some((folder, tabs)) = kept {
         let theme = theme(cx);
-        let columns = FOLDER_COLUMNS.min(columns_for(tabs.len(), None));
+        let columns = FOLDER_COLUMNS.min(tabs.len().max(1));
         let inner = f64::from(geometry::POPOVER - Space::Md.value() * 2.0);
         let tile = tile_width(inner, columns, f64::from(TILE_GAP)) as f32;
         let homes = model.read(cx).state().pinned_homes.clone();

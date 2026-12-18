@@ -8,7 +8,7 @@
 use merlin_protocol::Call;
 use merlin_protocol::vocabulary::SplitSide as CallSide;
 
-use crate::favourite_grid::{before_id_for, over_zone, place_at, slot_at};
+use crate::favourite_grid::{GridShape, before_id_for, grid_height, over_zone, place_at};
 use crate::store::{AnchorName, BrowserState};
 use crate::tab_drag::{DropOutcome, DropTarget, SplitSide, TabDrag, drop_outcome};
 
@@ -68,13 +68,20 @@ impl BrowserState {
     /// would be pinned into the slot under the pointer. Returns whether it
     /// is over them, with a tick as it reaches them and at each new slot.
     pub fn pin_drag_over(&mut self, tab_id: &str, x: f64, y: f64) -> (bool, Option<Tick>) {
-        let zone = self.favourite_zone;
-        let pinned = self.snapshot.as_ref().map_or(0, |s| s.tabs.iter().filter(|t| t.pinned && t.id != tab_id).count());
-        let Some(zone) = zone.filter(|zone| over_zone(zone, x, y, zone.gap * 2.0)) else {
+        let target = self.favourite_zone.clone().and_then(|mut zone| {
+            let count = zone.slots.len() + 1;
+            let grid = GridShape::new(count, zone.width, zone.tile_height, zone.gap, zone.adaptive);
+            // Once the preview wraps onto a new row, keep that row in
+            // reach without taking over the open tabs before a drag enters.
+            if self.pin_drop.is_some() {
+                zone.height = grid_height(count, zone.tile_height, zone.gap, grid.columns);
+            }
+            over_zone(&zone, x, y, zone.gap * 2.0).then(|| grid.slot_at(x - zone.x, y - zone.y))
+        });
+        let Some(index) = target else {
             self.pin_drop = None;
             return (false, None);
         };
-        let index = slot_at(x - zone.x, y - zone.y, pinned + 1, zone.width, zone.tile_height, zone.gap, zone.adaptive);
         let old = self.pin_drop.take();
         let tick = match &old {
             Some((id, at)) if id == tab_id && *at == index => None,
@@ -90,13 +97,11 @@ impl BrowserState {
     pub fn pin_drag_end(&mut self) -> Option<Vec<Call>> {
         let (tab_id, index) = self.pin_drop.take()?;
         self.tab_drag = None;
-        let tabs = self.snapshot.as_ref().map(|s| s.tabs.clone()).unwrap_or_default();
-        let pinned: Vec<String> = tabs.iter().filter(|t| t.pinned).map(|t| t.id.clone()).collect();
-        let order = place_at(&pinned, &tab_id, index);
         let mut calls = vec![Call::TabsPin { tab_id: tab_id.clone(), pinned: true }];
-        if index + 1 < order.len() {
-            let first_open = tabs.iter().find(|t| !t.pinned && t.id != tab_id).map(|t| t.id.as_str());
-            calls.push(Call::TabsMove { tab_id, before_id: before_id_for(&order, index, first_open) });
+        // The preview counts slots, whereas the engine orders every tab,
+        // including the ones grouped into each folder.
+        if let Some(next) = self.favourite_zone.as_ref().and_then(|zone| zone.slots.get(index)) {
+            calls.push(Call::TabsMove { tab_id, before_id: Some(next.clone()) });
         }
         Some(calls)
     }
@@ -190,10 +195,62 @@ mod tests {
     }
 
     #[test]
+    fn a_row_can_land_on_the_new_row_only_after_entering_the_grid() {
+        let mut s = state(&["p1", "p2", "p3", "p4"], &["a"]);
+        s.favourite_zone = Some(GridZone {
+            x: 0.0,
+            y: 0.0,
+            width: 238.0,
+            height: 45.0,
+            gap: 6.0,
+            tile_height: 45.0,
+            adaptive: true,
+            slots: Arc::from(["p1".into(), "p2".into(), "p3".into(), "p4".into()]),
+        });
+        assert_eq!(s.pin_drag_over("a", 160.0, 73.0), (false, None));
+        assert_eq!(s.pin_drag_over("a", 160.0, 22.0), (true, Some(Tick::Level)));
+        assert_eq!(s.pin_drag_over("a", 160.0, 73.0), (true, Some(Tick::Alignment)));
+        assert_eq!(s.pin_drop, Some(("a".into(), 4)));
+        assert_eq!(s.pin_drag_end(), Some(vec![Call::TabsPin { tab_id: "a".into(), pinned: true }]));
+    }
+
+    #[test]
+    fn a_row_dropped_after_a_folder_lands_before_the_next_visible_pin() {
+        let mut s = state(&["p1", "p2", "p3"], &["a"]);
+        s.favourite_zone = Some(GridZone {
+            x: 0.0,
+            y: 0.0,
+            width: 238.0,
+            height: 45.0,
+            gap: 6.0,
+            tile_height: 45.0,
+            adaptive: true,
+            slots: Arc::from(["p1".into(), "p3".into()]),
+        });
+        assert_eq!(s.pin_drag_over("a", 119.0, 22.0), (true, Some(Tick::Level)));
+        assert_eq!(s.pin_drop, Some(("a".into(), 1)));
+        assert_eq!(
+            s.pin_drag_end(),
+            Some(vec![
+                Call::TabsPin { tab_id: "a".into(), pinned: true },
+                Call::TabsMove { tab_id: "a".into(), before_id: Some("p3".into()) },
+            ])
+        );
+    }
+
+    #[test]
     fn over_the_favourites_a_row_is_pinned_into_the_slot_under_it() {
         let mut s = state(&["p1", "p2"], &["a", "b"]);
-        s.favourite_zone =
-            Some(GridZone { x: 10.0, y: 50.0, width: 170.0, height: 50.0, gap: 8.0, tile_height: 50.0, adaptive: false });
+        s.favourite_zone = Some(GridZone {
+            x: 10.0,
+            y: 50.0,
+            width: 170.0,
+            height: 50.0,
+            gap: 8.0,
+            tile_height: 50.0,
+            adaptive: false,
+            slots: Arc::from(["p1".into(), "p2".into()]),
+        });
         assert_eq!(s.pin_drag_over("a", 300.0, 300.0), (false, None));
         assert_eq!(s.pin_drag_over("a", 15.0, 60.0), (true, Some(Tick::Level)));
         assert_eq!(s.pin_drag_over("a", 15.0, 60.0), (true, None));

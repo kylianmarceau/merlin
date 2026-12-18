@@ -1204,6 +1204,7 @@ impl BrowserWindow {
                 sidebar_width,
                 SidebarTop::Docked { height: sidebar_header, offset: toolbar_top },
                 sidebar_address,
+                chrome.shell.or(theme.glass.workspace_color),
                 window,
                 cx,
             )
@@ -1316,6 +1317,7 @@ fn sidebar_column(
     width: f32,
     top: SidebarTop,
     address: Option<AnyElement>,
+    tint: Option<merlin_theme::Rgba>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Div {
@@ -1323,6 +1325,7 @@ fn sidebar_column(
     let private = model.read(cx).snapshot().is_some_and(|s| s.private);
     let footer_extensions = matches!(top, SidebarTop::Docked { .. }) && address.is_some();
     let inner = width - 2.0 * geometry::SIDEBAR_INSET;
+    let list_padding = geometry::SIDEBAR_LIST_INSET - geometry::SIDEBAR_INSET;
     let new_tab = model.clone();
     let under_tabs = move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
         if event.click_count() == 2 {
@@ -1349,8 +1352,8 @@ fn sidebar_column(
         .flex()
         .flex_row()
         .items_center()
-        .justify_end()
         .children(crate::spaces::space_header(model, room, window, cx))
+        .child(div().flex_1().min_w_0())
         .when(floating, |row| {
             row.child(
                 IconButton::new("peek-keep-open", "Keep sidebar open", "sidebar.left")
@@ -1367,7 +1370,7 @@ fn sidebar_column(
     // Keep at least one full tab and New Tab visible in short windows.
     let collection_scroll =
         window.use_keyed_state("sidebar-collection-scroll", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
-    let grid = crate::favourites::favourite_grid(model, inner, &collection_scroll, window, cx);
+    let grid = crate::favourites::favourite_grid(model, inner - 2.0 * list_padding, &collection_scroll, window, cx);
     let bookmarks = crate::sidebar_bookmarks::sidebar_bookmarks(model, window, cx);
     let collections = (grid.is_some() || bookmarks.is_some()).then(|| {
         div().id("sidebar-collections").min_h_0().overflow_y_scroll().track_scroll(&collection_scroll).child(
@@ -1375,7 +1378,15 @@ fn sidebar_column(
                 .flex()
                 .flex_col()
                 .gap_t(Space::Hair)
-                .children(grid.map(|grid| div().pad_bottom(Space::Sm).child(grid)))
+                .px(pt(list_padding))
+                .children(grid.map(|grid| {
+                    div().child(grid).child(
+                        div()
+                            .px(pt(geometry::TAB_ROW_INSET))
+                            .py(pt(geometry::SIDEBAR_LIST_INSET))
+                            .child(merlin_ui::rule::DashedRule::new()),
+                    )
+                }))
                 .children(bookmarks.map(|section| div().pad_y(Space::Xs).child(section))),
         )
     });
@@ -1430,17 +1441,20 @@ fn sidebar_column(
                         let band = merlin_state::visible_rows::band(-f32::from(scroll.offset().y), shown);
                         div()
                             .id("tab-list")
+                            .px(pt(list_padding))
                             .flex_shrink(1.0)
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&scroll)
-                            .child(crate::sidebar::tab_list(&list_model, band, &scroll, window, cx))
+                            .child(crate::sidebar::tab_list(&list_model, tint, band, &scroll, window, cx))
                     })
-                    .child(div().flex_none().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(
-                        &list_model,
-                        window,
-                        cx,
-                    )))
+                    .child(
+                        div().flex_none().px(pt(list_padding)).pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(
+                            &list_model,
+                            window,
+                            cx,
+                        )),
+                    )
                     // Double-clicking the empty space under the tabs opens a new one, as in Arc.
                     .child(div().id("under-tabs").flex_1().on_click(under_tabs))
                     .into_any_element()
@@ -1557,14 +1571,19 @@ fn tabs_peek(
             .left(pt(shift))
             .w(pt(sidebar_width + inset + geometry::PEEK_SLACK))
             .on_hover(hover)
-            .child(card.absolute().top(pt(inset)).bottom(pt(inset)).left(pt(inset)).w(pt(sidebar_width)).child(sidebar_column(
-                model,
-                sidebar_width,
-                SidebarTop::Floating(header),
-                address,
-                window,
-                cx,
-            )))
+            .child(card.absolute().top(pt(inset)).bottom(pt(inset)).left(pt(inset)).w(pt(sidebar_width)).child(
+                sidebar_column(
+                    model,
+                    sidebar_width,
+                    SidebarTop::Floating(header),
+                    address,
+                    chrome.shell.or_else(|| {
+                        workspace.and_then(|space| space.stops.first()).and_then(|stop| merlin_theme::Rgba::parse(stop))
+                    }),
+                    window,
+                    cx,
+                ),
+            ))
     };
     layer.child(area).into_any_element()
 }

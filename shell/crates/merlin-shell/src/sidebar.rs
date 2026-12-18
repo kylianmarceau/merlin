@@ -1,7 +1,5 @@
-//! The sidebar's tab list (`tabs/TabRow.tsx`, `tabs/Sidebar.tsx`). The
-//! active tab is lifted off the shell as a card; the others wash on hover,
-//! in at once and out slowly, as in Dia. A tab is chosen as the button goes
-//! down, so switching feels immediate.
+//! Sidebar tabs select on mouse-down. The selected row has a translucent
+//! face, a fine rim and an optional glow. Unselected rows wash on hover.
 
 use std::sync::Arc;
 
@@ -17,8 +15,9 @@ use merlin_state::splits::tab_units;
 use merlin_state::store::CardSide;
 use merlin_state::tab_groups::{group_open, group_title, tab_blocks};
 use merlin_state::visible_rows::{Slot, visible_rows};
-use merlin_theme::Role;
-use merlin_theme::tokens::{geometry, opacity};
+use merlin_theme::chrome::{SidebarSelection, sidebar_selection};
+use merlin_theme::tokens::{geometry, opacity, radius, shadow};
+use merlin_theme::{Rgba, Role};
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::favicon::Favicon;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
@@ -26,20 +25,34 @@ use merlin_ui::menu::context_menu;
 use merlin_ui::motion::use_eased;
 use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
-use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
-use merlin_ui::surface::{Elevation, Panel};
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
+use merlin_ui::surface::{Elevation, Panel, shadow_of};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
 use crate::row_drag::RowPlace;
 
-fn glow(glow: TabGlow) -> Elevation {
-    match glow {
-        TabGlow::Full => Elevation::TabGlow,
-        TabGlow::Soft => Elevation::Tab,
-        TabGlow::Off => Elevation::None,
-    }
+/// Keep the tint outside the face so changing glow never changes text contrast.
+fn selection_face(paint: SidebarSelection, glow: TabGlow) -> gpui::Div {
+    let full = shadow::SIDEBAR_TAB_GLOW;
+    let halo = match glow {
+        TabGlow::Full => full,
+        TabGlow::Soft => shadow::Shadow { radius: full.radius / 2.0, opacity: full.opacity * 0.75, ..full },
+        TabGlow::Off => shadow::NONE,
+    };
+    let mut shadows = shadow_of(halo, paint.glow, false);
+    let glint = shadow::Shadow { opacity: 1.0, offset_y: geometry::TAB_ROW_RIM, ..shadow::NONE };
+    shadows.extend(shadow_of(glint, paint.glint, false).into_iter().map(|shadow| shadow.inset()));
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(pt(radius::SIDEBAR_TAB))
+        .bg(color(paint.fill))
+        .border(pt(geometry::TAB_ROW_RIM))
+        .border_color(color(paint.edge))
+        .shadow(shadows)
+        .shadow_outside_only()
 }
 
 /// Reveal a new keyboard selection, including a tab within a split or a
@@ -113,14 +126,14 @@ pub fn wire_tab(
 fn tab_row(
     model: &Entity<WindowModel>,
     tab: &Arc<Tab>,
-    active: bool,
+    selection: Option<SidebarSelection>,
     place: &RowPlace,
     scroll: &ScrollHandle,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let theme = theme(cx);
-    let prefs = crate::prefs::get(cx);
+    let active = selection.is_some();
     let id = ElementId::from(SharedString::from(format!("tab-{}", tab.id)));
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
@@ -134,7 +147,7 @@ fn tab_row(
     };
     let muted = tab.muted == Some(true);
     let sound = (tab.audible && !muted) || (muted && hovered);
-    let cover = || div().absolute().inset_0().radius(Radius::Row);
+    let cover = || div().absolute().inset_0().rounded(pt(radius::SIDEBAR_TAB));
 
     let (pick, tab_id) = (model.clone(), tab.id.clone());
     let main = div()
@@ -154,7 +167,6 @@ fn tab_row(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .type_style(TextVariant::Body)
-                .when(active, |title| title.weight(Weight::Medium))
                 .tone(
                     if active {
                         Role::TabTextActive
@@ -181,21 +193,20 @@ fn tab_row(
                 })
             })
     });
-    let close =
-        div().flex_none().w(pt(geometry::CONTROL)).flex().items_center().justify_center().when(hovered || active, |slot| {
-            let (press, tab_id) = (model.clone(), tab.id.clone());
-            slot.child(
-                IconButton::new(SharedString::from(format!("tab-close-{}", tab.id)), format!("Close {title}"), "xmark")
-                    .size(IconButtonSize::Small)
-                    .tip(Some(TooltipSpec::new("Close tab").keys(["⌘", "W"])))
-                    .on_click(move |_, _, cx| {
-                        press.update(cx, |model, cx| {
-                            model.close_hover_card(cx);
-                            model.close_tab(tab_id.clone(), cx);
-                        })
-                    }),
-            )
-        });
+    let close = div().flex_none().w(pt(geometry::CONTROL)).flex().items_center().when(hovered || active, |slot| {
+        let (press, tab_id) = (model.clone(), tab.id.clone());
+        slot.child(
+            IconButton::new(SharedString::from(format!("tab-close-{}", tab.id)), format!("Close {title}"), "xmark")
+                .size(IconButtonSize::Small)
+                .tip(Some(TooltipSpec::new("Close tab").keys(["⌘", "W"])))
+                .on_click(move |_, _, cx| {
+                    press.update(cx, |model, cx| {
+                        model.close_hover_card(cx);
+                        model.close_tab(tab_id.clone(), cx);
+                    })
+                }),
+        )
+    });
     let spoken = format!(
         "{title}{}{}{}{}",
         if tab.loading { ", loading" } else { "" },
@@ -219,19 +230,12 @@ fn tab_row(
         .flex_row()
         .items_center()
         .min_h(pt(geometry::TAB_ROW))
-        .radius(Radius::Row)
+        .rounded(pt(radius::SIDEBAR_TAB))
         .child(cover().fill(Role::TabHover, &theme).opacity(wash as f32))
         .when(pressed && !active, |row| row.child(cover().fill(Role::TabPressed, &theme)))
-        .when(active, |row| {
-            row.child(reveal_selection("sidebar-active-row", &tab.id, scroll, window, cx)).child(
-                Panel::new()
-                    .fill(Role::TabActive)
-                    .radius(Radius::Row)
-                    .elevation(glow(prefs.selected_tab_glow))
-                    .border(Some(Role::TabActiveBorder))
-                    .absolute()
-                    .inset_0(),
-            )
+        .when_some(selection, |row, paint| {
+            row.child(reveal_selection("sidebar-active-row", &tab.id, scroll, window, cx))
+                .child(selection_face(paint, crate::prefs::get(cx).selected_tab_glow))
         })
         // Lifted while dragged: a card with a shadow over the rows, as in Ardia.
         .when(place.lifted && !active && !place.pinning, |row| {
@@ -263,7 +267,7 @@ fn tab_row(
                 div()
                     .absolute()
                     .inset_0()
-                    .radius(Radius::Row)
+                    .rounded(pt(radius::SIDEBAR_TAB))
                     .border(pt(geometry::TILE_RING))
                     .border_color(merlin_ui::style::color(theme.colors.get(Role::Accent))),
             )
@@ -314,13 +318,15 @@ pub fn group_role(color: GroupColor) -> Role {
 /// with the active and dragged ones; the rest are spaces of their height.
 pub fn tab_list(
     model: &Entity<WindowModel>,
+    tint: Option<Rgba>,
     band: (f32, f32),
     scroll: &ScrollHandle,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let Some(snapshot) = model.read(cx).snapshot().cloned() else { return div().into_any_element() };
-    let active = snapshot.active_tab_id.clone();
+    let active = snapshot.active_tab_id.as_deref();
+    let selection = active.map(|id| (id, sidebar_selection(&theme(cx), tint)));
     let open: Vec<_> = snapshot.tabs.iter().filter(|t| !t.pinned).cloned().collect();
     let groups = snapshot.groups.clone().unwrap_or_default();
     let (places, follow) = crate::row_drag::row_places(model, window, cx);
@@ -342,7 +348,7 @@ pub fn tab_list(
     // Units in a row outside any group, drawn or not together.
     let mut loose: Vec<Vec<Arc<Tab>>> = Vec::new();
     let flush = |loose: &mut Vec<Vec<Arc<Tab>>>, y: &mut f32, list: gpui::Div, window: &mut Window, cx: &mut App| {
-        let (rows, end) = unit_rows(model, std::mem::take(loose), *y, band, active.as_deref(), &place, scroll, window, cx);
+        let (rows, end) = unit_rows(model, std::mem::take(loose), *y, band, selection, &place, scroll, window, cx);
         if end > *y {
             *y = end + geometry::TAB_ROW_GAP;
         }
@@ -354,10 +360,10 @@ pub fn tab_list(
             continue;
         };
         list = flush(&mut loose, &mut y, list, window, cx);
-        let holds_active = block.tabs.iter().any(|t| active.as_deref() == Some(t.id.as_str()));
+        let holds_active = block.tabs.iter().any(|t| active == Some(t.id.as_str()));
         let inner = y + geometry::ROW + geometry::TAB_ROW_GAP;
         let (rows, end) = if group_open(&group, holds_active) {
-            unit_rows(model, tab_units(&block.tabs), inner, band, active.as_deref(), &place, scroll, window, cx)
+            unit_rows(model, tab_units(&block.tabs), inner, band, selection, &place, scroll, window, cx)
         } else {
             (Vec::new(), y + geometry::ROW)
         };
@@ -377,7 +383,7 @@ fn unit_rows(
     units: Vec<Vec<Arc<Tab>>>,
     start: f32,
     band: (f32, f32),
-    active: Option<&str>,
+    selection: Option<(&str, SidebarSelection)>,
     place: &dyn Fn(&str) -> RowPlace,
     scroll: &ScrollHandle,
     window: &mut Window,
@@ -386,8 +392,8 @@ fn unit_rows(
     // A split view's rows sit a hairline apart on their pill.
     let heights: Vec<f32> =
         units.iter().map(|unit| unit.len() as f32 * geometry::TAB_ROW + (unit.len() - 1) as f32 * geometry::HAIRLINE).collect();
-    let keep =
-        |index: usize| units[index].iter().any(|tab| active == Some(tab.id.as_str()) || place(&tab.id) != RowPlace::default());
+    let selected = |tab: &Tab| selection.filter(|(id, _)| *id == tab.id).map(|(_, paint)| paint);
+    let keep = |index: usize| units[index].iter().any(|tab| selected(tab).is_some() || place(&tab.id) != RowPlace::default());
     let (slots, end) = visible_rows(&heights, geometry::TAB_ROW_GAP, start, band, keep);
     let rows = slots
         .into_iter()
@@ -395,10 +401,8 @@ fn unit_rows(
             Slot::Space(height) => div().flex_shrink_0().h(pt(height)).into_any_element(),
             Slot::Row(index) => {
                 let unit = &units[index];
-                let rows: Vec<AnyElement> = unit
-                    .iter()
-                    .map(|tab| tab_row(model, tab, active == Some(tab.id.as_str()), &place(&tab.id), scroll, window, cx))
-                    .collect();
+                let rows: Vec<AnyElement> =
+                    unit.iter().map(|tab| tab_row(model, tab, selected(tab), &place(&tab.id), scroll, window, cx)).collect();
                 if unit.len() > 1 { split_pill(rows, cx) } else { rows.into_iter().next().expect("a unit has a tab") }
             }
         })
