@@ -70,6 +70,7 @@ pub mod geometry {
     pub const STRIP_PIN_GAP: f32 = 2.0;
     pub const STRIP_DOCK_GAP: f32 = 5.0;
     pub const STRIP_PIN_INSET: f32 = 2.0;
+    pub const STRIP_PIN_RING: f32 = 2.0;
     pub const STRIP_LABEL_GAP: f32 = 5.0;
     pub const STRIP_LABEL_INSET: f32 = 9.5;
     pub const STRIP_CLOSE_INSET: f32 = 6.0;

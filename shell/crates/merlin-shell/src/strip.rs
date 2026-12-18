@@ -38,6 +38,7 @@ use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, te
 use merlin_ui::surface::{Elevation, Panel};
 use merlin_ui::tooltip::TooltipSpec;
 
+use crate::favourites::PinLayout;
 use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
 use crate::sidebar::group_role;
@@ -649,19 +650,24 @@ fn strip_tab(
                     .inset_0(),
             )
         })
-        .when(pinned && active && !dragging, |view| {
-            view.child(
-                face(geometry::STRIP_PIN_INSET)
-                    .border(pt(geometry::STRIP_DOCK_STROKE))
-                    .border_color(color(theme.colors.get(Role::TabActiveBorder)))
-                    .fill(Role::TabActive, theme),
-            )
+        .map(|view| {
+            if pinned && active && !dragging {
+                let glow = crate::prefs::get(cx).selected_tab_glow;
+                view.child(face(face_inset).bottom(pt(face_inset + geometry::HAIRLINE)).child(PinLayout::Strip.face(
+                    Some(tab),
+                    hovered,
+                    pressed,
+                    glow,
+                    theme,
+                )))
+            } else {
+                view.child(
+                    face(face_inset)
+                        .fill(if pressed { Role::TabPressed } else { Role::TabHoverInset }, theme)
+                        .opacity(if pressed && !dragging && !active { 1.0 } else { wash as f32 }),
+                )
+            }
         })
-        .child(
-            face(face_inset)
-                .fill(if pressed { Role::TabPressed } else { Role::TabHoverInset }, theme)
-                .opacity(if pressed && !dragging && !active { 1.0 } else { wash as f32 }),
-        )
         // The second side of a split is parted from the first by a hairline.
         .when(split_side, |view| {
             view.child(

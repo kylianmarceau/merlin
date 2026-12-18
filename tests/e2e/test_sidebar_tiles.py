@@ -16,6 +16,15 @@ class SidebarTilesTest(WindowKeysCase):
         x, y, width, height = map(float, frame.split())
         return x, y, width, height
 
+    def top_pin_frames(self) -> list[tuple[float, float, float, float]]:
+        frames = [self.frame(f"Pinned: {name}") for name in PINS]
+        for name, (x, y, w, h) in zip(PINS, frames):
+            self.assertEqual(self.pointer(f"probe {x + w / 2} {y + h / 2}"), f"label:Pinned: {name}")
+        for left, right in zip(frames, frames[1:]):
+            self.assertLessEqual(left[0] + left[2], right[0])
+            self.assertEqual(left[1:], right[1:])
+        return frames
+
     def assert_balanced_tiles(self) -> None:
         edge, _, handle, _ = self.frame("Resize sidebar")
         centre = (edge + handle / 2) / 2
@@ -46,6 +55,9 @@ class SidebarTilesTest(WindowKeysCase):
         for name in PINS:
             self.assertTrue(browser.shell_call("tabs.pin", {"tabId": ids[name], "pinned": True})["ok"])
         self.wait(lambda: self.drawn("Pinned: Notes"), "the last pin in the strip")
+        frames = self.top_pin_frames()
+        new_tab = self.frame("New tab")
+        address = self.frame("Address and search")[1::2]
 
         browser.command("vertical-tabs on")
         self.assert_balanced_tiles()
@@ -63,16 +75,36 @@ class SidebarTilesTest(WindowKeysCase):
         appearance = {**original, "mode": "light" if original["mode"] == "dark" else "dark", "accent": "ruby"}
         self.assertTrue(browser.shell_call("appearance.set", appearance)["ok"])
         browser.command("vertical-tabs off")
+        self.frame("Pinned: Atlas")  # Draft also exists in the sidebar during the switch.
         self.wait(lambda: self.pointer("state Draft") == "1", "Draft selected in the top strip")
-        self.click("Pinned: Notes")
-        self.active("Notes")
-        self.wait(lambda: self.pointer("state Pinned: Notes") == "1", "Notes selected in the top strip")
+        for name in ("Atlas", "Mail", "Draft", "Notes"):
+            label = f"Pinned: {name}" if name in PINS else name
+            self.click(label)
+            self.active(name)
+            self.pointer("move -1 -1")
+            self.wait(lambda: self.pointer(f"state {label}") == "1", f"{name} selected in the top strip")
+            self.assertEqual(browser.snapshot()["activeTabId"], ids[name])
+            selected = [pin for pin in PINS if self.pointer(f"state Pinned: {pin}") == "1"]
+            self.assertEqual(selected, [name] if name in PINS else [])
+        self.assertEqual(self.top_pin_frames(), frames)
+        self.assertEqual(self.frame("New tab"), new_tab)
+        self.assertEqual(self.frame("Address and search")[1::2], address)
 
         browser.command("vertical-tabs on")
         self.assert_balanced_tiles()
         self.assertEqual(browser.snapshot()["appearance"], appearance)
         self.assertEqual(browser.active_tab()["title"], "Notes")
         self.assertEqual([tab["title"] for tab in browser.tabs() if tab["pinned"]], list(PINS))
+        browser.command("vertical-tabs off")
+        self.wait(lambda: self.pointer("state Pinned: Notes") == "1", "the sidebar selection to reach the strip")
+        self.assertEqual(browser.snapshot()["activeTabId"], ids["Notes"])
+        self.assertTrue(browser.shell_call("appearance.set", original)["ok"])
+        self.wait(lambda: browser.snapshot()["appearance"] == original, "the original theme in the strip")
+        self.assertEqual(self.top_pin_frames(), frames)
+        self.assertEqual(self.pointer("state Pinned: Notes"), "1")
+        self.assertEqual(browser.snapshot()["activeTabId"], ids["Notes"])
+        browser.command("vertical-tabs on")
+        self.frame("Resize sidebar")
         self.click("Review")
         self.active("Review")
 
