@@ -13,10 +13,6 @@ use merlin_ui::menu::{MenuItem, show_menu};
 use crate::model::WindowModel;
 use crate::prefs;
 
-/// How soon after an outside press closes a popover its own button is
-/// ignored, in ms.
-const REOPEN_GUARD_MS: u64 = 400;
-
 /// Which way history goes from the current page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -219,18 +215,10 @@ impl WindowModel {
         if self.showing_popover() == Some(popover) {
             return self.close_popover(cx);
         }
-        // The press that closed this popover from outside also lands on its
-        // button; it must not open it again.
-        if self.last_closed.is_some_and(|(name, at)| name == popover && crate::recovery::now_ms() - at < REOPEN_GUARD_MS) {
-            return;
-        }
         self.update_state(cx, |state| state.popover = Some(popover));
     }
 
     pub fn close_popover(&mut self, cx: &mut Context<Self>) {
-        if let Some(showing) = self.showing_popover() {
-            self.last_closed = Some((showing, crate::recovery::now_ms()));
-        }
         if self.snapshot().is_some_and(|s| s.extension_popup.is_some()) {
             self.run(Call::ExtensionsClosePopup {}, cx);
         }

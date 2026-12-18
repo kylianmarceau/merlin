@@ -94,6 +94,49 @@ class AccessibilityTest(MerlinTestCase):
         self.assert_all_named("the Library")
         self.pointer("key escape")
 
+    def test_extensions_follow_the_button_between_layouts(self) -> None:
+        for layout in ("sidebar", "top"):
+            self.layout(layout)
+            def button_position() -> bool:
+                frame = self.pointer("find Extensions")
+                return frame != "none" and (float(frame.split()[0]) < 500) == (layout == "sidebar")
+
+            self.wait(button_position, "Extensions in the new layout")
+            _, button_y, _, _ = map(float, self.pointer("find Extensions").split())
+            self.press("Extensions")
+            self.wait(lambda: self.drawn("Manage extensions"), f"the extensions menu in {layout}")
+            x, y, _, _ = map(float, self.pointer("find Manage extensions").split())
+            if layout == "top":
+                self.assertGreater(y, button_y)
+                self.assertGreater(x, 500)
+            else:
+                self.assertLess(y, button_y)
+                self.assertLess(x, 500)
+            self.pointer("key escape")
+            self.wait(lambda: not self.drawn("Manage extensions"), "the extensions menu to close")
+
+    def test_toolbar_hides_on_scroll_and_returns_for_address_focus(self) -> None:
+        self.layout("top")
+        self.pointer("key cmd-,")
+        self.press("Search Settings")
+        self.pointer("type hide toolbar")
+        label = "Hide toolbar while scrolling"
+        self.wait(lambda: self.drawn(f"{label}, in Appearance"), "the matching Settings result")
+        self.pointer("key return")
+        self.wait(lambda: self.drawn(label), "the scroll preference")
+        self.wait(lambda: 0 < float(self.pointer(f"find {label}").split()[1]) < 700, "the preference to scroll into view")
+        self.press(label)
+        self.wait(lambda: self.pointer(f"state {label}") == "1", "hide on scroll to turn on")
+        self.press("Close Settings")
+        self.wait(lambda: self.drawn("Reload"), "the toolbar before scrolling")
+        self.browser.eval("document.body.style.height='8000px'; window.scrollTo(0,600)")
+        self.wait(lambda: not self.drawn("Reload"), "scrolling down to hide the toolbar")
+        self.pointer("key cmd-l")
+        self.wait(lambda: self.drawn("Reload"), "Command-L to reveal navigation")
+        self.pointer("key escape")
+        self.browser.eval("window.scrollTo(0,0)")
+        self.wait(lambda: self.drawn("Reload"), "scrolling up to reveal navigation")
+
     def test_settings_link_reveals_the_new_tab(self) -> None:
         self.pointer("key cmd-,")
         self.press("Privacy")
@@ -127,7 +170,7 @@ class AccessibilityTest(MerlinTestCase):
         self.press("Back")
         self.wait(lambda: self.drawn(result), "Back to restore search results")
         self.press("Search Settings")
-        self.pointer("key cmd-a")
+        self.assertEqual(self.pointer("shortcut cmd-a"), "ok")
         self.pointer("key backspace")
         self.wait(lambda: self.drawn("Reduce motion"), "clearing the restored text to return to Appearance")
         self.press("Close Settings")

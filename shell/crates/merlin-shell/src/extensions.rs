@@ -118,6 +118,7 @@ pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: 
     let mut popover = Popover::new("extensions-popover", "Extensions", open, anchor, bounds, move |_, _, cx| {
         close.update(cx, |model, cx| model.close_popover(cx));
     })
+    .toggled_by_anchor()
     .placement(placement)
     .width(geometry::POPOVER);
     if !open {
@@ -214,6 +215,7 @@ pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, _w
     let mut popover = Popover::new("extension-popup", label, open, anchor, bounds, move |_, _, cx| {
         close.update(cx, |model, cx| model.close_popover(cx));
     })
+    .toggled_by_anchor()
     .placement(placement)
     .width(width)
     .look(PopoverLook::Flush);

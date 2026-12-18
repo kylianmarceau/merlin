@@ -182,6 +182,7 @@ pub struct Popover {
     on_close: OnClose,
     look: PopoverLook,
     instant: bool,
+    toggled_by_anchor: bool,
     corner_radius: Option<f32>,
     joined_list: Option<(gpui::ScrollHandle, Option<f32>)>,
     children: SmallVec<[AnyElement; 2]>,
@@ -212,10 +213,18 @@ impl Popover {
             on_close: Rc::new(on_close),
             look: PopoverLook::Bubble,
             instant: false,
+            toggled_by_anchor: false,
             corner_radius: None,
             joined_list: None,
             children: SmallVec::new(),
         }
+    }
+
+    /// The anchor's own click handler toggles this popover. Leave presses
+    /// on that button to it, so one click cannot dismiss and reopen it.
+    pub fn toggled_by_anchor(mut self) -> Self {
+        self.toggled_by_anchor = true;
+        self
     }
 
     pub fn placement(mut self, placement: Placement) -> Self {
@@ -392,7 +401,13 @@ impl RenderOnce for Popover {
             .mt(px(shift as f32))
             .scale(scale as f32)
             .occlude()
-            .on_mouse_down_out(move |_, window, cx| close(CloseReason::Press, window, cx))
+            .on_mouse_down_out(move |event, window, cx| {
+                let button =
+                    gpui::Bounds::new(gpui::point(pt(frame.x), pt(frame.y)), gpui::size(pt(frame.width), pt(frame.height)));
+                if !(self.toggled_by_anchor && event.button == gpui::MouseButton::Left && button.contains(&event.position)) {
+                    close(CloseReason::Press, window, cx);
+                }
+            })
             .child(body)
             .into_any_element()
     }

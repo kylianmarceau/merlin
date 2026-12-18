@@ -262,6 +262,7 @@ pub fn downloads_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &
     let mut popover = Popover::new("downloads-popover", "Downloads", open, anchor, bounds, move |_, _, cx| {
         close.update(cx, |model, cx| model.close_popover(cx));
     })
+    .toggled_by_anchor()
     .placement(placement)
     .width(geometry::POPOVER);
     if open {

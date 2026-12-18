@@ -11,7 +11,7 @@ use std::sync::Arc;
 use gpui::{AppContext as _, Context, Entity, Subscription};
 use merlin_protocol::{Answer, Call, EngineEvent, Snapshot, Tab};
 use merlin_state::space_manager::{SpaceEffect, SpaceFacts, SpaceManager};
-use merlin_state::store::{BrowserState, BrowserStore, Effect, PopoverName, SpaceMove};
+use merlin_state::store::{BrowserState, BrowserStore, Effect, SpaceMove};
 
 use crate::engine::Engine;
 use crate::prefs::{self, Prefs};
@@ -19,8 +19,6 @@ use crate::prefs::{self, Prefs};
 pub struct WindowModel {
     store: BrowserStore,
     engine: Rc<Engine>,
-    /// The popover an outside press last closed, and when (ms).
-    pub(crate) last_closed: Option<(PopoverName, u64)>,
     /// The last download just finished: its ring stays full a moment.
     pub(crate) downloads_finishing: bool,
     downloads_running: usize,
@@ -73,7 +71,6 @@ impl WindowModel {
             Self {
                 engine,
                 store: BrowserStore::new(window_id),
-                last_closed: None,
                 favicon_loads: std::collections::HashSet::new(),
                 downloads_finishing: false,
                 downloads_running: 0,
