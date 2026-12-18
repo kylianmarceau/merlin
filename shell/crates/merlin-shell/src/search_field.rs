@@ -168,12 +168,12 @@ impl SearchField {
         on_open: impl Fn(usize, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
-    ) -> Vec<AnyElement> {
+    ) -> (Vec<AnyElement>, Option<usize>) {
         let omnibox = model.read(cx).state().omnibox.clone();
         let Results { items, selected, pending, stale } = self.results(id, omnibox.as_ref(), window, cx);
         let on_open = std::rc::Rc::new(on_open);
         let theme = theme(cx);
-        items
+        let rows = items
             .iter()
             .enumerate()
             .map(|(index, item)| {
@@ -202,6 +202,7 @@ impl SearchField {
                 }
                 row.into_any_element()
             })
-            .collect()
+            .collect();
+        (rows, usize::try_from(selected).ok().filter(|&i| i < items.len()))
     }
 }

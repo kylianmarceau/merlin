@@ -3,6 +3,7 @@
 //! draws them, and each new download's icon flying into that button.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -86,6 +87,7 @@ fn row_button(
         .id(id)
         .relative()
         .size(pt(geometry::ROW_BUTTON))
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
@@ -117,20 +119,40 @@ impl Render for DraggedFile {
     }
 }
 
+/// Library rows outside the recent snapshot need an explicit refresh after removal.
+pub(crate) type OnRemoved = Rc<dyn Fn(&mut App)>;
+
+fn forgettable(status: &str) -> bool {
+    matches!(status, "done" | "cancelled" | "removed" | "failed")
+}
+
 /// One download, as in Ardia's downloads panel: the file's icon, its name
 /// and one quiet line (its size once done), a thin progress bar while it
 /// arrives. Show in Finder appears on hover; everything else is in the
 /// right-click menu.
-pub fn download_row(model: &Entity<WindowModel>, d: &Download, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn download_row(
+    model: &Entity<WindowModel>,
+    d: Download,
+    on_removed: Option<OnRemoved>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let theme = theme(cx);
-    let status = download_status(d);
+    let status = download_status(&d);
     let running = status == "progress" || status == "paused";
     let removed = status == "removed";
     let dangerous = status == "dangerous";
     let done = status == "done";
     let act = |action: DownloadAction| {
-        let (model, id) = (model.clone(), d.id.clone());
-        move |cx: &mut App| model.update(cx, |model, cx| model.download_action(&id, action, cx))
+        let (model, id, refresh) = (model.clone(), d.id.clone(), on_removed.clone());
+        move |cx: &mut App| {
+            model.update(cx, |model, cx| model.download_action(&id, action, cx));
+            if action == DownloadAction::Discard
+                && let Some(refresh) = &refresh
+            {
+                refresh(cx);
+            }
+        }
     };
     let key = |part: &str| SharedString::from(format!("download-{}-{part}", d.id));
     let trailing = if dangerous {
@@ -173,7 +195,7 @@ pub fn download_row(model: &Entity<WindowModel>, d: &Download, window: &mut Wind
     };
     let detail_tone = if dangerous || status == "failed" { Role::TextDanger } else { Role::TextSecondary };
     let mut row = PopoverRow::new(gpui::ElementId::Name(key("row")), title)
-        .detail(download_line(d))
+        .detail(download_line(&d))
         .strike(removed)
         .tones(title_tone, detail_tone)
         .leading(file_icon(&d.name, geometry::FILE_ICON, removed, window, cx))
@@ -210,9 +232,9 @@ pub fn download_row(model: &Entity<WindowModel>, d: &Download, window: &mut Wind
             &theme,
         )));
     }
-    let (menu_model, id) = (model.clone(), d.id.clone());
-    context_menu(div().id(gpui::ElementId::Name(key("menu"))).child(row), move |_, cx| {
-        menu_model.update(cx, |model, cx| model.download_menu(&id, cx));
+    let menu_model = model.clone();
+    context_menu(div().id(gpui::ElementId::Name(key("menu"))).flex_none().child(row), move |_, cx| {
+        menu_model.update(cx, |model, cx| model.download_menu(&d, on_removed.clone(), cx));
     })
     .into_any_element()
 }
@@ -243,7 +265,7 @@ pub fn downloads_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &
     .placement(placement)
     .width(geometry::POPOVER);
     if open {
-        let clearable = downloads.iter().any(|d| d.state != DownloadState::Progress);
+        let clearable = downloads.iter().any(|d| forgettable(&download_status(d)));
         let clear = model.clone();
         let trailing = clearable.then(|| {
             MenuTextButton::new("downloads-clear", "Clear", move |_, _, cx| {
@@ -251,7 +273,8 @@ pub fn downloads_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &
             })
             .into_any_element()
         });
-        let rows: Vec<AnyElement> = downloads.iter().take(RECENT).map(|d| download_row(model, d, window, cx)).collect();
+        let rows: Vec<AnyElement> =
+            downloads.iter().take(RECENT).map(|d| download_row(model, (**d).clone(), None, window, cx)).collect();
         let all = model.clone();
         popover = popover
             .child(menu_section("Recent downloads", trailing, &theme))
@@ -396,7 +419,7 @@ impl WindowModel {
                 _ => recent,
             };
             let _ = this.update(cx, |model, cx| {
-                for d in all.iter().filter(|d| d.state != DownloadState::Progress) {
+                for d in all.iter().filter(|d| forgettable(&download_status(d))) {
                     let call = Call::DownloadsAct { download_id: d.id.clone(), action: DownloadAction::Forget };
                     if !model.run(call, cx) {
                         break;
@@ -409,25 +432,19 @@ impl WindowModel {
 
     /// A download's right-click menu: what its row buttons do, and what the
     /// panel leaves out.
-    pub fn download_menu(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(d) = self.snapshot().and_then(|s| s.downloads.iter().find(|d| d.id == id)).cloned() else { return };
-        let status = download_status(&d);
+    fn download_menu(&mut self, d: &Download, on_removed: Option<OnRemoved>, cx: &mut Context<Self>) {
+        // The full Library also includes downloads older than the snapshot.
+        let status = download_status(d);
         let running = status == "progress" || status == "paused";
-        let enabled = |item: MenuItem, on: bool| match item {
-            MenuItem::Action { id, title, checked, destructive, symbol, .. } => {
-                MenuItem::Action { id, title, enabled: on, checked, destructive, symbol }
-            }
-            other => other,
-        };
         let mut items = vec![
-            enabled(MenuItem::action("open", "Open"), status == "done"),
-            enabled(MenuItem::action("show", "Show in Finder"), status == "done"),
+            MenuItem::action("open", "Open").enabled(status == "done"),
+            MenuItem::action("show", "Show in Finder").enabled(status == "done"),
         ];
         if running {
             items.push(MenuItem::action("pause", if status == "paused" { "Resume" } else { "Pause" }));
             items.push(MenuItem::action("cancel", "Cancel"));
         }
-        if status == "failed" || status == "cancelled" {
+        if status == "failed" {
             items.push(MenuItem::action("retry", "Try Again"));
         }
         if status == "dangerous" {
@@ -444,10 +461,11 @@ impl WindowModel {
         if d.url.is_some() {
             items.push(MenuItem::action("copy", "Copy Download Link"));
         }
-        items.push(enabled(MenuItem::action("forget", "Remove from List"), !running));
+        items.push(MenuItem::action("forget", "Remove from List").enabled(forgettable(&status)));
         items.push(MenuItem::Separator);
         items.push(MenuItem::action("folder", "Open Downloads Folder"));
         let model = cx.entity();
+        let (id, url) = (d.id.clone(), d.url.clone());
         show_menu(
             items,
             move |choice, cx| {
@@ -455,7 +473,7 @@ impl WindowModel {
                 let action = match choice.as_ref() {
                     "folder" => return model.update(cx, |model, cx| _ = model.run(Call::DownloadsOpenFolder {}, cx)),
                     "copy" => {
-                        if let Some(url) = d.url.clone() {
+                        if let Some(url) = url {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
                         }
                         return;
@@ -469,7 +487,12 @@ impl WindowModel {
                     "forget" => DownloadAction::Forget,
                     _ => return,
                 };
-                model.update(cx, |model, cx| model.download_action(&d.id, action, cx));
+                model.update(cx, |model, cx| model.download_action(&id, action, cx));
+                if matches!(action, DownloadAction::Forget | DownloadAction::Discard)
+                    && let Some(refresh) = &on_removed
+                {
+                    refresh(cx);
+                }
             },
             cx,
         );

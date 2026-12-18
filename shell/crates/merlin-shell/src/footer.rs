@@ -16,7 +16,7 @@ use merlin_ui::tooltip::TooltipSpec;
 use crate::model::WindowModel;
 
 /// Remembers where a popover's button is, to anchor the popover to it.
-fn anchor(model: &Entity<WindowModel>, name: AnchorName) -> impl Fn(Frame, &mut Window, &mut App) + 'static {
+pub(crate) fn anchor(model: &Entity<WindowModel>, name: AnchorName) -> impl Fn(Frame, &mut Window, &mut App) + 'static {
     let model = model.clone();
     move |frame, _, cx| {
         let rect = Rect { x: frame.x.into(), y: frame.y.into(), width: frame.width.into(), height: frame.height.into() };
@@ -82,9 +82,7 @@ pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window,
         .into_any_element()
 }
 
-/// The bottom row of a window without spaces.
-/// The extensions button; in the sidebar layout it lives here, as the card
-/// has no toolbar.
+/// The extensions button when the address is in the sidebar.
 fn extensions_button(model: &Entity<WindowModel>, cx: &App) -> AnyElement {
     let state = model.read(cx);
     let selected =
@@ -103,10 +101,18 @@ fn extensions_button(model: &Entity<WindowModel>, cx: &App) -> AnyElement {
 /// extensions on the left, a button per space in the middle, New Space and
 /// ⋯ on the right. In a window without spaces (private), downloads on the
 /// left and the other controls on the right. `width` is the row's.
-pub fn sidebar_footer(model: &Entity<WindowModel>, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn sidebar_footer(
+    model: &Entity<WindowModel>,
+    width: f32,
+    show_extensions: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     if model.read(cx).state().active_space.is_some() {
-        // The switcher has what the four buttons and the gaps between them leave.
-        let room = width - 4.0 * geometry::CONTROL - 4.0 * Space::Hair.value();
+        // Extensions lives beside the address. Only one button at a time
+        // can report the anchor for its popover.
+        let buttons = if show_extensions { 4.0 } else { 3.0 };
+        let room = width - buttons * (geometry::CONTROL + Space::Hair.value());
         let switcher = crate::spaces::space_switcher(model, room, window, cx);
         return div()
             .flex()
@@ -114,7 +120,7 @@ pub fn sidebar_footer(model: &Entity<WindowModel>, width: f32, window: &mut Wind
             .items_center()
             .gap(pt(Space::Hair.value()))
             .child(downloads_button(model, window, cx))
-            .child(extensions_button(model, cx))
+            .when(show_extensions, |row| row.child(extensions_button(model, cx)))
             .child(switcher)
             .children(crate::spaces::new_space_button(model, cx))
             .child(crate::spaces::more_button(model))
@@ -135,7 +141,7 @@ pub fn sidebar_footer(model: &Entity<WindowModel>, width: f32, window: &mut Wind
         .gap(pt(Space::Hair.value()))
         .child(downloads_button(model, window, cx))
         .child(div().flex_1())
-        .child(extensions_button(model, cx))
+        .when(show_extensions, |row| row.child(extensions_button(model, cx)))
         .child(IconButton::new("footer-command", "Command menu", "command").tip(Some(menu_tip)).on_click(on(|model, cx| {
             model.command("palette menu", cx);
         })))

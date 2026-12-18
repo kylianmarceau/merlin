@@ -33,17 +33,15 @@ pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Wind
     let items = model.read(cx).bar_bookmarks.clone();
     let reload = model.clone();
     let empty = items.as_ref().is_some_and(|items| items.is_empty()).then(|| {
-        text(
-            "Press the bookmark in the address field, or ⌘D, and the page appears here",
-            TextVariant::Label,
-            Some(Role::TextTertiary),
-            &theme,
-        )
-        .weight(Weight::Regular)
+        text("Press ⌘D to add a bookmark here", TextVariant::Label, Some(Role::TextTertiary), &theme)
+            .weight(Weight::Regular)
+            .min_w_0()
+            .truncate()
     });
     let row: Vec<AnyElement> = items.unwrap_or_default().iter().map(|item| bar_item(model, item, large, window, cx)).collect();
     div()
         .id("bookmarks-bar")
+        .min_w_0()
         .role(gpui::Role::Toolbar)
         .aria_label("Bookmarks")
         .h(pt(if large { geometry::BOOKMARKS_BAR_LARGE } else { geometry::BOOKMARKS_BAR }))
@@ -114,11 +112,10 @@ fn bar_item(model: &Entity<WindowModel>, item: &BookmarkItem, large: bool, windo
         .when(pressed, |row| row.child(div().absolute().inset_0().radius(Radius::Sm).fill(Role::FillPressed, &theme)))
         .child(face)
         .child(
-            div().min_w_0().child(
-                text(title, if large { TextVariant::Body } else { TextVariant::Label }, None, &theme)
-                    .weight(Weight::Regular)
-                    .truncate(),
-            ),
+            text(title, if large { TextVariant::Body } else { TextVariant::Label }, None, &theme)
+                .weight(Weight::Regular)
+                .min_w_0()
+                .truncate(),
         )
         .on_click(move |event, _, cx| {
             let new_tab = event.modifiers().platform;

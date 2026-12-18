@@ -7,10 +7,7 @@
 
 use std::time::Instant;
 
-use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Styled, Window, canvas, div,
-};
+use gpui::{AnyElement, App, Context, Entity, Window};
 use merlin_macos::system::{Haptic, haptic};
 use merlin_state::favourite_folders::{GridItem, flat_index, fold_into};
 use merlin_state::favourite_grid::{GridShape, place_at};
@@ -181,34 +178,8 @@ impl WindowModel {
 
 /// Follows the pointer through the window while a tile is pressed.
 pub fn tile_follow(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (pressed, waiting) = model.update(cx, |model, _| (model.tile_drags.press.is_some(), model.settle_tiles()));
-    if waiting {
+    if model.update(cx, |model, _| model.settle_tiles()) {
         window.request_animation_frame();
     }
-    let watch = model.clone();
-    let follow = canvas(
-        |_, _, _| (),
-        move |_, _, window, _| {
-            if !pressed {
-                return;
-            }
-            let moving = watch.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
-                    let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-                    moving.update(cx, |model, cx| model.drag_tile(x, y, cx));
-                }
-            });
-            let letting_go = watch.clone();
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-                    letting_go.update(cx, |model, cx| model.drop_tile(x, y, cx));
-                }
-            });
-        },
-    )
-    .absolute()
-    .size_0();
-    div().child(follow).into_any_element()
+    crate::row_drag::follow_drag(model, |model| model.tile_drags.press.is_some(), WindowModel::drag_tile, WindowModel::drop_tile)
 }

@@ -126,12 +126,16 @@ pub fn with_hover_card(
     let bounds = window.use_keyed_state((id.clone(), "bounds"), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>)));
     let bounds = bounds.read(cx).clone();
     let record = bounds.clone();
+    let scrolling = model.clone();
     let (model, tab_id) = (model.clone(), tab_id.to_owned());
     div()
         .id(id)
         .relative()
         .child(element)
         .child(canvas(move |b, _, _| record.set(Some(b)), |_, (), _, _| {}).absolute().inset_0())
+        // The card is in window coordinates. Never leave it floating over
+        // another tab when its owner scrolls away.
+        .on_scroll(move |_, _, cx| scrolling.update(cx, |model, cx| model.close_hover_card(cx)))
         .on_hover(move |over, _, cx| {
             let anchor = bounds.get().map(|b| Rect {
                 x: f64::from(f32::from(b.origin.x)),
@@ -166,23 +170,15 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
     let title = tab_title(&tab, "New Tab");
     let address = tab.display_url.clone().unwrap_or_else(|| tab.url.clone());
     let page = !tab.url.is_empty() && !["about:", "chrome:", "merlin:"].iter().any(|s| tab.url.starts_with(s));
-    let viewport = window.viewport_size();
-    let (bounds_w, bounds_h) = (f32::from(viewport.width), f32::from(viewport.height));
-    let width = geometry::HOVER_CARD;
+    // Place the measured card, including a wrapped title and any extra
+    // status lines. Keep actions reachable at the bottom of the sidebar.
     let margin = Space::Sm.value();
+    let width = geometry::HOVER_CARD.min(f32::from(window.viewport_size().width) - 2.0 * margin);
     let anchor = card.anchor;
-    let left = match card.side {
-        CardSide::Right => (anchor.x + anchor.width) as f32 + margin,
-        CardSide::Below => (anchor.x as f32).max(margin),
-    }
-    .min(bounds_w - width - margin);
-    let wanted = match card.side {
-        CardSide::Right => anchor.y as f32 - Space::Xs.value(),
-        CardSide::Below => (anchor.y + anchor.height) as f32 + Space::Xs.value(),
+    let (left, top) = match card.side {
+        CardSide::Right => ((anchor.x + anchor.width) as f32 + margin, anchor.y as f32 - Space::Xs.value()),
+        CardSide::Below => (anchor.x as f32, (anchor.y + anchor.height) as f32 + Space::Xs.value()),
     };
-    // The card's own height isn't known before it is laid out; keep it
-    // from starting too low to fit a typical card.
-    let top = wanted.min(bounds_h - geometry::HOVER_CARD / 2.0 - margin).max(margin);
     let act = |model: &Entity<WindowModel>, run: CardAction| {
         let model = model.clone();
         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -199,7 +195,7 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
     };
     let id = tab.id.clone();
     let mut actions =
-        div().flex().flex_row().items_center().gap_t(Space::Xs).mt(pt(Space::Xs.value())).ml(pt(-Space::Xs.value()));
+        div().flex().flex_row().flex_wrap().items_center().gap_t(Space::Xs).mt(pt(Space::Xs.value())).ml(pt(-Space::Xs.value()));
     if away {
         let id = id.clone();
         actions = actions.child(button("home", "Back to pinned page", "arrow.uturn.backward").on_click(act(
@@ -280,7 +276,11 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
         .flex()
         .flex_col()
         .gap(pt(Space::Hair.value()))
-        .child(spoken(text(title.clone(), TextVariant::BodyStrong, None, &theme).line_clamp(2), "card-title", title))
+        .child(spoken(
+            text(title.clone(), TextVariant::BodyStrong, None, &theme).line_clamp(2).overflow_hidden(),
+            "card-title",
+            title,
+        ))
         .when(page && !address.is_empty(), |card| {
             card.child(spoken(
                 text(address.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme).truncate(),
@@ -303,16 +303,18 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
         })
         .child(actions);
     Some(
-        div()
-            .id("hover-card")
-            .absolute()
-            .left(pt(left))
-            .top(pt(top))
-            .w(pt(width))
-            .opacity(shown as f32)
-            .occlude()
-            .on_hover(move |over, _, cx| hold.update(cx, |model, cx| model.hold_hover_card(*over, cx)))
-            .child(body)
+        gpui::anchored()
+            .position(gpui::point(pt(left), pt(top)))
+            .snap_to_window_with_margin(pt(margin))
+            .child(
+                div()
+                    .id("hover-card")
+                    .w(pt(width))
+                    .opacity(shown as f32)
+                    .occlude()
+                    .on_hover(move |over, _, cx| hold.update(cx, |model, cx| model.hold_hover_card(*over, cx)))
+                    .child(body),
+            )
             .into_any_element(),
     )
 }

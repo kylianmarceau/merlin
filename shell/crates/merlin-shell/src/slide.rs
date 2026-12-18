@@ -107,7 +107,14 @@ pub fn space_slide(
     }
     let span = width.max(1.0);
     let view = SlideView { x: x as f32, opacity: (1.0 - (x.abs() / span)).clamp(0.0, 1.0) as f32, hint };
-    let child = div().relative().size_full().child(draw(&view, window, cx)).children(space_hint(&view, width as f32, window, cx));
+    // Clip only during a slide. At rest the joined tab's ears must extend
+    // past the lane to meet the toolbar.
+    let child = div()
+        .relative()
+        .size_full()
+        .when(view.x != 0.0, |slide| slide.overflow_hidden())
+        .child(draw(&view, window, cx))
+        .children(space_hint(&view, width as f32, window, cx));
     let (slide, model) = (state.clone(), model.clone());
     let on_swipe = Rc::new(move |swipe: Swipe, window: &mut Window, cx: &mut App| {
         let spaces = prefs::get(cx).spaces.clone();
@@ -173,6 +180,7 @@ fn space_hint(view: &SlideView, width: f32, window: &mut Window, cx: &mut App) -
         .items_center()
         .gap(pt(space::XS))
         .h(pt(geometry::SPACE_BUTTON))
+        .max_w(pt((width - 2.0 * space::XS).max(0.0)))
         .px(pt(space::SM))
         .radius(Radius::Pill)
         .fill(Role::TabActive, &theme)
@@ -180,7 +188,7 @@ fn space_hint(view: &SlideView, width: f32, window: &mut Window, cx: &mut App) -
         .border_color(merlin_ui::style::color(theme.colors.get(Role::TabActiveBorder)))
         .child(space_icon(&icon, Role::IconSecondary, IconSize::Small, &theme, window, cx))
         .child(spoken(
-            text(name.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme).whitespace_nowrap(),
+            text(name.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme).min_w_0().truncate(),
             "space-hint",
             name,
         ));

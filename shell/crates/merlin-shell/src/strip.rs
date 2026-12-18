@@ -73,12 +73,22 @@ pub const METRICS: StripMetrics = StripMetrics {
 
 /// What the strip remembers between frames: whether the pointer is on it,
 /// and the cells a close is holding the widths for.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Memory {
     inside: bool,
     hold: usize,
     count: usize,
     cells: usize,
+    selection: Option<(String, Slot, f32)>,
+}
+
+/// Keep the selected cell and its curved edge inside the scrolled lane.
+/// The extra ear on the left is outside the tab coordinates.
+fn reveal_tab(scroll: f32, lane: f32, end: f32, slot: Slot) -> f32 {
+    let spare = (lane - slot.width).max(0.0);
+    let margin = EAR.min(spare);
+    let first = (slot.x + slot.width + margin - lane).min(slot.x);
+    scroll.clamp(first, slot.x).clamp(0.0, (end + EAR - lane).max(0.0))
 }
 
 /// The tab's name for assistive technology and tests, as React gave it.
@@ -118,7 +128,7 @@ pub fn tab_strip(
     let private = snapshot.private;
     let has_spaces = state.state().active_space.is_some();
     let memory = window.use_keyed_state("strip-memory", cx, |_, _| Memory::default());
-    let remembered = *memory.read(cx);
+    let remembered = memory.read(cx).clone();
     // The space showing sits at the end, before downloads.
     let chip = if floating { 0.0 } else { crate::spaces::space_chip_width(model, window, cx) };
     let chip_room = if chip > 0.0 { chip + space::XS * 2.0 } else { 0.0 };
@@ -165,6 +175,25 @@ pub fn tab_strip(
         .use_keyed_state(SharedString::from(format!("strip-lane-scroll-{floating}")), cx, |_, _| ScrollHandle::new())
         .read(cx)
         .clone();
+    // Reveal once when the selection or its layout changes. Scrolling away
+    // to browse other tabs must survive the next redraw.
+    if drag.is_none() {
+        let selection = active_id.as_ref().and_then(|id| {
+            // Keep both sides of a split together whenever the lane fits them.
+            let slot = joined.filter(|slot| slot.width <= layout.lane).or_else(|| layout.slots.get(id).copied())?;
+            Some((id.clone(), slot, layout.lane))
+        });
+        if selection != remembered.selection {
+            let scroll = match &selection {
+                Some((_, slot, _)) if layout.scrolls => {
+                    reveal_tab(-f32::from(lane_scroll.offset().x), layout.lane, layout.end, *slot)
+                }
+                _ => 0.0,
+            };
+            lane_scroll.set_offset(point(pt(-scroll), pt(0.0)));
+            memory.update(cx, |memory, _| memory.selection = selection);
+        }
+    }
     let shown = if layout.scrolls {
         merlin_state::visible_rows::band(-f32::from(lane_scroll.offset().x) - EAR, layout.lane + EAR)
     } else {
@@ -262,7 +291,7 @@ pub fn tab_strip(
                 )))
                 .children(
                     (!floating)
-                        .then(|| crate::spaces::space_chip(model, window, cx))
+                        .then(|| crate::spaces::space_chip(model, chip, window, cx))
                         .flatten()
                         .map(|chip| div().h(pt(geometry::STRIP)).flex().items_center().mx(pt(space::XS)).child(chip)),
                 )
@@ -351,6 +380,7 @@ fn tabs_drawn(
                 pinned: item.pinned,
                 split_side: split && i > 0,
                 drag_fill: fill,
+                reordering: drawn.drag.is_some_and(StripDrag::following),
                 lifted: dragging.is_some_and(|d| d.out && d.tab_id == tab.id),
                 pill: drawn.floating && active,
             };
@@ -416,33 +446,35 @@ fn group_chip(model: &Entity<WindowModel>, chip: &Chip, theme: &Theme, window: &
     let hovered = interaction.hovered(cx);
     let name = group_title(group).to_owned();
     let (toggle, group_id) = (model.clone(), group.id.clone());
-    let button =
-        div()
-            .id(id)
-            .role(gpui::Role::Button)
-            .aria_label(format!("{name} group"))
-            .h(pt(geometry::CONTROL))
-            .radius(Radius::Control)
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .gap(pt(space::XS + space::HAIR))
-            .when(!group.title.is_empty(), |chip| chip.pad_x(Space::Sm))
-            .fill(if hovered { Role::TabHoverInset } else { Role::FillTransparent }, theme)
-            .child(div().size(pt(geometry::DOT)).radius(Radius::Pill).fill(group_role(group.color), theme))
-            .when(!group.title.is_empty(), |chip| {
-                chip.child(
-                    div().min_w_0().overflow_hidden().whitespace_nowrap().child(
-                        text(group.title.clone(), TextVariant::Label, Some(Role::TabText), theme).weight(Weight::Semibold),
-                    ),
-                )
-            })
-            .on_click(move |_, _, cx| {
-                toggle.update(cx, |model, cx| {
-                    model.toggle_group(group_id.clone(), cx);
-                });
+    let button = div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(format!("{name} group"))
+        .aria_expanded(!group.collapsed)
+        .w_full()
+        .h(pt(geometry::CONTROL))
+        .radius(Radius::Control)
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(pt(space::XS + space::HAIR))
+        .when(!group.title.is_empty(), |chip| chip.pad_x(Space::Sm))
+        .fill(if hovered { Role::TabHoverInset } else { Role::FillTransparent }, theme)
+        .child(div().flex_none().size(pt(geometry::DOT)).radius(Radius::Pill).fill(group_role(group.color), theme))
+        .when(!group.title.is_empty(), |chip| {
+            chip.child(
+                text(group.title.clone(), TextVariant::Label, Some(Role::TabText), theme)
+                    .weight(Weight::Semibold)
+                    .min_w_0()
+                    .truncate(),
+            )
+        })
+        .on_click(move |_, _, cx| {
+            toggle.update(cx, |model, cx| {
+                model.toggle_group(group_id.clone(), cx);
             });
+        });
     let (menu_model, menu_group) = (model.clone(), group.id.clone());
     let button = context_menu(interaction.wire(button, true), move |_, cx| {
         menu_model.update(cx, |model, cx| model.group_menu(menu_group.clone(), cx));
@@ -471,10 +503,19 @@ struct Marks<'a> {
     split_side: bool,
     /// Followed along the strip: raised, with a fill of its own.
     drag_fill: Option<gpui::Hsla>,
+    /// Other cells slide aside while one follows the pointer.
+    reordering: bool,
     /// Pulled out of the tabs: it fades while the page shows where it can go.
     lifted: bool,
     /// The active tab drawn as a white pill, when there is no toolbar for it to join.
     pill: bool,
+}
+
+/// A narrow tab with both sound and close actions can have less than a
+/// letter's width left. Keep the buttons and drop the title in that case.
+fn title_fits(width: f32, trailing: f32) -> bool {
+    let start = geometry::STRIP_LABEL_INSET + geometry::FAVICON + geometry::STRIP_LABEL_GAP;
+    width >= geometry::STRIP_TAB_TITLE_MIN && width - start - trailing >= geometry::STRIP_TITLE_FADE_MIN * 2.0
 }
 
 #[allow(clippy::too_many_arguments, reason = "a tab's facts, each read once")]
@@ -494,10 +535,12 @@ fn strip_tab(
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
     let reduce = theme.reduce_motion;
-    let wash = use_eased((id.clone(), "wash"), !active && hovered && !dragging, reduce, window, cx);
-    // It slides to its place as the tabs reflow, and follows the pointer at once.
-    let x = use_spring((id.clone(), "x"), spring::slide(), f64::from(slot.x), reduce || dragging, window, cx) as f32;
-    let width = use_spring((id.clone(), "w"), spring::slide(), f64::from(slot.width), reduce || dragging, window, cx) as f32;
+    let wash = use_eased((id.clone(), "wash"), !active && hovered && !dragging, reduce || active, window, cx);
+    // On selection, pinning and resize, use exactly the same geometry for
+    // the content, hit area, dock and joined outline on every frame.
+    let snap = reduce || dragging || !marks.reordering;
+    let x = use_spring((id.clone(), "x"), spring::slide(), f64::from(slot.x), snap, window, cx) as f32;
+    let width = slot.width;
     let there = use_presence((id.clone(), "there"), !marks.lifted, presence::FADE, reduce, window, cx).unwrap_or(0.0);
     let title = tab_title(tab, "New Tab");
     let icon_only = pinned || (!active && slot.width < geometry::STRIP_TAB_TITLE_MIN);
@@ -506,6 +549,7 @@ fn strip_tab(
     let muted = tab.muted == Some(true);
     let show_sound = !pinned && if muted { hovered } else { tab.audible };
     let trailing = geometry::STRIP_CLOSE_INSET + (usize::from(show_sound) + usize::from(close_on)) as f32 * geometry::ICON_BUTTON;
+    let show_title = !icon_only && title_fits(width, trailing);
     let (url, tone) = {
         let state = model.read(cx).state();
         let key = tab.favicon.as_deref().unwrap_or_default();
@@ -522,16 +566,25 @@ fn strip_tab(
         .flex_row()
         .items_center()
         .gap(pt(geometry::STRIP_LABEL_GAP))
-        .map(|row| if icon_only { row.justify_center() } else { row.pl(pt(geometry::STRIP_LABEL_INSET)).pr(pt(trailing)) })
+        .map(|row| {
+            if show_title {
+                row.pl(pt(geometry::STRIP_LABEL_INSET)).pr(pt(trailing))
+            } else if close_on || show_sound {
+                row.pr(pt(trailing)).justify_center()
+            } else {
+                row.justify_center()
+            }
+        })
         .child(
             div()
+                .flex_none()
                 .size(pt(geometry::FAVICON))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(Favicon::new(tab.clone(), url, tone).busy(tab.loading && !active).badges(true)),
         )
-        .when(!icon_only, |row| {
+        .when(show_title, |row| {
             row.child(
                 div()
                     .flex_1()
@@ -605,7 +658,7 @@ fn strip_tab(
         .child(
             face(face_inset)
                 .fill(if pressed { Role::TabPressed } else { Role::TabHoverInset }, theme)
-                .opacity(if pressed && !dragging { 1.0 } else { wash as f32 }),
+                .opacity(if pressed && !dragging && !active { 1.0 } else { wash as f32 }),
         )
         // The second side of a split is parted from the first by a hairline.
         .when(split_side, |view| {
@@ -620,7 +673,7 @@ fn strip_tab(
             )
         })
         .child(body)
-        .when(!icon_only, |view| {
+        .when(close_on || show_sound, |view| {
             view.child(
                 div()
                     .absolute()
@@ -638,20 +691,22 @@ fn strip_tab(
     // After the press wiring, which keeps a press from reaching the window's
     // drag region beneath, so this handler runs first.
     let key = marks.key.to_owned();
-    let tab_view = interaction.wire(tab_view, true).on_mouse_down(MouseButton::Left, move |event, _, cx| {
-        pick.update(cx, |model, cx| {
-            // Held and moved, it is dragged (`strip_drag`); drawn again so that follows from here.
-            model.press_strip_tab(key.clone(), tab_id.clone(), f32::from(event.position.x), f32::from(event.position.y));
-            cx.notify();
-            model.close_hover_card(cx);
-            if !was_active {
-                model.activate_tab(tab_id.clone(), cx);
-            }
-        });
-    });
+    let tab_view = crate::sidebar::wire_tab(tab_view, &interaction, model, &tab.id, window, cx).on_mouse_down(
+        MouseButton::Left,
+        move |event, _, cx| {
+            pick.update(cx, |model, cx| {
+                // Held and moved, it is dragged (`strip_drag`); drawn again so that follows from here.
+                model.press_strip_tab(key.clone(), tab_id.clone(), f32::from(event.position.x), f32::from(event.position.y));
+                cx.notify();
+                model.close_hover_card(cx);
+                if !was_active {
+                    model.activate_tab(tab_id.clone(), cx);
+                }
+            });
+        },
+    );
     let tab_view = context_menu(tab_view, move |_, cx| {
         menu_model.update(cx, |model, cx| {
-            model.close_hover_card(cx);
             model.tab_menu(menu_tab.clone(), cx);
         });
     });

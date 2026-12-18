@@ -9,10 +9,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Styled, Window, canvas, div,
-};
+use gpui::{AnyElement, App, Context, Entity, Window};
 use merlin_macos::system::{Haptic, haptic};
 use merlin_protocol::{Call, Tab};
 use merlin_state::drags::{DragEnd, Tick};
@@ -153,37 +150,13 @@ impl WindowModel {
 
 /// Follows the pointer through the window while a strip tab is pressed.
 pub fn strip_follow(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (pressed, waiting) = {
-        let model = model.read(cx);
-        (model.strip_drags.press.is_some(), model.strip_waiting())
-    };
-    if waiting {
+    if model.read(cx).strip_waiting() {
         window.request_animation_frame();
     }
-    let watch = model.clone();
-    let follow = canvas(
-        |_, _, _| (),
-        move |_, _, window, _| {
-            if !pressed {
-                return;
-            }
-            let moving = watch.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
-                    let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-                    moving.update(cx, |model, cx| model.drag_strip_tab(x, y, cx));
-                }
-            });
-            let letting_go = watch.clone();
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-                    letting_go.update(cx, |model, cx| model.drop_strip_tab(x, y, cx));
-                }
-            });
-        },
+    crate::row_drag::follow_drag(
+        model,
+        |model| model.strip_drags.press.is_some(),
+        WindowModel::drag_strip_tab,
+        WindowModel::drop_strip_tab,
     )
-    .absolute()
-    .size_0();
-    div().child(follow).into_any_element()
 }

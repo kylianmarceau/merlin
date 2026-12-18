@@ -179,7 +179,7 @@ pub fn place_tooltip(frame: Frame, size: (f32, f32), bounds: (f32, f32)) -> (f32
     let below = frame.y + frame.height + gap;
     let top = if below + size.1 > bounds.1 - space::SM { frame.y - gap - size.1 } else { below };
     let left = (frame.x + frame.width / 2.0 - size.0 / 2.0).min(bounds.0 - size.0 - space::SM).max(space::SM);
-    (left, top)
+    (left, top.max(space::SM))
 }
 
 fn line_width(content: &SharedString, size: f32, weight: FontWeight, window: &Window) -> f32 {
@@ -233,13 +233,18 @@ pub fn tooltip_layer(bounds: (f32, f32), suppress: bool, window: &mut Window, cx
     let label = font::size::LABEL;
     let mut width = line_width(&spec.text, label, FontWeight(font::weight::REGULAR), window);
     if !spec.keys.is_empty() {
-        width += space::SM + spec.keys.len() as f32 * (cap + space::HAIR);
+        width += space::SM + (spec.keys.len() - 1) as f32 * space::HAIR;
+        for key in &spec.keys {
+            let text = line_width(key, font::size::CAPTION, FontWeight(font::weight::SEMIBOLD), window);
+            width += cap.max(text + 2. * (space::XS + geometry::HAIRLINE));
+        }
     }
     if let Some(detail) = &spec.detail {
         width = width.max(line_width(detail, font::size::CAPTION, FontWeight(font::weight::REGULAR), window));
     }
-    let width = (width + pad_x * 2.0 + 1.0).min(geometry::TOOLTIP);
-    let height = pad_y * 2.0
+    let limit = geometry::TOOLTIP.min((bounds.0 - 2. * space::SM).max(0.));
+    let width = (width + 2. * (pad_x + geometry::HAIRLINE)).ceil().min(limit);
+    let height = (pad_y + geometry::HAIRLINE) * 2.0
         + font::line::LABEL.max(if spec.keys.is_empty() { 0.0 } else { cap })
         + spec.detail.as_ref().map_or(0.0, |_| font::line::CAPTION);
     let (left, top) = place_tooltip(frame, (width, height), bounds);
@@ -256,7 +261,7 @@ pub fn tooltip_layer(bounds: (f32, f32), suppress: bool, window: &mut Window, cx
             spec.text.clone(),
         ))
         .when(!spec.keys.is_empty(), |line| {
-            line.child(div().flex().flex_row().gap_t(Space::Hair).children(spec.keys.iter().cloned().map(KeyCap)))
+            line.child(div().flex_none().flex().flex_row().gap_t(Space::Hair).children(spec.keys.iter().cloned().map(KeyCap)))
         });
     let bubble = Panel::new()
         .fill(Role::SurfacePopoverSolid)
@@ -268,11 +273,9 @@ pub fn tooltip_layer(bounds: (f32, f32), suppress: bool, window: &mut Window, cx
         .children(spec.detail.map(|detail| {
             spoken(text(detail.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme), "tooltip-detail", detail)
         }));
-    gpui::deferred(
-        div().absolute().left(pt(left)).top(pt(top)).max_w(pt(geometry::TOOLTIP)).opacity(opacity as f32).child(bubble),
-    )
-    .with_priority(crate::surface::Level::Activity.order() as usize + 1)
-    .into_any_element()
+    gpui::deferred(div().absolute().left(pt(left)).top(pt(top)).max_w(pt(limit)).opacity(opacity as f32).child(bubble))
+        .with_priority(crate::surface::Level::Activity.order() as usize + 1)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -290,5 +293,7 @@ mod tests {
         let (left, top) = place_tooltip(low, (80.0, 26.0), window);
         assert_eq!(left, 800.0 - 80.0 - space::SM);
         assert_eq!(top, 570.0 - space::XS - space::HAIR - 26.0);
+        let tiny = (100., 50.);
+        assert_eq!(place_tooltip(control, (80., 36.), tiny).1, space::SM);
     }
 }

@@ -146,7 +146,8 @@ pub mod geometry {
     pub const SWITCHER_THUMB: f32 = 110.0;
     pub const ARROW_WIDTH: f32 = 20.0;
     pub const ARROW_HEIGHT: f32 = 9.0;
-    pub const ARROW_GAP: f32 = 1.0;
+    /// Keep the tip clear of the active control's border and hover fill.
+    pub const ARROW_GAP: f32 = 5.0;
     pub const POPOVER_MARGIN: f32 = 8.0;
     pub const PANEL_ROW_INSET: f32 = 6.0;
     pub const PANEL_ROW_PADDING: f32 = 10.0;
@@ -301,8 +302,7 @@ pub mod settings_geometry {
     pub const ARROW: f32 = 16.0;
     pub const ARROW_BUTTON: f32 = 35.0;
     pub const SWITCH_WIDTH: f32 = 36.0;
-    pub const THUMB_WIDTH: f32 = 21.0;
-    pub const THUMB_HEIGHT: f32 = 13.0;
+    pub const SWITCH_HEIGHT: f32 = 20.0;
 }
 pub mod settings_palette {
     #[allow(unused_imports)]

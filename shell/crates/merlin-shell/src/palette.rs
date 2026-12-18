@@ -4,7 +4,7 @@
 //! (`palette/CommandDialog.tsx`): one Merlin command typed in, as from the
 //! app menu, in the same place.
 
-use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, ScrollHandle, Window, div, point, prelude::*, px};
+use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, Window, div, prelude::*};
 use merlin_protocol::vocabulary::PaletteKey;
 use merlin_protocol::{Call, CommandPalette};
 use merlin_state::store::Panel;
@@ -13,7 +13,8 @@ use merlin_theme::Role;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::feedback::Refusals;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
-use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer};
+use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint};
+use merlin_ui::rows::selection_scroll;
 use merlin_ui::rule::KeyCap;
 use merlin_ui::style::{pt, text, theme};
 
@@ -31,8 +32,6 @@ pub struct Palette {
     /// replace typing.
     echoed: String,
     draft: Option<String>,
-    selected: Option<usize>,
-    list: ScrollHandle,
     refusals: Refusals,
     command_open: bool,
 }
@@ -54,8 +53,6 @@ impl Palette {
             shown: None,
             echoed: String::new(),
             draft: None,
-            selected: None,
-            list: ScrollHandle::new(),
             refusals: Refusals::default(),
             command_open: false,
         }
@@ -145,11 +142,7 @@ impl Palette {
         // A command it doesn't know, or one that failed, shakes the bar.
         self.refusals.see(Some(palette.error.as_str()));
         let selected = palette.selected.max(0.0) as usize;
-        if self.selected != Some(selected) {
-            self.selected = Some(selected);
-            let top = selected.saturating_sub(3) as f32 * geometry::PALETTE_ROW;
-            self.list.set_offset(point(px(0.0), px(-top)));
-        }
+        let list = selection_scroll("palette-selection", (selected < palette.rows.len()).then_some(selected), window, cx);
         let theme = theme(cx);
         let revision = model.read(cx).snapshot().map_or(0.0, |s| s.revision);
         let rows: Vec<AnyElement> = palette
@@ -169,7 +162,7 @@ impl Palette {
                 if !row.keys.is_empty() {
                     item = item.keys(row.keys.clone());
                 }
-                div().pl(pt(row.indent.clamp(0.0, 5.0) as f32 * space::MD)).child(item).into_any_element()
+                div().flex_none().pl(pt(row.indent.clamp(0.0, 5.0) as f32 * space::MD)).child(item).into_any_element()
             })
             .collect();
         let status = if palette.status.is_empty() { "No matching commands".to_owned() } else { palette.status.clone() };
@@ -178,15 +171,17 @@ impl Palette {
             div().p(pt(space::MD)).child(text(status, merlin_ui::style::TextVariant::Body, Some(Role::TextSecondary), &theme))
         });
         let error = (!palette.error.is_empty()).then(|| {
-            div().px(pt(space::LG + space::XS)).pt(pt(space::MD)).child(text(
-                palette.error.clone(),
-                merlin_ui::style::TextVariant::Body,
-                Some(Role::TextDanger),
-                &theme,
-            ))
+            div()
+                .id("palette-error")
+                .max_h(pt(geometry::PALETTE_INPUT))
+                .overflow_y_scroll()
+                .px(pt(space::LG + space::XS))
+                .pt(pt(space::MD))
+                .child(text(palette.error.clone(), merlin_ui::style::TextVariant::Body, Some(Role::TextDanger), &theme))
         });
         let trailing = (!palette.prompt.is_empty() && !palette.placeholder.is_empty())
             .then(|| KeyCap(palette.prompt.clone().into()).into_any_element());
+        let move_hint = (!palette.rows.is_empty()).then(|| popup_hint("↑↓", "Move".into(), &theme).into_any_element());
         let cancel = model.clone();
         let label = if palette.prompt.is_empty() { "Commands".to_owned() } else { palette.prompt.clone() };
         CenteredPopup::new("palette", label, height, move |_, cx| {
@@ -200,7 +195,8 @@ impl Palette {
         .child(
             div()
                 .id("palette-list")
-                .track_scroll(&self.list)
+                .track_scroll(&list)
+                .min_h_0()
                 .overflow_y_scroll()
                 .max_h(pt(geometry::POPUP_LIST))
                 .p(pt(space::SM))
@@ -210,7 +206,7 @@ impl Palette {
                 .children(rows)
                 .children(empty),
         )
-        .child(popup_footer("Open", Vec::new(), &theme))
+        .child(popup_footer("Open", move_hint.into_iter().collect(), &theme))
         .into_any_element()
     }
 

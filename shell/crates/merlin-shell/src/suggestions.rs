@@ -3,7 +3,7 @@
 //! the field, joined to it, as Dia's command bar grows out of it, while the
 //! field and its text hold still.
 
-use gpui::{AnyElement, App, Entity, ParentElement, Styled, Window, div, prelude::*};
+use gpui::{AnyElement, App, Entity, ParentElement, Window, prelude::*};
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::omnibox::{SearchOwner, current_suggestions, row_highlighted};
 use merlin_state::store::{AnchorName, Panel};
@@ -11,8 +11,8 @@ use merlin_theme::motion::{curve, duration};
 use merlin_theme::tokens::{geometry, radius, space};
 use merlin_ui::motion::{use_since, use_tween};
 use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, place_popover};
-use merlin_ui::rows::MenuRow;
-use merlin_ui::style::{pt, theme};
+use merlin_ui::rows::{MenuRow, selection_scroll};
+use merlin_ui::style::theme;
 
 use crate::model::WindowModel;
 
@@ -83,6 +83,9 @@ pub fn suggestions(
         use_tween("suggestions-unfold", if open { 1.0 } else { 0.0 }, duration::GROW, curve::EXPO_OUT, reduce, window, cx);
     let (left, right) = dropdown.joined.unwrap_or((true, true));
     let closing = model.clone();
+    let selected =
+        dropdown.items.iter().enumerate().position(|(index, item)| row_highlighted(omnibox.as_ref(), index, item.default, stale));
+    let scroll = selection_scroll("address-suggestion-scroll", selected, window, cx);
     let rows: Vec<AnyElement> = dropdown
         .items
         .iter()
@@ -97,7 +100,7 @@ pub fn suggestions(
             let mut row = MenuRow::new(("suggestion", index), label)
                 .icon(icon(item.kind))
                 .disabled(stale)
-                .selected(row_highlighted(omnibox.as_ref(), index, item.default, stale))
+                .selected(selected == Some(index))
                 .on_click(move |_, window, cx| {
                     if !pending {
                         opener(&index, window, cx);
@@ -110,7 +113,6 @@ pub fn suggestions(
         })
         .collect();
     let natural = dropdown.items.len() as f32 * geometry::PANEL_ROW;
-    let list = div().overflow_hidden().when(unfold < 1.0, |list| list.max_h(pt(natural * unfold as f32))).children(rows);
     Popover::new("suggestions", "Suggestions", open, dropdown.anchor, dropdown.bounds, move |_, _, cx| {
         closing.update(cx, |model, cx| model.stop_suggesting(cx));
     })
@@ -119,6 +121,7 @@ pub fn suggestions(
     .menu()
     .corner_radius(radius::POPOVER)
     .width(dropdown.width)
-    .child(list)
+    .joined_list(scroll, (unfold < 1.0).then_some(natural * unfold as f32))
+    .children(rows)
     .into_any_element()
 }

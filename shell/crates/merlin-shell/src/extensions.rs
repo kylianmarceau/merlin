@@ -13,7 +13,7 @@ use merlin_ui::controls::Toggle;
 use merlin_ui::feedback::{NoticeTone, notice, spinner};
 use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, auto_placement};
 use merlin_ui::rows::{MenuTextButton, PopoverRow, menu_section, menu_separator, popover_body};
-use merlin_ui::style::{Space, TextVariant, Tokens, pt, text, theme};
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 
 use crate::model::WindowModel;
 
@@ -159,8 +159,10 @@ pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: 
             let mut row = PopoverRow::new(gpui::ElementId::Name(format!("extension-{}", ext.id).into()), ext.name.clone())
                 .detail(detail)
                 .tones(if ext.enabled { Role::TextPrimary } else { Role::TextSecondary }, Role::TextSecondary)
-                .trailing(toggle);
-            if ext.enabled && has_action {
+                .trailing(
+                    div().flex_none().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(toggle),
+                );
+            if ext.enabled && has_action && !busy {
                 let (run_model, id) = (model.clone(), ext.id.clone());
                 row = row.on_click(move |_, _, cx| run_model.update(cx, |model, cx| model.run_extension(id.clone(), cx)));
             }
@@ -201,15 +203,14 @@ pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: 
 /// An extension's own popup page, in place under its toolbar button.
 /// Chromium sizes the page to its content; the popover follows. It stays
 /// covered until its first load so it does not visibly resize.
-pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, _window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
     let popup = model.read(cx).snapshot().and_then(|s| s.extension_popup.clone());
     let open = popup.is_some() && model.read(cx).shown_popover() == Some(PopoverLayer::ExtensionPopup);
     let (anchor, bounds, placement) = anchor_and_bounds(model.read(cx));
     let close = model.clone();
-    let shown = merlin_ui::motion::use_latest("extension-popup-shown", popup.clone(), window, cx);
-    let width = shown.as_ref().map_or(0.0, |p| p.width as f32) + geometry::HAIRLINE * 2.0;
-    let label = shown.as_ref().map_or("Extension".to_owned(), |p| p.name.clone());
+    let width = popup.as_ref().map_or(0.0, |p| p.width as f32) + geometry::HAIRLINE * 2.0;
+    let label = popup.as_ref().map_or("Extension".to_owned(), |p| p.name.clone());
     let mut popover = Popover::new("extension-popup", label, open, anchor, bounds, move |_, _, cx| {
         close.update(cx, |model, cx| model.close_popover(cx));
     })
@@ -217,14 +218,16 @@ pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, wi
     .width(width)
     .look(PopoverLook::Flush);
     if let (true, Some(popup)) = (open, popup) {
-        let (w, h) = (popup.width as f32, popup.height as f32);
+        let radius = pt(Radius::Card.value() - geometry::HAIRLINE);
         popover = popover.child(
             div()
                 .id("extension-popup-page")
                 .aria_label(popup.name.clone())
                 .relative()
-                .w(pt(w))
-                .h(pt(h))
+                .w_full()
+                .h(pt(popup.height as f32))
+                .rounded(radius)
+                .overflow_hidden()
                 .fill(Role::ContentBackground, &theme)
                 .children(page.map(|page| div().absolute().inset_0().child(page)))
                 .when(!popup.ready, |slot| {
@@ -232,6 +235,7 @@ pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, wi
                         div()
                             .absolute()
                             .inset_0()
+                            .rounded(radius)
                             .fill(Role::ContentBackground, &theme)
                             .flex()
                             .items_center()

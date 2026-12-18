@@ -91,7 +91,13 @@ pub fn overlay(
             let icon = || Favicon::new(tab.clone(), state.favicons.get(key).cloned(), state.icon_tones.get(key).copied());
             let preview = match images.get(id) {
                 Some(Some(image)) => {
-                    img(ImageSource::Render(image.clone())).size_full().object_fit(ObjectFit::Cover).into_any_element()
+                    // The parent's overflow mask is rectangular. Round the
+                    // image itself to match the empty preview underneath.
+                    img(ImageSource::Render(image.clone()))
+                        .size_full()
+                        .radius(Radius::Sm)
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element()
                 }
                 _ => icon().large(true).into_any_element(),
             };

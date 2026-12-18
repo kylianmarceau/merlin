@@ -179,6 +179,62 @@ fn clickable_popover_rows_draw_and_respond(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn downloads_header_and_footer_stay_inside_the_bubble(cx: &mut TestAppContext) {
+    use merlin_theme::tokens::geometry;
+    use merlin_ui::popover::{Frame, Popover};
+    use merlin_ui::rows::{MenuTextButton, PopoverRow, menu_section, menu_separator};
+
+    for above in [true, false] {
+        let (_, cx) = harness(cx, above, |above, _| {
+            let theme = Theme::default();
+            let button = Frame::new(764.0, if above { 548.0 } else { 8.0 }, 28.0, 28.0);
+            let clear = MenuTextButton::new("clear", "Clear", |_, _, _| {}).into_any_element();
+            Popover::new("downloads", "Downloads", true, Some(button), (800.0, 600.0), |_, _, _| {})
+                .instant()
+                .child(menu_section("Recent downloads", Some(clear), &theme))
+                .child(PopoverRow::new("row", "invoice.pdf").detail("2 KB").on_click(|_, _, _| {}))
+                .child(menu_separator(&theme))
+                .child(MenuTextButton::new("all", "View all downloads", |_, _, _| {}).footer())
+                .into_any_element()
+        });
+        let tree = spoken(cx);
+        let bounds = |label| only(&tree, label).1.bounds().expect("visible row");
+        let (panel, clear, row, footer) =
+            (bounds("Downloads"), bounds("Clear"), bounds("invoice.pdf"), bounds("View all downloads"));
+        let scale = cx.update(|window, _| window.scale_factor());
+        let inset = f64::from(geometry::PANEL_ROW_INSET * scale);
+        let tip = f64::from(geometry::ARROW_HEIGHT * scale);
+        assert!(clear.y0 - panel.y0 >= inset + if above { 0.0 } else { tip });
+        assert!(panel.y1 - footer.y1 >= inset + if above { tip } else { 0.0 });
+        assert!(clear.y1 <= row.y0 && row.y1 <= footer.y0);
+        assert_eq!((row.x0, row.x1), (footer.x0, footer.x1));
+        assert!(row.x0 - panel.x0 >= inset && panel.x1 - row.x1 >= inset);
+    }
+}
+
+#[gpui::test]
+fn a_bookmark_accessory_does_not_activate_the_bookmark(cx: &mut TestAppContext) {
+    use merlin_ui::rows::ListRow;
+
+    let (actions, cx) = harness(cx, Vec::new(), |_, actions| {
+        let edit = actions.clone();
+        ListRow::new("bookmark", "Example")
+            .hover_trailing(Button::new("edit", "Edit bookmark").on_click(move |_, _, _| edit.borrow_mut().push("edit")))
+            .on_click(move |_, _, _| actions.borrow_mut().push("open"))
+            .into_any_element()
+    });
+    let tree = spoken(cx);
+    let bounds = only(&tree, "Edit bookmark").1.bounds().expect("accessory button");
+    let scale = cx.update(|window, _| window.scale_factor());
+    let middle = |a: f64, b: f64| gpui::px((a + b) as f32 / (2.0 * scale));
+    let point = gpui::point(middle(bounds.x0, bounds.x1), middle(bounds.y0, bounds.y1));
+    cx.simulate_mouse_down(point, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_up(point, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(actions.borrow().as_slice(), &["edit"]);
+}
+
+#[gpui::test]
 fn tab_switcher_shows_the_highlight_and_clicks_use_absolute_indices(cx: &mut TestAppContext) {
     use merlin_protocol::{Tab, TabSwitcher};
     use merlin_ui::tab_switcher::{Grid, overlay};

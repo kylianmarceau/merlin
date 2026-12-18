@@ -4,6 +4,7 @@
 
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, StatefulInteractiveElement, Window, div, prelude::*};
 use merlin_protocol::Call;
+use merlin_state::store::AnchorName;
 use merlin_theme::Role;
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::RoundButton;
@@ -74,14 +75,30 @@ impl FindBar {
             }
         };
         let closer = model.clone();
-        let nothing = typed.is_empty() || find.matches == 0.0;
-        let count = (!typed.is_empty()).then(|| {
-            let words =
-                if find.matches > 0.0 { format!("{} of {}", find.ordinal, find.matches) } else { "No matches".to_owned() };
+        let width = model
+            .read(cx)
+            .state()
+            .anchors
+            .get(&AnchorName::Page)
+            .map_or(geometry::FIND_BAR, |area| (area.width as f32 - 2.0 * Space::Lg.value()).clamp(0.0, geometry::FIND_BAR));
+        let compact = width < geometry::FIND_BAR;
+        // Don't show the last query's result count while the page answers.
+        let current = !typed.is_empty() && find.text == typed && find.matches >= 0.0;
+        let nothing = !current || none;
+        let count = current.then(|| {
+            let words = if compact {
+                format!("{}/{}", find.ordinal, find.matches)
+            } else if none {
+                "No matches".to_owned()
+            } else {
+                format!("{} of {}", find.ordinal, find.matches)
+            };
             text(words, TextVariant::Label, Some(if none { Role::TextDanger } else { Role::TextSecondary }), &theme)
                 .weight(Weight::Regular)
-                .whitespace_nowrap()
+                .max_w(gpui::relative(0.35))
+                .truncate()
         });
+        let focus = self.field.focus_handle(cx);
         let capsule = Panel::new().glass(true).radius(Radius::Pill).elevation(Elevation::Popover).child(
             div()
                 .flex()
@@ -91,7 +108,20 @@ impl FindBar {
                 .min_h(pt(geometry::CONTROL_LARGE + Space::Sm.value()))
                 .pl(pt(Space::Lg.value()))
                 .pr(pt(Space::Sm.value()))
-                .child(div().flex_1().min_w_0().overflow_hidden().child(self.field.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .self_stretch()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .overflow_hidden()
+                        .type_style(TextVariant::Body)
+                        .cursor(gpui::CursorStyle::IBeam)
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
+                        .child(self.field.clone()),
+                )
                 .children(count)
                 .child(
                     RoundButton::new("find-previous", "Previous match", "chevron.up")
@@ -120,7 +150,8 @@ impl FindBar {
                 .absolute()
                 .top(pt(Space::Md.value()))
                 .right(pt(Space::Lg.value()))
-                .w(pt(geometry::FIND_BAR))
+                .w(pt(width))
+                .max_w(gpui::relative(0.95))
                 .occlude()
                 .child(shaken)
                 .into_any_element(),

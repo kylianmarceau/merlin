@@ -174,6 +174,10 @@ class DownloadDragTest(MerlinTestCase):
         x, y, w, h = (float(v) for v in self.wait(found, f"{label!r} to be drawn").split())
         return x, y, w, h
 
+    def click(self, label: str) -> None:
+        x, y, w, h = self.frame(label)
+        self.pointer(f"click {x + w / 2} {y + h / 2}")
+
     def drag_out(self, label: str) -> str:
         """Drags the row labelled `label` up past the window's top edge; returns what macOS was handed."""
         x, y, w, h = self.frame(label)
@@ -193,6 +197,32 @@ class DownloadDragTest(MerlinTestCase):
         # A file that's gone from the disk has nothing to hand over.
         self.file("dragged.bin").unlink()
         self.assertEqual(self.drag_out("Open dragged.bin"), "none")
+
+    def test_controls_with_a_long_filename(self):
+        name = "invoice-" + "2026-" * 12 + "download.bin"
+        download, _ = self.start(name)
+        if self.pointer("find View all downloads") == "none":
+            self.click("Downloads")
+        self.frame("Pause")
+        time.sleep(0.3)  # let the popover settle before measuring the controls
+        x, y, w, h = self.frame("Pause")
+        cx, cy, cw, ch = self.frame("Cancel")
+        self.assertLessEqual(x + w, cx)
+        self.assertAlmostEqual(y + h / 2, cy + ch / 2, delta=1)
+        self.assertEqual((w, h), (cw, ch))
+        self.click("Pause")
+        self.status(name, "paused")
+        self.click("Resume")
+        self.status(name, "progress")
+        download.allow()
+        self.status(name, "done")
+        self.frame("Open " + name)
+        self.click("View all downloads")
+        self.frame("Search downloads")
+        self.frame("Open " + name)
+        time.sleep(0.3)  # let the sheet's entrance finish
+        self.click("Close Library")
+        self.wait(lambda: self.pointer("find Search downloads") == "none", "the Library to close")
 
 
 if __name__ == "__main__":

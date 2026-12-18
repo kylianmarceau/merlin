@@ -601,7 +601,7 @@ pub fn use_loading_bar(id: impl Into<ElementId>, loading: bool, reduce: bool, wi
         }
         (bar, moving)
     });
-    if moving || loading {
+    if moving {
         window.request_animation_frame();
     }
     bar

@@ -87,6 +87,7 @@ impl WindowModel {
 
     /// Opens the tab's menu at the pointer and does what is chosen.
     pub fn tab_menu(&mut self, tab_id: String, cx: &mut Context<Self>) {
+        self.close_hover_card(cx);
         let Some(Some(items)) = self.with_menu_facts(&tab_id, cx, |facts| tab_menu(facts, &tab_id)) else { return };
         let this = cx.weak_entity();
         show_menu(

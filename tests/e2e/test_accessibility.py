@@ -94,6 +94,45 @@ class AccessibilityTest(MerlinTestCase):
         self.assert_all_named("the Library")
         self.pointer("key escape")
 
+    def test_settings_link_reveals_the_new_tab(self) -> None:
+        self.pointer("key cmd-,")
+        self.press("Privacy")
+        self.press("Saved passwords")
+        self.wait(lambda: self.browser.active_tab()["url"].endswith("://password-manager/passwords"),
+                  "the password manager tab")
+        self.wait(lambda: not self.drawn("Search Settings") and self.drawn("Address and search"),
+                  "the new tab to be visible without dismissing Settings manually")
+
+    def test_settings_search_reveals_its_row_and_back_restores_the_query(self) -> None:
+        self.pointer("key cmd-,")
+        self.wait(lambda: self.drawn("Search Settings"), "Settings to open")
+        self.press("Search Settings")
+        self.pointer("type hide toolbar")
+        title = "Hide toolbar while scrolling"
+        result = f"{title}, in Appearance"
+        self.wait(lambda: self.drawn(result), "the matching Settings result")
+        self.pointer("key return")
+
+        # Offscreen controls are in the tree too. The selected row must move
+        # under the header, where it is visible and can actually be clicked.
+        def revealed() -> bool:
+            frame = self.pointer(f"find {title}")
+            if frame == "none":
+                return False
+            _, top, _, height = map(float, frame.split())
+            _, header, _, _ = map(float, self.pointer("find Close Settings").split())
+            return header + 40 < top < top + height < header + 400
+
+        self.wait(revealed, "the matching row to scroll into view")
+        self.press("Back")
+        self.wait(lambda: self.drawn(result), "Back to restore search results")
+        self.press("Search Settings")
+        self.pointer("key cmd-a")
+        self.pointer("key backspace")
+        self.wait(lambda: self.drawn("Reduce motion"), "clearing the restored text to return to Appearance")
+        self.press("Close Settings")
+        self.wait(lambda: not self.drawn("Search Settings"), "Settings to close")
+
     def test_a_private_window_names_every_control(self) -> None:
         self.browser.open_private_window(self.server.url("/"))
         self.addCleanup(self.browser.close_private_windows)

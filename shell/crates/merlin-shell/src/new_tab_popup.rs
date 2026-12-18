@@ -14,10 +14,11 @@ use merlin_state::format::is_start_url;
 use merlin_state::store::Panel;
 use merlin_state::surfaces::overlays;
 use merlin_theme::Role;
-use merlin_theme::tokens::space;
+use merlin_theme::tokens::{geometry, space};
 use merlin_ui::favicon::Favicon;
 use merlin_ui::field::{FieldEvent, FieldKey};
-use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer};
+use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint};
+use merlin_ui::rows::selection_scroll;
 use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, pt, text, theme};
 
 use crate::model::WindowModel;
@@ -29,7 +30,7 @@ pub struct NewTabPopup {
     /// count it was opened or last refocused for.
     open: Option<(bool, u64)>,
     /// The highlighted page before anything is typed.
-    picked: usize,
+    picked: Option<usize>,
 }
 
 impl std::fmt::Debug for NewTabPopup {
@@ -52,7 +53,7 @@ fn pages(model: &WindowModel) -> Vec<Arc<Tab>> {
 
 impl NewTabPopup {
     pub fn new(cx: &mut App) -> Self {
-        Self { search: SearchField::new("Search or enter an address", cx), open: None, picked: 0 }
+        Self { search: SearchField::new("Search or enter an address", cx), open: None, picked: None }
     }
 
     fn location(&self) -> bool {
@@ -91,7 +92,8 @@ impl NewTabPopup {
             if self.open.map(|(l, _)| l) != Some(location) {
                 let initial = if location { current.unwrap_or_default() } else { String::new() };
                 self.search.start_with(initial, model, cx);
-                self.picked = 0;
+                // Return on an unchanged address keeps the current tab.
+                self.picked = (!location).then_some(0);
             }
             self.open = Some((location, focus));
             let handle = self.search.field.focus_handle(cx);
@@ -99,7 +101,7 @@ impl NewTabPopup {
         }
         let theme = theme(cx);
         let typing = self.typing();
-        let rows: Vec<AnyElement> = if typing {
+        let (rows, selected) = if typing {
             let opener = model.clone();
             self.search.rows(
                 "new-tab-row",
@@ -115,7 +117,8 @@ impl NewTabPopup {
             )
         } else {
             let pages = pages(model.read(cx));
-            pages
+            self.picked = self.picked.map(|index| index.min(pages.len().saturating_sub(1)));
+            let rows = pages
                 .iter()
                 .enumerate()
                 .map(|(index, tab)| {
@@ -129,7 +132,7 @@ impl NewTabPopup {
                     PopupRow::new(
                         gpui::ElementId::Name(format!("new-tab-page-{}", tab.id).into()),
                         title,
-                        self.picked == index,
+                        self.picked == Some(index),
                         move |_, _, cx| {
                             model.update(cx, |model, cx| {
                                 model.stop_suggesting(cx);
@@ -142,8 +145,11 @@ impl NewTabPopup {
                     .leading(Favicon::new(tab.clone(), url, tone))
                     .into_any_element()
                 })
-                .collect()
+                .collect();
+            (rows, self.picked)
         };
+        let list = selection_scroll("new-tab-selection", selected, window, cx);
+        let move_hint = (!rows.is_empty()).then(|| popup_hint("↑↓", "Move".into(), &theme).into_any_element());
         let badge =
             div().px(pt(space::XS + space::HAIR)).py(pt(space::HAIR)).radius(Radius::Sm).fill(Role::FillControl, &theme).child(
                 text(if location { "This tab" } else { "New tab" }, TextVariant::Caption, Some(Role::TextSecondary), &theme)
@@ -160,9 +166,21 @@ impl NewTabPopup {
             })
             .child(popup_field(&self.search.field, "magnifyingglass", Some(badge.into_any_element()), &theme, window, cx))
             .when(!rows.is_empty(), |popup| {
-                popup.child(div().p(pt(space::SM)).flex().flex_col().gap(pt(space::HAIR)).children(rows))
+                popup.child(
+                    div()
+                        .id("new-tab-list")
+                        .track_scroll(&list)
+                        .min_h_0()
+                        .max_h(pt(geometry::POPUP_LIST))
+                        .overflow_y_scroll()
+                        .p(pt(space::SM))
+                        .flex()
+                        .flex_col()
+                        .gap(pt(space::HAIR))
+                        .children(rows),
+                )
             })
-            .child(popup_footer("Open", Vec::new(), &theme))
+            .child(popup_footer("Open", move_hint.into_iter().collect(), &theme))
             .into_any_element(),
         )
     }
@@ -183,31 +201,36 @@ impl NewTabPopup {
                 } else {
                     let count = pages(model.read(cx)).len();
                     if count > 0 {
-                        self.picked = (self.picked as isize + step).rem_euclid(count as isize) as usize;
+                        let before = self.picked.map_or(if step > 0 { -1 } else { 0 }, |i| i as isize);
+                        self.picked = Some((before + step).rem_euclid(count as isize) as usize);
                         model.update(cx, |_, cx| cx.notify());
                     }
                 }
             }
-            FieldEvent::Submit => {
-                if location && !self.search.edited() {
-                    close(model, cx);
-                } else if !self.typing() {
-                    if let Some(tab) = pages(model.read(cx)).get(self.picked) {
-                        let id = tab.id.clone();
+            FieldEvent::Submit | FieldEvent::Key(FieldKey::CommandReturn) => {
+                let new_tab = !location || matches!(event, FieldEvent::Key(FieldKey::CommandReturn));
+                if !self.typing() {
+                    if let Some(id) = self.picked.and_then(|i| pages(model.read(cx)).get(i).map(|tab| tab.id.clone())) {
                         close(model, cx);
                         model.update(cx, |model, cx| {
                             model.activate_tab(id, cx);
                         });
+                    } else if location {
+                        if new_tab {
+                            self.search.submit(model, true, cx);
+                        }
+                        close(model, cx);
                     }
                 } else {
                     // The request reads the current suggestions, so it goes before they are cleared.
-                    self.search.submit(model, !location, cx);
+                    self.search.submit(model, new_tab, cx);
                     model.update(cx, |model, cx| model.close_panel(cx));
                 }
             }
             FieldEvent::Cancel => close(model, cx),
             FieldEvent::Changed => {
                 self.search.on_event(model, event, cx);
+                self.picked = (!location).then_some(0);
             }
             _ => {}
         }

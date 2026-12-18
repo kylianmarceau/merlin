@@ -23,6 +23,7 @@ public func merlinWebKitListen(_ listener: MerlinWebKitListener?) {
     WebKitPages.shared.emit = nil
     return
   }
+  PageScrollBars.followPreference()
   WebKitPages.shared.emit = { name, body in
     let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data("{}".utf8)
     let json = String(decoding: data, as: UTF8.self)
@@ -193,5 +194,41 @@ final class MerlinWebKitHost: NSView, WebKitPageHost {
     }
     shown = nil
     inlineFrame = nil
+  }
+}
+
+// Settings › Appearance › Scroll bars. Both WebKit and Chromium use AppKit's
+// preferred style. Chromium sends updates to its renderers on the system
+// notification below. Adapted from the former ShellSystem.swift and Ardia's
+// ThinScrollBars (Apache License 2.0).
+private enum PageScrollBars {
+  private static var observer: NSObjectProtocol?
+  private static var thin = false
+  private static var installed = false
+
+  static func followPreference() {
+    guard observer == nil else { return }
+    observer = NotificationCenter.default.addObserver(
+      forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: nil
+    ) { _ in DispatchQueue.main.async { apply() } }
+    apply()
+  }
+
+  private static func apply() {
+    let useOverlay = UserDefaults.standard.string(forKey: "MerlinShell.pageScrollBars") == "thin"
+    guard useOverlay != thin else { return }
+    if !installed {
+      let selector = #selector(getter: NSScroller.preferredScrollerStyle)
+      guard let method = class_getClassMethod(NSScroller.self, selector) else { return }
+      typealias Preferred = @convention(c) (AnyClass, Selector) -> Int
+      let system = unsafeBitCast(method_getImplementation(method), to: Preferred.self)
+      let preferred: @convention(block) (AnyClass) -> Int = { scroller in
+        thin ? NSScroller.Style.overlay.rawValue : system(scroller, selector)
+      }
+      method_setImplementation(method, imp_implementationWithBlock(preferred))
+      installed = true
+    }
+    thin = useOverlay
+    NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
   }
 }

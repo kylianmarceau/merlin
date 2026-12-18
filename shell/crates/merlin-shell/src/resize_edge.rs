@@ -49,7 +49,10 @@ impl Edge {
         }
         self.place = place;
         let (min, max, default) = SIDEBAR_WIDTH;
-        let shown = if place == EdgePlace::Default { default } else { rubber_band(raw, min, max, RUBBER_REACH) };
+        // Below the minimum, yield only the two side insets. Four
+        // favourite tiles and the footer buttons must still fit.
+        let reach = if raw < min { 2.0 * f64::from(geometry::SIDEBAR_INSET) } else { RUBBER_REACH };
+        let shown = if place == EdgePlace::Default { default } else { rubber_band(raw, min, max, reach) };
         let now = Instant::now();
         self.samples.push((now, shown));
         self.samples.retain(|(t, _)| now.duration_since(*t).as_secs_f64() <= SPEED_WINDOW);
@@ -64,8 +67,15 @@ impl Edge {
     }
 }
 
+/// Leave room for navigation in a narrow window. A restored preference
+/// remains intact until the user actually drags this window's edge.
+pub(crate) fn visible_width(window: f32, preferred: f64) -> f32 {
+    let available = (window - merlin_theme::tokens::new_tab::MIN_PAGE_WIDTH).max(SIDEBAR_WIDTH.0 as f32);
+    (preferred as f32).min(available)
+}
+
 /// The edge, over the sidebar's right side below its header at `top`.
-pub fn resize_edge(top: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn resize_edge(top: f32, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let state = window.use_keyed_state("sidebar-resize-edge", cx, |_, _| Edge::default());
     let reduce = theme(cx).reduce_motion;
     // A spring back under way: show where it is, and save where it rests.
@@ -85,18 +95,18 @@ pub fn resize_edge(top: f32, window: &mut Window, cx: &mut App) -> AnyElement {
             window.request_animation_frame();
         }
     }
-    let dragging = state.read(cx).drag.is_some();
+    // A quick click can end before the next paint. Keep the release
+    // listener installed and read the live drag when each event arrives.
     let (press, reset, watch) = (state.clone(), state.clone(), state.clone());
     let follow = canvas(
         |_, _, _| (),
         move |_, _, window, cx| {
-            if !watch.read(cx).drag.is_some() {
-                return;
+            if watch.read(cx).drag.is_some() {
+                window.set_window_cursor_style(CursorStyle::ResizeLeftRight);
             }
-            window.set_window_cursor_style(CursorStyle::ResizeLeftRight);
             let moving = watch.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
+                if phase != DispatchPhase::Capture || !event.dragging() || moving.read(cx).drag.is_none() {
                     return;
                 }
                 if let Some(width) = moving.update(cx, |edge, _| edge.follow(f32::from(event.position.x))) {
@@ -106,19 +116,29 @@ pub fn resize_edge(top: f32, window: &mut Window, cx: &mut App) -> AnyElement {
             });
             let letting_go = watch.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                if phase != DispatchPhase::Capture || event.button != MouseButton::Left || letting_go.read(cx).drag.is_none() {
                     return;
                 }
                 let shown = letting_go.update(cx, |edge, _| {
-                    let shown = edge.follow(f32::from(event.position.x));
+                    let x = f32::from(event.position.x);
+                    // A plain click is not a request to snap to the default.
+                    if edge.samples.is_empty() && edge.drag.is_some_and(|(start, _)| x == start) {
+                        edge.drag = None;
+                        return None;
+                    }
+                    let shown = edge.follow(x);
                     let speed = edge.speed();
                     edge.drag = None;
                     edge.samples.clear();
                     shown.map(|shown| (shown, speed))
                 });
-                let Some((shown, speed)) = shown else { return };
+                let Some((shown, speed)) = shown else {
+                    window.refresh();
+                    return;
+                };
                 let rest = settled_width(shown);
-                if reduce || shown == rest {
+                let rest = f64::from(visible_width(f32::from(window.viewport_size().width), rest));
+                if reduce || shown == rest || shown > rest && rest < SIDEBAR_WIDTH.1 {
                     prefs::set(cx, SimpleKey::sidebar_width, |prefs| prefs.sidebar_width = rest);
                 } else {
                     let animation = SpringAnimation::new(spring::SIDEBAR, shown, rest, speed).resting_within(REST, REST);
@@ -143,7 +163,7 @@ pub fn resize_edge(top: f32, window: &mut Window, cx: &mut App) -> AnyElement {
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             // The window's drag region under it must not move the window.
             cx.stop_propagation();
-            let width = prefs::get(cx).sidebar_width;
+            let width = f64::from(width);
             press.update(cx, |edge, _| {
                 edge.back = None;
                 edge.place = EdgePlace::In;
@@ -158,6 +178,6 @@ pub fn resize_edge(top: f32, window: &mut Window, cx: &mut App) -> AnyElement {
                 prefs::set(cx, SimpleKey::sidebar_width, |prefs| prefs.sidebar_width = SIDEBAR_WIDTH.2);
             }
         })
-        .child(if dragging { follow.into_any_element() } else { div().into_any_element() })
+        .child(follow)
         .into_any_element()
 }

@@ -146,6 +146,30 @@ impl History {
     }
 }
 
+/// When a setting is hidden, reveal the control that makes it available.
+/// Search remains useful without changing a preference on the user's behalf.
+pub fn appearance_target<'a>(title: &'a str, prefs: &crate::ShellPrefs, top: bool, liquid: bool) -> &'a str {
+    use crate::prefs::{InterfaceStyle, ToolbarColor};
+    match title {
+        "Colour scheme" | "Interface style" => "Appearance",
+        "Transparency" | "Tint glass with the space colour" | "Tint amount"
+            if !liquid || prefs.interface_style != InterfaceStyle::Glass =>
+        {
+            "Appearance"
+        }
+        "Tint amount" if !prefs.glass_tint_with_theme => "Tint glass with the space colour",
+        "Tint the window with the site colour"
+            if matches!(prefs.toolbar_color, ToolbarColor::White | ToolbarColor::Workspace) =>
+        {
+            "Site colour"
+        }
+        "Bookmarks bar" | "Bookmarks in the sidebar" if !prefs.show_bookmarks => "Show bookmarks",
+        "Bookmarks in the sidebar" | "Sidebar width" if top => "Tab position",
+        "Frame around the page" if prefs.borderless_mode => "Borderless mode",
+        _ => title,
+    }
+}
+
 /// A setting Settings' search can find: its row's title, its section and
 /// other words people use for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,6 +323,31 @@ pub fn os_name(os: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_reveals_the_parent_of_a_hidden_setting() {
+        use crate::prefs::{InterfaceStyle, ToolbarColor};
+        let mut prefs = crate::ShellPrefs {
+            interface_style: InterfaceStyle::Classic,
+            toolbar_color: ToolbarColor::Workspace,
+            show_bookmarks: false,
+            glass_tint_with_theme: false,
+            borderless_mode: true,
+            ..Default::default()
+        };
+        let sidebar = "Bookmarks in the sidebar";
+        assert_eq!(appearance_target(sidebar, &prefs, true, true), "Show bookmarks");
+        prefs.show_bookmarks = true;
+        assert_eq!(appearance_target(sidebar, &prefs, true, true), "Tab position");
+        assert_eq!(appearance_target(sidebar, &prefs, false, true), sidebar);
+        assert_eq!(appearance_target("Frame around the page", &prefs, false, true), "Borderless mode");
+        assert_eq!(appearance_target("Tint the window with the site colour", &prefs, false, true), "Site colour");
+        assert_eq!(appearance_target("Tint amount", &prefs, false, true), "Appearance");
+        prefs.interface_style = InterfaceStyle::Glass;
+        assert_eq!(appearance_target("Tint amount", &prefs, false, true), "Tint glass with the space colour");
+        prefs.glass_tint_with_theme = true;
+        assert_eq!(appearance_target("Tint amount", &prefs, false, true), "Tint amount");
+    }
 
     fn search_for(history: &History, query: &str) -> History {
         history.navigate(Navigation::Search(query.to_owned()))

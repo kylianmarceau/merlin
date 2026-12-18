@@ -57,6 +57,7 @@ pub struct SettingsData {
     pub cleared: bool,
 
     pub workspaces: Option<Vec<Workspace>>,
+    loading_workspaces: bool,
     pub workspaces_error: Option<String>,
 
     pub config: Option<ConfigFile>,
@@ -173,9 +174,24 @@ pub fn load_prefs(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
     .detach();
 }
 
-/// Opens one of Chromium's own settings pages.
+/// Show Chromium's new tab as soon as the link succeeds. Keep the sheet
+/// open on failure and leave a different panel alone if the user moved on.
 pub fn open_page(data: &Data, model: &Entity<WindowModel>, key: &str, cx: &mut App) {
-    ask(data, model, Request::SettingsOpenPage { key: key.to_owned() }, |_, _| {}, cx);
+    let source = model.read(cx).state().panel;
+    let answer = model.read(cx).engine().clone().request(&Request::SettingsOpenPage { key: key.to_owned() }, cx);
+    let (data, model) = (data.clone(), model.clone());
+    cx.spawn(async move |cx| match answer.await {
+        Ok(_) => model.update(cx, |model, cx| {
+            if model.state().panel == source {
+                model.close_panel(cx);
+            }
+        }),
+        Err(error) => data.update(cx, |d, cx| {
+            d.action_error = Some(error.0);
+            cx.notify();
+        }),
+    })
+    .detach();
 }
 
 /// Writes an option to the config file; its refusal is shown.
@@ -197,11 +213,16 @@ pub fn set_option(data: &Data, model: &Entity<WindowModel>, name: BooleanOption,
 }
 
 fn load_workspaces(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
+    if data.read(cx).loading_workspaces {
+        return;
+    }
+    data.update(cx, |d, _| d.loading_workspaces = true);
     let answer = model.read(cx).engine().clone().request(&Request::SettingsWorkspaces {}, cx);
     let data = data.clone();
     cx.spawn(async move |cx| {
         let answer = answer.await;
         data.update(cx, |d, cx| {
+            d.loading_workspaces = false;
             match answer {
                 Ok(Answer::Workspaces(list)) => d.workspaces = Some(list),
                 Ok(other) => d.workspaces_error = Some(format!("settings.workspaces answered {other:?}")),
@@ -308,6 +329,11 @@ impl SettingsView {
         let searching = !page.query.trim().is_empty();
         let title = if searching { "Search Results".to_owned() } else { page.section.label().to_owned() };
         let field = self.search_field.clone();
+        // Back and Forward restore a search, while choosing a section clears
+        // it. Keep the current selection and marked text during normal typing.
+        if field.read(cx).text() != page.query {
+            field.update(cx, |f, cx| f.set_text_at_end(page.query.clone(), cx));
+        }
         let search = move || Field::new(field.clone()).icon("magnifyingglass").pill(true);
         let close_model = model.clone();
         let close = close_button(move |cx| close_model.update(cx, |model, cx| model.close_panel(cx)), window, cx);
@@ -333,25 +359,32 @@ impl SettingsView {
                 )
             })
             .collect();
+        let active = Section::ALL.iter().position(|section| !searching && *section == page.section);
+        let rail = merlin_ui::rows::selection_scroll("settings-section-scroll", active, window, cx);
         let sidebar = div()
             .w(pt(if compact { size::RAIL } else { size::SIDEBAR }))
             .flex_none()
             .flex()
             .flex_col()
             .px(pt(space::MD - space::HAIR))
+            .rounded_l(pt(Radius::Panel.value() - geometry::HAIRLINE))
             .fill(Role::SurfaceSheetNav, &theme)
-            .child(div().h(pt(size::BAR)).flex().items_center().when(compact, |d| d.justify_center()).child(close))
-            .when(!compact, |d| d.child(div().mt(pt(space::MD)).child(search())))
+            .child(div().h(pt(size::BAR)).flex_none().flex().items_center().when(compact, |d| d.justify_center()).child(close))
+            .when(!compact, |d| d.child(div().flex_none().mt(pt(space::MD)).child(search())))
             .child(
-                div().id("settings-sections").flex_1().min_h_0().overflow_y_scroll().pt(pt(space::MD)).pb(pt(space::LG)).child(
-                    div()
-                        .id("settings-tablist")
-                        .role(gpui::Role::TabList)
-                        .aria_label("Settings")
-                        .flex()
-                        .flex_col()
-                        .children(categories),
-                ),
+                div()
+                    .id("settings-tablist")
+                    .role(gpui::Role::TabList)
+                    .aria_label("Settings")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&rail)
+                    .pt(pt(space::MD))
+                    .pb(pt(space::LG))
+                    .flex()
+                    .flex_col()
+                    .children(categories),
             );
         let (back, forward) = (data.clone(), data.clone());
         let arrows = div()
@@ -359,6 +392,7 @@ impl SettingsView {
             .flex_row()
             .items_center()
             .rounded(pt(Radius::Pill.value()))
+            .p(pt(space::HAIR))
             .fill(Role::RoundFill, &theme)
             .border(pt(geometry::HAIRLINE))
             .border_color(color(theme.colors.get(Role::BorderDefault)))
@@ -385,6 +419,7 @@ impl SettingsView {
                     .child(
                         div()
                             .h(pt(size::BAR))
+                            .flex_none()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -393,8 +428,16 @@ impl SettingsView {
                             .child(arrows)
                             .child(div().flex_1().min_w_0().child(text(title, TextVariant::Title, None, &theme).truncate())),
                     )
-                    .when(compact, |d| d.child(div().mx(pt(space::LG)).mb(pt(space::SM)).child(search())))
-                    .child(div().flex_1().min_h_0().child(body)),
+                    .when(compact, |d| d.child(div().flex_none().mx(pt(space::LG)).mb(pt(space::SM)).child(search())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .relative()
+                            .child(body)
+                            .child(scroll_fade(true, color(theme.colors.get(Role::SurfaceSheet))))
+                            .child(scroll_fade(false, color(theme.colors.get(Role::SurfaceSheet)))),
+                    ),
             )
             .into_any_element()
     }
@@ -407,9 +450,19 @@ impl SettingsView {
             SharedString::from(format!("Nothing in Settings matches “{query}”. Try another word, such as “tabs” or “dark”."))
         });
         let rows: Vec<AnyElement> = hits.iter().map(|hit| self.hit_row(hit, window, cx)).collect();
-        sheet_body("settings-results", size::INSET, space::MD)
+        let scroll = window
+            .use_keyed_state("settings-results-scroll", cx, |_, _| (String::new(), gpui::ScrollHandle::new()))
+            .update(cx, |(previous, scroll), _| {
+                if previous != query {
+                    query.clone_into(previous);
+                    scroll.set_offset(gpui::Point::default());
+                }
+                scroll.clone()
+            });
+        sheet_body("settings-results", size::INSET, space::LG)
+            .track_scroll(&scroll)
             .child(section_header(results_title(hits.len()), detail, None, &theme))
-            .when(!rows.is_empty(), |d| d.child(form_group("settings-hits", None, None, false, rows, window, cx)))
+            .when(!rows.is_empty(), |d| d.child(form_group("settings-hits", None, None, None, rows, window, cx)))
             .into_any_element()
     }
 
@@ -418,7 +471,7 @@ impl SettingsView {
         let id = ElementId::Name(format!("settings-hit-{}-{}", hit.section.id(), hit.title).into());
         let interaction = Interaction::of(&id, window, cx);
         let hovered = interaction.hovered(cx);
-        let (data, field, hit_) = (self.data.clone(), self.search_field.clone(), *hit);
+        let (data, hit_) = (self.data.clone(), *hit);
         let row = div()
             .id(id)
             .role(gpui::Role::Button)
@@ -428,13 +481,14 @@ impl SettingsView {
             .items_center()
             .gap(pt(space::MD))
             .min_h(pt(geometry::ROW_TALL))
+            .my(pt(space::XS))
             .mx(pt(-space::SM))
             .px(pt(space::SM))
             .radius(Radius::Control)
             .fill(if hovered { Role::FillHover } else { Role::FillTransparent }, &theme)
             .cursor_pointer()
             .child(section_icon(hit.section, size::BADGE, window, cx))
-            .child(div().flex_1().child(text(hit.title, TextVariant::Body, None, &theme)))
+            .child(div().flex_1().min_w_0().child(text(hit.title, TextVariant::Body, None, &theme)))
             .child(text(hit.section.label(), TextVariant::Label, Some(Role::TextSecondary), &theme).weight(Weight::Regular))
             .child(icon("chevron.right", Role::IconSecondary, IconSize::Chevron, IconWeight::Regular, &theme, window, cx))
             .on_click(move |_, _, cx| {
@@ -443,8 +497,6 @@ impl SettingsView {
                         d.history.navigate(Navigation::Open { section: hit_.section, highlight: Some(hit_.title.to_owned()) });
                     cx.notify();
                 });
-                // The search stays in the history for Back, not in the field.
-                field.update(cx, |f, cx| f.set_text("", cx));
             });
         interaction.watch_hover(row).into_any_element()
     }
@@ -463,8 +515,9 @@ impl SettingsView {
             (d.prefs.clone(), d.prefs_error.clone(), d.action_error.clone())
         };
         let theme = theme(cx).settings();
-        let lit = |title: &str| highlight == Some(title);
-        let mut body = sheet_body(SharedString::from(format!("settings-{}", section.id())), size::INSET, space::MD);
+        let id = ElementId::Name(format!("settings-{}", section.id()).into());
+        let scroll = window.use_keyed_state((id.clone(), "scroll"), cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+        let mut body = sheet_body(id, size::INSET, space::LG).track_scroll(&scroll);
         if let Some(error) = action_error {
             body = body.child(div().mb(pt(space::LG)).child(notice("settings-error", NoticeTone::Error, error, window, cx)));
         }
@@ -476,7 +529,21 @@ impl SettingsView {
             }
             .into_any_element();
         }
-        let ctx = Pane { model: model.clone(), data: data.clone(), prefs, highlight: highlight.map(str::to_owned) };
+        let highlight = highlight.map(|title| match section {
+            Section::Appearance => merlin_state::settings::appearance_target(
+                title,
+                &crate::prefs::get(cx),
+                prefs.as_ref().is_some_and(|p| p.tabs == "top"),
+                merlin_macos::system::liquid_glass(),
+            ),
+            Section::General
+                if title == "Automatic Picture in Picture" && prefs.as_ref().is_none_or(|p| p.auto_pip.is_none()) =>
+            {
+                "Launch and quit"
+            }
+            _ => title,
+        });
+        let ctx = Pane { model: model.clone(), data: data.clone(), prefs, highlight: highlight.map(str::to_owned), scroll };
         let parts: Vec<AnyElement> = match section {
             Section::About => ctx.about(window, cx),
             Section::Privacy => ctx.privacy(window, cx),
@@ -489,7 +556,6 @@ impl SettingsView {
             Section::General => crate::settings_panes::general(&ctx, window, cx),
             Section::Appearance => crate::settings_panes::appearance(&ctx, window, cx),
         };
-        let _ = lit;
         body.flex().flex_col().children(parts).into_any_element()
     }
 
@@ -499,6 +565,11 @@ impl SettingsView {
             FieldEvent::Changed => {
                 let query = self.search_field.read(cx).text().to_owned();
                 self.navigate(Navigation::Search(query), cx);
+            }
+            FieldEvent::Submit => {
+                if let Some(hit) = search(self.search_field.read(cx).text()).first() {
+                    self.navigate(Navigation::Open { section: hit.section, highlight: Some(hit.title.to_owned()) }, cx);
+                }
             }
             FieldEvent::Cancel => model.update(cx, |model, cx| model.close_panel(cx)),
             _ => {}
@@ -516,6 +587,22 @@ impl SettingsView {
     }
 }
 
+/// Soften rows passing under the fixed header or the sheet edge. Match
+/// sheet_body's insets so the first and last rows stay fully legible at rest.
+fn scroll_fade(top: bool, surface: gpui::Hsla) -> impl IntoElement {
+    let gradient = gpui::linear_gradient(
+        if top { 180.0 } else { 0.0 },
+        gpui::linear_color_stop(surface, 0.15),
+        gpui::linear_color_stop(surface.opacity(0.0), 1.0),
+    );
+    div()
+        .absolute()
+        .left(pt(size::INSET))
+        .right(pt(size::INSET))
+        .map(|fade| if top { fade.top_0().h(pt(space::LG)) } else { fade.bottom_0().h(pt(space::XL)) })
+        .bg(gradient)
+}
+
 fn step(data: &Data, by: i32, cx: &mut App) {
     data.update(cx, |d, cx| {
         d.history = d.history.navigate(Navigation::Step(by));
@@ -529,6 +616,7 @@ pub struct Pane {
     pub data: Data,
     pub prefs: Option<Preferences>,
     pub highlight: Option<String>,
+    scroll: gpui::ScrollHandle,
 }
 
 /// A row's id, unique in Settings.
@@ -616,8 +704,8 @@ pub fn page_link(pane: &Pane, key: &'static str, title: &'static str, window: &m
 }
 
 impl Pane {
-    pub fn lit(&self, title: &str) -> bool {
-        self.highlight.as_deref() == Some(title)
+    pub fn lit(&self, title: &str) -> Option<gpui::ScrollHandle> {
+        (self.highlight.as_deref() == Some(title)).then(|| self.scroll.clone())
     }
 
     pub fn group(
@@ -629,7 +717,7 @@ impl Pane {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let lit = title.is_some_and(|t| self.lit(t));
+        let lit = title.and_then(|t| self.lit(t));
         form_group(
             ElementId::Name(format!("settings-group-{id}").into()),
             title.map(|t| SharedString::from(t.to_owned())),
@@ -670,6 +758,8 @@ impl Pane {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
+                .flex_none()
                 .gap(pt(space::SM))
                 .child(
                     Button::new("settings-build-details", "Build details")
@@ -724,9 +814,9 @@ impl Pane {
             (ClearDataType::Cookies, "Cookies and site data (signs you out of most sites)"),
             (ClearDataType::Cache, "Cached images and files"),
         ];
-        let (range, skipped, cleared, busy, error) = {
+        let (range, skipped, cleared, busy) = {
             let d = self.data.read(cx);
-            (d.clear_range.unwrap_or(ClearRange::Hour), d.clear_skipped.clone(), d.cleared, d.busy, d.action_error.clone())
+            (d.clear_range.unwrap_or(ClearRange::Hour), d.clear_skipped.clone(), d.cleared, d.busy)
         };
         let data = self.data.clone();
         let ranges: Vec<(&str, &str)> = ClearRange::ALL.iter().map(|r| (r.value(), r.title())).collect();
@@ -790,12 +880,8 @@ impl Pane {
                 cx,
             ),
         ];
-        if cleared || error.is_some() {
-            let message = if cleared {
-                notice("settings-cleared", NoticeTone::Info, "Cleared from Chromium and WebKit.", window, cx).into_any_element()
-            } else {
-                notice("settings-clear-error", NoticeTone::Error, error.unwrap_or_default(), window, cx).into_any_element()
-            };
+        if cleared {
+            let message = notice("settings-cleared", NoticeTone::Info, "Cleared from Chromium and WebKit.", window, cx);
             parts.push(div().mt(pt(-space::MD)).mb(pt(space::XL)).child(message).into_any_element());
         }
         let chromium = page_link(self, "clear-data", "Passwords, autofill and other Chromium data", window, cx);
@@ -944,6 +1030,7 @@ impl Pane {
         let buttons = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap(pt(space::SM))
             .child(
                 Button::new("settings-extensions-manage", "Manage")
@@ -992,7 +1079,7 @@ impl Pane {
         let theme = theme(cx).settings();
         let (list, error) = {
             let d = self.data.read(cx);
-            (d.workspaces.clone(), d.workspaces_error.clone().or(d.action_error.clone()))
+            (d.workspaces.clone(), d.workspaces_error.clone())
         };
         if list.is_none() && error.is_none() {
             let (data, model) = (self.data.clone(), self.model.clone());
@@ -1016,6 +1103,7 @@ impl Pane {
             parts.push(notice("settings-workspaces-error", NoticeTone::Error, error, window, cx).into_any_element());
         }
         match &list {
+            None if self.data.read(cx).workspaces_error.is_some() => {}
             None => {
                 parts.push(text("Loading saved spaces…", TextVariant::Body, Some(Role::TextSecondary), &theme).into_any_element())
             }
@@ -1182,8 +1270,8 @@ fn history_arrow(
         .role(gpui::Role::Button)
         .aria_label(if forward { "Forward" } else { "Back" })
         .aria_disabled(!enabled)
-        .w(pt(size::ARROW_BUTTON))
-        .h(pt(size::ARROW_BUTTON - space::HAIR))
+        .w(pt(size::ARROW_BUTTON - space::HAIR))
+        .h(pt(size::ARROW_BUTTON - 3.0 * space::HAIR))
         .flex()
         .items_center()
         .justify_center()
@@ -1251,6 +1339,7 @@ fn category(
         .role(gpui::Role::Tab)
         .aria_label(section.label())
         .aria_selected(selected)
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()

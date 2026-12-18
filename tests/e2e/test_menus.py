@@ -14,6 +14,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Optional
@@ -98,6 +99,21 @@ class MenusTest(MerlinTestCase):
         self.assertIn("Move Right (off) [symbol]", self.menu_from("Home menu", pick="Move Left"))
         # Home first again, which is the order as seeded.
         self.wait(lambda: saved_order() in (None, ["home", "work"]), "Home to move back")
+
+    def test_a_hold_on_back_and_forward_show_history_without_navigating(self) -> None:
+        first = self.browser.open("/icon-page?name=First")
+        second = self.browser.open("/icon-page?name=Second")
+        for label, item, source, target in (("Back", "First", second, first), ("Forward", "Second", first, second)):
+            self.pointer("menu")
+            x, y, w, h = map(float, self.pointer(f"find {label}").split())
+            at = f"{x + w / 2} {y + h / 2}"
+            self.pointer(f"drag {at} {at} 550")
+            self.wait(lambda: item in self.pointer("menu"), f"{item} in the {label} menu")
+            # Give an unintended navigation on mouse-up time to commit.
+            time.sleep(0.35)
+            self.assertEqual(self.browser.active_tab()["url"], source)
+            self.press(label)
+            self.wait(lambda: self.browser.active_tab()["url"] == target, f"a short press on {label} to navigate")
 
     def test_b_more_menu_lists_its_items_and_opens_the_choice(self) -> None:
         self.assertEqual(self.menu_from("More"),

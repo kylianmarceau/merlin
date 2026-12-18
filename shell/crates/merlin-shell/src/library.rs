@@ -95,7 +95,8 @@ pub struct LibraryData {
     /// The snapshot's downloads the full list was last read for.
     live_ids: Option<String>,
 
-    debounce: Option<Task<()>>,
+    history_debounce: Option<Task<()>>,
+    bookmark_debounce: Option<Task<()>>,
 }
 
 pub struct Library {
@@ -305,14 +306,15 @@ fn load_failed(what: &str, error: String, retry: impl Fn(&mut App) + 'static, wi
 /// The search field and actions under the Library's title.
 fn header(field: &Entity<TextField>, actions: Option<AnyElement>) -> AnyElement {
     div()
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()
         .gap(pt(space::SM))
         .px(pt(space::LG + space::XS))
         .pb(pt(space::MD))
-        .child(div().flex_1().child(Field::new(field.clone()).icon("magnifyingglass")))
-        .children(actions)
+        .child(div().flex_1().min_w_0().child(Field::new(field.clone()).icon("magnifyingglass")))
+        .children(actions.map(|action| div().flex_none().child(action)))
         .into_any_element()
 }
 
@@ -429,9 +431,12 @@ impl Library {
                                 .request(&Request::SettingsOpenPage { key: "clear-data".into() }, cx);
                             let model = action.clone();
                             cx.spawn(async move |cx| {
-                                if let Err(error) = answer.await {
-                                    model.update(cx, |model, cx| model.fail(error.0, cx));
-                                }
+                                let result = answer.await;
+                                model.update(cx, |model, cx| match result {
+                                    Err(error) => model.fail(error.0, cx),
+                                    Ok(_) if model.state().panel == Some(Panel::History) => model.close_panel(cx),
+                                    _ => {}
+                                });
                             })
                             .detach();
                         }),
@@ -500,6 +505,7 @@ impl Library {
             let long = merlin_macos::dates::long_day(visits_of_day[0].time);
             list.push(
                 div()
+                    .flex_none()
                     .flex()
                     .flex_row()
                     .px(pt(space::SM))
@@ -517,7 +523,7 @@ impl Library {
             for item in visits_of_day {
                 list.push(self.history_row(model, item, window, cx));
             }
-            list.push(div().h(pt(space::SM)).into_any_element());
+            list.push(div().flex_none().h(pt(space::SM)).into_any_element());
         }
         if loading {
             list.push(div().flex().justify_center().p(pt(space::MD)).child(spinner("history-loading", false)).into_any_element());
@@ -563,12 +569,15 @@ impl Library {
         let theme = theme(cx);
         let id = gpui::ElementId::Name(format!("history-{}-{}", item.url, item.time).into());
         let interaction = Interaction::of(&id, window, cx);
-        let hovered = interaction.hovered(cx);
+        let scope = window.use_keyed_state((id.clone(), "row-scope"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let hovered = interaction.hovered(cx) || scope.contains_focused(window, cx);
         let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
         let (open_model, url) = (model.clone(), item.url.clone());
         let (data, remove_model, remove_url) = (self.data.clone(), model.clone(), item.url.clone());
         let row = div()
             .id(id)
+            .track_focus(&scope)
+            .flex_none()
             .flex()
             .flex_row()
             .items_center()
@@ -579,6 +588,7 @@ impl Library {
                 div()
                     .id(gpui::ElementId::Name(format!("history-open-{}-{}", item.url, item.time).into()))
                     .role(gpui::Role::Button)
+                    .track_focus(&interaction.focus)
                     .aria_label(SharedString::from(if item.domain.is_empty() {
                         title.clone()
                     } else {
@@ -613,7 +623,7 @@ impl Library {
                             .child(text(title.clone(), TextVariant::Body, Some(Role::TabText), &theme).truncate()),
                     )
                     .child(
-                        div().w(pt(geometry::HISTORY_HOST)).flex_none().child(
+                        div().w(pt(geometry::HISTORY_HOST)).max_w(gpui::relative(0.33)).flex_none().child(
                             text(item.domain.clone(), TextVariant::Label, Some(Role::TextSecondary), &theme)
                                 .weight(Weight::Regular)
                                 .truncate(),
@@ -621,7 +631,7 @@ impl Library {
                     ),
             )
             .child(
-                div().w(pt(geometry::CONTROL)).flex().items_center().when(!hovered, |slot| slot.opacity(0.0)).child(
+                div().w(pt(geometry::CONTROL)).flex_none().flex().items_center().when(!hovered, |slot| slot.opacity(0.0)).child(
                     IconButton::new(
                         gpui::ElementId::Name(format!("history-remove-{}-{}", item.url, item.time).into()),
                         format!("Remove {title} from history"),
@@ -669,8 +679,18 @@ impl Library {
         );
         let crumbs = (!searching).then_some(folder.as_ref()).flatten().map(|folder| {
             let last = folder.path.len().saturating_sub(1);
-            let mut row =
-                div().flex().flex_row().flex_wrap().items_center().px(pt(space::LG)).pb(pt(space::SM)).gap(pt(space::XS));
+            let mut row = div()
+                .id("library-bookmark-path")
+                .max_h(pt(geometry::CONTROL_LARGE * 2.0 + space::SM))
+                .overflow_y_scroll()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .px(pt(space::LG))
+                .pb(pt(space::SM))
+                .gap(pt(space::XS));
             for (i, crumb) in folder.path.iter().enumerate() {
                 if i > 0 {
                     row = row.child(text("›", TextVariant::Body, Some(Role::TextTertiary), &theme));
@@ -813,7 +833,7 @@ impl Library {
                 .into_any_element()
         };
         let hover = item.editable.then(|| {
-            let name = item.title.clone();
+            let name = bookmark_name(item);
             div()
                 .flex()
                 .flex_row()
@@ -830,13 +850,16 @@ impl Library {
                 .child(button("delete", format!("Delete {name}"), "trash", false, BookmarkAction::Delete))
         });
         let (open, open_model, item_) = (data.clone(), model.clone(), item.clone());
+        let search = self.bookmarks_field.clone();
         let mut row = ListRow::new(key("row"), bookmark_name(item))
             .detail(bookmark_detail(item))
             .leading(leading)
             .actions(actions)
             .on_click(move |_, _, cx| {
                 if item_.folder {
+                    search.update(cx, |field, cx| field.set_text("", cx));
                     open.update(cx, |d, _| {
+                        d.bookmark_debounce = None;
                         d.folder_id = Some(item_.id.clone());
                         d.bookmark_text.clear();
                     });
@@ -915,8 +938,13 @@ impl Library {
             }
             None => {}
         }
-        for d in &shown {
-            list.push(crate::downloads::download_row(model, d, window, cx));
+        let refresh: crate::downloads::OnRemoved = {
+            let model = model.clone();
+            Rc::new(move |cx| load_downloads(&data, &model, cx))
+        };
+        for d in shown {
+            let on_removed = (!live.iter().any(|item| item.id == d.id)).then(|| refresh.clone());
+            list.push(crate::downloads::download_row(model, d, on_removed, window, cx));
         }
         let folder = model.clone();
         div()
@@ -943,7 +971,6 @@ impl Library {
         let theme = theme(cx);
         let data = self.data.clone();
         let editing = data.read(cx).editing.clone();
-        let shown = merlin_ui::motion::use_latest("bookmark-editor-shown", editing.clone().map(|e| format!("{e:?}")), window, cx);
         // Filled once, as each editing starts.
         let started = window.use_keyed_state("bookmark-editor-started", cx, |_, _| None::<String>);
         let key = editing.as_ref().map(|e| format!("{e:?}"));
@@ -959,7 +986,7 @@ impl Library {
                 window.focus(&self.name_field.focus_handle(cx), cx);
             }
         }
-        shown.as_ref()?;
+        editing.as_ref()?;
         let (busy, error) = {
             let d = data.read(cx);
             (d.busy, d.action_error.clone())
@@ -1004,13 +1031,14 @@ impl Library {
         };
         let labelled = |label: &'static str, field: &Entity<TextField>| {
             div()
+                .flex_none()
                 .flex()
                 .flex_col()
                 .gap(pt(Space::Xs.value()))
                 .child(text(label, TextVariant::Label, Some(Role::TextSecondary), &theme))
                 .child(Field::new(field.clone()))
         };
-        let dialog = Dialog::new("bookmark-editor", title, editing.is_some())
+        let dialog = Dialog::new("bookmark-editor", title, true)
             .on_close(close)
             .dismiss_on_scrim(true)
             .action(Button::new("bookmark-editor-cancel", "Cancel").on_click(move |_, window, cx| close_button(window, cx)))
@@ -1055,7 +1083,11 @@ impl Library {
                 }
             });
         });
-        self.data.update(cx, |d, _| d.debounce = Some(task));
+        self.data.update(cx, |d, _| match which {
+            SearchField::History => d.history_debounce = Some(task),
+            SearchField::Bookmarks => d.bookmark_debounce = Some(task),
+            SearchField::Downloads => unreachable!(),
+        });
     }
 
     /// Return in the editor's fields saves, once it can.
@@ -1103,6 +1135,9 @@ fn footer(note: &str, link: Option<(&'static str, OnLink)>, theme: &merlin_theme
     div()
         .flex()
         .flex_row()
+        .flex_wrap()
+        .flex_none()
+        .gap(pt(space::SM))
         .items_center()
         .justify_between()
         .px(pt(space::LG + space::XS))

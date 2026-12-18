@@ -18,7 +18,7 @@ use merlin_theme::tokens::{font, geometry, opacity};
 
 use crate::editing::{Motion, TextBuffer};
 use crate::icon::{IconSize, IconWeight, icon};
-use crate::style::{Radius, Space, Tokens, color, pt, theme};
+use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, theme};
 
 actions!(
     text_field,
@@ -904,11 +904,15 @@ impl Element for TextElement {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window.text_system().shape_line(display, font_size, &runs, None);
 
-        // Scroll so the caret stays inside the field.
+        // Selecting a long address should show the site, not its final
+        // query parameters. Drag selections still follow the moving end.
+        let show_start = !input.is_selecting && selection == (0..line.text.len());
         let caret_x = if input.buffer.text().is_empty() { px(0.0) } else { line.x_for_index(cursor) };
         let width = bounds.size.width;
         let room = (width - pt(geometry::CARET)).max(px(0.0));
-        if caret_x - scroll_x > room {
+        if show_start {
+            scroll_x = px(0.0);
+        } else if caret_x - scroll_x > room {
             scroll_x = caret_x - room;
         } else if caret_x < scroll_x {
             scroll_x = caret_x;
@@ -985,11 +989,37 @@ impl Element for TextElement {
         }
         let Some(line) = prepaint.line.take() else { return };
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            if let Some(selection) = prepaint.selection.take() {
-                window.paint_quad(selection)
+            let input = self.input.read(cx);
+            let fade = line.width > bounds.size.width
+                && !input.is_selecting
+                && !input.buffer.text().is_empty()
+                && input.buffer.selection() == (0..input.buffer.text().len());
+            let mut paint = |window: &mut Window| {
+                if let Some(selection) = prepaint.selection.take() {
+                    window.paint_quad(selection)
+                }
+                let _ = line.paint(
+                    point(prepaint.origin_x, bounds.top()),
+                    window.line_height(),
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            };
+            // Fade only a clipped full selection, never the active caret.
+            if fade {
+                window.with_fade_mask(
+                    gpui::FadeMask {
+                        bounds,
+                        edge: gpui::FadeEdge::Trailing,
+                        length: pt(crate::fade::FADE_LENGTH).min(bounds.size.width),
+                    },
+                    paint,
+                );
+            } else {
+                paint(window);
             }
-            let _ =
-                line.paint(point(prepaint.origin_x, bounds.top()), window.line_height(), gpui::TextAlign::Left, None, window, cx);
             if focus_handle.is_focused(window)
                 && window.is_window_active()
                 && caret_on
@@ -1148,7 +1178,7 @@ impl RenderOnce for Field {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(pt(if large { font::size::INPUT } else { font::size::BODY }))
+                    .type_style(if large { TextVariant::Input } else { TextVariant::Body })
                     .when(self.mono, |text| text.font_family(font::MONO))
                     .child(self.input),
             )

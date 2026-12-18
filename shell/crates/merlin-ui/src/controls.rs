@@ -1,11 +1,12 @@
 //! Choice controls: `Toggle.tsx`, `Checkbox.tsx`, `Segmented.tsx`, and the
 //! slider and picture choice of `Choice.tsx`.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, Entity, FontWeight, KeyDownEvent, Pixels, Render, Role as AxRole, SharedString, Toggled,
-    Window, div, prelude::*, px,
+    Window, canvas, div, fill, prelude::*,
 };
 use merlin_theme::Role;
 use merlin_theme::motion::spring;
@@ -16,6 +17,7 @@ use crate::menu::{MenuItem, show_menu};
 use crate::motion::use_spring;
 use crate::press::Interaction;
 use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
+use crate::surface::{Elevation, drop_shadow};
 
 type OnChange<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -64,12 +66,12 @@ impl RenderOnce for Toggle {
             window,
             cx,
         );
-        let (width, thumb_width, thumb_height) = if self.capsule {
-            (settings_geometry::SWITCH_WIDTH, settings_geometry::THUMB_WIDTH, settings_geometry::THUMB_HEIGHT)
+        let (width, height) = if self.capsule {
+            (settings_geometry::SWITCH_WIDTH, settings_geometry::SWITCH_HEIGHT)
         } else {
-            (geometry::TOGGLE_WIDTH, geometry::TOGGLE_THUMB, geometry::TOGGLE_THUMB)
+            (geometry::TOGGLE_WIDTH, geometry::TOGGLE_HEIGHT)
         };
-        let travel = width - thumb_width - space::HAIR * 2.0;
+        let (thumb, offset) = switch_thumb(width, height, position as f32);
         let value = self.value;
         let toggle = div()
             .id(self.id.clone())
@@ -79,20 +81,22 @@ impl RenderOnce for Toggle {
             .aria_disabled(self.disabled)
             .flex_none()
             .w(pt(width))
-            .h(pt(geometry::TOGGLE_HEIGHT))
+            .h(pt(height))
             .radius(Radius::Pill)
             .pad(Space::Hair)
             .flex()
             .items_center()
             .fill(if value { Role::Accent } else { Role::FillTrack }, &theme)
             .when(self.disabled, |t| t.opacity(opacity::DISABLED))
+            .when(!self.disabled, |t| t.cursor_pointer())
             .child(
                 div()
-                    .w(pt(thumb_width))
-                    .h(pt(thumb_height))
+                    .flex_none()
+                    .size(pt(thumb))
                     .radius(Radius::Pill)
                     .fill(Role::FillThumb, &theme)
-                    .ml(pt(travel * position as f32)),
+                    .shadow(drop_shadow(Elevation::Tab, &theme))
+                    .ml(pt(offset)),
             );
         let toggle = interaction.wire(toggle, !self.disabled);
         match (self.on_change, self.disabled) {
@@ -100,6 +104,11 @@ impl RenderOnce for Toggle {
             _ => toggle,
         }
     }
+}
+
+/// Equal insets at both ends, including the overshoot of the spring.
+fn switch_thumb(width: f32, height: f32, position: f32) -> (f32, f32) {
+    (height - space::HAIR * 2.0, (width - height) * position.clamp(0.0, 1.0))
 }
 
 /// A checkbox with its label; the whole row toggles it.
@@ -146,6 +155,7 @@ impl RenderOnce for Checkbox {
             .items_center()
             .gap_t(Space::Sm)
             .when(self.disabled, |r| r.opacity(opacity::DISABLED))
+            .when(!self.disabled, |r| r.cursor_pointer())
             .child(
                 div()
                     .flex_none()
@@ -159,7 +169,7 @@ impl RenderOnce for Checkbox {
                     .fill(if value { Role::Accent } else { Role::FillTransparent }, &theme)
                     .children(tick),
             )
-            .child(text(self.label.clone(), TextVariant::Body, None, &theme));
+            .child(text(self.label.clone(), TextVariant::Body, None, &theme).min_w_0());
         let row = interaction.wire(row, !self.disabled);
         match (self.on_change, self.disabled) {
             (Some(change), false) => row.on_click(move |_, window, cx| change(!value, window, cx)),
@@ -186,10 +196,22 @@ impl<T> Segment<T> {
     }
 }
 
-/// The frames of a segmented control's segments, measured as it is drawn,
-/// relative to the control.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct SegmentFrames(Vec<Bounds<Pixels>>);
+/// Interpolate between this frame's segment bounds. A reflow must never
+/// slide the thumb across a row break or outside the padded track.
+fn segment_thumb(segments: &[Bounds<Pixels>], selected: usize, position: f32) -> Option<Bounds<Pixels>> {
+    let target = *segments.get(selected)?;
+    let position = position.clamp(0.0, (segments.len() - 1) as f32);
+    let from = segments[position.floor() as usize];
+    let to = segments[position.ceil() as usize];
+    if from.origin.y != target.origin.y || to.origin.y != target.origin.y {
+        return Some(target);
+    }
+    let mut thumb = target;
+    let t = position.fract();
+    thumb.origin.x = from.origin.x + (to.origin.x - from.origin.x) * t;
+    thumb.size.width = from.size.width + (to.size.width - from.size.width) * t;
+    Some(thumb)
+}
 
 /// One choice from a short list, shown inline. The chosen segment's thumb
 /// slides to a new choice on the snappy spring, as Ardia's and AppKit's do;
@@ -231,22 +253,31 @@ impl<T: Clone + PartialEq + 'static> Segmented<T> {
 impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
-        let frames: Entity<SegmentFrames> =
-            window.use_keyed_state((self.id.clone(), "frames"), cx, |_, _| SegmentFrames::default());
         let chosen_index = self.options.iter().position(|o| o.value == self.value);
-        let chosen = chosen_index.and_then(|i| frames.read(cx).0.get(i).copied());
-        let reduce = theme.reduce_motion;
-        let thumb = chosen.map(|frame| {
-            let mut spring_to = |key: &'static str, to: Pixels| {
-                use_spring((self.id.clone(), key), spring::SNAPPY, f64::from(f32::from(to)), reduce, window, cx) as f32
-            };
-            let x = spring_to("x", frame.origin.x);
-            let y = spring_to("y", frame.origin.y);
-            let w = spring_to("w", frame.size.width);
-            let h = spring_to("h", frame.size.height);
-            div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).radius(Radius::Pill).fill(Role::FillSelectedStrong, &theme)
-        });
-        let measured = chosen.is_some();
+        let position = use_spring(
+            (self.id.clone(), "selection"),
+            spring::SNAPPY,
+            chosen_index.unwrap_or_default() as f64,
+            theme.reduce_motion,
+            window,
+            cx,
+        ) as f32;
+        // Prepaint supplies the actual, pixel-snapped frames, including
+        // padding and scrolling. Draw behind the labels in the same frame.
+        let thumb = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let paint = thumb.clone();
+        let ink = color(theme.colors.get(Role::FillSelectedStrong));
+        let background = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                if let Some(bounds) = paint.get() {
+                    window.paint_quad(fill(bounds, ink).corner_radii(bounds.size.height / 2.0));
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
+        let hover = color(theme.colors.get(Role::FillHover));
         let mut segments: Vec<AnyElement> = Vec::with_capacity(self.options.len());
         for (index, option) in self.options.iter().enumerate() {
             let selected = Some(index) == chosen_index;
@@ -257,6 +288,8 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                 .aria_label(option.label.clone())
                 .aria_selected(selected)
                 .aria_disabled(self.disabled)
+                .flex_none()
+                .max_w_full()
                 .px(pt(space::MD))
                 .min_h(pt(geometry::CONTROL - space::XS))
                 .flex()
@@ -265,8 +298,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                 .justify_center()
                 .gap_t(Space::Xs)
                 .radius(Radius::Pill)
-                // Until it has been measured, the chosen segment draws its own fill.
-                .fill(if selected && !measured { Role::FillSelectedStrong } else { Role::FillTransparent }, &theme);
+                .when(!self.disabled && !selected, |d| d.cursor_pointer().hover(move |style| style.bg(hover)));
             if let Some(symbol) = &option.icon {
                 segment = segment.child(icon(
                     symbol.clone(),
@@ -278,12 +310,12 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                     cx,
                 ));
             }
-            segment =
-                segment.child(text(option.label.clone(), TextVariant::Body, None, &theme).font_weight(FontWeight(if selected {
-                    font::weight::SEMIBOLD
-                } else {
-                    font::weight::MEDIUM
-                })));
+            // Keep each hit target the same width when selection changes.
+            segment = segment.child(
+                text(option.label.clone(), TextVariant::Body, None, &theme)
+                    .font_weight(FontWeight(font::weight::MEDIUM))
+                    .min_w_0(),
+            );
             if let (Some(change), false) = (&self.on_change, self.disabled) {
                 let change = change.clone();
                 let value = option.value.clone();
@@ -291,46 +323,28 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
             }
             segments.push(segment.into_any_element());
         }
-        let count = self.options.len();
         div()
-            .id(self.id.clone())
+            .on_children_prepainted(move |bounds, _, _| {
+                // The first child is the background, the rest are the buttons.
+                thumb.set(chosen_index.and_then(|index| segment_thumb(&bounds[1..], index, position)));
+            })
+            .id(self.id)
             .role(AxRole::RadioGroup)
-            .aria_label(self.label.clone())
+            .aria_label(self.label)
             .relative()
             .flex()
             .flex_row()
             .flex_wrap()
             .gap_t(Space::Hair)
             .pad(Space::Hair)
-            .radius(Radius::Pill)
+            .rounded(pt(geometry::CONTROL / 2.0))
             .fill(Role::FillControl, &theme)
             .max_w_full()
+            .min_w_0()
             .self_center()
             .when(self.disabled, |s| s.opacity(opacity::DISABLED))
-            .children(thumb)
-            .child(
-                // The segments in a row of their own, so their frames can be
-                // measured; an anchor at the row's corner gives the origin.
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_t(Space::Hair)
-                    .child(div().absolute().top_0().left_0().size_0())
-                    .children(segments)
-                    .on_children_prepainted(move |bounds, _, cx| {
-                        let Some((anchor, segments)) = bounds.split_first() else { return };
-                        let origin = anchor.origin;
-                        let measured: Vec<_> =
-                            segments.iter().take(count).map(|b| Bounds { origin: b.origin - origin, size: b.size }).collect();
-                        frames.update(cx, |frames, cx| {
-                            if frames.0 != measured {
-                                frames.0 = measured;
-                                cx.notify();
-                            }
-                        });
-                    }),
-            )
+            .child(background)
+            .children(segments)
     }
 }
 
@@ -373,8 +387,12 @@ impl RenderOnce for PopUp {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
         let focused = interaction.focus.is_focused(window);
-        let current =
-            self.options.iter().find(|(value, _)| *value == self.value).map(|(_, title)| title.clone()).unwrap_or_default();
+        let current = self
+            .options
+            .iter()
+            .find(|(value, _)| *value == self.value)
+            .map(|(_, title)| title.clone())
+            .unwrap_or_else(|| self.value.clone());
         let plate_rest = color(theme.colors.get(Role::FillControl));
         let plate_hover = color(theme.colors.get(Role::FillControlHover));
         let button = div()
@@ -394,6 +412,7 @@ impl RenderOnce for PopUp {
             .border(pt(geometry::HAIRLINE))
             .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
             .when(self.disabled, |b| b.opacity(opacity::DISABLED))
+            .when(!self.disabled, |b| b.cursor_pointer())
             .child(
                 text(current, TextVariant::Body, None, &theme)
                     .font_weight(FontWeight(font::weight::MEDIUM))
@@ -409,7 +428,7 @@ impl RenderOnce for PopUp {
                     .justify_center()
                     .radius(Radius::Pill)
                     .bg(plate_rest)
-                    .group_hover("popup", move |s| s.bg(plate_hover))
+                    .when(!self.disabled, |d| d.group_hover("popup", move |s| s.bg(plate_hover)))
                     .child(icon(
                         "chevron.up.chevron.down",
                         Role::IconPrimary,
@@ -722,6 +741,31 @@ impl RenderOnce for PictureChoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switch_knobs_are_round_and_stop_at_symmetric_insets() {
+        for (width, height) in [
+            (settings_geometry::SWITCH_WIDTH, settings_geometry::SWITCH_HEIGHT),
+            (geometry::TOGGLE_WIDTH, geometry::TOGGLE_HEIGHT),
+        ] {
+            let (thumb, start) = switch_thumb(width, height, -0.02);
+            let (_, end) = switch_thumb(width, height, 1.02);
+            assert_eq!(start, 0.0);
+            assert_eq!(thumb + 2.0 * space::HAIR, height);
+            assert_eq!(end + thumb + 2.0 * space::HAIR, width);
+        }
+    }
+
+    #[test]
+    fn segment_highlight_uses_the_current_padded_bounds_even_after_a_wrap() {
+        let frame = |x, y, w| Bounds::new(gpui::point(pt(x), pt(y)), gpui::size(pt(w), pt(24.0)));
+        let frames = [frame(102.0, 52.0, 88.0), frame(192.0, 52.0, 64.0), frame(102.0, 78.0, 80.0)];
+        assert_eq!(segment_thumb(&frames, 0, -0.01), Some(frames[0]));
+        assert_eq!(segment_thumb(&frames, 1, 0.5), Some(frame(147.0, 52.0, 76.0)));
+        assert_eq!(segment_thumb(&frames, 1, 1.0), Some(frames[1]));
+        assert_eq!(segment_thumb(&frames, 2, 1.5), Some(frames[2]));
+        assert_eq!(segment_thumb(&[], 0, 0.0), None);
+    }
 
     #[test]
     fn steps_on_the_tenths_within_the_range() {
