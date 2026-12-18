@@ -56,7 +56,9 @@ class TabStripPointerTest(MerlinTestCase):
         """Tabs titled `names` after the first, which stays active; returns their accessible labels."""
         for name in names:
             self.browser.browserctl("open", url=self.server.url(f"/icon-page?name={name}"), where="background")
-        self.wait(lambda: [t["title"] for t in self.browser.tabs()[1:]] == list(names), "the tabs to load")
+        # The overflow case starts many background renderers at once.
+        self.wait(lambda: [t["title"] for t in self.browser.tabs()[1:]] == list(names),
+                  "the tabs to load", timeout=max(10, len(names)))
         return list(names)
 
     def setUp(self) -> None:

@@ -282,7 +282,7 @@ impl BrowserWindow {
         // standard macOS transpose binding alone.
         if matches!(key, Shortcut::Cycle { letter: true, .. }) && !preview {
             let page_focused = self.page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window));
-            if !page_focused || snapshot.modal.mode != "Normal" || snapshot.modal.modal_browsing == Some(false) {
+            if !page_focused || !model.can_start_control_t() {
                 return false;
             }
         }

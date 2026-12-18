@@ -1,10 +1,10 @@
 //! Control-Tab uses a window's existing tab list. Only a committed
-//! selection crosses the engine bridge, so rapid presses advance even if
+//! selection activates a tab, so rapid presses advance even if
 //! the last activated tab's snapshot is still in the event queue.
 
 use gpui::Context;
 use merlin_protocol::vocabulary::PaletteKey;
-use merlin_protocol::{Call, TabSwitcher};
+use merlin_protocol::{Answer, Call, TabSwitcher};
 use merlin_state::tab_cycle::TabCycle;
 use merlin_state::tab_drag::record_activation;
 
@@ -12,6 +12,16 @@ use crate::model::WindowModel;
 use crate::prefs;
 
 impl WindowModel {
+    /// Control-T also means transpose in an editor. Focus can enter a page
+    /// field before its Insert-mode notification reaches GPUI. Check the
+    /// live mode only when starting the letter shortcut, never while cycling.
+    pub fn can_start_control_t(&self) -> bool {
+        let Ok(Answer::Snapshot(current)) = self.engine().call(&Call::WindowSnapshot {}) else {
+            return false;
+        };
+        current.modal.mode == "Normal" && current.modal.modal_browsing != Some(false)
+    }
+
     /// An old search or command field shouldn't cover the destination.
     /// Wait for a committed choice so that Escape preserves the field.
     pub fn dismiss_for_tab_change(&mut self, cx: &mut Context<Self>) {
