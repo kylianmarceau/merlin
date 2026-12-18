@@ -106,15 +106,16 @@ pub struct BubblePlace {
 }
 
 /// Centred under (or over) its control and kept `POPOVER_MARGIN` inside the
-/// window, the arrow still pointing at the control's centre. Controls in
-/// the bottom half open upwards.
+/// window. Keep the arrow's base on the straight edge of the panel even
+/// when its control sits right against a window corner.
 pub fn place_bubble(anchor: Frame, width: f32, bounds: (f32, f32)) -> BubblePlace {
     let (bw, bh) = bounds;
     let margin = geometry::POPOVER_MARGIN;
     let w = width.min(bw - margin * 2.0).max(0.0);
     let centre = anchor.x + anchor.width / 2.0;
     let left = (centre - w / 2.0).min(bw - margin - w).max(margin);
-    let arrow_x = centre - left;
+    let shoulder = (Radius::Bubble.value() + geometry::ARROW_WIDTH / 2.0).min(w / 2.0);
+    let arrow_x = (centre - left).clamp(shoulder, w - shoulder);
     if anchor.y + anchor.height / 2.0 > bh / 2.0 {
         let bottom = bh - anchor.y + geometry::ARROW_GAP;
         return BubblePlace {
@@ -181,7 +182,9 @@ pub struct Popover {
     on_close: OnClose,
     look: PopoverLook,
     instant: bool,
+    toggled_by_anchor: bool,
     corner_radius: Option<f32>,
+    joined_list: Option<(gpui::ScrollHandle, Option<f32>)>,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -210,9 +213,18 @@ impl Popover {
             on_close: Rc::new(on_close),
             look: PopoverLook::Bubble,
             instant: false,
+            toggled_by_anchor: false,
             corner_radius: None,
+            joined_list: None,
             children: SmallVec::new(),
         }
+    }
+
+    /// The anchor's own click handler toggles this popover. Leave presses
+    /// on that button to it, so one click cannot dismiss and reopen it.
+    pub fn toggled_by_anchor(mut self) -> Self {
+        self.toggled_by_anchor = true;
+        self
     }
 
     pub fn placement(mut self, placement: Placement) -> Self {
@@ -252,6 +264,13 @@ impl Popover {
         self.corner_radius = Some(radius);
         self
     }
+
+    /// Track the joined dropdown's individual rows, including during its
+    /// opening animation. The panel remains responsible for window limits.
+    pub fn joined_list(mut self, handle: gpui::ScrollHandle, max_height: Option<f32>) -> Self {
+        self.joined_list = Some((handle, max_height));
+        self
+    }
 }
 
 impl ParentElement for Popover {
@@ -264,40 +283,46 @@ impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let showing = self.open && self.anchor.is_some();
-        let reduce = theme.reduce_motion || self.instant;
+        // The owner drops the rows on close. Remove the surface in the
+        // same frame so an empty strip cannot flash under the anchor.
+        let reduce = theme.reduce_motion || self.instant || !showing;
         let progress = use_presence((self.id.clone(), "presence"), showing, self.kind, reduce, window, cx);
-        let anchor = crate::motion::use_latest((self.id.clone(), "anchor"), self.anchor, window, cx);
-        let (Some(progress), Some(frame)) = (progress, anchor) else {
+        let (Some(progress), Some(frame)) = (progress, self.anchor) else {
             return div().into_any_element();
         };
-        let open = self.open;
-        let close = self.on_close.clone();
-        if open {
-            dismiss::register((self.id.clone(), "dismiss"), !self.instant, close.clone(), window, cx);
-        }
+        let close = self.on_close;
+        dismiss::register((self.id.clone(), "dismiss"), !self.instant, close.clone(), window, cx);
         let (bw, bh) = self.bounds;
         let w = self.width.min(bw - 2.0 * space::SM).max(0.0);
         let fill = self.fill.unwrap_or(Role::SurfacePopoverSolid);
-        let content_pad = space::XS + space::HAIR;
-        let children = if open { self.children } else { SmallVec::new() };
+        let content_pad = geometry::PANEL_ROW_INSET;
+        let children = self.children;
         let scroll_id = (self.id.clone(), "scroll");
 
         let (container, upward, body) = match self.look {
             PopoverLook::Bubble => {
                 let place = place_bubble(frame, w, self.bounds);
                 let upward = place.arrow == Arrow::Bottom;
-                let list = div()
-                    .id(scroll_id)
-                    .overflow_y_scroll()
-                    .max_h(pt(place.room.max(0.0)))
-                    .py(pt(content_pad))
-                    .when(upward, |list| list.mb(pt(geometry::ARROW_HEIGHT)))
-                    .when(!upward, |list| list.mt(pt(geometry::ARROW_HEIGHT)))
-                    .children(children);
+                // Reserve the arrow and the rounded ends outside the scroll
+                // viewport. First/last-child margins collapse through a block,
+                // leaving the header or footer under the arrow.
+                let (top, bottom) = if upward {
+                    (content_pad, content_pad + geometry::ARROW_HEIGHT)
+                } else {
+                    (content_pad + geometry::ARROW_HEIGHT, content_pad)
+                };
                 let body = div()
                     .relative()
+                    .pt(pt(top))
+                    .pb(pt(bottom))
                     .child(PopoverSurface::new().arrow(place.arrow, place.arrow_x).fill(fill).glass_floor(ANCHORED_GLASS))
-                    .child(list);
+                    .child(
+                        div()
+                            .id(scroll_id)
+                            .overflow_y_scroll()
+                            .max_h(pt((place.room - 2.0 * content_pad).max(0.0)))
+                            .children(children),
+                    );
                 (positioned(place.left, place.top, place.bottom, place.width), upward, body.into_any_element())
             }
             look => {
@@ -312,32 +337,35 @@ impl RenderOnce for Popover {
                             .fill(Role::ContentBackground)
                             .radius(Radius::Card)
                             .elevation(Elevation::Popover)
-                            .max_h(pt(height))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .id(scroll_id)
+                                    .overflow_y_scroll()
+                                    .max_h(pt((height - 2.0 * geometry::HAIRLINE).max(0.0)))
+                                    .children(children),
+                            )
+                            .into_any_element()
+                    }
+                    PopoverLook::Joined(left, right) => {
+                        let room = (place.max_height - 2.0 * content_pad - geometry::HAIRLINE).max(0.0);
+                        let height = self.joined_list.as_ref().and_then(|(_, h)| *h).unwrap_or(room).clamp(0.0, room);
+                        div()
+                            .relative()
+                            .px(pt(geometry::HAIRLINE))
+                            .pt(pt(content_pad))
+                            .pb(pt(content_pad + geometry::HAIRLINE))
+                            .child(joined_surface(fill, self.corner_radius.unwrap_or(0.0), left, right, &theme))
                             .child(
                                 div()
                                     .id(scroll_id)
                                     .overflow_y_scroll()
                                     .max_h(pt(height))
-                                    .rounded(pt(Radius::Card.value()))
-                                    .overflow_hidden()
+                                    .when_some(self.joined_list, |list, (handle, _)| list.track_scroll(&handle))
                                     .children(children),
                             )
                             .into_any_element()
                     }
-                    PopoverLook::Joined(left, right) => div()
-                        .relative()
-                        .px(pt(geometry::HAIRLINE))
-                        .pb(pt(geometry::HAIRLINE))
-                        .child(joined_surface(fill, self.corner_radius.unwrap_or(0.0), left, right, &theme))
-                        .child(
-                            div()
-                                .id(scroll_id)
-                                .overflow_y_scroll()
-                                .max_h(pt(place.max_height))
-                                .py(pt(content_pad))
-                                .children(children),
-                        )
-                        .into_any_element(),
                     _ => {
                         let mut surface = PopoverSurface::new()
                             .fill(fill)
@@ -348,13 +376,13 @@ impl RenderOnce for Popover {
                         }
                         div()
                             .relative()
+                            .py(pt(content_pad))
                             .child(surface)
                             .child(
                                 div()
                                     .id(scroll_id)
                                     .overflow_y_scroll()
-                                    .max_h(pt(place.max_height))
-                                    .py(pt(content_pad))
+                                    .max_h(pt((place.max_height - 2.0 * content_pad).max(0.0)))
                                     .children(children),
                             )
                             .into_any_element()
@@ -373,8 +401,10 @@ impl RenderOnce for Popover {
             .mt(px(shift as f32))
             .scale(scale as f32)
             .occlude()
-            .on_mouse_down_out(move |_, window, cx| {
-                if open {
+            .on_mouse_down_out(move |event, window, cx| {
+                let button =
+                    gpui::Bounds::new(gpui::point(pt(frame.x), pt(frame.y)), gpui::size(pt(frame.width), pt(frame.height)));
+                if !(self.toggled_by_anchor && event.button == gpui::MouseButton::Left && button.contains(&event.position)) {
                     close(CloseReason::Press, window, cx);
                 }
             })
@@ -459,14 +489,29 @@ mod tests {
 
     #[test]
     fn a_bubble_points_at_its_control_even_when_pushed_inside() {
-        let control = Frame::new(970.0, 20.0, 20.0, 20.0);
+        let control = Frame::new(950.0, 20.0, 20.0, 20.0);
         let place = place_bubble(control, 300.0, WINDOW);
         assert_eq!(place.arrow, Arrow::Top);
+        assert_eq!(place.top, Some(control.y + control.height + geometry::ARROW_GAP));
+        assert_eq!(place.top.unwrap() + geometry::ARROW_HEIGHT + place.room, WINDOW.1 - geometry::POPOVER_MARGIN);
         assert_eq!(place.left, 1000.0 - geometry::POPOVER_MARGIN - 300.0);
-        assert_eq!(place.left + place.arrow_x, 980.0);
+        assert_eq!(place.left + place.arrow_x, 960.0);
         let low = Frame::new(100.0, 600.0, 20.0, 20.0);
         let up = place_bubble(low, 300.0, WINDOW);
         assert_eq!(up.arrow, Arrow::Bottom);
         assert_eq!(up.bottom, Some(800.0 - 600.0 + geometry::ARROW_GAP));
+        assert_eq!(up.bottom.unwrap() + geometry::ARROW_HEIGHT + up.room, WINDOW.1 - geometry::POPOVER_MARGIN);
+    }
+
+    #[test]
+    fn a_bubbles_arrow_never_overlaps_a_rounded_corner() {
+        for x in [0.0, 970.0] {
+            for y in [0.0, 760.0] {
+                let place = place_bubble(Frame::new(x, y, 20.0, 20.0), 300.0, WINDOW);
+                let radius = Radius::Bubble.value();
+                assert!(place.arrow_x - geometry::ARROW_WIDTH / 2.0 >= radius);
+                assert!(place.arrow_x + geometry::ARROW_WIDTH / 2.0 <= place.width - radius);
+            }
+        }
     }
 }

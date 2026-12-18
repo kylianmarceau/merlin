@@ -188,12 +188,12 @@ fn glass_layer(style: LiquidGlassStyle, tint: gpui::Rgba, alpha: f32, radius: Pi
 /// carry its edge, so it reads as part of one outline.
 fn arrow(edge: Arrow, x: f32, fill: Hsla, line: Hsla, glass: bool, tint: Rgba) -> AnyElement {
     let w = geometry::ARROW_WIDTH;
-    let h = geometry::ARROW_HEIGHT;
+    let h = geometry::ARROW_HEIGHT + geometry::HAIRLINE;
     let up = edge == Arrow::Top;
     // The base overlaps the body by a hairline so no seam shows.
-    let base_y = if up { h + geometry::HAIRLINE } else { -geometry::HAIRLINE };
+    let base_y = if up { h } else { 0.0 };
     let tip_y = if up { 0.0 } else { h };
-    let mut strip = div().absolute().left(pt(x - w / 2.0)).w(pt(w)).h(pt(h + geometry::HAIRLINE));
+    let mut strip = div().absolute().left(pt(x - w / 2.0)).w(pt(w)).h(pt(h));
     strip = if up { strip.top_0() } else { strip.bottom_0() };
     if glass {
         let corners = if up { [[0.0, 1.0], [0.5, 0.0], [1.0, 1.0]] } else { [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]] };

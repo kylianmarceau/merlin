@@ -368,6 +368,7 @@ static NSString* SendShortcuts(NSWindow* window, NSArray<NSString*>* strokes) {
       continue;
     }
     NSDictionary<NSString*, NSArray*>* keys = @{
+      @"cmd-a": @[@"a", @0, @(NSEventModifierFlagCommand)],
       @"cmd-s": @[@"s", @1, @(NSEventModifierFlagCommand)],
       @"cmd-t": @[@"t", @17, @(NSEventModifierFlagCommand)],
       @"cmd-k": @[@"k", @40, @(NSEventModifierFlagCommand)],

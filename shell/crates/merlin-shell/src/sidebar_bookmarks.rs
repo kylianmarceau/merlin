@@ -27,6 +27,7 @@ use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
 use crate::prefs;
+use crate::sidebar::sidebar_icon;
 use crate::tab_menu::menu_item;
 
 impl WindowModel {
@@ -230,7 +231,8 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
         .flex()
         .flex_row()
         .items_center()
-        .pl(pt(Space::Sm.value() + Space::Hair.value()))
+        .pr(pt((geometry::CONTROL - geometry::ICON_BUTTON) / 2.0))
+        .gap(pt(Space::Hair.value()))
         .pb(pt(Space::Xs.value()))
         .child(
             div()
@@ -239,6 +241,10 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
                 .aria_label(SharedString::from(if folded { "Show bookmarks" } else { "Hide bookmarks" }))
                 .aria_expanded(!folded)
                 .flex_1()
+                .h(pt(geometry::CONTROL_COMPACT))
+                .pl(pt(geometry::TAB_ROW_INSET))
+                .radius(Radius::Row)
+                .hover(|style| style.bg(merlin_ui::style::color(theme.colors.get(Role::TabHover))))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -277,7 +283,15 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
                 let (row, interaction) =
                     row_shell("bookmarks-more", format!("{more} more bookmarks, in the Library"), window, cx);
                 let row = row
-                    .child(icon("ellipsis", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx))
+                    .child(sidebar_icon(icon(
+                        "ellipsis",
+                        Role::IconSecondary,
+                        IconSize::Small,
+                        IconWeight::Medium,
+                        &theme,
+                        window,
+                        cx,
+                    )))
                     .child(text(format!("{more} more"), TextVariant::Body, Some(Role::TextSecondary), &theme))
                     .on_click(move |_, _, cx| library.update(cx, |model, cx| model.open_panel(Panel::Bookmarks, cx)));
                 interaction.wire(row, true).into_any_element()
@@ -286,6 +300,7 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
     Some(
         div()
             .id("sidebar-bookmarks")
+            .flex_none()
             // Bookmarks added elsewhere appear when the pointer comes to the section.
             .on_hover(move |over, _, cx| {
                 if *over {
@@ -318,9 +333,9 @@ fn row_shell(
         .flex()
         .flex_row()
         .items_center()
-        .gap(pt(Space::Sm.value() + Space::Hair.value()))
+        .gap(pt(geometry::TAB_ROW_TITLE_GAP))
         .min_h(pt(geometry::TAB_ROW))
-        .pl(pt(Space::Sm.value() + Space::Hair.value()))
+        .pl(pt(geometry::TAB_ROW_INSET))
         .pad_right(Space::Sm)
         .radius(Radius::Row)
         .child(div().absolute().inset_0().radius(Radius::Row).fill(Role::TabHover, &theme).opacity(wash as f32))
@@ -350,10 +365,8 @@ fn bookmark_row(model: &Entity<WindowModel>, item: &BookmarkItem, window: &mut W
     let (pressed_item, menu_item_) = (item.clone(), item.clone());
     let (row, interaction) = row_shell(format!("bookmark-{}", item.id), bookmark_label(item), window, cx);
     let row = row
-        .child(face)
-        .child(div().flex_1().min_w_0().child(
-            text(title, TextVariant::Body, Some(Role::TabText), &theme).overflow_hidden().text_ellipsis().whitespace_nowrap(),
-        ))
+        .child(sidebar_icon(face))
+        .child(text(title, TextVariant::Body, Some(Role::TabText), &theme).flex_1().min_w_0().truncate())
         .when(item.folder && item.count.is_some_and(|c| c > 0.0), |row| {
             row.child(text(
                 format!("{}", item.count.unwrap_or_default() as u64),

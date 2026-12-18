@@ -2,9 +2,13 @@
 //! and extensions when the address isn't in the sidebar. Empty space drags
 //! the window.
 
-use gpui::{AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div};
-use merlin_state::store::PopoverName;
+use gpui::{
+    AnyElement, App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div,
+};
+use merlin_state::store::{AnchorName, PopoverName};
 use merlin_theme::chrome::SiteChrome;
+use merlin_theme::tokens::{geometry, radius};
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::gesture::drag_region;
 use merlin_ui::menu::context_menu;
@@ -29,6 +33,7 @@ pub fn shortcut(model: &WindowModel, tip: &str, keys: &[&str], normal: Option<&s
 
 pub struct ToolbarLayout {
     pub height: f32,
+    pub framed: bool,
     pub compact: bool,
     /// The address is in the sidebar: only the navigation buttons show.
     pub navigation_only: bool,
@@ -79,44 +84,56 @@ pub fn toolbar(
         .items_center()
         .gap_t(Space::Hair)
         .pad_x(Space::Sm)
+        .rounded_t(pt(if layout.framed { radius::WINDOW - geometry::HAIRLINE } else { 0. }))
         .bg(color(chrome.bar))
         .child(drag_region("toolbar-drag").absolute().inset_0())
         .child(toggle)
         .children(navigation_buttons(model, size, window, cx));
     if !layout.navigation_only {
-        row = row.child(div().flex_1().flex().flex_row().margin_x(Space::Sm).child(address)).child(
+        row = row.child(div().flex_1().min_w_0().flex().flex_row().margin_x(Space::Sm).child(address)).child(
             IconButton::new("toolbar-extensions", "Extensions", "shippingbox")
                 .tip(Some(TooltipSpec::new("Extensions")))
                 .disabled(tab.is_none())
                 .size(size)
                 .selected(extensions_selected)
+                .on_frame(crate::footer::anchor(model, AnchorName::Extensions))
                 .on_click(on(model, |model, cx| model.toggle_popover(PopoverName::Extensions, cx))),
         );
     }
-    let _ = window;
     ThemeScope::new(scoped, row).into_any_element()
 }
 
-/// Back, forward and reload (stop while loading). Right-clicking Back or
+#[derive(Default)]
+struct HistoryHold {
+    pending: Option<gpui::Task<()>>,
+    opened: bool,
+}
+
+/// Back, forward and reload (stop while loading). Holding or right-clicking Back or
 /// Forward lists the pages that way, as in Safari and Dia.
-fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, _window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let state = model.read(cx);
     let tab = state.active_tab().cloned();
     let loading = tab.as_ref().is_some_and(|t| t.loading);
     // A WebKit tab's history is WebKit's own; it has no list here.
-    let history = tab.as_ref().is_none_or(|t| t.engine.is_none());
-    let hold = |spec: TooltipSpec| if history { spec.detail("Hold to see history") } else { spec };
-    let back_tip = hold(shortcut(state, "Back", &["⌘", "["], Some("H")));
-    let forward_tip = hold(shortcut(state, "Forward", &["⌘", "]"], Some("L")));
+    let history = tab.as_ref().is_some_and(|t| t.engine.is_none());
+    let back_tip = shortcut(state, "Back", &["⌘", "["], Some("H"));
+    let forward_tip = shortcut(state, "Forward", &["⌘", "]"], Some("L"));
     let reload_tip = if loading {
         shortcut(state, "Stop loading", &["⌘", "."], None)
     } else {
         shortcut(state, "Reload", &["⌘", "R"], Some("r"))
     };
-    let history_button = |id: &'static str, direction: Direction, tip: TooltipSpec, symbol: &'static str, enabled: bool| {
+    let mut history_button = |id: &'static str, direction: Direction, tip: TooltipSpec, symbol: &'static str, enabled: bool| {
+        let hold = window.use_keyed_state((gpui::ElementId::from(id), "hold"), cx, |_, _| HistoryHold::default());
+        let release = hold.clone();
+        let tip = if history && enabled { tip.detail("Hold to see history") } else { tip };
         let pressed = model.clone();
         let button = IconButton::new(id, tip.text.clone(), symbol).tip(Some(tip)).size(size).disabled(!enabled).on_click(
-            move |_, _, cx| {
+            move |event, _, cx| {
+                if history && matches!(event, gpui::ClickEvent::Mouse(_)) && release.read(cx).opened {
+                    return;
+                }
                 pressed.update(cx, |model, cx| {
                     match direction {
                         Direction::Back => model.back(cx),
@@ -128,6 +145,40 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, _window
         let menu = model.clone();
         let wrapper = div().id(SharedString::from(format!("{id}-menu"))).child(button);
         if history && enabled {
+            // Capture before the inner button consumes the press. Dropping
+            // the task on release or pointer exit cancels a short hold.
+            let (up, out, leave) = (hold.clone(), hold.clone(), hold.clone());
+            let held_model = model.clone();
+            let tab_id = tab.as_ref().map(|t| t.id.clone());
+            let wrapper = wrapper
+                .capture_any_mouse_down(move |event, window, cx| {
+                    if event.button != MouseButton::Left || event.modifiers.control {
+                        return;
+                    }
+                    let model = held_model.clone();
+                    let tab_id = tab_id.clone();
+                    let state = hold.downgrade();
+                    let pending = window.spawn(cx, async move |cx| {
+                        cx.background_executor().timer(merlin_theme::motion::duration::HOLD_MENU).await;
+                        let _ = cx.update(|window, cx| {
+                            let Some(state) = state.upgrade() else { return };
+                            if model.read(cx).active_tab().map(|t| &t.id) != tab_id.as_ref() {
+                                return;
+                            }
+                            state.update(cx, |state, _| state.opened = true);
+                            merlin_ui::tooltip::dismiss_tooltip(window, cx);
+                            model.update(cx, |model, cx| model.history_menu(direction, cx));
+                        });
+                    });
+                    hold.update(cx, |state, _| *state = HistoryHold { pending: Some(pending), opened: false });
+                })
+                .capture_any_mouse_up(move |_, _, cx| up.update(cx, |state, _| state.pending = None))
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| out.update(cx, |state, _| state.pending = None))
+                .on_hover(move |over, _, cx| {
+                    if !over {
+                        leave.update(cx, |state, _| state.pending = None);
+                    }
+                });
             context_menu(wrapper, move |_, cx| menu.update(cx, |model, cx| model.history_menu(direction, cx))).into_any_element()
         } else {
             wrapper.into_any_element()

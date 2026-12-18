@@ -57,7 +57,13 @@ pub fn space_icon(name: &str, tone: Role, size: IconSize, theme: &Theme, window:
         return icon(name.to_owned(), tone, size, IconWeight::Semibold, theme, window, cx).into_any_element();
     }
     let variant = if size == IconSize::Small { TextVariant::Caption } else { TextVariant::Body };
-    text(name.to_owned(), variant, None, theme).into_any_element()
+    div()
+        .w(pt(size.points()))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .child(text(name.to_owned(), variant, Some(tone), theme).whitespace_nowrap())
+        .into_any_element()
 }
 
 impl WindowModel {
@@ -273,6 +279,25 @@ fn active_space(model: &Entity<WindowModel>, cx: &App) -> Option<(Vec<Space>, Sp
     Some((spaces, space))
 }
 
+const DOT_BUTTON: f32 = geometry::SPACE_BUTTON / 2.0 + space::HAIR;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Switcher {
+    Icons,
+    Dots,
+    Menu,
+}
+
+fn switcher_layout(count: usize, room: f32) -> Switcher {
+    if count as f32 * geometry::SPACE_BUTTON <= room {
+        Switcher::Icons
+    } else if count as f32 * DOT_BUTTON <= room {
+        Switcher::Dots
+    } else {
+        Switcher::Menu
+    }
+}
+
 /// One space's button in the switcher: its icon, bright when it shows; a
 /// dot when they don't all fit.
 fn space_button(
@@ -305,7 +330,7 @@ fn space_button(
         .aria_label(SharedString::from(item.name.clone()))
         .aria_selected(active)
         .flex_none()
-        .w(pt(if dot { geometry::SPACE_BUTTON / 2.0 + space::HAIR } else { geometry::SPACE_BUTTON }))
+        .w(pt(if dot { DOT_BUTTON } else { geometry::SPACE_BUTTON }))
         .h(pt(geometry::SPACE_BUTTON))
         .radius(Radius::Sm)
         .flex()
@@ -325,7 +350,24 @@ fn space_button(
 /// the one showing brightest; dots once the icons no longer fit in `room`.
 pub fn space_switcher(model: &Entity<WindowModel>, room: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some((spaces, active)) = active_space(model, cx) else { return div().flex_1().into_any_element() };
-    let dot = room > 0.0 && spaces.len() as f32 * geometry::SPACE_BUTTON > room;
+    let layout = switcher_layout(spaces.len(), room);
+    // At the minimum sidebar width even the dots can run out of room.
+    // Use the strip's space menu so every space is still reachable.
+    if layout == Switcher::Menu {
+        let list = model.clone();
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                IconButton::new("switch-spaces", "Switch space", "square.stack")
+                    .tip(Some(TooltipSpec::new("Switch space").detail(active.name)))
+                    .on_click(move |_, _, cx| list.update(cx, |model, cx| model.space_switch_menu(cx))),
+            )
+            .into_any_element();
+    }
+    let dot = layout == Switcher::Dots;
     let buttons: Vec<AnyElement> =
         spaces.iter().map(|item| space_button(model, item, item.id == active.id, dot, window, cx)).collect();
     div()
@@ -393,6 +435,7 @@ pub fn space_heading(model: &Entity<WindowModel>, window: &mut Window, cx: &mut 
         .id(id)
         .role(gpui::Role::Heading)
         .aria_label(SharedString::from(format!("Space {}", current.name)))
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()
@@ -401,7 +444,7 @@ pub fn space_heading(model: &Entity<WindowModel>, window: &mut Window, cx: &mut 
         .pl(pt(geometry::TAB_ROW_INSET))
         .pr(pt(space::XS))
         .radius(Radius::Row)
-        .child(space_icon(&current.icon, Role::IconSecondary, IconSize::Small, &theme, window, cx))
+        .child(crate::sidebar::sidebar_icon(space_icon(&current.icon, Role::IconSecondary, IconSize::Small, &theme, window, cx)))
         .child(
             text(current.name.clone(), TextVariant::BodyStrong, Some(Role::TextSecondary), &theme)
                 .flex_1()
@@ -425,13 +468,13 @@ pub fn space_chip_width(model: &Entity<WindowModel>, window: &Window, cx: &App) 
     let Some((_, current)) = active_space(model, cx) else { return 0.0 };
     let words = text_width(&SharedString::from(current.name.clone()), TextVariant::Label, window);
     let inner = geometry::ICON_SMALL + space::XS + space::HAIR + words;
-    (inner + space::SM * 2.0).min(geometry::STRIP_TAB_ACTIVE)
+    (inner + space::SM * 2.0).ceil().min(geometry::STRIP_TAB_ACTIVE)
 }
 
 /// With tabs on top, the space showing at the end of the strip, as Zen
 /// shows it when its sidebar is collapsed: its icon and name; a click lists
 /// the spaces, a right-click opens its menu.
-pub fn space_chip(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub fn space_chip(model: &Entity<WindowModel>, width: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let (_, current) = active_space(model, cx)?;
     let theme = theme(cx);
     let id = ElementId::from("space-chip");
@@ -439,6 +482,7 @@ pub fn space_chip(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App
     let hovered = interaction.hovered(cx);
     let name = spoken(
         text(current.name.clone(), TextVariant::Label, Some(Role::TextSecondary), &theme)
+            .flex_1()
             .min_w_0()
             .overflow_hidden()
             .text_ellipsis()
@@ -456,7 +500,8 @@ pub fn space_chip(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App
         .gap(pt(space::XS + space::HAIR))
         .h(pt(geometry::STRIP_TAB_HEIGHT))
         .px(pt(space::SM))
-        .max_w(pt(geometry::STRIP_TAB_ACTIVE))
+        .flex_none()
+        .w(pt(width))
         .radius(Radius::Tab)
         .when(hovered, |chip| chip.fill(Role::TabHover, &theme))
         .child(space_icon(&current.icon, Role::IconSecondary, IconSize::Small, &theme, window, cx))

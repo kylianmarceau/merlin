@@ -10,7 +10,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, Entity, InteractiveElement, MouseButton, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, App, Entity, Focusable, InteractiveElement, MouseButton, SharedString, Window, div, prelude::*};
 use merlin_protocol::{Call, Tab, TabEngine};
 use merlin_state::format::{address_parts, display_host, is_start_url, left_to_right, page_title};
 use merlin_state::omnibox::current_suggestions;
@@ -24,7 +24,7 @@ use merlin_ui::button::{IconButton, IconButtonSize, frame_probe};
 use merlin_ui::feedback::loading_bar;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::motion::use_pop;
-use merlin_ui::popover::{Frame, joined_field_surface};
+use merlin_ui::popover::joined_field_surface;
 use merlin_ui::style::{Space, TextVariant, Tokens, Weight, pt, text};
 use merlin_ui::surface::{CONTROL_GLASS_STRENGTH, glass_fill};
 use merlin_ui::tooltip::TooltipSpec;
@@ -87,6 +87,10 @@ impl AddressField {
                 .cloned();
             (tab, insert, joined, top, crate::prefs::get(cx).show_bookmarks, waiting)
         };
+        // A joined field shares the popover's colours, even on a site
+        // whose toolbar has the opposite light/dark appearance.
+        let popover_theme = joined.is_some().then(|| merlin_ui::style::theme(cx));
+        let theme = popover_theme.as_deref().unwrap_or(theme);
         let url = tab.as_ref().map_or("", |t| t.url.as_str());
         let start = is_start_url(Some(url));
         let page = tab.is_some()
@@ -125,17 +129,22 @@ impl AddressField {
         // While not editing, the site reads first and the rest of the address
         // stays quiet, as Chromium formats it.
         let middle = if self.editing {
-            div().flex_1().min_w_0().child(input.clone()).into_any_element()
+            div().flex_1().min_w_0().type_style(TextVariant::Body).child(input.clone()).into_any_element()
         } else if start {
             div()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
                 .child(
-                    text("Search or enter an address", TextVariant::Body, Some(Role::TextSecondary), theme)
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap(),
+                    text(
+                        if self.shell { "Search or type a URL" } else { "Search or enter an address" },
+                        TextVariant::Body,
+                        Some(Role::TextSecondary),
+                        theme,
+                    )
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap(),
                 )
                 .into_any_element()
         } else {
@@ -184,19 +193,25 @@ impl AddressField {
                 .into_any_element()
         };
         let edit = self.on_edit.clone();
+        let focus = input.focus_handle(cx);
         let label: SharedString = "Address and search".into();
-        let middle =
-            div().id(key("text")).flex_1().min_w_0().overflow_hidden().h_full().flex().items_center().child(middle).when(
-                !self.editing,
-                |m| {
-                    // At rest it reads to VoiceOver as the field it becomes, with the address.
-                    m.role(gpui::Role::TextInput)
-                        .aria_label(label.clone())
-                        .aria_value(SharedString::from(url.to_owned()))
-                        .aria_pressable()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| edit(window, cx))
-                },
-            );
+        let middle = div()
+            .id(key("text"))
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .h_full()
+            .flex()
+            .items_center()
+            .cursor(gpui::CursorStyle::IBeam)
+            .child(middle)
+            .when(!self.editing, |m| {
+                // At rest it reads to VoiceOver as the field it becomes, with the address.
+                m.role(gpui::Role::TextInput)
+                    .aria_label(label.clone())
+                    .aria_value(SharedString::from(url.to_owned()))
+                    .aria_pressable()
+            });
 
         // The completion's site gives way first when the field is narrow.
         let completion = (!self.completion.is_empty())
@@ -212,12 +227,19 @@ impl AddressField {
         if let Some(completion) = completion {
             trailing.push(
                 text(completion, TextVariant::Caption, Some(Role::OmniboxCompletion), theme)
-                    .whitespace_nowrap()
+                    .min_w_0()
+                    .max_w(gpui::relative(0.4))
+                    .truncate()
                     .into_any_element(),
             );
         }
         if webkit && !self.editing && !self.shell {
-            trailing.push(text("WebKit", TextVariant::Caption, Some(Role::TextTertiary), theme).into_any_element());
+            trailing.push(
+                text("WebKit", TextVariant::Caption, Some(Role::TextTertiary), theme)
+                    .whitespace_nowrap()
+                    .flex_none()
+                    .into_any_element(),
+            );
         }
         if let (false, Some(waiting)) = (self.editing, waiting.as_ref()) {
             let label = prompt_chip_label(waiting.into());
@@ -228,7 +250,8 @@ impl AddressField {
                     .role(gpui::Role::Button)
                     .aria_label(SharedString::from(label))
                     .aria_description("Shows a request this page is waiting on")
-                    .flex_none()
+                    .min_w(pt(IconSize::Small.points() + 2. * Space::Sm.value()))
+                    .max_w(gpui::relative(0.4))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -249,7 +272,12 @@ impl AddressField {
                         window,
                         cx,
                     ))
-                    .child(text(label, TextVariant::Caption, Some(Role::AccentSoftText), theme).weight(Weight::Semibold))
+                    .child(
+                        text(label, TextVariant::Caption, Some(Role::AccentSoftText), theme)
+                            .weight(Weight::Semibold)
+                            .min_w_0()
+                            .truncate(),
+                    )
                     .into_any_element(),
             );
         }
@@ -284,20 +312,11 @@ impl AddressField {
         }
         if !self.editing && !start && webkit {
             let menu = model.clone();
-            let anchor = model.clone();
             trailing.push(
                 IconButton::new(key("engine"), "Shown in WebKit. Show site controls and engine options", "safari")
                     .size(IconButtonSize::Small)
                     .tone(Role::SiteSecure)
-                    .on_frame(move |frame: Frame, _, cx| {
-                        let rect = merlin_state::geometry::Rect {
-                            x: frame.x.into(),
-                            y: frame.y.into(),
-                            width: frame.width.into(),
-                            height: frame.height.into(),
-                        };
-                        anchor.update(cx, |model, cx| model.set_anchor(AnchorName::Site, rect, cx));
-                    })
+                    .when(self.anchors, |button| button.on_frame(crate::footer::anchor(model, AnchorName::Site)))
                     .on_click(move |_, _, cx| menu.update(cx, crate::webkit::engine_menu))
                     .into_any_element(),
             );
@@ -305,21 +324,12 @@ impl AddressField {
         if !self.editing && !start && !webkit {
             let badge = security_badge(tab.as_ref().and_then(|t| t.security));
             let site = model.clone();
-            let anchor = model.clone();
             trailing.push(
                 IconButton::new(key("site"), format!("{}. Show site controls", badge.label), badge.icon)
                     .size(IconButtonSize::Small)
                     .tone(site_tone(badge.tone))
                     .tip(Some(TooltipSpec::new(format!("{} · Site settings", badge.label))))
-                    .on_frame(move |frame: Frame, _, cx| {
-                        let rect = merlin_state::geometry::Rect {
-                            x: frame.x.into(),
-                            y: frame.y.into(),
-                            width: frame.width.into(),
-                            height: frame.height.into(),
-                        };
-                        anchor.update(cx, |model, cx| model.set_anchor(AnchorName::Site, rect, cx));
-                    })
+                    .when(self.anchors, |button| button.on_frame(crate::footer::anchor(model, AnchorName::Site)))
                     .on_click(move |_, _, cx| {
                         site.update(cx, |model, cx| {
                             model.run(Call::SiteInfo {}, cx);
@@ -330,18 +340,7 @@ impl AddressField {
         }
 
         let watch = hovered_state.clone();
-        let probe = self.anchors.then(|| {
-            let model = model.clone();
-            frame_probe(Rc::new(move |frame: Frame, _: &mut Window, cx: &mut App| {
-                let rect = merlin_state::geometry::Rect {
-                    x: frame.x.into(),
-                    y: frame.y.into(),
-                    width: frame.width.into(),
-                    height: frame.height.into(),
-                };
-                model.update(cx, |model, cx| model.set_anchor(AnchorName::Address, rect, cx));
-            }))
-        });
+        let probe = self.anchors.then(|| frame_probe(Rc::new(crate::footer::anchor(model, AnchorName::Address))));
         let bar = (!start).then(|| {
             loading_bar(
                 key(&format!("loading-{}", tab.as_ref().map_or("", |t| t.id.as_str()))),
@@ -351,11 +350,11 @@ impl AddressField {
             )
             .into_any_element()
         });
-        let search = (start && !self.editing).then(|| {
+        let search = start.then(|| {
             icon("magnifyingglass", Role::IconSecondary, IconSize::Small, IconWeight::Regular, theme, window, cx)
                 .into_any_element()
         });
-        div()
+        let field = div()
             .id(self.id)
             .relative()
             .flex_1()
@@ -367,7 +366,17 @@ impl AddressField {
             .gap(pt(Space::Xs.value()))
             .h(pt(height))
             .pl(pt(Space::Md.value() + hair))
-            .pr(pt(Space::Xs.value() + hair))
+            .pr(pt(if self.editing { Space::Md.value() } else { Space::Xs.value() } + hair))
+            // Include the insets and search glyph. Child controls stop the
+            // press here so copying or opening site controls never edits.
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                if self.editing {
+                    window.focus(&focus, cx);
+                } else {
+                    edit(window, cx);
+                }
+            })
             .when(joined.is_none(), |f| {
                 f.rounded(pt(radius::FIELD))
                     .border(pt(geometry::HAIRLINE))
@@ -399,7 +408,11 @@ impl AddressField {
             .children(search)
             .child(middle)
             .children(trailing)
-            .children(probe)
-            .into_any_element()
+            .children(probe);
+        if joined.is_some() {
+            merlin_ui::style::ThemeScope::new(theme.clone(), field).into_any_element()
+        } else {
+            field.into_any_element()
+        }
     }
 }

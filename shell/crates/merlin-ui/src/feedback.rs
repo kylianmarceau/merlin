@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, Hsla, PathBuilder, Pixels, Role as AxRole, SharedString, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
+    linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use merlin_theme::chrome::address_loading_tint;
 use merlin_theme::motion::FLASH_OPACITY;
@@ -310,123 +310,76 @@ pub fn area_light(id: impl Into<ElementId>, still: bool, tint: Option<Hsla>, win
 // Gradient geometry adapted from Ardia's fieldLoadDrive.ts and toolbar
 // tokens. Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 const LINE: f32 = 1.5;
-const GLOW: [(f32, f32); 8] =
-    [(0.0, 0.08), (0.07, 0.13), (0.45, 0.17), (0.65, 0.2), (0.78, 0.28), (0.87, 0.4), (0.94, 0.6), (1.0, 0.7)];
-const TAIL_FALLOFF: [f32; 6] = [1.0, 0.55, 0.38, 0.33, 0.3, 0.0];
-const CAP_FALLOFF: [f32; 10] = [1.0, 0.78, 0.59, 0.43, 0.3, 0.19, 0.11, 0.05, 0.01, 0.0];
-const TAIL_CEILING: f32 = 0.2;
 
-/// One layer of the loading bar's glow: a vertical gradient over `stops`
-/// (at, alpha), faded out horizontally past the field's width.
-#[derive(Clone, Debug, PartialEq)]
-struct GlowPlate {
-    width: f32,
-    stops: Vec<(f32, f32)>,
-    /// (at, alpha) along the plate's width.
-    fade: Vec<(f32, f32)>,
-}
-
-fn glow_plate(width: f32, extra: f32, stops: Vec<(f32, f32)>, falloff: &[f32], leading: f32) -> GlowPlate {
-    let total = width + extra;
-    let mut fade = vec![(0.0, leading)];
-    for (i, alpha) in falloff.iter().enumerate() {
-        fade.push(((width + extra * i as f32 / (falloff.len() - 1) as f32) / total, *alpha));
-    }
-    GlowPlate { width: total, stops, fade }
-}
-
-/// The tail, the bright cap and the finishing comet for a field.
-fn glow_plates(width: f32, height: f32) -> (GlowPlate, GlowPlate, GlowPlate, f32) {
+/// Leave room for the glow ahead of the underline until the load finishes.
+fn loading_front(width: f32, progress: f32) -> (f32, f32) {
     let tail = (width * 0.4).min(120.0);
-    let cap = tail * (72.0 / 120.0);
-    let line_top = 1.0 - (LINE / height).min(1.0);
-    let with_line = |stops: Vec<(f32, f32)>| {
-        let mut out: Vec<(f32, f32)> = stops.into_iter().map(|(at, alpha)| (at * line_top, alpha)).collect();
-        out.push((line_top, 1.0));
-        out.push((1.0, 1.0));
-        out
+    let reach = (width - tail).min(width * 0.9);
+    let front = reach * progress.min(1.0) + (width - reach) * (progress - 1.0).max(0.0);
+    (front, tail)
+}
+
+/// Paint continuous horizontal gradients, softened vertically with GPUI's
+/// device-pixel fade. Every layer shares the rounded outline of the field,
+/// including the bright line at the bottom.
+fn paint_loading(bounds: Bounds<Pixels>, bar: crate::motion::LoadingBar, window: &mut Window) {
+    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    if width <= 0.0 || height <= 0.0 || bar.opacity <= 0.0 {
+        return;
+    }
+    let (front, tail) = loading_front(width, bar.fill as f32);
+    let crest = front / width;
+    let left = bounds.left();
+    let right = bounds.right();
+    // Adjacent masks must meet at a device pixel. GPUI rounds a fractional
+    // clip outwards, which would otherwise double the ink along the join.
+    let scale = window.scale_factor();
+    let split = px(((f32::from(left) + front) * scale).round() / scale).clamp(left, right);
+    let ink = color(address_loading_tint(bar.opacity));
+    let radius = pt(Radius::Field.value() - geometry::HAIRLINE).min(bounds.size.height / 2.).min(bounds.size.width / 2.);
+    let layer = |window: &mut Window, strength: f32, length: f32| {
+        let color = ink.opacity(strength);
+        let draw = |window: &mut Window, from, to| {
+            window.paint_quad(fill(bounds, linear_gradient(90., from, to)).corner_radii(radius));
+        };
+        // As the page settles, the light recedes from the left. Only this
+        // finishing sweep needs a second gradient behind the front.
+        let sweep = bar.comet as f32 * crest;
+        if sweep > 0.0 && split > left {
+            let leading = Bounds::from_corners(bounds.origin, point(split, bounds.bottom()));
+            window.with_content_mask(Some(gpui::ContentMask { bounds: leading }), |window| {
+                draw(window, linear_color_stop(color.opacity(1.0 - sweep), 0.0), linear_color_stop(color, crest));
+            });
+        }
+        let start = if sweep > 0.0 { split } else { left };
+        if start < right {
+            let trailing = Bounds::from_corners(point(start, bounds.top()), bounds.bottom_right());
+            let end_alpha = (1.0 - (width - front) / length).max(0.);
+            window.with_content_mask(Some(gpui::ContentMask { bounds: trailing }), |window| {
+                draw(
+                    window,
+                    linear_color_stop(color, crest),
+                    linear_color_stop(color.opacity(end_alpha), ((front + length) / width).min(1.0)),
+                );
+            });
+        }
     };
-    let tail_glow: Vec<_> = GLOW.iter().map(|&(at, alpha)| (at, alpha.min(TAIL_CEILING))).collect();
-    let cap_glow: Vec<_> = GLOW.iter().map(|&(at, alpha)| (at, (alpha - TAIL_CEILING).max(0.0))).collect();
-    (
-        glow_plate(width, tail, tail_glow, &TAIL_FALLOFF, 1.0),
-        glow_plate(width, cap, with_line(cap_glow), &CAP_FALLOFF, 1.0),
-        glow_plate(width, cap, with_line(GLOW.to_vec()), &CAP_FALLOFF, 0.0),
-        (1.0 - tail / width).min(0.9),
-    )
+    for (rise, strength, length) in [(height * 1.5, 0.21, tail), (height * 0.36, 0.50, tail * 0.5)] {
+        let mask = gpui::FadeMask {
+            bounds: Bounds::from_corners(point(left, bounds.bottom() - pt(rise)), bounds.bottom_right()),
+            edge: gpui::FadeEdge::Top,
+            length: pt(rise),
+        };
+        window.with_fade_mask(mask, |window| layer(window, strength, length));
+    }
+    let line = Bounds::from_corners(point(left, bounds.bottom() - pt(LINE)), bounds.bottom_right());
+    window.with_content_mask(Some(gpui::ContentMask { bounds: line }), |window| layer(window, 1.0, tail * 0.3));
 }
 
-fn piecewise(points: &[(f32, f32)], at: f32) -> f32 {
-    let Some(first) = points.first() else { return 0.0 };
-    if at <= first.0 {
-        return first.1;
-    }
-    for pair in points.windows(2) {
-        let ((a, va), (b, vb)) = (pair[0], pair[1]);
-        if at <= b {
-            return if b > a { va + (vb - va) * (at - a) / (b - a) } else { vb };
-        }
-    }
-    points.last().map_or(0.0, |p| p.1)
-}
-
-/// Paints a plate at `left` in `bounds`: columns across its fade, each a
-/// stack of vertical gradients between its stops.
-fn paint_plate(plate: &GlowPlate, bounds: Bounds<Pixels>, left: f32, opacity: f32, window: &mut Window) {
-    const COLUMNS: usize = 24;
-    let height = f32::from(bounds.size.height);
-    let column = plate.width / COLUMNS as f32;
-    for c in 0..COLUMNS {
-        let x = left + column * c as f32;
-        let fade = piecewise(&plate.fade, (c as f32 + 0.5) / COLUMNS as f32) * opacity;
-        if fade <= 0.0 {
-            continue;
-        }
-        for pair in plate.stops.windows(2) {
-            let ((a, va), (b, vb)) = (pair[0], pair[1]);
-            if b <= a {
-                continue;
-            }
-            let top = color(address_loading_tint(f64::from(va * fade)));
-            let bottom = color(address_loading_tint(f64::from(vb * fade)));
-            let origin = point(bounds.origin.x + px(x), bounds.origin.y + px(height * a));
-            let area = Bounds::new(origin, size(px(column + 0.5), px(height * (b - a))));
-            window.paint_quad(fill(area, linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0))));
-        }
-    }
-}
-
-/// A wash in the address field with a bright underline and a tapered
-/// front, filling its parent (`LoadingBar.tsx`).
+/// A wash in the address field with a bright underline and a tapered front.
 pub fn loading_bar(id: impl Into<ElementId>, loading: bool, window: &mut Window, cx: &mut App) -> impl IntoElement {
-    let theme = theme(cx);
-    let bar = use_loading_bar(id, loading, theme.reduce_motion, window, cx);
-    div().absolute().inset_0().radius(Radius::Field).overflow_hidden().child(
-        canvas(
-            |_, _, _| {},
-            move |bounds, (), window, _| {
-                if bar.opacity <= 0.0 {
-                    return;
-                }
-                let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                if width <= 0.0 || height <= 0.0 {
-                    return;
-                }
-                let (tail, cap, comet, reach) = glow_plates(width, height);
-                // 0 → 1 → 2 runs the front from off the left to `reach`, then out.
-                let f = bar.fill as f32;
-                let shift = if f <= 1.0 { -width + width * reach * f } else { -width * (1.0 - reach) * (2.0 - f) };
-                let opacity = bar.opacity as f32;
-                let comet_share = bar.comet as f32;
-                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                    paint_plate(&tail, bounds, shift, opacity * (1.0 - comet_share), window);
-                    paint_plate(&cap, bounds, shift, opacity * (1.0 - comet_share), window);
-                    paint_plate(&comet, bounds, shift, opacity * comet_share, window);
-                });
-            },
-        )
-        .size_full(),
-    )
+    let bar = use_loading_bar(id, loading, theme(cx).reduce_motion, window, cx);
+    canvas(|_, _, _| {}, move |bounds, (), window, _| paint_loading(bounds, bar, window)).absolute().inset_0()
 }
 
 /// Wraps input that can be refused (`Shake.tsx`): each time `count`
@@ -494,15 +447,19 @@ mod tests {
     }
 
     #[test]
-    fn glow_plates_taper_past_the_field() {
-        let (tail, cap, comet, reach) = glow_plates(400.0, 36.0);
-        assert_eq!(tail.width, 400.0 + 120.0);
-        assert_eq!(cap.width, 400.0 + 72.0);
-        assert_eq!(comet.fade[0], (0.0, 0.0));
-        assert!((reach - 0.7).abs() < 1e-6);
-        // The underline is fully lit along the bottom.
-        assert_eq!(cap.stops.last(), Some(&(1.0, 1.0)));
-        assert_eq!(piecewise(&tail.fade, 1.0), 0.0);
-        assert_eq!(piecewise(&tail.fade, 0.0), 1.0);
+    fn loading_front_moves_continuously_across_sidebar_and_toolbar_widths() {
+        for width in [72., 200., 400., 1600., 2800.] {
+            let mut last = 0.;
+            for step in 0..=200 {
+                let (front, tail) = loading_front(width, step as f32 / 100.);
+                assert!(front >= last && front - last <= width * 0.01);
+                if step <= 100 {
+                    assert!(front + tail <= width);
+                }
+                last = front;
+            }
+            assert_eq!(last, width);
+        }
+        assert_eq!(loading_front(400., 1.), (280., 120.));
     }
 }

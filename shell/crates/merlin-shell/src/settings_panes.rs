@@ -1,5 +1,4 @@
 //! Settings' larger sections: General, Appearance and the config file.
-//! Each is ported in its own step; until then the section is empty.
 
 use gpui::{AnyElement, App, Entity, SharedString, Window, div, prelude::*};
 use merlin_macos::services::{LoginItem, choose_save_file, is_default_browser, login_item, make_default_browser, set_login_item};
@@ -515,7 +514,7 @@ fn command_line(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement {
 /// Reduce Motion, the toolbar, tabs, bookmarks, the page frame, the
 /// selected tab's glow, scroll bars, the space colour and its gradient.
 /// The interface style and its glass rows come with glass windows.
-pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub fn appearance(pane: &Pane, card_width: f32, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let prefs = crate::prefs::get(cx);
     let Some(look) = pane.model.read(cx).snapshot().map(|s| s.appearance) else { return Vec::new() };
     let p = pane.prefs.clone();
@@ -524,12 +523,7 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
 
     // Liquid Glass needs macOS 26: before it the style isn't offered.
     let liquid = merlin_macos::system::liquid_glass();
-    // Wide enough, the two galleries share the row, their tiles stretched
-    // (`wideGallery`), with a rule between; the row's width is measured
-    // as it is drawn.
-    let wide = window.use_keyed_state("settings-gallery-wide", cx, |_, _| true);
-    let wide_gallery = *wide.read(cx);
-    let expand = liquid && wide_gallery;
+    let expand = liquid && card_width >= settings_geometry::GALLERY_WIDTH;
     let schemes = [
         (AppearanceMode::System, "Auto", SCHEME_ART[0]),
         (AppearanceMode::Light, "Light", SCHEME_ART[1]),
@@ -576,20 +570,6 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
         .into_any_element();
     let styles = liquid.then(|| interface_styles(prefs.interface_style, expand, window, cx));
     let rule = expand.then(|| div().w(pt(geometry::HAIRLINE)).bg(color(theme.colors.get(Role::BorderSubtle))));
-    let measure = gpui::canvas(
-        move |bounds, window, cx| {
-            let fits = f32::from(bounds.size.width) >= settings_geometry::GALLERY_WIDTH;
-            if *wide.read(cx) != fits {
-                wide.update(cx, |wide, _| *wide = fits);
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
     let galleries = div()
         .relative()
         .flex()
@@ -599,7 +579,6 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
         .child(gallery)
         .children(rule)
         .children(styles)
-        .child(measure)
         .into_any_element();
     let mut rows = vec![galleries];
     if liquid && prefs.interface_style == InterfaceStyle::Glass {
@@ -632,7 +611,7 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
     parts.push(pane.group("appearance", Some("Appearance"), None, rows, window, cx));
 
     let new_tab = vec![
-        new_tab_designs(prefs.new_tab_design, wide_gallery, window, cx),
+        new_tab_designs(prefs.new_tab_design, window, cx),
         toggle_row(
             pane,
             "Open new tabs as a pop-up",
@@ -769,15 +748,18 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
         false,
         shell(SimpleKey::hide_toolbar_on_scroll, |p, on| p.hide_toolbar_on_scroll = on),
     ));
-    if !top && prefs.sidebar_width != SIDEBAR_WIDTH.2 {
+    if !top {
         tabs.push(
             FormRow::new(row_id("Sidebar width"), "Sidebar width")
                 .lit(pane.lit("Sidebar width"))
                 .detail(format!("{} points. Drag the sidebar's edge to change it.", prefs.sidebar_width.round()))
                 .control(
-                    Button::new("settings-sidebar-width", "Reset").size(ButtonSize::Small).on_click(|_, _, cx| {
-                        crate::prefs::set(cx, SimpleKey::sidebar_width, |p| p.sidebar_width = SIDEBAR_WIDTH.2)
-                    }),
+                    Button::new("settings-sidebar-width", "Reset")
+                        .size(ButtonSize::Small)
+                        .disabled(prefs.sidebar_width == SIDEBAR_WIDTH.2)
+                        .on_click(|_, _, cx| {
+                            crate::prefs::set(cx, SimpleKey::sidebar_width, |p| p.sidebar_width = SIDEBAR_WIDTH.2)
+                        }),
                 )
                 .into_any_element(),
         );
@@ -967,10 +949,10 @@ fn app_icons(pane: &Pane, window: &mut Window, cx: &mut App) -> Option<AnyElemen
             let path = crate::app_icon::picture(id)?;
             let data = pane.data.clone();
             let art = gpui::img(std::path::PathBuf::from(path)).size(pt(geometry::APP_ICON)).into_any_element();
-            Some(preview_tile(
+            let tile = preview_tile(
                 name,
                 *id == current,
-                false,
+                true,
                 Preview::Wallpaper(Some(art)),
                 move |cx| {
                     crate::app_icon::set(id);
@@ -978,7 +960,16 @@ fn app_icons(pane: &Pane, window: &mut Window, cx: &mut App) -> Option<AnyElemen
                 },
                 window,
                 cx,
-            ))
+            );
+            Some(
+                div()
+                    .flex_basis(gpui::relative(0.25))
+                    .min_w(pt(settings_geometry::PREVIEW))
+                    .px(pt(space::XS))
+                    .flex()
+                    .child(tile)
+                    .into_any_element(),
+            )
         })
         .collect();
     if tiles.len() < 2 {
@@ -991,7 +982,7 @@ fn app_icons(pane: &Pane, window: &mut Window, cx: &mut App) -> Option<AnyElemen
         .flex()
         .flex_row()
         .flex_wrap()
-        .gap_x(pt(space::SM))
+        .mx(pt(-space::XS))
         .gap_y(pt(space::MD))
         .py(pt(space::MD))
         .children(tiles)
@@ -1029,7 +1020,7 @@ fn set_look(model: &Entity<WindowModel>, cx: &mut App, edit: impl FnOnce(&mut me
 /// preview fills the tile with the page's own background.
 enum Preview {
     Wallpaper(Option<AnyElement>),
-    Page(&'static str, &'static [u8]),
+    Page(NewTabDesign, &'static [u8]),
 }
 
 /// A picture to choose, with a ring when chosen or hovered and its title below.
@@ -1052,9 +1043,14 @@ fn preview_tile(
     } else {
         Role::FillTransparent
     };
-    let (name, bytes, fit, art) = match preview {
-        Preview::Wallpaper(art) => ("settings-wallpaper", WALLPAPER, gpui::ObjectFit::Fill, art),
-        Preview::Page(name, bytes) => (name, bytes, gpui::ObjectFit::Cover, None),
+    let (name, bytes, fit, surface, art) = match preview {
+        Preview::Wallpaper(art) => ("settings-wallpaper", WALLPAPER, gpui::ObjectFit::Fill, None, art),
+        Preview::Page(design, bytes) => {
+            // Keep the entire miniature in view at every tile width. The
+            // page colour fills any space around its fixed-aspect artwork.
+            let surface = merlin_theme::color::c(crate::start_page::palette(design).surface);
+            (title, bytes, gpui::ObjectFit::Contain, Some(surface), None)
+        }
     };
     let background = picture(name, bytes, None, cx).map(|image| {
         gpui::img(gpui::ImageSource::Render(image))
@@ -1070,6 +1066,7 @@ fn preview_tile(
         .role(gpui::Role::RadioButton)
         .aria_label(title)
         .aria_selected(selected)
+        .cursor_pointer()
         .map(|tile| if expand { tile.flex_1().min_w_0() } else { tile.w(pt(settings_geometry::PREVIEW)) })
         .flex()
         .flex_col()
@@ -1084,6 +1081,7 @@ fn preview_tile(
                     div()
                         .relative()
                         .h(pt(settings_geometry::PREVIEW_HEIGHT))
+                        .when_some(surface, |d, surface| d.bg(color(surface)))
                         .rounded(pt(radius::CARD))
                         .overflow_hidden()
                         .flex()
@@ -1111,27 +1109,24 @@ fn preview_tile(
     interaction.wire(tile, true).into_any_element()
 }
 
-fn new_tab_designs(chosen: NewTabDesign, expand: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-    let tiles: Vec<_> = NewTabDesign::ALL
-        .iter()
-        .map(|&design| {
-            let (title, bytes): (&str, &[u8]) = match design {
-                NewTabDesign::Echo => ("Echo", include_bytes!("start_page/art/previews/echo.png")),
-                NewTabDesign::Keycap => ("Keycap", include_bytes!("start_page/art/previews/keycap.png")),
-                NewTabDesign::Merlin98 => ("Merlin 98", include_bytes!("start_page/art/previews/merlin98.png")),
-                NewTabDesign::Signal => ("Signal", include_bytes!("start_page/art/previews/signal.png")),
-            };
-            preview_tile(
-                title,
-                design == chosen,
-                expand,
-                Preview::Page(title, bytes),
-                move |cx| crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = design),
-                window,
-                cx,
-            )
-        })
-        .collect();
+fn new_tab_designs(chosen: NewTabDesign, window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut tile = |&design: &NewTabDesign| {
+        let (title, bytes): (&str, &[u8]) = match design {
+            NewTabDesign::Echo => ("Echo", include_bytes!("start_page/art/previews/echo.png")),
+            NewTabDesign::Keycap => ("Keycap", include_bytes!("start_page/art/previews/keycap.png")),
+            NewTabDesign::Merlin98 => ("Merlin 98", include_bytes!("start_page/art/previews/merlin98.png")),
+            NewTabDesign::Signal => ("Signal", include_bytes!("start_page/art/previews/signal.png")),
+        };
+        preview_tile(
+            title,
+            design == chosen,
+            true,
+            Preview::Page(design, bytes),
+            move |cx| crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = design),
+            window,
+            cx,
+        )
+    };
     div()
         .id("settings-new-tab-design")
         .role(gpui::Role::RadioGroup)
@@ -1141,7 +1136,17 @@ fn new_tab_designs(chosen: NewTabDesign, expand: bool, window: &mut Window, cx: 
         .flex_wrap()
         .gap(pt(space::XS))
         .py(pt(space::MD))
-        .children(tiles)
+        // Each pair wraps as a unit, so a narrow pane gets a balanced
+        // two-by-two grid instead of a single orphaned tile.
+        .children(NewTabDesign::ALL.chunks(2).map(|pair| {
+            div()
+                .flex()
+                .flex_row()
+                .flex_grow(1.)
+                .flex_basis(pt(settings_geometry::PREVIEW * 2. + space::XS))
+                .gap(pt(space::XS))
+                .children(pair.iter().map(&mut tile))
+        }))
         .into_any_element()
 }
 
@@ -1154,8 +1159,9 @@ fn swatch(accent: Accent, selected: bool, choose: impl Fn(&mut App) + 'static, t
         .role(gpui::Role::RadioButton)
         .aria_label(label)
         .aria_selected(selected)
+        .cursor_pointer()
         .flex_basis(gpui::relative(0.2))
-        .min_w(pt(space::HUGE + space::MD))
+        .min_w(pt(settings_geometry::PREVIEW - space::LG))
         .flex()
         .flex_col()
         .items_center()
@@ -1263,7 +1269,19 @@ fn percent_row(
         .flex()
         .justify_end()
         .child(amount)
-        .when_some(reset, |amount, reset| amount.on_click(move |_, _, cx| set(reset, cx)));
+        .when_some(reset, |amount, reset| {
+            let hover = color(theme.colors.get(Role::FillHover));
+            amount
+                .role(gpui::Role::Button)
+                .aria_label(SharedString::from(format!("Reset {title} to {}%", (reset * 100.0).round())))
+                .cursor_pointer()
+                .py(pt(space::XS))
+                .px(pt(space::XS))
+                .mr(pt(-space::XS))
+                .rounded(pt(radius::CONTROL))
+                .hover(move |d| d.bg(hover))
+                .on_click(move |_, _, cx| set(reset, cx))
+        });
     FormRow::new(row_id(title), title)
         .lit(pane.lit(title))
         .control(div().flex().flex_row().items_center().gap(pt(space::MD)).child(slider).child(amount))
@@ -1345,6 +1363,7 @@ pub fn theme_editor(
                 .role(gpui::Role::RadioButton)
                 .aria_label(accent_label(accent))
                 .aria_selected(on)
+                .cursor_pointer()
                 .size(pt(geometry::SWATCH))
                 .rounded(pt(radius::PILL))
                 .flex()
@@ -1388,6 +1407,7 @@ pub fn theme_editor(
                     .role(gpui::Role::Button)
                     .aria_label(SharedString::from(format!("Colour stop {}", index + 1)))
                     .aria_selected(on)
+                    .cursor_pointer()
                     .size(pt(geometry::CONTROL))
                     .rounded(pt(radius::PILL))
                     .bg(color(Rgba::parse_opaque_hex(hex).unwrap_or(Rgba::hex(0))))
@@ -1449,8 +1469,9 @@ pub fn theme_editor(
             let wheel = colour_wheel(&gradient.stops[stop], move |h, s, cx| wheel_edit(h, s, lightness, cx), window, cx);
             let (e1, e2, e3) = (edit.clone(), edit.clone(), edit.clone());
             let sliders = div()
-                .flex_1()
-                .min_w(pt(geometry::PREVIEW_SIDEBAR))
+                .flex_grow(1.0)
+                .flex_basis(pt(geometry::SLIDER + settings_geometry::PREVIEW))
+                .min_w(pt(geometry::SLIDER))
                 .flex()
                 .flex_col()
                 .gap(pt(space::XS))
@@ -1482,7 +1503,7 @@ pub fn theme_editor(
                     .flex_wrap()
                     .items_center()
                     .gap(pt(space::MD))
-                    .py(pt(space::XS))
+                    .py(pt(space::SM))
                     .child(wheel)
                     .child(sliders)
                     .into_any_element(),
@@ -1561,6 +1582,7 @@ fn editor_slider(
         .flex_wrap()
         .items_center()
         .justify_between()
+        .gap_x(pt(space::SM))
         .child(text(label, TextVariant::Label, None, theme))
         .child(
             Slider::new(ElementId::Name(format!("settings-gradient-{label}").into()), label, value, display)
@@ -1660,6 +1682,7 @@ pub fn config(pane: &Pane, field: &Entity<TextField>, window: &mut Window, cx: &
     let buttons = div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .gap(pt(space::SM))
         .child(Button::new("settings-config-revert", "Revert").disabled(!dirty || busy).on_click(move |_, _, cx| {
             // Reads the file again: it may have changed since it was opened here.

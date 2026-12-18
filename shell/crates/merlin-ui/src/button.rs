@@ -172,16 +172,17 @@ impl RenderOnce for Button {
         };
         let gap = pt(space::XS + space::HAIR);
         let selected = self.selected.then_some(Role::FillSelected);
-        let focused = interaction.focus.is_focused(window);
+        let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let label_variant = if self.size == ButtonSize::Small { TextVariant::Label } else { TextVariant::Body };
 
-        let mut contents = div().flex().flex_row().items_center().gap(gap).scale(scale as f32);
+        let mut contents = div().min_w_0().flex().flex_row().items_center().gap(gap).scale(scale as f32);
         if let Some(symbol) = &self.icon {
             contents = contents.child(icon(symbol.clone(), look.icon, IconSize::Small, IconWeight::Medium, &theme, window, cx));
         }
         contents = contents.child(
             text(self.label.clone(), label_variant, Some(look.text), &theme)
                 .font_weight(FontWeight(font::weight::MEDIUM))
+                .min_w_0()
                 .truncate(),
         );
         if let Some(symbol) = &self.trailing_icon {
@@ -194,6 +195,8 @@ impl RenderOnce for Button {
             .aria_label(self.label.clone())
             .aria_disabled(self.disabled)
             .aria_selected(self.selected)
+            .min_w_0()
+            .max_w_full()
             .min_h(pt(height))
             .px(pt(padding))
             .radius(Radius::Pill)
@@ -202,10 +205,11 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .gap(gap)
-            .when(!self.stretch, |b| b.self_start())
+            .when(!self.stretch, |b| b.self_center())
             .when(self.stretch, |b| b.self_stretch())
             .bg(color(theme.colors.get(fill(look, selected, pressed))))
-            .border(pt(if focused { geometry::FOCUS_RING } else { geometry::HAIRLINE }))
+            // The ring changes colour without shifting the label or its neighbours.
+            .border(pt(geometry::HAIRLINE))
             .border_color(color(theme.colors.get(if focused {
                 Role::FocusRing
             } else if self.variant == ButtonVariant::Outline {
@@ -364,7 +368,7 @@ impl RenderOnce for IconButton {
             window,
             cx,
         );
-        let focused = interaction.focus.is_focused(window);
+        let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let selected = self.selected.then_some(self.selected_fill);
         let tone = self.tone.unwrap_or(if self.disabled { Role::IconDisabled } else { look.icon });
         let glyph: AnyElement = match self.art {
@@ -448,7 +452,7 @@ impl RenderOnce for RoundButton {
             window,
             cx,
         );
-        let focused = interaction.focus.is_focused(window);
+        let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let side = pt(geometry::ROUND);
         let (rest, glyph) = if self.soft { (Role::RoundSoft, Role::RoundSoftGlyph) } else { (Role::RoundFill, Role::RoundGlyph) };
         let button = div()
@@ -468,7 +472,8 @@ impl RenderOnce for RoundButton {
                 let hover = color(theme.colors.get(Role::FillControlHover));
                 b.hover(move |s| s.bg(hover))
             })
-            .when(focused, |b| b.border(pt(geometry::HAIRLINE)).border_color(color(theme.colors.get(Role::FocusRing))))
+            .border(pt(geometry::HAIRLINE))
+            .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
             .opacity(if self.disabled {
                 opacity::DISABLED
             } else if pressed {

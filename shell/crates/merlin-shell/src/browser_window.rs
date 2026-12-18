@@ -31,9 +31,6 @@ use merlin_ui::surface::{Elevation, Level, Panel, layer};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
-
-/// The sidebar's padding either side of its contents (`sidePadding`).
-const SIDE_PADDING: f32 = Space::Md.value() + Space::Sm.value() + Space::Hair.value();
 use crate::page_area::page_area;
 use crate::status_line::status_line;
 use crate::toolbar::{ToolbarLayout, toolbar};
@@ -285,7 +282,7 @@ impl BrowserWindow {
         // standard macOS transpose binding alone.
         if matches!(key, Shortcut::Cycle { letter: true, .. }) && !preview {
             let page_focused = self.page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window));
-            if !page_focused || snapshot.modal.mode != "Normal" || snapshot.modal.modal_browsing == Some(false) {
+            if !page_focused || !model.can_start_control_t() {
                 return false;
             }
         }
@@ -1062,6 +1059,20 @@ impl BrowserWindow {
         let frame = if !tabs_shown || prefs.borderless_mode || zero { 0.0 } else { prefs.page_frame.clamp(min, max) as f32 };
         let framed = frame > 0.0;
         let address_in_toolbar = prefs.address_bar == merlin_state::prefs::AddressBarPlace::Toolbar;
+        let on_start = active_tab.as_ref().is_some_and(|tab| crate::start_page::on_start_page(tab));
+        // WebKit tracks scroll direction per tab. Chromium reports it for
+        // the window. Keep navigation and anchored controls reachable.
+        let scrolled_down = match active_tab.as_deref() {
+            Some(tab) if tab.engine == Some(TabEngine::Webkit) => tab.toolbar_hidden,
+            _ => snapshot.as_ref().and_then(|s| s.toolbar_hidden),
+        } == Some(true);
+        let hide_on_scroll = prefs.hide_toolbar_on_scroll
+            && (!side || address_in_toolbar)
+            && scrolled_down
+            && !on_start
+            && !self.editing
+            && state.state().popover.is_none()
+            && snapshot.as_ref().is_none_or(|s| s.prompt.is_none() && s.extension_popup.is_none());
         let toolbar_height = if prefs.compact_toolbar {
             geometry::TOOLBAR_COMPACT
         } else if side {
@@ -1120,6 +1131,7 @@ impl BrowserWindow {
         }
         .render(&self.model, &self.address, &field_theme, window, cx);
         let layout = ToolbarLayout {
+            framed,
             height: toolbar_height,
             compact: prefs.compact_toolbar,
             navigation_only: side && !address_in_toolbar,
@@ -1127,7 +1139,7 @@ impl BrowserWindow {
         let navigation_only = layout.navigation_only;
         let (sidebar_address, toolbar_address) =
             if navigation_only { (Some(address), div().into_any_element()) } else { (None, address) };
-        let toolbar = (!fullscreen).then(|| {
+        let toolbar = (!fullscreen && !hide_on_scroll).then(|| {
             let rule = if chrome.seamless {
                 merlin_ui::style::color(chrome.bar)
             } else {
@@ -1164,11 +1176,13 @@ impl BrowserWindow {
             .children(find)
             .children(crate::swipe_arrow::swipe_arrow(&self.model, window, cx));
         let status = (!fullscreen).then(|| status_line(&self.model, cx)).flatten();
-        let on_start = active_tab.as_ref().is_some_and(|tab| crate::start_page::on_start_page(tab));
         let bookmarks_bar = crate::bookmarks_bar::shows(&prefs, on_start, fullscreen)
             .then(|| crate::bookmarks_bar::bookmarks_bar(&self.model, crate::bookmarks_bar::large(&prefs), window, cx));
+        // A long bookmarks lane must scroll within the page column,
+        // never force the viewport beyond the window beside a sidebar.
         let card = div()
             .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .pad(Space::None)
@@ -1193,14 +1207,15 @@ impl BrowserWindow {
         // While the window isn't in front its tabs fade back and the shell turns opaque, as macOS sidebars do.
         let inactive = use_eased("window-inactive", !window.is_window_active(), theme.reduce_motion, window, cx);
         let tabs_fade = (1.0 - inactive * (1.0 - f64::from(merlin_theme::tokens::INACTIVE_TABS))) as f32;
+        let sidebar_width = crate::resize_edge::visible_width(f32::from(viewport.width), prefs.sidebar_width);
         let sidebar = side.then(|| {
-            sidebar_column(&self.model, prefs.sidebar_width as f32, SidebarTop::Pad(sidebar_header), sidebar_address, window, cx)
+            sidebar_column(&self.model, sidebar_width, SidebarTop::Pad(sidebar_header), sidebar_address, window, cx)
                 .opacity(tabs_fade)
-                .child(crate::resize_edge::resize_edge(sidebar_header, window, cx))
+                .child(crate::resize_edge::resize_edge(sidebar_header, sidebar_width, window, cx))
         });
         let strip = (tabs_shown && top).then(|| {
             let width = f32::from(window.viewport_size().width);
-            div().absolute().top_0().left_0().right_0().h(pt(geometry::STRIP)).opacity(tabs_fade).child(crate::strip::tab_strip(
+            div().absolute().top_0().left_0().right_0().h(pt(geometry::STRIP)).child(crate::strip::tab_strip(
                 &self.model,
                 &chrome,
                 width,
@@ -1225,7 +1240,7 @@ impl BrowserWindow {
                 }
                 .render(&self.model, &self.address, &theme, window, cx)
             });
-            tabs_peek(&self.model, top, prefs.sidebar_width as f32, header, &chrome, address, window, cx)
+            tabs_peek(&self.model, top, sidebar_width, header, &chrome, address, window, cx)
         });
         let shell = tabs_shown;
         let backdrop = shell.then(|| {
@@ -1309,7 +1324,8 @@ fn sidebar_column(
 ) -> gpui::Div {
     let has_spaces = model.read(cx).state().active_space.is_some();
     let private = model.read(cx).snapshot().is_some_and(|s| s.private);
-    let inner = width - SIDE_PADDING;
+    let footer_extensions = matches!(top, SidebarTop::Pad(_)) && address.is_some();
+    let inner = width - 2.0 * geometry::SIDEBAR_INSET;
     let new_tab = model.clone();
     let under_tabs = move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
         if event.click_count() == 2 {
@@ -1317,7 +1333,7 @@ fn sidebar_column(
         }
     };
     let list_model = model.clone();
-    let column = div().relative().w(pt(width)).h_full();
+    let column = div().relative().flex_none().w(pt(width)).h_full();
     let column = match top {
         // The header is the column's first item, with the room every item
         // has under it (`Sidebar.tsx`'s gap).
@@ -1346,12 +1362,32 @@ fn sidebar_column(
             )
         }
     };
+    // Let long collections scroll together, leaving room for the space,
+    // a full tab row and New Tab even in a short window.
+    let collection_scroll =
+        window.use_keyed_state("sidebar-collection-scroll", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+    let grid = crate::favourites::favourite_grid(model, inner, &collection_scroll, window, cx);
+    let bookmarks = crate::sidebar_bookmarks::sidebar_bookmarks(model, window, cx);
+    let collections =
+        (grid.is_some() || bookmarks.is_some()).then(|| {
+            div().id("sidebar-collections").min_h_0().overflow_y_scroll().track_scroll(&collection_scroll).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_t(Space::Hair)
+                    .children(grid.map(|grid| {
+                        div().flex().flex_col().gap_t(Space::Sm).child(grid).child(DashedRule::new().inset(Space::Xs))
+                    }))
+                    .children(bookmarks.map(|section| div().pad_y(Space::Xs).child(section))),
+            )
+        });
+    let min_tabs = geometry::TAB_ROW * 2.0 + geometry::TAB_ROW_GAP + if has_spaces { geometry::SPACE_HEADING } else { 0.0 };
     column
         .px(pt(geometry::SIDEBAR_INSET))
         .flex()
         .flex_col()
         .gap_t(Space::Hair)
-        .children(address.map(|address| div().pad_bottom(Space::Sm).flex().child(address)))
+        .children(address.map(|address| div().flex_none().pad_bottom(Space::Sm).flex().child(address)))
         .children(private.then(|| {
             let theme = theme(cx);
             div()
@@ -1372,14 +1408,8 @@ fn sidebar_column(
                 ))
                 .child(text("Private window", TextVariant::Label, Some(Role::TextSecondary), &theme))
         }))
-        .children(crate::favourites::favourite_grid(model, inner, window, cx).map(|grid| {
-            // As in Ardia, a dashed rule closes the favourites.
-            div().flex().flex_col().gap_t(Space::Sm).child(grid).child(DashedRule::new().inset(Space::Xs))
-        }))
-        .children(
-            crate::sidebar_bookmarks::sidebar_bookmarks(model, window, cx).map(|section| div().pad_y(Space::Xs).child(section)),
-        )
-        .child(div().flex_1().min_h_0().child(crate::slide::space_slide(
+        .children(collections)
+        .child(div().flex_1().min_h(pt(min_tabs)).child(crate::slide::space_slide(
             "sidebar-slide",
             model,
             inner,
@@ -1407,9 +1437,13 @@ fn sidebar_column(
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&scroll)
-                            .child(crate::sidebar::tab_list(&list_model, band, window, cx))
+                            .child(crate::sidebar::tab_list(&list_model, band, &scroll, window, cx))
                     })
-                    .child(div().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(&list_model, window, cx)))
+                    .child(div().flex_none().pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(
+                        &list_model,
+                        window,
+                        cx,
+                    )))
                     // Double-clicking the empty space under the tabs opens a new one, as in Arc.
                     .child(div().id("under-tabs").flex_1().on_click(under_tabs))
                     .into_any_element()
@@ -1417,8 +1451,17 @@ fn sidebar_column(
             window,
             cx,
         )))
-        .children(crate::media_player::media_player(model, window, cx).map(|player| div().pad_bottom(Space::Sm).child(player)))
-        .child(div().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(model, inner, window, cx)))
+        .children(
+            crate::media_player::media_player(model, window, cx)
+                .map(|player| div().flex_none().pad_bottom(Space::Sm).child(player)),
+        )
+        .child(div().flex_none().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(
+            model,
+            inner,
+            footer_extensions,
+            window,
+            cx,
+        )))
 }
 
 /// The hidden tabs, as in Dia and Arc: a thin strip at the edge the pointer

@@ -1,3 +1,33 @@
+## Merlin 0.6.6
+
+**A smoother address bar and better spacing throughout Merlin.** The blue
+loading bar now fades smoothly as it moves. Clicking the address keeps
+the text at the same size, with the beginning of a long URL in view.
+
+* **Settings** keeps previews, switches and selection outlines aligned, even
+  in narrow windows. Search takes you to the matching control and Back
+  restores your search.
+* **Tabs** scroll fully into view when selected. Closing a background tab
+  in the sidebar keeps you on the current page.
+* **Navigation** shows history when you hold Back or Forward. Control-T
+  respects text editing in a page.
+* **Downloads and extensions** open next to their buttons. Long filenames
+  leave room for actions, and extension popups fit their contents.
+* **New Tab** fits search suggestions into smaller windows across all four
+  designs.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.5, open **Settings › General › Check Now** and choose
+**Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.5
 
 **Meet Merlin on your first launch.** A 12-second film follows the Golden

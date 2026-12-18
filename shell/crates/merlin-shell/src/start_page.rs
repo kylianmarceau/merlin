@@ -119,7 +119,9 @@ impl StartPage {
                 cx,
             );
             input.set_placeholder(
-                if style == NewTabDesign::Merlin98 || width < design::COMPACT_WIDTH {
+                if width < design::MIN_PAGE_WIDTH {
+                    "Search"
+                } else if style == NewTabDesign::Merlin98 || width < design::COMPACT_WIDTH {
                     "Search or type a URL"
                 } else {
                     "Search or enter an address"

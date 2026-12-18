@@ -255,7 +255,7 @@ impl RenderOnce for Column {
                 id("form"),
                 Some("Form group".into()),
                 Some("Rows of settings".into()),
-                false,
+                None,
                 vec![
                     FormRow::new(id("form-1"), "A setting")
                         .detail("What it does")

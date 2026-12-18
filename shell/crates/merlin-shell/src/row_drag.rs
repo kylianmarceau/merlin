@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Styled, Window, canvas, div,
+    AnyElement, App, Context, DispatchPhase, Entity, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Styled, Window,
+    canvas,
 };
 use merlin_macos::system::{Haptic, haptic};
 use merlin_protocol::Call;
@@ -109,7 +109,8 @@ impl WindowModel {
             self.close_hover_card(cx);
         }
         let id = press.tab_id;
-        let out = x > prefs::get(cx).sidebar_width as f32 + geometry::TEAR_OFF;
+        let width = crate::resize_edge::visible_width(self.state().window_size.0 as f32, prefs::get(cx).sidebar_width);
+        let out = x > width + geometry::TEAR_OFF;
         let (x, y) = (f64::from(x), f64::from(y));
         let mut ticks = Vec::new();
         let mut outside = false;
@@ -329,7 +330,7 @@ pub struct RowPlace {
 /// row until it is let go.
 pub fn row_places(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> (HashMap<String, RowPlace>, AnyElement) {
     let reduce = merlin_ui::style::theme(cx).reduce_motion;
-    let (places, moving, pressed) = model.update(cx, |model, _| {
+    let (places, moving) = model.update(cx, |model, _| {
         let busy = model.settle_rows();
         let ids = model.open_ids();
         let lifted = model.row_drags.lifted.clone();
@@ -360,35 +361,46 @@ pub fn row_places(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App
             );
         }
         model.row_drags.shifts.retain(|id, shift| shift.moving() || ids.contains(id) && shift.value() != 0.0);
-        (places, moving, model.row_pressed())
+        (places, moving)
     });
     if moving {
         window.request_animation_frame();
     }
-    let watch = model.clone();
-    let follow = canvas(
+    let follow = follow_drag(model, WindowModel::row_pressed, WindowModel::drag_row, WindowModel::drop_row);
+    (places, follow)
+}
+
+type DragHandler = fn(&mut WindowModel, f32, f32, &mut Context<WindowModel>);
+
+/// A press and its release can both arrive before the next paint. Check
+/// the live press at dispatch, including on the very first move. The
+/// listener itself must not consume a layout slot in the list of rows.
+pub(crate) fn follow_drag(
+    model: &Entity<WindowModel>,
+    pressed: fn(&WindowModel) -> bool,
+    drag: DragHandler,
+    release: DragHandler,
+) -> AnyElement {
+    let model = model.clone();
+    canvas(
         |_, _, _| (),
         move |_, _, window, _| {
-            if !pressed {
-                return;
-            }
-            let moving = watch.clone();
+            let moving = model.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
+                if phase == DispatchPhase::Capture && event.dragging() && pressed(moving.read(cx)) {
                     let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-                    moving.update(cx, |model, cx| model.drag_row(x, y, cx));
+                    moving.update(cx, |model, cx| drag(model, x, y, cx));
                 }
             });
-            let letting_go = watch.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left && pressed(model.read(cx)) {
                     let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-                    letting_go.update(cx, |model, cx| model.drop_row(x, y, cx));
+                    model.update(cx, |model, cx| release(model, x, y, cx));
                 }
             });
         },
     )
     .absolute()
-    .size_0();
-    (places, div().child(follow).into_any_element())
+    .size_0()
+    .into_any_element()
 }

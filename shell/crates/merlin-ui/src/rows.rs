@@ -27,6 +27,31 @@ pub type RunAction = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Popover content is inset this far from the panel's sides.
 pub const POPOVER_INSET: f32 = space::LG;
 
+/// Follow keyboard selection using the actual row bounds. Reapply on
+/// resize, but leave manual scrolling alone between selection changes.
+pub fn selection_scroll(
+    id: impl Into<ElementId>,
+    selected: Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::ScrollHandle {
+    let size = window.viewport_size();
+    window.use_keyed_state(id, cx, |_, _| (gpui::ScrollHandle::new(), None)).update(cx, |(handle, previous), _| {
+        let current = selected.map(|index| (index, size));
+        if current != *previous {
+            if let Some(index) = selected {
+                if index == 0 {
+                    handle.set_offset(gpui::Point::default());
+                } else {
+                    handle.scroll_to_item(index);
+                }
+            }
+            *previous = current;
+        }
+        handle.clone()
+    })
+}
+
 /// A row's highlight state from hover, press and selection.
 pub const fn row_state(hovered: bool, pressed: bool, selected: bool) -> GlassState {
     if pressed {
@@ -203,7 +228,8 @@ pub fn menu_section(title: impl Into<SharedString>, trailing: Option<AnyElement>
         .h(pt(geometry::PANEL_HEADER))
         .pl(pt(POPOVER_INSET))
         .pr(pt(POPOVER_INSET - space::SM))
-        .child(div().flex_1().child(text(title, TextVariant::Section, Some(Role::TextSecondary), theme)))
+        .gap_t(Space::Xs)
+        .child(div().flex_1().min_w_0().child(text(title, TextVariant::Section, Some(Role::TextSecondary), theme).truncate()))
         .children(trailing)
 }
 
@@ -242,7 +268,7 @@ impl RenderOnce for MenuTextButton {
         let hovered = interaction.hovered(cx);
         let state = row_state(hovered, interaction.pressed(cx), false);
         let tone = if hovered { Role::TextPrimary } else { Role::TextSecondary };
-        let label = text(self.label.clone(), TextVariant::Row, Some(tone), &theme);
+        let label = text(self.label.clone(), TextVariant::Row, Some(tone), &theme).truncate();
         let body = if self.footer {
             div()
                 .relative()
@@ -253,7 +279,7 @@ impl RenderOnce for MenuTextButton {
                 .px(pt(geometry::PANEL_ROW_PADDING))
                 .radius(Radius::BubbleRow)
                 .children(row_fill(state, Role::RowHover, &theme))
-                .child(div().flex_1().child(label))
+                .child(div().flex_1().min_w_0().child(label))
                 .child(icon("chevron.right", Role::TextTertiary, IconSize::Chevron, IconWeight::Semibold, &theme, window, cx))
         } else {
             div()
@@ -388,6 +414,7 @@ impl RenderOnce for PopoverRow {
         let interaction = Interaction::of(&self.id, window, cx);
         let pressable = self.on_click.is_some();
         let hovered = interaction.hovered(cx);
+        let show_actions = hovered || interaction.focus_within(window, cx);
         let state = row_state(pressable && hovered, pressable && interaction.pressed(cx), self.selected);
         let mut title = text(self.title.clone(), TextVariant::Row, Some(self.title_tone), &theme);
         if !self.wrap {
@@ -407,8 +434,9 @@ impl RenderOnce for PopoverRow {
         let hover_trailing = self.hover_trailing.map(|trailing| {
             div()
                 .w(pt(geometry::ROW_BUTTON))
+                .flex_none()
                 .mr(pt(-(geometry::ROW_BUTTON - geometry::ROW_GLYPH) / 2.0))
-                .when(!hovered, |slot| slot.opacity(0.0).invisible())
+                .when(!show_actions, |slot| slot.opacity(0.0))
                 .child(trailing)
         });
         let body = div()
@@ -618,9 +646,21 @@ impl RenderOnce for ListRow {
             words = words.child(text(detail, TextVariant::Caption, None, &theme).truncate());
         }
         let enabled = self.on_click.is_some();
+        let hover_trailing = self.hover_trailing.map(|trailing| {
+            div()
+                .flex_none()
+                .when(!show_trailing, |slot| slot.opacity(0.0))
+                // A disabled secondary action must not open the bookmark.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(trailing)
+        });
+        let r = pt(Radius::Row.value());
+        // The entire row owns hover and focus, including its accessory
+        // buttons. Otherwise moving into those buttons makes them vanish.
         let mut press = div()
-            .id((self.id.clone(), "press"))
-            .flex_1()
+            .id(self.id)
+            .relative()
+            .flex_none()
             .flex()
             .flex_row()
             .items_center()
@@ -628,11 +668,16 @@ impl RenderOnce for ListRow {
             .min_h(pt(if self.tall { geometry::ROW_TALL } else { geometry::ROW }))
             .pad_x(Space::Sm)
             .when(self.tall, |row| row.pad_y(Space::Xs))
+            .rounded(r)
+            .when(self.selected, |row| row.fill(self.selected_fill, &theme))
             .role(AxRole::Button)
             .aria_label(self.label.unwrap_or(self.title))
             .aria_selected(self.selected)
+            .child(div().absolute().inset_0().rounded(r).fill(Role::FillHover, &theme).opacity(highlight as f32))
             .children(self.leading)
-            .child(words);
+            .child(words)
+            .children(hover_trailing)
+            .children(self.trailing);
         press = interaction.wire(press, enabled);
         if let Some(handler) = self.on_click {
             press = press.on_click(move |event, window, cx| handler(event, window, cx));
@@ -646,21 +691,7 @@ impl RenderOnce for ListRow {
                 }
             });
         }
-        let hover_trailing = self
-            .hover_trailing
-            .map(|trailing| div().when(!show_trailing, |slot| slot.opacity(0.0)).child(trailing).into_any_element());
-        let r = pt(Radius::Row.value());
-        div()
-            .relative()
-            .flex()
-            .flex_row()
-            .items_center()
-            .rounded(r)
-            .when(self.selected, |row| row.fill(self.selected_fill, &theme))
-            .child(div().absolute().inset_0().rounded(r).fill(Role::FillHover, &theme).opacity(highlight as f32))
-            .child(press)
-            .children(hover_trailing)
-            .children(self.trailing)
+        press
     }
 }
 

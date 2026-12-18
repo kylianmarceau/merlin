@@ -65,14 +65,33 @@ class ExtensionsTest(MerlinTestCase):
         self.browser.open("/")
         self.press("Extensions")
         self.press(NAME)
-        popup = self.wait(lambda: (lambda p: p if p and p.get("ready") else None)(
-            self.browser.snapshot().get("extensionPopup")), "the extension's popup to be ready")
+
+        # Chromium reports load and auto-resize separately. Wait for both,
+        # then check the rendered panel as well as the engine's dimensions.
+        def loaded_popup():
+            p = self.browser.snapshot().get("extensionPopup")
+            if p and p["ready"] and (p["width"], p["height"]) != (25, 25):
+                return p
+
+        popup = self.wait(loaded_popup, "the extension's popup to load and report its content size")
         self.assertEqual(popup["name"], NAME)
         # The popup takes its page's own size, not the placeholder's.
         self.assertGreaterEqual(popup["width"], 240)
         self.assertGreaterEqual(popup["height"], 120)
+
+        def page_visible() -> bool:
+            frame = self.pointer(f"find {NAME}")
+            if frame == "none":
+                return False
+            _, _, width, height = map(float, frame.split())
+            return width >= 240 and height >= 120
+
+        self.wait(page_visible, "the extension page to fit inside its panel")
         pages = [t["url"] for t in self.browser.cdp.call("Target.getTargets")["targetInfos"]]
         self.assertIn(f"chrome-extension://{popup['extensionId']}/popup.html", pages)
+        self.press("Extensions")
+        self.wait(lambda: not self.browser.snapshot().get("extensionPopup"), "the button to close the popup")
+        self.wait(lambda: self.pointer(f"find {NAME}") == "none", "the popup to leave without reopening the list")
 
 
 if __name__ == "__main__":

@@ -6,11 +6,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, FontWeight, Role as AxRole, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, Focusable, FontWeight, Role as AxRole, SharedString, Window,
+    div, prelude::*,
 };
 use merlin_theme::chrome::LEGIBLE_GLASS;
-use merlin_theme::motion::{APPEAR_FROM, curve, duration, presence, spring};
+use merlin_theme::motion::{duration, presence};
 use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
 use smallvec::SmallVec;
@@ -20,7 +20,7 @@ use crate::dismiss::{self, CloseReason};
 use crate::feedback::shake;
 use crate::field::TextField;
 use crate::icon::{IconSize, IconWeight, icon};
-use crate::motion::{use_eased, use_latest, use_presence, use_spring, use_tween};
+use crate::motion::{use_eased, use_presence, use_settle};
 use crate::press::Interaction;
 use crate::rows::POPOVER_INSET;
 use crate::rule::KeyCap;
@@ -147,19 +147,19 @@ impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let kind = if self.place == DialogPlace::Top { presence::POPOVER } else { presence::DIALOG };
-        let progress = use_presence((self.id.clone(), "presence"), self.open, presence::DIALOG, theme.reduce_motion, window, cx);
-        let body =
-            use_latest((self.id.clone(), "body"), self.open.then(|| (self.title.clone(), self.subtitle.clone())), window, cx);
-        let (Some(progress), Some((title, subtitle))) = (progress, body) else {
+        // A dismissed dialog has already lost its fields and actions. Close
+        // the surface with them to avoid flashing a blank card and scrim.
+        let progress =
+            use_presence((self.id.clone(), "presence"), self.open, kind, theme.reduce_motion || !self.open, window, cx);
+        let Some(progress) = progress else {
             return div().into_any_element();
         };
-        if self.open {
-            escape_closes((self.id.clone(), "escape").into(), &self.on_close, window, cx);
-        }
-        let open = self.open;
-        let scrim_close = self.on_close.clone().filter(|_| self.dismiss_on_scrim && open);
+        let (title, subtitle) = (self.title, self.subtitle);
+        escape_closes((self.id.clone(), "escape").into(), &self.on_close, window, cx);
+        let scrim_close = self.on_close.clone().filter(|_| self.dismiss_on_scrim);
         let heading = (!self.bare).then(|| {
             div()
+                .flex_none()
                 .flex()
                 .flex_row()
                 .items_start()
@@ -167,6 +167,7 @@ impl RenderOnce for Dialog {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_t(Space::Xs)
@@ -180,6 +181,7 @@ impl RenderOnce for Dialog {
                 }))
         });
         let content = div()
+            .min_h_0()
             .flex_shrink_1()
             .flex()
             .flex_col()
@@ -192,15 +194,24 @@ impl RenderOnce for Dialog {
                 div()
                     .id((self.id.clone(), "scroll"))
                     .flex_shrink_1()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap_t(Space::Md)
-                    .children(if open { self.children } else { SmallVec::new() }),
+                    .children(self.children),
             )
             .when(!self.actions.is_empty(), |content| {
                 content.child(
-                    div().flex().flex_row().flex_wrap().justify_end().gap_t(Space::Sm).pad_top(Space::Xs).children(self.actions),
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_t(Space::Sm)
+                        .pad_top(Space::Xs)
+                        .children(self.actions),
                 )
             });
         let (opacity, shift, scale) = kind.style(progress, false);
@@ -209,6 +220,9 @@ impl RenderOnce for Dialog {
             .fill(Role::SurfaceDialog)
             .radius(Radius::Dialog)
             .elevation(Elevation::Dialog)
+            .flex()
+            .flex_col()
+            .min_h_0()
             .flex_shrink_1()
             .child(content);
         let card = div()
@@ -431,8 +445,17 @@ fn segment_tab(
         None => section.label.clone(),
     };
     let chosen = section.id.clone();
+    let fill = if selected {
+        Role::FillSelectedStrong
+    } else if interaction.pressed(cx) {
+        Role::RowPressed
+    } else if interaction.hovered(cx) {
+        Role::FillHover
+    } else {
+        Role::FillTransparent
+    };
     let face = Panel::new()
-        .fill(if selected { Role::FillSelectedStrong } else { Role::FillTransparent })
+        .fill(fill)
         .border(None)
         .radius(Radius::Control)
         .elevation(if selected { Elevation::Tab } else { Elevation::None })
@@ -470,33 +493,48 @@ fn segment_tab(
     interaction.wire(tab, true)
 }
 
+/// Maximum fraction of the window occupied by a sheet.
+pub const SHEET_WIDTH_LIMIT: f32 = 0.94;
+
 impl RenderOnce for Sheet {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
-        let progress = use_presence((self.id.clone(), "presence"), self.open, presence::SHEET, theme.reduce_motion, window, cx);
+        let progress = use_presence(
+            (self.id.clone(), "presence"),
+            self.open,
+            presence::SHEET,
+            theme.reduce_motion || !self.open,
+            window,
+            cx,
+        );
+        let opened = window.use_keyed_state((self.id.clone(), "opened"), cx, |_, _| false);
         let Some(progress) = progress else {
+            if *opened.read(cx) {
+                opened.update(cx, |opened, _| *opened = false);
+            }
             return div().into_any_element();
         };
-        let open = self.open;
         let focus: FocusHandle =
             window.use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         // Takes the keyboard as it opens, and once more after the key or
         // click that opened it has finished.
-        let opened = window.use_keyed_state((self.id.clone(), "opened"), cx, |_, _| false);
-        if open && !*opened.read(cx) {
+        if !*opened.read(cx) {
             opened.update(cx, |opened, _| *opened = true);
             window.focus(&focus, cx);
             let again = focus.clone();
+            let visible = opened.downgrade();
             window
                 .spawn(cx, async move |cx| {
                     cx.background_executor().timer(duration::REFOCUS).await;
-                    let _ = cx.update(|window, cx| window.focus(&again, cx));
+                    let _ = cx.update(|window, cx| {
+                        if visible.upgrade().is_some_and(|open| *open.read(cx)) && !again.contains_focused(window, cx) {
+                            window.focus(&again, cx);
+                        }
+                    });
                 })
                 .detach();
-        } else if !open && *opened.read(cx) {
-            opened.update(cx, |opened, _| *opened = false);
         }
-        if open {
+        {
             let close = self.on_close.clone();
             dismiss::register(
                 (self.id.clone(), "escape"),
@@ -534,6 +572,8 @@ impl RenderOnce for Sheet {
             Some(SheetNav::Tabs) => Some(
                 div()
                     .relative()
+                    .flex_none()
+                    .rounded_t(pt(Radius::Panel.value() - geometry::HAIRLINE))
                     .fill(Role::SurfaceSheetNav, &theme)
                     .edge_bottom(Role::BorderSubtle, &theme)
                     .pad_top(Space::Md)
@@ -556,6 +596,7 @@ impl RenderOnce for Sheet {
             ),
             Some(SheetNav::Segments) => Some(
                 div()
+                    .flex_none()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -596,7 +637,7 @@ impl RenderOnce for Sheet {
             .rounded(pt(Radius::Panel.value()))
             .overflow_hidden()
             .children(header)
-            .child(div().flex_1().min_h_0().children(if open { self.children } else { SmallVec::new() }))
+            .child(div().flex_1().min_h_0().children(self.children))
             .children(self.footer);
         let card = div()
             .id(self.id.clone())
@@ -604,7 +645,7 @@ impl RenderOnce for Sheet {
             .aria_label(self.title)
             .w(pt(self.width))
             .h(pt(sheet_height))
-            .max_w(gpui::relative(0.94))
+            .max_w(gpui::relative(SHEET_WIDTH_LIMIT))
             .flex()
             .opacity(opacity as f32)
             .mt(pt(shift as f32))
@@ -627,7 +668,7 @@ impl RenderOnce for Sheet {
             .flex()
             .items_center()
             .justify_center()
-            .child(scrim((self.id, "scrim").into(), progress, open.then_some(close), &theme))
+            .child(scrim((self.id, "scrim").into(), progress, Some(close), &theme))
             .child(card)
             .into_any_element()
     }
@@ -641,7 +682,7 @@ pub fn sheet_body(id: impl Into<ElementId>, inset: f32, top: f32) -> gpui::State
 /// The one place every centred pop-up sits (`CenteredPopup.tsx`): the
 /// command menu, the new-tab pop-up and Run a Command. Its top is where a
 /// full pop-up would be centred, so its field never jumps as the list
-/// fills. It grows in from 92% on a spring while fading in, leaves the
+/// fills. It settles into place while fading in, leaves the
 /// window undimmed, closes on a press outside it, and shakes when `shake`
 /// changes.
 #[derive(IntoElement)]
@@ -693,17 +734,9 @@ impl ParentElement for CenteredPopup {
 impl RenderOnce for CenteredPopup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
-        let reduce = theme.reduce_motion;
-        // `useEntrance`: a fade over 100 ms and a spring up from 92%.
-        let fade = use_tween((self.id.clone(), "fade"), 1.0, duration::FAST, curve::ENTER, reduce, window, cx);
-        let first = window.use_keyed_state((self.id.clone(), "first"), cx, |_, _| true);
-        let from = if *first.read(cx) && !reduce { APPEAR_FROM } else { 1.0 };
-        first.update(cx, |first, _| *first = false);
-        let size_from = window.use_keyed_state((self.id.clone(), "from"), cx, |_, _| from);
-        let size_from = *size_from.read(cx);
-        let scale = use_spring((self.id.clone(), "scale"), spring::appear(), 1.0, reduce, window, cx);
-        let scale = if size_from < 1.0 && scale == 1.0 && fade == 0.0 { size_from } else { scale };
+        let (fade, scale) = use_settle((self.id.clone(), "entrance"), theme.reduce_motion, window, cx);
         let top = ((self.window_height - geometry::POPUP_HEIGHT) / 2.0).max(space::HUGE);
+        let room = (self.window_height - top - space::LG - 2.0 * geometry::HAIRLINE).max(0.0);
         let dismiss = self.on_dismiss.clone();
         let panel = Panel::new()
             .glass(true)
@@ -711,7 +744,15 @@ impl RenderOnce for CenteredPopup {
             .fill(Role::SurfacePalette)
             .radius(Radius::Popover)
             .elevation(Elevation::Dialog)
-            .child(div().rounded(pt(Radius::Popover.value())).overflow_hidden().children(self.children));
+            .child(
+                div()
+                    .max_h(pt(room))
+                    .flex()
+                    .flex_col()
+                    .rounded(pt(Radius::Popover.value()))
+                    .overflow_hidden()
+                    .children(self.children),
+            );
         let shaken = shake((self.id.clone(), "shake"), self.shake, Radius::Popover.value(), panel, window, cx);
         div()
             .absolute()
@@ -720,7 +761,14 @@ impl RenderOnce for CenteredPopup {
             .flex_col()
             .items_center()
             .pt(pt(top))
-            .child(div().id((self.id.clone(), "outside")).absolute().inset_0().on_click(move |_, window, cx| dismiss(window, cx)))
+            .child(
+                div()
+                    .id((self.id.clone(), "outside"))
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_click(move |_, window, cx| dismiss(window, cx)),
+            )
             .child(
                 div()
                     .id(self.id)
@@ -812,6 +860,7 @@ impl RenderOnce for PopupRow {
             .aria_label(label)
             .aria_selected(self.selected)
             .aria_disabled(self.disabled)
+            .flex_none()
             .flex()
             .flex_row()
             .items_center()
@@ -824,7 +873,7 @@ impl RenderOnce for PopupRow {
             .children(self.leading)
             .child(div().flex_1().min_w_0().child(text(self.title, TextVariant::Body, Some(tone), &theme).truncate()))
             .children(self.detail.map(|detail| {
-                div().max_w(gpui::relative(0.4)).child(
+                div().min_w_0().max_w(gpui::relative(0.4)).child(
                     text(detail, TextVariant::Label, Some(detail_tone), &theme)
                         .font_weight(FontWeight(font::weight::REGULAR))
                         .truncate(),
@@ -850,6 +899,7 @@ pub fn popup_hint(keys: &'static str, label: SharedString, theme: &Theme) -> imp
 /// The pop-up's footer: the keys that work in it.
 pub fn popup_footer(accept: impl Into<SharedString>, extra: Vec<AnyElement>, theme: &Theme) -> impl IntoElement {
     div()
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()
@@ -858,7 +908,6 @@ pub fn popup_footer(accept: impl Into<SharedString>, extra: Vec<AnyElement>, the
         .py(pt(space::SM + space::HAIR))
         .edge_top(Role::BorderSubtle, theme)
         .child(popup_hint("↩", accept.into(), theme))
-        .child(popup_hint("↑↓", "Move".into(), theme))
         .children(extra)
         .child(div().flex_1())
         .child(popup_hint("esc", "Close".into(), theme))
@@ -874,35 +923,39 @@ pub fn popup_field(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    let focus = input.focus_handle(cx);
     div()
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()
         .gap(pt(space::MD))
         .h(pt(geometry::PALETTE_INPUT))
+        .cursor(gpui::CursorStyle::IBeam)
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
         .px(pt(space::LG + space::XS))
         .edge_bottom(Role::BorderSubtle, theme)
         .child(icon(symbol, Role::IconSecondary, IconSize::Large, IconWeight::Regular, theme, window, cx))
-        .child(div().flex_1().min_w_0().overflow_hidden().text_size(pt(font::size::INPUT)).child(input.clone()))
+        .child(div().flex_1().min_w_0().overflow_hidden().type_style(TextVariant::Input).child(input.clone()))
         .children(trailing)
 }
 
 /// A titled group of settings drawn as one rounded card, its rows split by
-/// hairlines (`FormGroup`). `lit` glows its heading a moment, as a search
-/// that led to it does.
+/// hairlines (`FormGroup`). A search highlight reveals the heading.
 pub fn form_group(
     id: impl Into<ElementId>,
     title: Option<SharedString>,
     detail: Option<SharedString>,
-    lit: bool,
+    highlight: Option<gpui::ScrollHandle>,
     rows: Vec<AnyElement>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let theme = theme(cx);
+    // Called while constructing the sheet, before its ThemeScope is entered.
+    let theme = theme(cx).settings();
     let id: ElementId = id.into();
-    let glow = lit_glow((id.clone(), "lit").into(), lit, window, cx);
-    let mut card = div().radius(Radius::Card).fill(Role::SurfaceCard, &theme).pad_x(Space::Md);
+    let glow = lit_glow((id, "lit").into(), highlight, true, window, cx);
+    let mut card = div().w_full().min_w_0().radius(Radius::Card).fill(Role::SurfaceCard, &theme).pad_x(Space::Md);
     for (i, row) in rows.into_iter().enumerate() {
         if i > 0 {
             card = card.child(div().h(pt(geometry::HAIRLINE)).fill(Role::BorderSubtle, &theme));
@@ -916,39 +969,74 @@ pub fn form_group(
             .flex_col()
             .gap_t(Space::Hair)
             .pad_x(Space::Md)
-            .children(title.is_some().then_some(glow))
+            .children(glow)
             .children(title.map(|t| text(t, TextVariant::BodyStrong, Some(Role::GroupLabel), &theme)))
             .children(detail.map(|d| {
                 text(d, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight(font::weight::REGULAR))
             }))
     });
-    div().flex().flex_col().gap_t(Space::Sm).mb(pt(space::XXL)).children(heading).child(card)
+    div().flex_none().min_w_0().flex().flex_col().gap_t(Space::Sm).mb(pt(space::XL)).children(heading).child(card)
 }
 
 /// An accent wash behind a row a search led to: it glows for a moment,
 /// then fades (`useLit`).
-fn lit_glow(id: ElementId, lit: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn lit_glow(
+    id: ElementId,
+    reveal: Option<gpui::ScrollHandle>,
+    heading: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let scroll = reveal?;
     let theme = theme(cx);
-    let since = crate::motion::use_since((id.clone(), "since"), lit, false, window, cx).unwrap_or_default();
-    let held = lit && since < duration::HIGHLIGHT;
+    let first = window.use_keyed_state((id.clone(), "reveal"), cx, |_, _| true).update(cx, |first, _| std::mem::take(first));
+    let since = crate::motion::use_since((id.clone(), "since"), (), false, window, cx).unwrap_or_default();
+    let held = since < duration::HIGHLIGHT;
     if held {
         window.request_animation_frame();
     }
-    let glow = use_eased(id, lit && held, theme.reduce_motion, window, cx);
-    if !lit && glow == 0.0 {
-        // Out of the flow even when idle, or the row's gap would set its words in.
-        return div().absolute().into_any_element();
+    let glow = use_eased(id, held, theme.reduce_motion, window, cx);
+    if !held && glow == 0.0 {
+        return None;
     }
-    div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(pt(-space::MD))
-        .right(pt(-space::MD))
-        .radius(Radius::Control)
-        .fill(Role::AccentSoft, &theme)
-        .opacity(glow as f32)
-        .into_any_element()
+    // Leave the corners of the card and the separators clear. A heading
+    // already owns the card's full width, a row is inset by its padding.
+    let x = if heading { 0.0 } else { space::XS - space::MD };
+    let y = if heading { -space::XS } else { space::XS };
+    Some(
+        div()
+            .absolute()
+            .top(pt(y))
+            .bottom(pt(y))
+            .left(pt(x))
+            .right(pt(x))
+            .radius(Radius::Control)
+            .fill(Role::AccentSoft, &theme)
+            .opacity(glow as f32)
+            .when(first, |d| {
+                d.child(
+                    gpui::canvas(
+                        move |row, window, _| {
+                            // Search results can be several screens down. Reveal them
+                            // once, leaving manual scrolling alone for the rest of the glow.
+                            let viewport = scroll.bounds();
+                            let margin = pt(space::MD);
+                            if row.top() < viewport.top() + margin || row.bottom() > viewport.bottom() - margin {
+                                let mut offset = scroll.offset();
+                                let room = (viewport.size.height - row.size.height) / 2.0;
+                                offset.y += viewport.top() + room.clamp(margin, pt(space::HUGE)) - row.top();
+                                scroll.set_offset(offset);
+                                window.request_animation_frame();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
+            .into_any_element(),
+    )
 }
 
 /// A setting with its control alongside the label, or below it for wider
@@ -960,7 +1048,7 @@ pub struct FormRow {
     detail: Option<SharedString>,
     leading: Option<AnyElement>,
     stacked: bool,
-    lit: bool,
+    lit: Option<gpui::ScrollHandle>,
     control: Option<AnyElement>,
 }
 
@@ -968,7 +1056,7 @@ debug_fields!(FormRow { id, title, detail, stacked, lit });
 
 impl FormRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), title: title.into(), detail: None, leading: None, stacked: false, lit: false, control: None }
+        Self { id: id.into(), title: title.into(), detail: None, leading: None, stacked: false, lit: None, control: None }
     }
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
@@ -984,7 +1072,7 @@ impl FormRow {
         self
     }
     /// A search led here: it glows a moment.
-    pub fn lit(mut self, lit: bool) -> Self {
+    pub fn lit(mut self, lit: Option<gpui::ScrollHandle>) -> Self {
         self.lit = lit;
         self
     }
@@ -998,7 +1086,7 @@ impl RenderOnce for FormRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let stacked = self.stacked;
-        let glow = lit_glow((self.id, "lit").into(), self.lit, window, cx);
+        let glow = lit_glow((self.id, "lit").into(), self.lit, false, window, cx);
         let weight = if self.leading.is_some() { FontWeight(font::weight::SEMIBOLD) } else { FontWeight(font::weight::REGULAR) };
         let words = div()
             .when(!stacked, |w| w.flex_grow(1.0).flex_basis(pt(geometry::SLIDER)))
@@ -1018,10 +1106,12 @@ impl RenderOnce for FormRow {
             .gap_t(Space::Md)
             .pad_y(Space::Sm)
             .min_h(pt(geometry::ROW_TALL - space::XS))
-            .child(glow)
+            .children(glow)
             .children(self.leading)
             .child(words)
-            .children(self.control)
+            // Center controls even when a button opts out of stretching
+            // in a column via align-self: flex-start.
+            .children(self.control.map(|control| div().min_w_0().max_w_full().flex().flex_col().child(control)))
     }
 }
 
@@ -1035,12 +1125,16 @@ pub fn section_header(
     div()
         .flex()
         .flex_row()
+        .flex_wrap()
+        .flex_none()
         .items_end()
         .gap_t(Space::Md)
         .mb(pt(space::LG))
         .child(
             div()
-                .flex_1()
+                .flex_basis(pt(geometry::SLIDER))
+                .flex_grow(1.0)
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_t(Space::Xs)

@@ -52,6 +52,8 @@ pub fn field_center(height: f32) -> f32 {
 pub const GO_SIZE: f32 = 34.;
 pub const GO_HOVER: u32 = 0xffffff24;
 pub const COMPACT_WIDTH: f32 = 390.;
+/// Space for a compact search field and its controls alongside the sidebar.
+pub const MIN_PAGE_WIDTH: f32 = 300.;
 pub const MERLIN98_WIDTH: f32 = 618.;
 pub mod echo {
     use super::shadow;

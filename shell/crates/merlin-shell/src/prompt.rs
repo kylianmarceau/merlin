@@ -164,6 +164,8 @@ impl PromptView {
         });
         if prompt.input.is_some() {
             window.focus(&self.input.focus_handle(cx), cx);
+        } else if prompt.secret.is_some() {
+            window.focus(&self.secret.focus_handle(cx), cx);
         }
         self.arm = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(duration::PROMPT_ARM).await;
@@ -171,7 +173,7 @@ impl PromptView {
         }));
     }
 
-    /// The question's popover or dialog, while there is one (and as it leaves).
+    /// The question's popover or dialog while it is visible.
     pub fn render<T: 'static>(
         &mut self,
         model: &Entity<WindowModel>,
@@ -186,26 +188,25 @@ impl PromptView {
                 let focused = self.input.focus_handle(cx).is_focused(window) || self.secret.focus_handle(cx).is_focused(window);
                 *self.answering.borrow_mut() = Answering::default();
                 self.arm = None;
+                self.secret.update(cx, |field, cx| field.set_text("", cx));
                 if focused {
                     let _ = model.read(cx).engine().call(&Call::PageFocus {});
                 }
             }
             _ => {}
         }
-        let latest = merlin_ui::motion::use_latest("prompt-latest", shown.clone(), window, cx);
         let bounds = {
             let size = model.read(cx).state().window_size;
             (size.0 as f32, size.1 as f32)
         };
         let popover_open = matches!(shown, Some((_, PromptAs::Popover, _)));
-        let dialog_open = matches!(shown, Some((_, PromptAs::Dialog, _)));
         let mut out = Vec::new();
-        let last_popover = latest.as_ref().filter(|(_, as_, _)| *as_ == PromptAs::Popover);
-        let anchor = last_popover.and_then(|(_, _, anchor)| *anchor);
-        let dismissing = (self.answering.clone(), model.clone(), latest.as_ref().map(|(p, ..)| p.clone()));
+        let current_popover = shown.as_ref().filter(|(_, as_, _)| *as_ == PromptAs::Popover);
+        let anchor = current_popover.and_then(|(_, _, anchor)| *anchor);
+        let dismissing = (self.answering.clone(), model.clone(), shown.as_ref().map(|(p, ..)| p.clone()));
         let mut popover = Popover::new(
             "prompt-popover",
-            latest.as_ref().map_or("Request".to_owned(), |(p, ..)| p.title.clone()),
+            shown.as_ref().map_or("Request".to_owned(), |(p, ..)| p.title.clone()),
             popover_open,
             anchor,
             bounds,
@@ -222,7 +223,7 @@ impl PromptView {
             },
         )
         .width(geometry::POPOVER_WIDE);
-        if let Some((prompt, ..)) = last_popover {
+        if let Some((prompt, ..)) = current_popover {
             popover = popover.child(
                 div()
                     .px(pt(POPOVER_INSET))
@@ -234,11 +235,11 @@ impl PromptView {
             );
         }
         out.push(popover.into_any_element());
-        if let Some((prompt, PromptAs::Dialog, _)) = &latest {
+        if let Some((prompt, PromptAs::Dialog, _)) = &shown {
             let buttons = self.buttons(model, prompt, cx);
             let body = self.body(model, prompt, false, window, cx);
             let place = if prompt.anchor == Some(PromptAnchor::Page) { DialogPlace::Top } else { DialogPlace::Center };
-            let mut dialog = Dialog::new("prompt-dialog", prompt.title.clone(), dialog_open).bare(true).place(place).child(body);
+            let mut dialog = Dialog::new("prompt-dialog", prompt.title.clone(), true).bare(true).place(place).child(body);
             for button in buttons {
                 dialog = dialog.action(button);
             }
@@ -315,7 +316,7 @@ impl PromptView {
                 .flex_row()
                 .items_start()
                 .gap(pt(space::MD))
-                .child(div().pt(pt(space::HAIR)).child(icon(
+                .child(div().flex_none().pt(pt(space::HAIR)).child(icon(
                     prompt_icon(prompt.into()),
                     tone,
                     IconSize::Regular,
@@ -413,6 +414,8 @@ impl PromptView {
                 .children(self.buttons(model, prompt, cx))
         });
         div()
+            .flex_none()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(pt(Space::Md.value()))
