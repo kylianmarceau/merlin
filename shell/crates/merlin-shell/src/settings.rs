@@ -314,17 +314,28 @@ impl SettingsView {
         })
         .size(size::WIDTH, size::HEIGHT);
         if open {
-            let sheet_width = size::WIDTH.min(width * 0.94);
-            sheet = sheet.child(self.layout(model, sheet_width < size::COMPACT_WIDTH, window, cx));
+            let sheet_width = size::WIDTH.min(width * merlin_ui::overlay::SHEET_WIDTH_LIMIT);
+            sheet = sheet.child(self.layout(model, sheet_width, window, cx));
         }
         // The sheet's own fill is Settings' too (its pane grey, under the white cards).
         div().absolute().inset_0().child(ThemeScope::new(scoped, sheet)).into_any_element()
     }
 
-    fn layout<T>(&mut self, model: &Entity<WindowModel>, compact: bool, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
+    fn layout<T>(
+        &mut self,
+        model: &Entity<WindowModel>,
+        sheet_width: f32,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> AnyElement {
         let theme = theme(cx).settings();
         let data = self.data.clone();
         let history = data.read(cx).history.clone();
+        let compact = sheet_width < size::COMPACT_WIDTH;
+        let nav_width = if compact { size::RAIL } else { size::SIDEBAR };
+        // Account for the sheet border, divider, pane inset and card padding
+        // before the first frame so previews never jump after a resize.
+        let card_width = sheet_width - nav_width - 3. * geometry::HAIRLINE - 2. * (size::INSET + space::MD);
         let page = history.current().clone();
         let searching = !page.query.trim().is_empty();
         let title = if searching { "Search Results".to_owned() } else { page.section.label().to_owned() };
@@ -362,7 +373,7 @@ impl SettingsView {
         let active = Section::ALL.iter().position(|section| !searching && *section == page.section);
         let rail = merlin_ui::rows::selection_scroll("settings-section-scroll", active, window, cx);
         let sidebar = div()
-            .w(pt(if compact { size::RAIL } else { size::SIDEBAR }))
+            .w(pt(nav_width))
             .flex_none()
             .flex()
             .flex_col()
@@ -373,18 +384,25 @@ impl SettingsView {
             .when(!compact, |d| d.child(div().flex_none().mt(pt(space::MD)).child(search())))
             .child(
                 div()
-                    .id("settings-tablist")
-                    .role(gpui::Role::TabList)
-                    .aria_label("Settings")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&rail)
-                    .pt(pt(space::MD))
-                    .pb(pt(space::LG))
-                    .flex()
-                    .flex_col()
-                    .children(categories),
+                    .relative()
+                    .child(
+                        div()
+                            .id("settings-tablist")
+                            .role(gpui::Role::TabList)
+                            .aria_label("Settings")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&rail)
+                            .pt(pt(space::MD))
+                            .pb(pt(space::LG))
+                            .flex()
+                            .flex_col()
+                            .children(categories),
+                    )
+                    .child(scroll_fade(true, color(theme.colors.get(Role::SurfaceSheetNav)), 0., space::MD))
+                    .child(scroll_fade(false, color(theme.colors.get(Role::SurfaceSheetNav)), 0., space::LG)),
             );
         let (back, forward) = (data.clone(), data.clone());
         let arrows = div()
@@ -402,7 +420,7 @@ impl SettingsView {
         let body = if searching {
             self.results(page.query.trim(), window, cx)
         } else {
-            self.section(model, page.section, page.highlight.as_deref(), window, cx)
+            self.section(model, page.section, page.highlight.as_deref(), card_width, window, cx)
         };
         div()
             .size_full()
@@ -435,8 +453,8 @@ impl SettingsView {
                             .min_h_0()
                             .relative()
                             .child(body)
-                            .child(scroll_fade(true, color(theme.colors.get(Role::SurfaceSheet))))
-                            .child(scroll_fade(false, color(theme.colors.get(Role::SurfaceSheet)))),
+                            .child(scroll_fade(true, color(theme.colors.get(Role::SurfaceSheet)), size::INSET, space::LG))
+                            .child(scroll_fade(false, color(theme.colors.get(Role::SurfaceSheet)), size::INSET, space::XL)),
                     ),
             )
             .into_any_element()
@@ -506,6 +524,7 @@ impl SettingsView {
         model: &Entity<WindowModel>,
         section: Section,
         highlight: Option<&str>,
+        card_width: f32,
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> AnyElement {
@@ -554,7 +573,7 @@ impl SettingsView {
             Section::Keys => ctx.keys(window, cx),
             Section::Config => crate::settings_panes::config(&ctx, &self.config_field, window, cx),
             Section::General => crate::settings_panes::general(&ctx, window, cx),
-            Section::Appearance => crate::settings_panes::appearance(&ctx, window, cx),
+            Section::Appearance => crate::settings_panes::appearance(&ctx, card_width, window, cx),
         };
         body.flex().flex_col().children(parts).into_any_element()
     }
@@ -589,7 +608,7 @@ impl SettingsView {
 
 /// Soften rows passing under the fixed header or the sheet edge. Match
 /// sheet_body's insets so the first and last rows stay fully legible at rest.
-fn scroll_fade(top: bool, surface: gpui::Hsla) -> impl IntoElement {
+fn scroll_fade(top: bool, surface: gpui::Hsla, inset: f32, height: f32) -> impl IntoElement {
     let gradient = gpui::linear_gradient(
         if top { 180.0 } else { 0.0 },
         gpui::linear_color_stop(surface, 0.15),
@@ -597,9 +616,10 @@ fn scroll_fade(top: bool, surface: gpui::Hsla) -> impl IntoElement {
     );
     div()
         .absolute()
-        .left(pt(size::INSET))
-        .right(pt(size::INSET))
-        .map(|fade| if top { fade.top_0().h(pt(space::LG)) } else { fade.bottom_0().h(pt(space::XL)) })
+        .left(pt(inset))
+        .right(pt(inset))
+        .h(pt(height))
+        .map(|fade| if top { fade.top_0() } else { fade.bottom_0() })
         .bg(gradient)
 }
 

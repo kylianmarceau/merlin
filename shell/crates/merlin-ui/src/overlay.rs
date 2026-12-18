@@ -493,6 +493,9 @@ fn segment_tab(
     interaction.wire(tab, true)
 }
 
+/// Maximum fraction of the window occupied by a sheet.
+pub const SHEET_WIDTH_LIMIT: f32 = 0.94;
+
 impl RenderOnce for Sheet {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
@@ -642,7 +645,7 @@ impl RenderOnce for Sheet {
             .aria_label(self.title)
             .w(pt(self.width))
             .h(pt(sheet_height))
-            .max_w(gpui::relative(0.94))
+            .max_w(gpui::relative(SHEET_WIDTH_LIMIT))
             .flex()
             .opacity(opacity as f32)
             .mt(pt(shift as f32))

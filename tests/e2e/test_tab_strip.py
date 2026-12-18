@@ -136,6 +136,7 @@ class TabStripPointerTest(MerlinTestCase):
         alpha, beta = self.open_tabs("Alpha", "Beta")
         self.browser.command("vertical-tabs on")
         self.wait(lambda: self.browser.snapshot()["modal"].get("tabLayout") == "sidebar", "the sidebar")
+        self.frame("Resize sidebar")  # The old strip can still expose Alpha until the next paint.
         x, y, w, h = self.frame(alpha)
         # Press the padding at the right of the row, just outside the X.
         self.pointer(f"click {x + w - 1} {y + h / 2}")

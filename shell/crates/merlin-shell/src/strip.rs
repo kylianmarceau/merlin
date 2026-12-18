@@ -48,7 +48,9 @@ const ROW_TOP: f32 = (geometry::STRIP - geometry::STRIP_TAB_HEIGHT) / 2.0;
 /// Room either side of a scrolled lane for the joined tab's ears.
 const EAR: f32 = geometry::JOINED_EAR;
 const LEFT: f32 = geometry::SIDEBAR_COLLAPSED_INSET + space::XS;
-const RIGHT: f32 = space::SM + space::HAIR;
+// Keep Downloads on the toolbar's trailing centreline. Even at the
+// window edge its arrow needs a straight section of the popover rim.
+const RIGHT: f32 = space::LG + geometry::HAIRLINE;
 
 /// The width a group's chip takes across the top (`chipWidth`).
 pub fn chip_width(group: &TabGroup) -> f32 {

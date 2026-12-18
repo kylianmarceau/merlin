@@ -514,7 +514,7 @@ fn command_line(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement {
 /// Reduce Motion, the toolbar, tabs, bookmarks, the page frame, the
 /// selected tab's glow, scroll bars, the space colour and its gradient.
 /// The interface style and its glass rows come with glass windows.
-pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub fn appearance(pane: &Pane, card_width: f32, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let prefs = crate::prefs::get(cx);
     let Some(look) = pane.model.read(cx).snapshot().map(|s| s.appearance) else { return Vec::new() };
     let p = pane.prefs.clone();
@@ -523,12 +523,7 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
 
     // Liquid Glass needs macOS 26: before it the style isn't offered.
     let liquid = merlin_macos::system::liquid_glass();
-    // Wide enough, the two galleries share the row, their tiles stretched
-    // (`wideGallery`), with a rule between; the row's width is measured
-    // as it is drawn.
-    let wide = window.use_keyed_state("settings-gallery-wide", cx, |_, _| true);
-    let wide_gallery = *wide.read(cx);
-    let expand = liquid && wide_gallery;
+    let expand = liquid && card_width >= settings_geometry::GALLERY_WIDTH;
     let schemes = [
         (AppearanceMode::System, "Auto", SCHEME_ART[0]),
         (AppearanceMode::Light, "Light", SCHEME_ART[1]),
@@ -575,20 +570,6 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
         .into_any_element();
     let styles = liquid.then(|| interface_styles(prefs.interface_style, expand, window, cx));
     let rule = expand.then(|| div().w(pt(geometry::HAIRLINE)).bg(color(theme.colors.get(Role::BorderSubtle))));
-    let measure = gpui::canvas(
-        move |bounds, window, cx| {
-            let fits = f32::from(bounds.size.width) >= settings_geometry::GALLERY_WIDTH;
-            if *wide.read(cx) != fits {
-                wide.update(cx, |wide, _| *wide = fits);
-                window.refresh();
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
     let galleries = div()
         .relative()
         .flex()
@@ -598,7 +579,6 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
         .child(gallery)
         .children(rule)
         .children(styles)
-        .child(measure)
         .into_any_element();
     let mut rows = vec![galleries];
     if liquid && prefs.interface_style == InterfaceStyle::Glass {
@@ -631,7 +611,7 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
     parts.push(pane.group("appearance", Some("Appearance"), None, rows, window, cx));
 
     let new_tab = vec![
-        new_tab_designs(prefs.new_tab_design, wide_gallery, window, cx),
+        new_tab_designs(prefs.new_tab_design, window, cx),
         toggle_row(
             pane,
             "Open new tabs as a pop-up",
@@ -1129,27 +1109,24 @@ fn preview_tile(
     interaction.wire(tile, true).into_any_element()
 }
 
-fn new_tab_designs(chosen: NewTabDesign, expand: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-    let tiles: Vec<_> = NewTabDesign::ALL
-        .iter()
-        .map(|&design| {
-            let (title, bytes): (&str, &[u8]) = match design {
-                NewTabDesign::Echo => ("Echo", include_bytes!("start_page/art/previews/echo.png")),
-                NewTabDesign::Keycap => ("Keycap", include_bytes!("start_page/art/previews/keycap.png")),
-                NewTabDesign::Merlin98 => ("Merlin 98", include_bytes!("start_page/art/previews/merlin98.png")),
-                NewTabDesign::Signal => ("Signal", include_bytes!("start_page/art/previews/signal.png")),
-            };
-            preview_tile(
-                title,
-                design == chosen,
-                expand,
-                Preview::Page(design, bytes),
-                move |cx| crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = design),
-                window,
-                cx,
-            )
-        })
-        .collect();
+fn new_tab_designs(chosen: NewTabDesign, window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut tile = |&design: &NewTabDesign| {
+        let (title, bytes): (&str, &[u8]) = match design {
+            NewTabDesign::Echo => ("Echo", include_bytes!("start_page/art/previews/echo.png")),
+            NewTabDesign::Keycap => ("Keycap", include_bytes!("start_page/art/previews/keycap.png")),
+            NewTabDesign::Merlin98 => ("Merlin 98", include_bytes!("start_page/art/previews/merlin98.png")),
+            NewTabDesign::Signal => ("Signal", include_bytes!("start_page/art/previews/signal.png")),
+        };
+        preview_tile(
+            title,
+            design == chosen,
+            true,
+            Preview::Page(design, bytes),
+            move |cx| crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = design),
+            window,
+            cx,
+        )
+    };
     div()
         .id("settings-new-tab-design")
         .role(gpui::Role::RadioGroup)
@@ -1159,7 +1136,17 @@ fn new_tab_designs(chosen: NewTabDesign, expand: bool, window: &mut Window, cx: 
         .flex_wrap()
         .gap(pt(space::XS))
         .py(pt(space::MD))
-        .children(tiles)
+        // Each pair wraps as a unit, so a narrow pane gets a balanced
+        // two-by-two grid instead of a single orphaned tile.
+        .children(NewTabDesign::ALL.chunks(2).map(|pair| {
+            div()
+                .flex()
+                .flex_row()
+                .flex_grow(1.)
+                .flex_basis(pt(settings_geometry::PREVIEW * 2. + space::XS))
+                .gap(pt(space::XS))
+                .children(pair.iter().map(&mut tile))
+        }))
         .into_any_element()
 }
 
