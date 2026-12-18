@@ -150,6 +150,7 @@ static void AnswerVisiblePrompt(void) {
 //                  of the nearest labelled view>", or "none:<class of the view hit>"
 //   click X Y      a left press and release there
 //   find LABEL     "X Y W H" of the control with that accessible label
+//   selected LABEL (GPUI) the selected child's accessible label, or none
 //   hover LABEL MS the pointer rests on that control's middle for MS ms, then
 //                  leaves the window
 //   move X Y       (GPUI) the pointer rests at that point; at -1 -1 it leaves
@@ -370,6 +371,7 @@ static NSString* SendShortcuts(NSWindow* window, NSArray<NSString*>* strokes) {
       @"cmd-s": @[@"s", @1, @(NSEventModifierFlagCommand)],
       @"cmd-t": @[@"t", @17, @(NSEventModifierFlagCommand)],
       @"cmd-k": @[@"k", @40, @(NSEventModifierFlagCommand)],
+      @"alt-1": @[@"1", @18, @(NSEventModifierFlagOption)],
       @"t": @[@"t", @17, @0],
       @"z": @[@"z", @6, @0],
       @"tab": @[@"\t", @48, @0],
@@ -601,6 +603,10 @@ static void WatchPointer(NSString* path) {
       CFRelease(cg);
       MoveGpuiPointer(root, window, at());
       [root scrollWheel:event];
+    } else if (gpui && [verb isEqualToString:@"selected"]) {
+      id element = AxFind(root, rest, 0);
+      NSArray* selected = [element accessibilitySelectedChildren];
+      result = AxName(selected.firstObject) ?: @"none";
     } else if (gpui && [verb isEqualToString:@"state"]) {
       // A control's value as VoiceOver reads it: a switch's 0 or 1.
       id element = AxFind(root, rest, 0);

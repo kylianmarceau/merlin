@@ -132,6 +132,7 @@ pub(super) fn render(
                 .flex_row()
                 .items_center()
                 .w_full()
+                .max_w(pt(token::RESULT_WIDTH))
                 .h(pt(token::HEIGHT))
                 .mt(pt(space::LG))
                 .when(ready, |row| row.px(pt(token::INSET)))

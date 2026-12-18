@@ -5,22 +5,18 @@ mod echo;
 mod keycap;
 mod merlin98;
 mod signal;
+mod suggestions;
 
 use gpui::{AnyElement, App, Context, Div, Entity, Focusable, Stateful, Window, div, prelude::*, rgb, rgba};
-use merlin_protocol::{Call, Tab};
+use merlin_protocol::Tab;
 use merlin_state::format::is_start_url;
 use merlin_state::prefs::NewTabDesign;
 use merlin_state::store::AnchorName;
-use merlin_theme::Role;
 use merlin_theme::motion::new_tab as motion;
-use merlin_theme::tokens::{font, geometry, keycap as key, merlin98 as retro, new_tab as design, space};
-use merlin_ui::button::{Button, ButtonSize};
-use merlin_ui::favicon::Favicon;
+use merlin_theme::tokens::{font, keycap as key, merlin98 as retro, new_tab as design, space};
 use merlin_ui::field::{FieldEvent, FieldInk};
 use merlin_ui::motion::use_since;
-use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, color, pt, text, theme};
-use merlin_ui::surface::{Elevation, Panel};
-use std::sync::Arc;
+use merlin_ui::style::{color, pt, theme};
 
 use crate::address_field::OnEdit;
 use crate::model::WindowModel;
@@ -69,25 +65,13 @@ impl StartPage {
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> Option<AnyElement> {
-        let (tab, focus, page, others, private, ambient) = {
+        let (tab, focus, page, private, ambient) = {
             let model = model.read(cx);
             let state = model.state();
             let tab = model.active_tab().filter(|t| on_start_page(t)).cloned();
-            let others: Vec<Arc<Tab>> = model
-                .snapshot()
-                .filter(|_| self.search.typing())
-                .map(|s| {
-                    s.tabs
-                        .iter()
-                        .filter(|t| tab.as_ref().is_some_and(|me| me.id != t.id) && !is_start_url(Some(&t.url)))
-                        .take(3)
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
             let page = state.anchors.get(&AnchorName::Page).map_or((0.0, 0.0), |r| (r.width as f32, r.height as f32));
             let private = model.snapshot().is_some_and(|s| s.private);
-            (tab, state.address_focus, page, others, private, state.window_key && state.ambient_motion)
+            (tab, state.address_focus, page, private, state.window_key && state.ambient_motion)
         };
         let Some(tab) = tab else {
             if self.shown.take().is_some() {
@@ -143,10 +127,11 @@ impl StartPage {
                 cx,
             );
         });
+        let mut results = suggestions::render(&self.search, model, style, (width, height), still, window, cx);
         let (center, content) = match style {
             NewTabDesign::Echo => {
                 let mark = echo::mark_width(height);
-                (echo::baseline(mark), echo::render(field, ready, on_go, mark, still, window, cx))
+                (echo::baseline(mark), echo::render(field, ready, on_go, mark, results.take(), still, window, cx))
             }
             NewTabDesign::Keycap => {
                 let elapsed = use_since("keycap-edit", self.edits, true, window, cx);
@@ -164,50 +149,15 @@ impl StartPage {
                 (
                     retro::search_center(width),
                     window.with_element_namespace(namespace, |window| {
-                        merlin98::render(field, ready, on_go, width, still, window, cx)
+                        merlin98::render(field, ready, on_go, width, results.take(), still, window, cx)
                     }),
                 )
             }
             NewTabDesign::Signal => (signal::baseline(width), signal::render(field, ready, on_go, width, still, window, cx)),
         };
         let top = (design::field_center(height) - center).max(space::SM);
-        let opener = model.clone();
-        let rows = self.search.rows(
-            "start-row",
-            model,
-            move |index, _, cx| {
-                opener.update(cx, |model, cx| {
-                    model.open_suggestion(index, false, cx);
-                });
-            },
-            window,
-            cx,
-        );
-
-        let palette = model.clone();
-        let mut column = div().w(pt(width)).max_w_full().flex_none().flex().flex_col().child(content);
-        // Leave the idle page clear. The existing tab and command shortcuts
-        // travel with the suggestions, below the fixed input.
-        if ready {
-            let links = others.iter().map(|other| page_link(model, other, cx)).collect::<Vec<_>>();
-            let jump = Button::new("start-jump", "Jump to a tab or file").icon("plus").size(ButtonSize::Small).on_click(
-                move |_, _, cx| {
-                    palette.update(cx, |model, cx| {
-                        model.run(Call::ModalCommand { text: "palette menu".into() }, cx);
-                    })
-                },
-            );
-            let suggestions =
-                Panel::new()
-                    .radius(Radius::Popover)
-                    .border(Some(Role::SurfaceBorder))
-                    .fill(Role::SurfacePopoverSolid)
-                    .elevation(Elevation::Popover)
-                    .child(div().p(pt(space::SM)).flex().flex_col().gap(pt(space::HAIR)).children(rows).child(
-                        div().flex().flex_row().items_center().flex_wrap().gap(pt(space::XS)).child(jump).children(links),
-                    ));
-            column = column.child(div().mt(pt(space::MD)).child(suggestions));
-        }
+        let mut column =
+            div().w(pt(width)).max_w_full().flex_none().flex().flex_col().items_center().child(content).children(results);
         if private {
             let note = "Private window. Its history, cookies and site data go when you close the last private window. \
                 Downloads and bookmarks you save stay.";
@@ -221,9 +171,20 @@ impl StartPage {
                     .child(note),
             );
         }
+        let keys = model.clone();
         Some(
             div()
                 .id("start-page")
+                .when(style == NewTabDesign::Keycap && ready, |page| {
+                    page.capture_key_down(move |event, window, cx| {
+                        if let Some(index) = suggestions::key_index(&event.keystroke)
+                            && keys.update(cx, |m, cx| m.open_suggestion(index, false, cx))
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    })
+                })
                 .absolute()
                 .inset_0()
                 .overflow_hidden()
@@ -257,51 +218,6 @@ impl StartPage {
             self.search.reset(model, cx);
         }
     }
-}
-
-/// One of the window's other pages: its icon and title on a soft pill of
-/// its own, so neighbours never run together.
-fn page_link(model: &Entity<WindowModel>, tab: &Arc<Tab>, cx: &mut App) -> AnyElement {
-    let theme = theme(cx);
-    let (url, tone) = {
-        let state = model.read(cx).state();
-        let key = tab.favicon.as_deref().unwrap_or_default();
-        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-    };
-    let title = if tab.title.is_empty() { tab.url.clone() } else { tab.title.clone() };
-    let (model, id) = (model.clone(), tab.id.clone());
-    let hover = color(theme.colors.get(Role::FillHover));
-    let press = color(theme.colors.get(Role::FillPressed));
-    div()
-        .id(gpui::ElementId::Name(format!("start-link-{}", tab.id).into()))
-        .role(gpui::Role::Button)
-        .aria_label(gpui::SharedString::from(title.clone()))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(pt(space::XS + space::HAIR))
-        .max_w(pt(geometry::PAGE_LINK_MAX))
-        .h(pt(geometry::CONTROL))
-        .px(pt(space::SM + space::HAIR))
-        .rounded_full()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(press))
-        .child(Favicon::new(tab.clone(), url, tone))
-        .child(
-            text(title, TextVariant::Label, Some(Role::TabText), &theme)
-                .weight(Weight::Regular)
-                .flex_shrink(1.0)
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap(),
-        )
-        .on_click(move |_, _, cx| {
-            model.update(cx, |model, cx| {
-                model.activate_tab(id.clone(), cx);
-            });
-        })
-        .into_any_element()
 }
 
 fn submit(symbol: &'static str, ink: u32, on_go: OnEdit) -> Stateful<Div> {

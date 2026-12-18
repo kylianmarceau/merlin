@@ -82,6 +82,7 @@ pub mod signal {
     pub const ROWS: f32 = 17.;
     pub const DOT_DIAMETER: f32 = 0.792;
     pub const WIDTH: f32 = 560.;
+    pub const RESULT_WIDTH: f32 = 460.;
     pub const DISPLAY_WIDTH: f32 = 380.;
     pub const HEIGHT: f32 = 54.;
     pub const SIZE: f32 = 19.;
@@ -101,4 +102,54 @@ mod tests {
             assert_eq!(field_center(height), center);
         }
     }
+}
+
+/// Measured from the four new-tab studies. The window theme does not
+/// recolor the dropdown independently of its editor.
+pub mod results {
+    use crate::{Rgba, tokens::shadow::Shadow};
+    pub const STEP: f32 = 41.;
+    pub const INSET: f32 = 9.;
+    pub const GUTTER: f32 = 13.;
+    pub const GAP: f32 = 15.;
+    pub const RADIUS: f32 = 10.;
+    pub const LOUPE: f32 = 19.;
+    pub const TEXT: u32 = 0xe0e1e7;
+    pub const SECONDARY: u32 = 0xa0a4af;
+    pub const SYMBOL: u32 = 0xa4a8b4;
+    pub const ACTIVE: u32 = 0xf7fbff;
+    pub const ACCENT: u32 = 0xb6d4ff;
+    pub const RULE: u32 = 0xffffff15;
+    pub const HIGHLIGHT: [u32; 2] = [0x324362, 0x2b3345];
+
+    pub const TRAY_GAP: f32 = 18.;
+    pub const TRAY_RADIUS: f32 = 17.;
+    pub const TRAY_SHADOW: Shadow = Shadow { offset_y: 9., radius: 14., opacity: 0.13 };
+    pub const TRAY: [u32; 2] = [0xfaf9f5, 0xf8f7f2];
+    pub const TRAY_EDGE: u32 = 0xd9d6ce;
+    pub const KEY_STEP: f32 = 45.;
+    pub const KEY_TEXT: u32 = 0x423f3a;
+    pub const KEY_DETAIL: u32 = 0x736f67;
+    pub const KEY_INK: u32 = 0x6a675f;
+    pub const KEY_BLUE: u32 = 0x2148d9;
+    pub const KEY_FACE: [u32; 2] = [0xf4f2ec, 0xfffefa];
+    pub const KEY_ACTIVE: [u32; 2] = [0x446fff, 0x244bec];
+    pub const KEY_SHADOW: Shadow = Shadow { offset_y: 3., radius: 1., opacity: 1. };
+    pub const KEY_BASE: Rgba = Rgba::hex(0xc6c2b9);
+    pub const KEY_BASE_BLUE: Rgba = Rgba::hex(0x0927a7);
+    pub const KEY_WIDTH: f32 = 26.;
+    pub const KEY_RADIUS: f32 = 6.;
+    pub const KEY_SIZE: f32 = 15.5;
+    pub const KEY_GAP: f32 = 14.;
+
+    pub const RETRO_STEP: f32 = 38.;
+    pub const RETRO_COMPACT: f32 = 35.;
+    pub const RETRO_DETAIL: u32 = 0x535353;
+
+    pub const LED_TEXT: u32 = 0xd3ddd4;
+    pub const LED_DETAIL: u32 = 0x93a498;
+    pub const LED_DOT: u32 = 0x546056;
+    pub const LED_LINE: u32 = 0x597257;
+    pub const LED_PITCH: f32 = 6.;
+    pub const LED_SIZE: f32 = 2.8;
 }

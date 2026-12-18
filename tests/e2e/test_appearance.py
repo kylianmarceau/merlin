@@ -84,19 +84,37 @@ class AppearanceTest(MerlinTestCase):
             self.wait(lambda: not self.shown("Appearance"), "Settings to close")
             self.pointer("key cmd-t")
             self.wait(lambda: self.shown(field), f"{label}'s search field")
+            self.assertFalse(self.shown("Suggestions"))
             if label == "Merlin 98":
                 self.press("Close search")
                 self.wait(lambda: self.shown("Open Merlin 98"), "the desktop shortcut")
             if label == "Echo":
                 idle_y = self.pointer(f"find {field}").split()[1]
-            url = self.server.url(f"/page?design={value or 'echo'}")
+            path = f"/page?design={value or 'echo'}"
+            url = self.server.url(path)
             self.pointer(f"type {url}")
-            self.wait(lambda: self.shown("Jump to a tab or file"), f"{label}'s suggestions")
-            if label == "Echo":
-                self.assertEqual(self.pointer(f"find {field}").split()[1], idle_y)
-                self.pointer("key return")
+            # Chromium offers both the address and a search for the text. Wait
+            # for the complete address, since earlier results can still be drawn.
+            address = self.wait(lambda: path in (row := self.pointer("selected Suggestions")) and row,
+                                f"{label}'s address suggestion")
+            self.assertFalse(self.shown("Jump to a tab or file"))
+            self.pointer("key down")
+            self.wait(lambda: self.pointer("selected Suggestions") == f"{url}, Search",
+                      f"{label} to highlight the search")
+            if label == "Keycap":
+                # Choose the first key while the second result is selected.
+                self.assertEqual(self.pointer("shortcut alt-1"), "ok")
+            elif label == "Signal":
+                self.press(address)
             else:
-                self.press("Go")
+                self.pointer("key up")
+                self.wait(lambda: self.pointer("selected Suggestions") == address,
+                          f"{label} to highlight the address again")
+                if label == "Echo":
+                    self.assertEqual(self.pointer(f"find {field}").split()[1], idle_y)
+                    self.pointer("key return")
+                else:
+                    self.press("Go")
             self.wait(lambda: self.browser.active_tab()["url"] == url, f"{label} to navigate to {url}")
 
     @unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
