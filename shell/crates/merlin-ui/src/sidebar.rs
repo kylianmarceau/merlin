@@ -1,18 +1,10 @@
-//! Header and footer sizing, and the Ripple glyph shared with the tab strip.
+//! Footer sizing, and the Ripple glyph shared with the tab strip.
 use gpui::{App, Bounds, IntoElement, PathBuilder, Pixels, Styled, Window, canvas, point};
 use merlin_theme::motion::{curve, duration};
 use merlin_theme::tokens::{geometry, space};
 
 use crate::motion::{Segment, sequence, use_since};
 use crate::style::pt;
-
-/// Reserve the full name first. Hide direct shortcuts before truncating
-/// the name, and keep the chevron even in a narrow, floating sidebar.
-pub fn shortcut_count(room: f32, name: f32, others: usize) -> usize {
-    let picker = geometry::SPACE_ART + geometry::CHEVRON + 2.0 * space::SM + name.ceil();
-    let capacity = ((room - picker) / geometry::CONTROL).floor().max(0.0) as usize;
-    others.min(2).min(capacity)
-}
 
 /// Leave room for both the resting label and the status. Keep the hit
 /// target and popover anchor still when a transfer starts or finishes.
@@ -78,18 +70,6 @@ pub fn hover_dip(over: bool, window: &mut Window, cx: &mut App) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn header_prioritizes_the_current_name_and_never_invents_shortcuts() {
-        let room = |width| width - geometry::SIDEBAR_COLLAPSED_INSET - geometry::SIDEBAR_INSET;
-        assert_eq!(shortcut_count(room(231.0), 37.0, 0), 0);
-        assert_eq!(shortcut_count(room(231.0), 37.0, 1), 1);
-        assert_eq!(shortcut_count(room(231.0), 37.0, 11), 2);
-        assert_eq!(shortcut_count(room(206.0), 37.0, 11), 1);
-        assert_eq!(shortcut_count(room(180.0), 37.0, 11), 0);
-        assert_eq!(shortcut_count(room(231.0), 230.0, 11), 0);
-        assert_eq!(shortcut_count(room(180.0) - geometry::CONTROL, 37.0, 1), 0);
-    }
 
     #[test]
     fn download_caption_yields_to_controls_in_narrow_footers() {

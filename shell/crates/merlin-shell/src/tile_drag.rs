@@ -107,7 +107,7 @@ impl WindowModel {
                 self.tile_drags.resting = Some((target, Instant::now()));
             }
         }
-        let next = if self.tile_drags.merge.is_some() { old.from } else { shape.slot_at(mx, my, ids.len()) };
+        let next = if self.tile_drags.merge.is_some() { old.from } else { shape.slot_at(mx, my) };
         if next != old.index {
             haptic(Haptic::Alignment);
         }
