@@ -129,18 +129,21 @@ pub fn icon(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    icon_ink(name, theme.colors.get(tone), size.points(), weight, window, cx)
+}
+
+/// An SF Symbol with a design-specific colour and point size.
+pub fn icon_ink(
+    name: impl Into<SharedString>,
+    ink: Rgba,
+    points: f32,
+    weight: IconWeight,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let name: SharedString = name.into();
-    let side = pt(size.points());
-    let image = symbol_image(
-        &SymbolRequest {
-            name: &name,
-            points: size.points(),
-            weight,
-            color: theme.colors.get(tone),
-            scale: window.scale_factor(),
-        },
-        cx,
-    );
+    let side = pt(points);
+    let image = symbol_image(&SymbolRequest { name: &name, points, weight, color: ink, scale: window.scale_factor() }, cx);
     let frame = gpui::div().flex_none().size(side).flex().items_center().justify_center();
     match image {
         Some(image) => frame.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),
