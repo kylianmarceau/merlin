@@ -75,7 +75,7 @@ class WindowKeysCase(MerlinTestCase):
 
     def submit(self, text: str) -> None:
         self.pointer(f"type {text}")
-        self.wait(lambda: self.drawn("Jump to a tab or file"), "the suggestions")
+        self.wait(lambda: self.drawn("Suggestions"), "the suggestions")
         self.pointer("key return")
 
 

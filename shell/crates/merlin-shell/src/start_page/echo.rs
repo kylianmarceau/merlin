@@ -111,11 +111,13 @@ fn prompt() -> impl IntoElement {
     .flex_none()
 }
 
+#[allow(clippy::too_many_arguments, reason = "the editor and results share one continuous surface")]
 pub(super) fn render(
     field: &Entity<TextField>,
     ready: bool,
     on_go: OnEdit,
     mark: f32,
+    suggestions: Option<AnyElement>,
     still: bool,
     window: &mut Window,
     cx: &mut App,
@@ -153,16 +155,11 @@ pub(super) fn render(
         .flex_row()
         .items_center()
         .w_full()
-        .h(pt(token::HEIGHT))
+        .h(pt(token::HEIGHT - 2. * token::EDGE))
         .flex_none()
         .pl(pt(token::INSET))
         .pr(pt(token::TRAILING))
         .gap(pt(token::GAP))
-        .rounded(pt(token::RADIUS))
-        .border(pt(token::EDGE))
-        .border_color(rgb(edge))
-        .bg(rgb(token::FIELD))
-        .shadow(shadow_of(token::SHADOW, merlin_theme::Rgba::BLACK, false))
         .on_click(move |_, window, cx| window.focus(&focus, cx))
         .child(prompt())
         .child(
@@ -175,5 +172,25 @@ pub(super) fn render(
                 .child(field.clone()),
         )
         .when(ready, |bar| bar.child(super::submit("↵", token::RETURN, on_go).bg(rgba(token::GO))));
-    div().w_full().flex().flex_col().items_center().flex_none().child(interaction.watch_hover(bird)).child(bar).into_any_element()
+    let surface = div()
+        .w_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(pt(token::RADIUS))
+        .border(pt(token::EDGE))
+        .border_color(rgb(edge))
+        .bg(rgb(token::FIELD))
+        .shadow(shadow_of(token::SHADOW, merlin_theme::Rgba::BLACK, false))
+        .child(bar)
+        .children(suggestions);
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .flex_none()
+        .child(interaction.watch_hover(bird))
+        .child(surface)
+        .into_any_element()
 }

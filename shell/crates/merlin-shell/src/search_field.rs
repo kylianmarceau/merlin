@@ -3,9 +3,9 @@
 //! the start page's field and the new-tab pop-up's.
 
 use gpui::{AnyElement, App, AppContext as _, Entity, IntoElement, Window};
-use merlin_protocol::SuggestionKind;
+use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
-use merlin_state::omnibox::{SearchOwner, search_rows, suggestion_detail};
+use merlin_state::omnibox::{Omnibox, SearchOwner, search_rows, suggestion_detail};
 use merlin_theme::Role;
 use merlin_theme::motion::duration;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
@@ -44,7 +44,14 @@ fn opened(opened: bool) -> SearchOutcome {
     if opened { SearchOutcome::Opened } else { SearchOutcome::Nothing }
 }
 
-fn kind_icon(kind: SuggestionKind) -> &'static str {
+pub(crate) struct Results<'a> {
+    pub items: &'a [Suggestion],
+    pub selected: isize,
+    pub pending: bool,
+    pub stale: bool,
+}
+
+pub(crate) fn kind_icon(kind: SuggestionKind) -> &'static str {
     match kind {
         SuggestionKind::Search => "magnifyingglass",
         SuggestionKind::Url => "globe",
@@ -134,10 +141,26 @@ impl SearchField {
         }
     }
 
-    /// The suggestions for what is typed, as pop-up rows. Rows of an older
-    /// query stay until this text's arrive and can't be chosen; they grey
-    /// out only if the answer is slow, or the list would flash on every
-    /// keystroke.
+    /// Keep old rows visible while a new query is pending, but never let
+    /// either new-tab surface activate them. Dim only a slow response.
+    pub(crate) fn results<'a>(
+        &self,
+        id: &'static str,
+        omnibox: Option<&'a Omnibox>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Results<'a> {
+        let rows = search_rows(omnibox, &self.typed);
+        let since =
+            use_since(gpui::ElementId::Name(format!("{id}-pending").into()), rows.pending, false, window, cx).unwrap_or_default();
+        let stale = rows.pending && since >= duration::STALE_ROWS;
+        if rows.pending && !rows.items.is_empty() && !stale {
+            window.request_animation_frame();
+        }
+        Results { items: rows.items, selected: rows.selected(stale), pending: rows.pending, stale }
+    }
+
+    /// The standalone new-tab pop-up keeps the window's normal menu style.
     pub fn rows(
         &self,
         id: &'static str,
@@ -147,18 +170,10 @@ impl SearchField {
         cx: &mut App,
     ) -> Vec<AnyElement> {
         let omnibox = model.read(cx).state().omnibox.clone();
-        let rows = search_rows(omnibox.as_ref(), &self.typed);
-        let since =
-            use_since(gpui::ElementId::Name(format!("{id}-pending").into()), rows.pending, false, window, cx).unwrap_or_default();
-        let stale = rows.pending && since >= duration::STALE_ROWS;
-        if rows.pending && !stale {
-            window.request_animation_frame();
-        }
-        let selected = rows.selected(stale);
-        let pending = rows.pending;
+        let Results { items, selected, pending, stale } = self.results(id, omnibox.as_ref(), window, cx);
         let on_open = std::rc::Rc::new(on_open);
         let theme = theme(cx);
-        rows.items
+        items
             .iter()
             .enumerate()
             .map(|(index, item)| {

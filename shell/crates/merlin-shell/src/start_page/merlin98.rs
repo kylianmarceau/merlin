@@ -7,6 +7,7 @@ use gpui::{
     AnyElement, App, Div, Entity, Focusable, FontWeight, Global, Role, Stateful, Window, div, linear_color_stop, linear_gradient,
     prelude::*,
 };
+use merlin_protocol::SuggestionKind;
 use merlin_theme::{
     Rgba,
     tokens::{font, geometry, merlin98::*, space},
@@ -35,7 +36,7 @@ fn load_fonts(cx: &mut App) {
 
 // Alternating two-point ledges highlight the top and left of a raised
 // surface. Reversing them sinks the text field into the dialog.
-fn bevel([outer, shadow, inner, edge]: [Rgba; 4], face: Rgba) -> Div {
+pub(super) fn bevel([outer, shadow, inner, edge]: [Rgba; 4], face: Rgba) -> Div {
     let layer = |start, end, ink| div().absolute().left(pt(start)).top(pt(start)).right(pt(end)).bottom(pt(end)).bg(color(ink));
     div()
         .absolute()
@@ -73,6 +74,30 @@ fn icon(name: &'static str, bytes: &'static [u8], width: f32, height: f32, cx: &
         .w(pt(width))
         .h(pt(height))
         .children(picture(name, bytes, None, cx).map(|image| picture_element(image).size_full()))
+}
+
+// The three 16-pixel glyphs from the prototype, rendered at 2× their
+// full-size point dimensions. Repeated results share the decoded picture.
+#[derive(gpui::IntoElement)]
+struct SuggestionIcon {
+    kind: SuggestionKind,
+    compact: bool,
+}
+
+impl RenderOnce for SuggestionIcon {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (name, bytes): (_, &[u8]) = match self.kind {
+            SuggestionKind::Search => ("merlin98-search", include_bytes!("art/merlin98/suggest-search.png")),
+            SuggestionKind::Url => ("merlin98-site", include_bytes!("art/merlin98/suggest-site.png")),
+            SuggestionKind::Tab => ("merlin98-tab", include_bytes!("art/merlin98/suggest-tab.png")),
+        };
+        let side = if self.compact { GLYPH } else { space::XL };
+        icon(name, bytes, side, side, cx)
+    }
+}
+
+pub(super) fn suggestion_icon(kind: SuggestionKind, compact: bool) -> AnyElement {
+    SuggestionIcon { kind, compact }.into_any_element()
 }
 
 // 23 frames from the prototype's pixel globe. Clip the strip to the
@@ -160,11 +185,13 @@ fn title_bar(field: &Entity<TextField>, state: &Entity<Mode>, window: &mut Windo
         .child(close_button)
 }
 
+#[allow(clippy::too_many_arguments, reason = "the dialog and its suggestions share one native field")]
 pub(super) fn render(
     field: &Entity<TextField>,
     ready: bool,
     on_go: OnEdit,
     width: f32,
+    suggestions: Option<AnyElement>,
     still: bool,
     window: &mut Window,
     cx: &mut App,
@@ -180,7 +207,6 @@ pub(super) fn render(
         .relative()
         .flex_none()
         .w(pt(width))
-        .h(pt(layout.height))
         .flex()
         .flex_col()
         .font_family(FONT)
@@ -192,6 +218,7 @@ pub(super) fn render(
         // text reopen the dialog without losing the first character.
         if field.read(cx).text().is_empty() {
             return panel
+                .h(pt(layout.height))
                 .items_center()
                 .justify_center()
                 .child(div().absolute().size(pt(geometry::HAIRLINE)).overflow_hidden().opacity(0.).child(field.clone()))
@@ -250,10 +277,13 @@ pub(super) fn render(
         .when(ready, |b| b.on_click(move |_, window, cx| on_go(window, cx)));
 
     let focus = field.focus_handle(cx);
+    // Let only the frame grow. The title bar and search field stay at
+    // their idle positions even when Chromium changes the result count.
     let row = div()
         .flex()
         .items_center()
-        .flex_1()
+        .flex_none()
+        .h(pt(layout.height - HEADER - 2. * FRAME))
         .gap(pt(layout.gap))
         .px(pt(layout.padding))
         .pb(pt(BOTTOM))
@@ -278,6 +308,10 @@ pub(super) fn render(
         .child(bevel([LIGHT, DARK, WHITE, GRAY], FACE))
         .child(title_bar(field, &state, window, cx))
         .child(row)
+        .when_some(suggestions, |panel, results| {
+            let bottom = if wide { space::LG + geometry::HAIRLINE } else { space::MD };
+            panel.child(div().flex_none().mt(pt(-space::SM)).px(pt(layout.padding)).pb(pt(bottom)).child(results))
+        })
         .when(mode == Mode::Help, |panel| {
             let dismiss = state.clone();
             dismiss::register("merlin98-tip", true, Rc::new(move |_, _, cx| dismiss.write(cx, Mode::Open)), window, cx);
