@@ -35,6 +35,11 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/first_run/first_run.h"
+#include "chrome/common/chrome_switches.h"
+#include "chrome/browser/history/history_service_factory.h"
+#include "components/history/core/browser/history_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
@@ -297,6 +302,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
     }
   }
   std::deque<ShellPrompt> prompts;
+  bool onboarding = false;
   // What this window's interface last said about itself (shell.report): how
   // many times a root has shown its first snapshot, how many times its error
   // boundary caught a failure, and the last one. For the log and the tests.
@@ -473,7 +479,23 @@ class Registry : public BrowserCollectionObserver {
   }
   void OnBrowserCreated(BrowserWindowInterface* b) override {
     if (!ShellWindowType(b) || windows.contains(WindowId(b))) return;
-    windows.emplace(WindowId(b), std::make_unique<WindowState>(b));
+    auto state = std::make_unique<WindowState>(b);
+    auto* profile = b->GetProfile();
+    // An upgrade must never infer a first launch from a missing preference.
+    // Only the owning window can finish setup or submit an import.
+    if (b->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+        !profile->IsOffTheRecord() && profile->IsRegularProfile() &&
+        !base::CommandLine::ForCurrentProcess()->HasSwitch(switches::kNoFirstRun) &&
+        !std::ranges::any_of(windows, [](const auto& entry) { return entry.second->onboarding; })) {
+      auto* prefs = profile->GetPrefs();
+      const auto& status = prefs->GetString("merlin.voyager");
+      if (status == "pending" ||
+          (status.empty() && first_run::IsChromeFirstRun() && profile->IsNewProfile())) {
+        state->onboarding = true;
+        prefs->SetString("merlin.voyager", "pending");
+      }
+    }
+    windows.emplace(WindowId(b), std::move(state));
   }
   void OnBrowserClosed(BrowserWindowInterface* b) override {
     windows.erase(WindowId(b));
@@ -865,6 +887,7 @@ Dict WindowState::Snapshot() {
     .Set("data", browser_->GetProfile()->IsOffTheRecord() ? std::string() : modal_browser::SpaceDataId(browser_->GetProfile()))
     .Set("privateData", browser_->GetProfile()->IsOffTheRecord() ? modal_browser::SpaceDataId(browser_->GetProfile()) : std::string())
     .Set("kind", browser_->GetType() == BrowserWindowInterface::TYPE_POPUP ? "popup" : "normal")
+    .Set("onboarding", onboarding)
     .Set("toolbarHidden", toolbar_hidden)
     .Set("extensionPopup", modal_browser::ShellExtensionPopupState(browser_))
     .Set("tabs", std::move(tabs)).Set("groups", std::move(groups))
@@ -1001,6 +1024,91 @@ char* Call(const char* window, const char* method, const char* json) {
   auto* browser = state->browser();
   auto* strip = browser->GetTabStripModel();
   if (name == shell::method::kWindowSnapshot) return Ok(base::Value(state->Snapshot()));
+  if (name == shell::method::kSetupFinish) {
+    if (!state->onboarding) return Error("Setup is not open");
+    auto* prefs = browser->GetProfile()->GetPrefs();
+    prefs->SetString("merlin.voyager", "done");
+    prefs->ClearPref("merlin.shell.imported_history");
+    state->onboarding = false;
+    state->Changed();
+    return Ok();
+  }
+  if (name == shell::method::kSetupImportBatch) {
+    auto* profile = browser->GetProfile();
+    if (!state->onboarding || profile->IsOffTheRecord()) return Error("Import needs a regular Merlin profile");
+    const auto* category = args->FindString("category");
+    const auto* entries = args->FindList("entries");
+    if (!category || (*category != "tabs" && *category != "bookmarks" && *category != "history") ||
+        !entries || entries->size() > 20) return Error("Invalid import batch");
+    auto* bookmarks = BookmarkModelFactory::GetForBrowserContext(profile);
+    if (*category == "bookmarks" && (!bookmarks || !bookmarks->loaded()))
+      return Error("Merlin’s bookmarks are still loading. Try again.");
+    auto* history_service = *category == "history"
+        ? HistoryServiceFactory::GetForProfile(profile, ServiceAccessType::EXPLICIT_ACCESS)
+        : nullptr;
+    if (*category == "history" && !history_service) return Error("Merlin history is unavailable");
+    std::unique_ptr<ScopedDictPrefUpdate> journal;
+    if (history_service) journal = std::make_unique<ScopedDictPrefUpdate>(
+        profile->GetPrefs(), "merlin.shell.imported_history");
+    history::URLRows visits;
+    int added = 0;
+    for (const auto& value : *entries) {
+      const auto* entry = value.GetIfDict();
+      if (!entry) continue;
+      const auto* spec = entry->FindString("url");
+      const GURL url(spec ? *spec : "");
+      if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() || url.has_username() || url.has_password()) continue;
+      const auto* imported_title = entry->FindString("title");
+      const auto title = base::UTF8ToUTF16(imported_title && !imported_title->empty() ? *imported_title : url.host());
+      if (*category == "bookmarks") {
+        const bookmarks::BookmarkNode* parent = bookmarks->other_node();
+        if (const auto* folders = entry->FindList("folders")) {
+          for (const auto& part : *folders) {
+            if (!part.is_string() || part.GetString().empty()) continue;
+            const auto folder = base::UTF8ToUTF16(part.GetString());
+            const bookmarks::BookmarkNode* next = nullptr;
+            for (const auto& child : parent->children()) {
+              if (child->is_folder() && child->GetTitle() == folder) {
+                next = child.get();
+                break;
+              }
+            }
+            parent = next ? next : bookmarks->AddFolder(parent, parent->children().size(), folder);
+          }
+        }
+        const auto existing = bookmarks->GetNodesByURL(url);
+        if (std::ranges::any_of(existing, [parent](const auto& node) { return node->parent() == parent; })) continue;
+        bookmarks->AddURL(parent, parent->children().size(), title, url);
+        ++added;
+      } else if (*category == "tabs") {
+        int existing = TabStripModel::kNoTab;
+        for (int i = 0; i < strip->count(); ++i) {
+          if (strip->GetWebContentsAt(i)->GetVisibleURL() == url) { existing = i; break; }
+        }
+        const bool pinned = entry->FindBool("pinned").value_or(false);
+        if (existing != TabStripModel::kNoTab) {
+          if (pinned && !strip->IsTabPinned(existing)) { strip->SetTabPinned(existing, true); ++added; }
+          continue;
+        }
+        chrome::AddTabAt(browser, url, -1, false, std::nullopt, pinned);
+        ++added;
+      } else if (history_service) {
+        const auto time = base::Time::FromSecondsSinceUnixEpoch(entry->FindDouble("time").value_or(0));
+        if (time < base::Time::Now() - base::Days(90) || time > base::Time::Now() + base::Days(1)) continue;
+        const auto key = base::NumberToString(base::PersistentHash(url.spec()));
+        const double stamp = time.InSecondsFSinceUnixEpoch();
+        if (journal->Get().FindDouble(key).value_or(0) >= stamp) continue;
+        journal->Get().Set(key, stamp);
+        auto& row = visits.emplace_back(url);
+        row.set_title(title);
+        row.set_last_visit(time);
+        row.set_visit_count(std::clamp(entry->FindInt("visits").value_or(1), 1, 1000000));
+        ++added;
+      }
+    }
+    if (!visits.empty()) history_service->AddPagesWithDetails(visits, history::SOURCE_OS_MIGRATION_IMPORTED);
+    return Ok(base::Value(added));
+  }
   if (name == shell::method::kShellReport) {
     // The interface showed its first snapshot, or its error boundary caught
     // a failure. Logged, so a report or a crash log has it.

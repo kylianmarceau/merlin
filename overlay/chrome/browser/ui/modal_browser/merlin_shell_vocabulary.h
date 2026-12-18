@@ -71,6 +71,7 @@ inline constexpr char kSiteInfo[] = "site.info";
 inline constexpr char kTabsSetEngineOverlay[] = "tabs.setEngineOverlay";
 inline constexpr char kTabsSetSpace[] = "tabs.setSpace";
 inline constexpr char kSpacesActivate[] = "spaces.activate";
+inline constexpr char kSetupFinish[] = "setup.finish";
 inline constexpr char kShellReport[] = "shell.report";
 inline constexpr char kShellReloadWindow[] = "shell.reloadWindow";
 // requests
@@ -105,8 +106,9 @@ inline constexpr char kSpacesMoveTabToData[] = "spaces.moveTabToData";
 inline constexpr char kSpacesDeleteData[] = "spaces.deleteData";
 // nativeOnly
 inline constexpr char kApplicationWindows[] = "application.windows";
+inline constexpr char kSetupImportBatch[] = "setup.importBatch";
 inline constexpr char kTestShell[] = "test.shell";
-inline constexpr std::array<std::string_view, 59> kCalls = {
+inline constexpr std::array<std::string_view, 60> kCalls = {
     kWindowSnapshot,
     kFindQuery,
     kFindClose,
@@ -164,6 +166,7 @@ inline constexpr std::array<std::string_view, 59> kCalls = {
     kTabsSetEngineOverlay,
     kTabsSetSpace,
     kSpacesActivate,
+    kSetupFinish,
     kShellReport,
     kShellReloadWindow,
 };
@@ -198,8 +201,9 @@ inline constexpr std::array<std::string_view, 29> kRequests = {
     kSpacesMoveTabToData,
     kSpacesDeleteData,
 };
-inline constexpr std::array<std::string_view, 2> kNativeOnly = {
+inline constexpr std::array<std::string_view, 3> kNativeOnly = {
     kApplicationWindows,
+    kSetupImportBatch,
     kTestShell,
 };
 }  // namespace method

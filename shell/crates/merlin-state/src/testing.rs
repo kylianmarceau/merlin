@@ -17,6 +17,7 @@ pub fn snapshot_value() -> Snapshot {
         window_id: "window-one".into(),
         revision: 1.0,
         private: false,
+        onboarding: false,
         data: None,
         private_data: None,
         kind: None,
