@@ -354,12 +354,15 @@ impl Palette {
             // Outline results stay in page order. For ranked lists, partition
             // by score and source index before cloning any row text.
             let outline = self.kind == PaletteKind::Outline;
+            let mut matcher = fuzzy::Matcher::new(query);
             let mut scored: Vec<_> = self
                 .items
                 .iter()
                 .enumerate()
                 .filter_map(|(i, item)| {
-                    fuzzy::match_fields(query, &[&item.primary, &item.secondary]).map(|m| (i, m))
+                    matcher
+                        .match_fields(&[&item.primary, &item.secondary])
+                        .map(|m| (i, m))
                 })
                 .take(if outline {
                     MAX_PALETTE_ROWS
