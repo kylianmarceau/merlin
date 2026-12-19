@@ -97,11 +97,37 @@ std::vector<download::DownloadItem*> MerlinDownloads(Profile* profile) {
 }
 
 base::ListValue MerlinDownloadsList(Profile* profile, size_t limit) {
+  return MerlinDownloadsList(profile, limit, nullptr);
+}
+
+base::ListValue MerlinDownloadsList(Profile* profile,
+                                    size_t limit,
+                                    std::vector<uint32_t>* visible_ids) {
+  std::vector<download::DownloadItem*> downloads;
+  if (visible_ids) {
+    // Look up live items for this snapshot only. A removed or newly hidden
+    // item can expose an older one, so fall back to the full selection.
+    for (uint32_t id : *visible_ids) {
+      auto* item = Find(profile, id);
+      if (!item || item->GetFileNameToReportUser().empty()) {
+        downloads.clear();
+        break;
+      }
+      downloads.push_back(item);
+    }
+    visible_ids->clear();
+  }
+  if (downloads.empty()) {
+    downloads = MerlinDownloads(profile);
+  }
   base::ListValue list;
-  for (download::DownloadItem* d : MerlinDownloads(profile)) {
+  for (download::DownloadItem* d : downloads) {
     const bool running = d->GetState() == download::DownloadItem::IN_PROGRESS;
     if (!running && list.size() >= limit) {
       continue;
+    }
+    if (visible_ids) {
+      visible_ids->push_back(d->GetId());
     }
     const char* state =
         d->GetState() == download::DownloadItem::COMPLETE    ? "complete"

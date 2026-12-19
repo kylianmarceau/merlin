@@ -48,6 +48,13 @@ base::DictValue DescribeMerlinDownload(const download::DownloadItem* item);
 // list; the Library asks for all of them.
 base::ListValue MerlinDownloadsList(Profile* profile, size_t limit);
 
+// On progress updates, refresh just the previously selected items in start
+// order. Clear the IDs when items enter or leave the history, or an item
+// outside the list changes. IDs belong to one profile and one fixed limit.
+base::ListValue MerlinDownloadsList(Profile* profile,
+                                    size_t limit,
+                                    std::vector<uint32_t>* visible_ids);
+
 // Runs a download action by its shell name (shell::download_action: open,
 // show, cancel, pause (toggles), retry, discard, forget). The shell sends
 // these names; `:browser download-*` commands map onto them. Returns an

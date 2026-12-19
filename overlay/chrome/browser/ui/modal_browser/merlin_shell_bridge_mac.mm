@@ -411,14 +411,21 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   // Bookmarks added, removed or moved anywhere (the Library, another window, sync).
   void BookmarkModelChanged() override { Changed(); }
   void BookmarkModelBeingDeleted() override { bookmarks_.Reset(); }
-  void DownloadsChanged() {
+  void DownloadsChanged(download::DownloadItem* updated = nullptr) {
+    // Progress, pause and completion do not affect start order. A resumed
+    // download outside the list can join it, so reselect in that case.
+    if (!updated || !std::ranges::contains(recent_download_ids_, updated->GetId()))
+      recent_download_ids_.clear();
     recent_downloads_.reset();
     ScheduleSnapshot();
   }
   void OnManagerInitialized(content::DownloadManager*) override { DownloadsChanged(); }
-  void OnManagerGoingDown(content::DownloadManager*) override { recent_downloads_.emplace(); }
+  void OnManagerGoingDown(content::DownloadManager*) override {
+    recent_download_ids_.clear();
+    recent_downloads_.emplace();
+  }
   void OnDownloadCreated(content::DownloadManager*, download::DownloadItem*) override { DownloadsChanged(); }
-  void OnDownloadUpdated(content::DownloadManager*, download::DownloadItem*) override { DownloadsChanged(); }
+  void OnDownloadUpdated(content::DownloadManager*, download::DownloadItem* item) override { DownloadsChanged(item); }
   void OnDownloadRemoved(content::DownloadManager*, download::DownloadItem*) override { DownloadsChanged(); }
   void OnDownloadDestroyed(content::DownloadManager*, download::DownloadItem*) override { DownloadsChanged(); }
   void WatchDownloads() {
@@ -517,6 +524,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   std::map<const content::WebContents*, std::unique_ptr<MediaWatch>> media_;
   PrefChangeRegistrar prefs_;
   std::optional<List> recent_downloads_;
+  std::vector<uint32_t> recent_download_ids_;
   std::unique_ptr<download::AllDownloadItemNotifier> downloads_;
   base::WeakPtrFactory<WindowState> weak_factory_{this};
 };
@@ -957,7 +965,7 @@ Dict WindowState::Snapshot() {
   // Running downloads and the most recent others; the Library asks for all
   // of them with downloads.list. The history can hold thousands.
   if (!recent_downloads_)
-    recent_downloads_ = modal_browser::MerlinDownloadsList(browser_->GetProfile(), 10);
+    recent_downloads_ = modal_browser::MerlinDownloadsList(browser_->GetProfile(), 10, &recent_download_ids_);
   Dict appearance = browser_->GetProfile()->GetPrefs()->GetDict("merlin.shell.appearance").Clone();
   if (!appearance.FindString("mode")) appearance.Set("mode", "system");
   if (!appearance.FindString("accent")) appearance.Set("accent", "fern");  // Sage, the default workspace colour.
