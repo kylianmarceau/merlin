@@ -110,11 +110,13 @@ impl DownloadPages {
     }
 
     pub fn receive(&mut self, mut rows: Vec<Download>, append: bool) {
-        if !append {
+        // An older engine may ignore the cursor and return the complete
+        // history. Even exactly one page plus one item must terminate.
+        let repeated = append && rows.first().zip(self.rows.first()).is_some_and(|(new, old)| new.id == old.id);
+        if !append || repeated {
             self.rows.clear();
         }
-        // Older engines ignore the limit and return the entire history.
-        self.more = rows.len() == DOWNLOAD_PAGE + 1;
+        self.more = !repeated && rows.len() == DOWNLOAD_PAGE + 1;
         if self.more {
             rows.pop();
         }
@@ -229,6 +231,16 @@ mod tests {
         assert_eq!(pages.shown(&[], "").len(), DOWNLOAD_PAGE + 1);
         pages.receive(vec![], false);
         assert_eq!(pages.cursor(), None);
+    }
+
+    #[test]
+    fn engines_without_cursors_do_not_repeat_the_same_page() {
+        let mut pages = DownloadPages::default();
+        let all: Vec<_> = (0..=DOWNLOAD_PAGE).map(|id| download(&id.to_string(), "file", 0.0)).collect();
+        pages.receive(all.clone(), false);
+        pages.receive(all, true);
+        assert!(!pages.more);
+        assert_eq!(pages.shown(&[], "").len(), DOWNLOAD_PAGE + 1);
     }
 
     #[test]
