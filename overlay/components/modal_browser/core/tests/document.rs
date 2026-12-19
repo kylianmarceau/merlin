@@ -133,7 +133,9 @@ fn links_keep_the_first_label_and_page_order_in_large_documents() {
     }
     let links = PageDocument::new("", "", blocks).links();
     assert_eq!(links.len(), 10_000);
-    for (i, pair) in links.chunks_exact(2).enumerate() {
+    let (pairs, remainder) = links.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for (i, pair) in pairs.iter().enumerate() {
         assert_eq!(pair[0], ("one".into(), format!("https://test/b/{i}")));
         assert_eq!(pair[1], ("two".into(), format!("https://test/a/{i}")));
     }
