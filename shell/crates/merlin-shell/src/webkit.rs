@@ -461,8 +461,12 @@ fn prune_later(cx: &mut App) {
                     break;
                 }
                 if let Some(snapshot) = &model.read(cx).state().engine_snapshot {
+                    // Hidden windows defer peer updates. Only the owning
+                    // window can keep a page alive after the transfer grace.
                     for tab in &snapshot.tabs {
-                        orphaned.remove(&tab.id);
+                        if tab.shared_from.is_none() {
+                            orphaned.remove(&tab.id);
+                        }
                     }
                 }
             }
