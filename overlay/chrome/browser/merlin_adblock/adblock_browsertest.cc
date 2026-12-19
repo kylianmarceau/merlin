@@ -555,6 +555,33 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
+                       GenericExceptionsFollowTheDocumentAndRulesGeneration) {
+  Rules("##.first-ad\n##.fresh-ad\nnews.test#@#.fresh-ad");
+  ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early")));
+  const auto insert_and_wait = [this](const std::string& name) {
+    return content::EvalJs(contents(), content::JsReplace(R"JS(
+      new Promise(resolve => {
+        const ad = document.createElement('div');
+        ad.className = $1;
+        document.body.append(ad);
+        const deadline = performance.now() + 10000;
+        const poll = () => {
+          if (getComputedStyle(ad).display === 'none') resolve(true);
+          else if (performance.now() > deadline) resolve(false);
+          else setTimeout(poll, 50);
+        };
+        poll();
+      })
+    )JS", name));
+  };
+  ASSERT_EQ(true, insert_and_wait("first-ad"));
+  const auto generation = service()->generation();
+  Rules("##.fresh-ad");
+  ASSERT_GT(service()->generation(), generation);
+  EXPECT_EQ(true, insert_and_wait("fresh-ad"));
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                        GenericHideExceptionKeepsSpecificRules) {
   Rules("##.generic-ad\nnews.test##.sponsor\n@@||news.test^$generichide");
   ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early")));

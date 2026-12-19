@@ -6,6 +6,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/merlin_adblock/context.h"
+#include "chrome/browser/merlin_adblock/document_host.h"
 #include "chrome/browser/merlin_adblock/service.h"
 #include "components/merlin_adblock/common/features.h"
 #include "content/public/browser/navigation_handle.h"
@@ -57,6 +58,8 @@ class WindowState : public content::WebContentsObserver,
   }
   void DidFinishNavigation(content::NavigationHandle* nav) override {
     if (!nav->IsSameDocument()) {
+      if (nav->HasCommitted() && !nav->IsErrorPage())
+        CommitGenericPolicy(*nav);
       if (auto* service = Service::Get(web_contents()->GetBrowserContext()))
         service->NavigationFinished(
             nav->GetNavigationId(),
