@@ -197,7 +197,15 @@ fn tab_switcher_shows_the_highlight_and_clicks_use_absolute_indices(cx: &mut Tes
         }
         let grid = Grid::new(600.0, 400.0, tabs.len(), 19);
         let switcher = TabSwitcher { tabs, selected: 19.0, recent: true };
-        overlay(&state, &switcher, grid, &Default::default(), move |index, _| *picked.borrow_mut() = index, &Theme::default())
+        overlay(
+            &state,
+            &switcher,
+            grid,
+            &Default::default(),
+            |tab| merlin_ui::favicon::Favicon::new(tab.clone(), None, None),
+            move |index, _| *picked.borrow_mut() = index,
+            &Theme::default(),
+        )
     });
     let tree = spoken(cx);
     assert_eq!(only(&tree, "Recent tabs").1.role(), AxRole::Dialog);
