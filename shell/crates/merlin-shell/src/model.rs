@@ -134,15 +134,11 @@ impl WindowModel {
 
     /// Asks for the icons of tabs whose icon the window hasn't got.
     fn load_missing_favicons(&mut self, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.snapshot() else { return };
-        let missing: Vec<(String, String)> = snapshot
-            .tabs
-            .iter()
-            .filter_map(|tab| Some((tab.id.clone(), tab.favicon.clone()?)))
-            .filter(|(_, key)| !self.state().favicons.contains_key(key))
-            .collect();
-        for (tab_id, key) in missing {
-            self.load_favicon(&tab_id, &key, cx);
+        let Some(snapshot) = self.snapshot().cloned() else { return };
+        for tab in &snapshot.tabs {
+            if let Some(key) = &tab.favicon {
+                self.load_favicon(&tab.id, key, cx);
+            }
         }
     }
 
@@ -170,6 +166,9 @@ impl WindowModel {
                 self.finish_joining(cx);
                 if accepted {
                     crate::webkit::reconcile(self, cx);
+                    self.load_missing_favicons(cx);
+                    self.follow_downloads(cx);
+                    self.drop_lost_card(cx);
                 }
                 accepted
             }
@@ -195,9 +194,24 @@ impl WindowModel {
         if self.engine.receive(&event) {
             return;
         }
+        // These events cannot change tab membership, routing, downloads or
+        // space selection. Keep the notification for their own UI changes.
+        let local = matches!(
+            event,
+            EngineEvent::HistorySwipe { .. }
+                | EngineEvent::OmniboxResults { .. }
+                | EngineEvent::AddressFocus { .. }
+                | EngineEvent::AddressRevert { .. }
+                | EngineEvent::EngineError { .. }
+        );
         let before = self.store.state.engine_snapshot.clone();
         let effects = self.store.handle_event(event, &prefs::get(cx));
         cx.notify();
+        if local {
+            debug_assert!(effects.is_empty());
+            self.drop_lost_card(cx);
+            return;
+        }
         let after = &self.store.state.engine_snapshot;
         if !matches!((&before, after), (Some(b), Some(a)) if Arc::ptr_eq(b, a)) && after.is_some() {
             crate::webkit::reconcile(self, cx);

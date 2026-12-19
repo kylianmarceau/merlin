@@ -262,6 +262,10 @@ impl WindowModel {
         let answer = self.engine().call(&Call::FaviconsGet { tab_id: tab_id.to_owned() });
         self.favicon_loads.remove(key);
         let Ok(Answer::Favicon(Some(icon))) = answer else { return };
+        if icon.key != key {
+            // The tab navigated between snapshot and lookup.
+            return;
+        }
         self.remember_favicon(&icon.key, &icon.url, cx);
         let (key, url) = (icon.key, icon.url);
         let tone = cx.background_executor().spawn({
