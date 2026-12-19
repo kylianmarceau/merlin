@@ -375,17 +375,24 @@ fn piecewise(points: &[(f32, f32)], at: f32) -> f32 {
 /// stack of vertical gradients between its stops.
 fn paint_plate(plate: &GlowPlate, bounds: Bounds<Pixels>, left: f32, opacity: f32, window: &mut Window) {
     const COLUMNS: usize = 24;
+    if opacity <= 0.0 {
+        return;
+    }
     let height = f32::from(bounds.size.height);
     let column = plate.width / COLUMNS as f32;
     for c in 0..COLUMNS {
         let x = left + column * c as f32;
+        // The entire column is outside the field's content mask.
+        if x + column + 0.5 <= 0.0 || x >= f32::from(bounds.size.width) {
+            continue;
+        }
         let fade = piecewise(&plate.fade, (c as f32 + 0.5) / COLUMNS as f32) * opacity;
         if fade <= 0.0 {
             continue;
         }
         for pair in plate.stops.windows(2) {
             let ((a, va), (b, vb)) = (pair[0], pair[1]);
-            if b <= a {
+            if b <= a || (va == 0.0 && vb == 0.0) {
                 continue;
             }
             let top = color(address_loading_tint(f64::from(va * fade)));
@@ -401,28 +408,36 @@ fn paint_plate(plate: &GlowPlate, bounds: Bounds<Pixels>, left: f32, opacity: f3
 /// front, filling its parent (`LoadingBar.tsx`).
 pub fn loading_bar(id: impl Into<ElementId>, loading: bool, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let theme = theme(cx);
-    let bar = use_loading_bar(id, loading, theme.reduce_motion, window, cx);
+    let (bar, geometry) = window.with_element_namespace(id, |window| {
+        let bar = use_loading_bar("phase", loading, theme.reduce_motion, window, cx);
+        // All three gradients move together. Their stops depend on the
+        // field size only, and can be dropped as soon as the bar disappears.
+        let geometry = (bar.opacity > 0.0).then(|| window.use_keyed_state("glow", cx, |_, _| None));
+        (bar, geometry)
+    });
     div().absolute().inset_0().radius(Radius::Field).overflow_hidden().child(
         canvas(
             |_, _, _| {},
-            move |bounds, (), window, _| {
-                if bar.opacity <= 0.0 {
-                    return;
-                }
+            move |bounds, (), window, cx| {
+                let Some(geometry) = geometry else { return };
                 let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                 if width <= 0.0 || height <= 0.0 {
                     return;
                 }
-                let (tail, cap, comet, reach) = glow_plates(width, height);
+                let invalid = geometry.read(cx).as_ref().is_none_or(|(size, _)| *size != bounds.size);
+                if invalid {
+                    geometry.update(cx, |cache, _| *cache = Some((bounds.size, glow_plates(width, height))));
+                }
+                let Some((_, (tail, cap, comet, reach))) = geometry.read(cx) else { return };
                 // 0 → 1 → 2 runs the front from off the left to `reach`, then out.
                 let f = bar.fill as f32;
                 let shift = if f <= 1.0 { -width + width * reach * f } else { -width * (1.0 - reach) * (2.0 - f) };
                 let opacity = bar.opacity as f32;
                 let comet_share = bar.comet as f32;
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                    paint_plate(&tail, bounds, shift, opacity * (1.0 - comet_share), window);
-                    paint_plate(&cap, bounds, shift, opacity * (1.0 - comet_share), window);
-                    paint_plate(&comet, bounds, shift, opacity * comet_share, window);
+                    paint_plate(tail, bounds, shift, opacity * (1.0 - comet_share), window);
+                    paint_plate(cap, bounds, shift, opacity * (1.0 - comet_share), window);
+                    paint_plate(comet, bounds, shift, opacity * comet_share, window);
                 });
             },
         )
