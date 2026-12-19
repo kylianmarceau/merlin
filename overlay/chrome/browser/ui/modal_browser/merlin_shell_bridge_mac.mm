@@ -452,7 +452,22 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
     }
   }
   void SyncSplitVisibility();
-  void OnSplitTabChanged(const SplitTabChange&) override { auto_pip.TabsChanged(); }
+  void OnSplitTabChanged(const SplitTabChange& change) override {
+    auto_pip.TabsChanged();
+    auto* active = change.model->GetActiveTab();
+    if (!active) return;
+    // A responsive header can change colour at the new width without a
+    // change of active tab. After :only the split is already gone, so use
+    // its former members. Coalesce resize events until layout has settled.
+    if (change.type == SplitTabChange::Type::kRemoved) {
+      if (!std::ranges::any_of(change.GetRemovedChange()->tabs(),
+                               [active](const auto& member) { return member.first == active; }))
+        return;
+    } else if (active->GetSplit() != change.split_id) {
+      return;
+    }
+    SampleEdgeAfterLayout();
+  }
   modal_browser::MerlinAutoPip auto_pip;
   void Deliver();
   void OnSuggestions(const std::vector<modal_browser::MerlinSuggestions::Suggestion>& results);
@@ -472,6 +487,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   // shortly after, once the page has styled itself.
   void SampleEdge();
   void SampleEdgeSoon();
+  void SampleEdgeAfterLayout();
   base::RepeatingTimer tidy_timer_;
   base::OneShotTimer edge_soon_;
   base::OneShotTimer edge_after_scroll_;
@@ -654,6 +670,9 @@ void WindowState::SampleEdge() {
 }
 void WindowState::SampleEdgeSoon() {
   SampleEdge();
+  SampleEdgeAfterLayout();
+}
+void WindowState::SampleEdgeAfterLayout() {
   edge_soon_.Start(FROM_HERE, base::Milliseconds(250),
       base::BindOnce(&WindowState::SampleEdge, base::Unretained(this)));
 }
