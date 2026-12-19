@@ -4,7 +4,8 @@ MERLIN_E2E_DOMAIN_SUFFIX=downloads scripts/run_e2e_tests.sh probe_download_snaps
 
 Set MERLIN_APP to compare builds. The runner prints the bundle's commit and
 binary UUIDs. The probe measures the browser's user + system CPU time and
-round-trip latency over the local shell bridge, then verifies cache invalidation.
+round-trip latency over the local shell bridge, then verifies cache invalidation
+and times pause/resume updates of a live download against that same history.
 """
 from __future__ import annotations
 
@@ -82,3 +83,40 @@ class DownloadSnapshots(MerlinTestCase):
         self.wait(lambda: [d["name"] for d in m.snapshot()["downloads"]] ==
                   [f"fixture-{n}.txt" for n in range(count-2, count-12, -1)],
                   "removing the newest download to expose the next item")
+
+        paced, paced_url = self.server.paced_download("active.bin")
+        self.addCleanup(paced.drop)
+        m.browserctl("open", url=paced_url, where="current")
+        active = self.wait(lambda: next((row for row in m.snapshot()["downloads"]
+                                        if row["name"] == "active.bin" and row["status"] == "progress"
+                                        and row["received"] >= 64 * 1024), None), "active download")
+        expected = ["active.bin"] + [f"fixture-{n}.txt" for n in range(count-2, count-11, -1)]
+
+        def toggle(paused):
+            reply = m.shell_call("downloads.act", {"downloadId": active["id"], "action": "pause"})
+            self.assertTrue(reply.get("ok"), reply)
+            state = "paused" if paused else "progress"
+            rows = m.snapshot()["downloads"]
+            if not rows or rows[0]["status"] != state:
+                rows = self.wait(lambda: (d := m.snapshot()["downloads"]) and d[0]["status"] == state and d,
+                                 f"download {state}")
+            self.assertEqual([x["name"] for x in rows], expected)
+
+        for i in range(10):
+            toggle(i % 2 == 0)
+        latencies = []
+        before = cpu()
+        for i in range(samples):
+            start = time.perf_counter_ns()
+            toggle(i % 2 == 0)
+            latencies.append((time.perf_counter_ns() - start) / 1e6)
+        browser_ms = (cpu() - before) * 1000 / samples
+        print(json.dumps({"active": "pause/resume + snapshot", "rows": count, "samples": samples,
+                          "median_ms": round(statistics.median(latencies), 3),
+                          "p95_ms": round(sorted(latencies)[math.ceil(samples * .95) - 1], 3),
+                          "browser_cpu_ms_per_update": round(browser_ms, 3)}), flush=True)
+        if samples % 2:
+            toggle(False)
+        paced.allow()
+        self.wait(lambda: (d := m.snapshot()["downloads"]) and d[0]["name"] == "active.bin"
+                  and d[0]["status"] == "done", "download finished")
