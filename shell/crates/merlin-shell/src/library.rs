@@ -454,14 +454,15 @@ impl Library {
             let d = data.read(cx);
             (fold_repeats(&d.history), d.history_done, d.history_loading, d.history_error.clone(), d.history_text.clone())
         };
-        let today = merlin_macos::dates::day_key(now_ms());
-        let yesterday = merlin_macos::dates::day_key(now_ms() - 86_400_000.0);
-        let mut days: Vec<(String, Vec<HistoryItem>)> = Vec::new();
+        let mut dates = merlin_macos::dates::HistoryDates::default();
+        let today = dates.day_key(now_ms());
+        let yesterday = dates.day_key(now_ms() - 86_400_000.0);
+        let mut days: Vec<(String, Vec<&HistoryItem>)> = Vec::new();
         for item in &items {
-            let day = merlin_macos::dates::day_key(item.time);
+            let day = dates.day_key(item.time);
             match days.last_mut() {
-                Some((key, list)) if *key == day => list.push(item.clone()),
-                _ => days.push((day, vec![item.clone()])),
+                Some((key, list)) if *key == day => list.push(item),
+                _ => days.push((day, vec![item])),
             }
         }
         let mut list: Vec<AnyElement> = Vec::new();
@@ -482,7 +483,7 @@ impl Library {
             list.push(empty_state("clock", title, Some(detail.into()), None, window, cx).into_any_element());
         }
         for (day, visits_of_day) in &days {
-            let long = merlin_macos::dates::long_day(visits_of_day[0].time);
+            let long = dates.long_day(visits_of_day[0].time);
             list.push(
                 div()
                     .flex()
@@ -500,7 +501,7 @@ impl Library {
                     .into_any_element(),
             );
             for item in visits_of_day {
-                list.push(self.history_row(model, item, window, cx));
+                list.push(self.history_row(model, item, dates.time_of_day(item.time), window, cx));
             }
             list.push(div().h(pt(space::SM)).into_any_element());
         }
@@ -542,6 +543,7 @@ impl Library {
         &self,
         model: &Entity<WindowModel>,
         item: &HistoryItem,
+        time: String,
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> AnyElement {
@@ -580,15 +582,10 @@ impl Library {
                     .cursor_pointer()
                     .on_click(move |_, _, cx| open_url(&open_model, url.clone(), cx))
                     .child(
-                        div().w(pt(geometry::TIME_COLUMN)).flex_none().child(
-                            text(
-                                merlin_macos::dates::time_of_day(item.time),
-                                TextVariant::Label,
-                                Some(Role::TextSecondary),
-                                &theme,
-                            )
-                            .weight(Weight::Regular),
-                        ),
+                        div()
+                            .w(pt(geometry::TIME_COLUMN))
+                            .flex_none()
+                            .child(text(time, TextVariant::Label, Some(Role::TextSecondary), &theme).weight(Weight::Regular)),
                     )
                     .child(page_icon(model, &item.url, cx))
                     .child(
