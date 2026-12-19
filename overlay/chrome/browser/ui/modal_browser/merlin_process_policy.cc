@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/modal_browser/merlin_process_policy.h"
 
 #include <string>
+#include <string_view>
 
 #include "base/base_switches.h"
 #include "base/command_line.h"
@@ -16,6 +17,20 @@
 namespace modal_browser {
 
 namespace {
+
+// Keep the cache budget tied to Chromium's live Memory Saver setting. This
+// feature is off upstream, including when Memory Saver itself is enabled.
+constexpr char kCachePolicy[] = "MemorySaverMemoryCoordinatorPolicy";
+
+base::flat_set<std::string> FeatureNames(std::string_view entries) {
+  // Entries look like "Name", "Name<Trial" or "Name:param/value".
+  base::flat_set<std::string> names;
+  for (std::string_view entry : base::SplitStringPiece(
+           entries, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    names.emplace(entry.substr(0, entry.find_first_of("<:")));
+  }
+  return names;
+}
 
 // Same string as kUpstreamDefaultsSwitch (modal_browser_controller.h); this
 // target links into //chrome/browser and cannot depend on the controller.
@@ -54,15 +69,16 @@ void AddMerlinDisabledFeatures(base::CommandLine& command_line) {
   if (command_line.HasSwitch(kUpstreamDefaults)) {
     return;
   }
-  // Entries look like "Name", "Name<Trial" or "Name:param/value".
-  base::flat_set<std::string> enabled;
-  for (std::string_view entry : base::SplitStringPiece(
-           command_line.GetSwitchValueASCII(switches::kEnableFeatures), ",",
-           base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
-    enabled.emplace(entry.substr(0, entry.find_first_of("<:")));
-  }
+  std::string enable_list =
+      command_line.GetSwitchValueASCII(switches::kEnableFeatures);
   std::string disabled =
       command_line.GetSwitchValueASCII(switches::kDisableFeatures);
+  const auto enabled = FeatureNames(enable_list);
+  if (!enabled.contains(kCachePolicy) &&
+      !FeatureNames(disabled).contains(kCachePolicy)) {
+    base::StrAppend(&enable_list, {enable_list.empty() ? "" : ",", kCachePolicy});
+    command_line.AppendSwitchASCII(switches::kEnableFeatures, enable_list);
+  }
   for (const char* feature : kMerlinDisabledFeatures) {
     if (!enabled.contains(feature)) {
       base::StrAppend(&disabled, {disabled.empty() ? "" : ",", feature});
