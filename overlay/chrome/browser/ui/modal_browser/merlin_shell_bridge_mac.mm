@@ -387,15 +387,15 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   std::string find_focused_tab;
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange&,
                               const TabStripSelectionChange&) override;
-  void OnTabChangedAt(tabs::TabInterface*, TabChangeType) override { Changed(); }
+  void OnTabChangedAt(tabs::TabInterface* tab, TabChangeType) override { TabChanged(tab); }
   // Pinning a tab that keeps its place (the first, or the only one) moves
   // nothing, so OnTabStripModelChanged never hears of it.
   void OnTabPinnedStateChanged(tabs::TabInterface*, int) override { Changed(); }
   void OnTabGroupChanged(const TabGroupChange&) override { Changed(); }
   void TabGroupedStateChanged(TabStripModel*, std::optional<tab_groups::TabGroupId>,
                               std::optional<tab_groups::TabGroupId>, tabs::TabInterface*, int) override { Changed(); }
-  void DidStartLoading() override { Changed(); }
-  void DidStopLoading() override { Changed(); SampleEdgeSoon(); }
+  void DidStartLoading() override { ActiveChanged(); }
+  void DidStopLoading() override { ActiveChanged(); SampleEdgeSoon(); }
   void OnVisibilityChanged(content::Visibility visibility) override {
     if (visibility == content::Visibility::VISIBLE) SampleEdgeSoon();
   }
@@ -409,17 +409,17 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   // The system appearance changed: pages that follow it restyle.
   void OnNativeThemeUpdated(ui::NativeTheme*) override { SampleEdgeSoon(); }
   void DocumentOnLoadCompletedInPrimaryMainFrame() override { SampleEdgeSoon(); }
-  void PrimaryPageChanged(content::Page&) override { Changed(); }
+  void PrimaryPageChanged(content::Page&) override { ActiveChanged(); }
   void DidStartNavigation(content::NavigationHandle* navigation) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void DidFirstVisuallyNonEmptyPaint() override;
   bool ShowsStartPage(content::WebContents* contents) const;
   // The joined tab and toolbar take the site's colour.
-  void DidChangeThemeColor() override { Changed(); SampleEdgeSoon(); }
+  void DidChangeThemeColor() override { ActiveChanged(); SampleEdgeSoon(); }
   // Mixed content, a certificate warning proceeded past: the lock follows.
-  void DidChangeVisibleSecurityState() override { Changed(); }
+  void DidChangeVisibleSecurityState() override { ActiveChanged(); }
   // The shell shows a crashed page's own view (no sad tab: BrowserView draws it).
-  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override { Changed(); }
+  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override { ActiveChanged(); }
   // Bookmarks added, removed or moved anywhere (the Library, another window, sync).
   void BookmarkModelChanged() override { Changed(); }
   void BookmarkModelBeingDeleted() override { bookmarks_.Reset(); }
@@ -445,6 +445,9 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
     DownloadsChanged();
   }
   void Changed();
+  void TabChanged(tabs::TabInterface* tab);
+  void ActiveChanged() { TabChanged(browser_->GetTabStripModel()->GetActiveTab()); }
+  bool tab_updates = false;
   void ScheduleSnapshot();
   int revision() const { return revision_; }
   bool SharesTabs();
@@ -465,6 +468,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   }
   void SyncSplitVisibility();
   void OnSplitTabChanged(const SplitTabChange& change) override {
+    Changed();
     auto_pip.TabsChanged();
     auto* active = change.model->GetActiveTab();
     if (!active) return;
@@ -483,7 +487,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   modal_browser::MerlinAutoPip auto_pip;
   void Deliver();
   void OnSuggestions(const std::vector<modal_browser::MerlinSuggestions::Suggestion>& results);
-  Dict Snapshot();
+  Dict Snapshot(const std::vector<int>* changed = nullptr);
   BrowserWindowInterface* browser() { return browser_; }
   // The view that holds the active page when it is shown alone (no split);
   // a tab switch moves the new page into it without waiting for React.
@@ -491,6 +495,9 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
  private:
   raw_ptr<BrowserWindowInterface> browser_;
   int revision_ = 0;
+  int delivered_revision_ = -1;
+  bool all_tabs_dirty_ = true;
+  std::set<tabs::TabHandle> dirty_tabs_;
   bool delivery_pending_ = false;
   bool propagate_shared_ = false;
   base::TimeTicks last_delivery_;
@@ -632,6 +639,17 @@ class Registry : public BrowserCollectionObserver {
 };
 Registry& GetRegistry() { static base::NoDestructor<Registry> registry; return *registry; }
 void WindowState::Changed() {
+  all_tabs_dirty_ = true;
+  propagate_shared_ = true;
+  ScheduleSnapshot();
+}
+void WindowState::TabChanged(tabs::TabInterface* tab) {
+  // Resolve these only after strip mutation. A burst touching many tabs is
+  // cheaper as one full pass than repeated handle-to-index lookups.
+  if (!all_tabs_dirty_ && tab) {
+    dirty_tabs_.insert(tab->GetHandle());
+    if (dirty_tabs_.size() > 16) all_tabs_dirty_ = true;
+  }
   propagate_shared_ = true;
   ScheduleSnapshot();
 }
@@ -654,7 +672,33 @@ void WindowState::Deliver() {
   delivery_pending_ = false;
   last_delivery_ = base::TimeTicks::Now();
   const bool propagate = std::exchange(propagate_shared_, false);
-  GetRegistry().Emit(Dict().Set("type", "snapshot").Set("snapshot", Snapshot()));
+  // Only clients which explicitly requested updates can receive partial
+  // tab lists. Shared tabs use a separate ordering across multiple strips.
+  const bool shared = SharesTabs();
+  bool incremental = tab_updates && !shared && !all_tabs_dirty_ && delivered_revision_ >= 0;
+  auto* strip = browser_->GetTabStripModel();
+  std::vector<int> changed;
+  if (incremental) {
+    for (const auto& handle : dirty_tabs_) {
+      const int i = strip->GetIndexOfTab(handle.Get());
+      if (!strip->ContainsIndex(i)) {
+        incremental = false;
+        break;
+      }
+      changed.push_back(i);
+    }
+  }
+  dirty_tabs_.clear();
+  all_tabs_dirty_ = false;
+  auto snapshot = Snapshot(incremental ? &changed : nullptr);
+  if (incremental) {
+    List indices;
+    for (int i : changed) indices.Append(i);
+    snapshot.Set("tabUpdate", Dict().Set("baseRevision", delivered_revision_)
+        .Set("count", strip->count()).Set("indices", std::move(indices)));
+  }
+  delivered_revision_ = shared ? -1 : revision_;
+  GetRegistry().Emit(Dict().Set("type", "snapshot").Set("snapshot", std::move(snapshot)));
   if (propagate && SharesTabs()) {
     for (const auto& [id, peer] : GetRegistry().windows) {
       if (peer.get() != this && peer->SharesTabs() && peer->browser()->GetProfile() == browser_->GetProfile())
@@ -820,7 +864,12 @@ void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripMod
   SyncSplitVisibility();
   // Adding, moving or closing a background tab leaves the page unchanged.
   if (active_changed) SampleEdgeSoon();
-  Changed();
+  if (change.type() == TabStripModelChange::kSelectionOnly) {
+    if (selection.old_tab) TabChanged(selection.old_tab.get());
+    ActiveChanged();
+  } else {
+    Changed();
+  }
 }
 // Both halves of a split are on screen. The window only hears about the
 // active tab changing, and `:vsplit` makes the split after its new tab is
@@ -916,11 +965,13 @@ Dict WindowState::DescribeTab(TabStripModel* strip, int i) {
   return entry;
 }
 
-Dict WindowState::Snapshot() {
+Dict WindowState::Snapshot(const std::vector<int>* changed) {
   auto* strip = browser_->GetTabStripModel();
   List tabs;
   List groups = modal_browser::GroupsSnapshot(strip);
-  if (!SharesTabs()) {
+  if (changed) {
+    for (int i : *changed) tabs.Append(DescribeTab(strip, i));
+  } else if (!SharesTabs()) {
     for (int i = 0; i < strip->count(); ++i)
       tabs.Append(DescribeTab(strip, i));
   } else {
@@ -1090,9 +1141,11 @@ WindowState* FindWindow(const char* id) {
   return it == windows.end() ? nullptr : it->second.get();
 }
 int FindTab(TabStripModel* strip, const std::string* id) {
-  if (id) for (int i = 0; i < strip->count(); ++i)
-    if (TabId(strip->GetTabAtIndex(i)) == *id) return i;
-  return -1;
+  int raw;
+  if (!id || !base::StringToInt(*id, &raw) || base::NumberToString(raw) != *id)
+    return TabStripModel::kNoTab;
+  // A handle can outlive a close or move. Only accept it in this strip.
+  return strip->GetIndexOfTab(tabs::TabHandle(raw).Get());
 }
 // Moves a split view's tabs together, so it stays a split, to just before
 // the tab at `before` (-1: the end). A place inside another split becomes
@@ -1162,7 +1215,10 @@ char* Call(const char* window, const char* method, const char* json) {
   if (!state) return Error("Browser window has closed");
   auto* browser = state->browser();
   auto* strip = browser->GetTabStripModel();
-  if (name == shell::method::kWindowSnapshot) return Ok(base::Value(state->Snapshot()));
+  if (name == shell::method::kWindowSnapshot) {
+    if (args->FindBool("tabUpdates").value_or(false)) state->tab_updates = true;
+    return Ok(base::Value(state->Snapshot()));
+  }
   if (name == "setup.importBatch") {
     auto* profile = browser->GetProfile();
     if (profile->IsOffTheRecord()) return Error("Import needs a regular Merlin profile");
@@ -2236,7 +2292,7 @@ void ShellPageScrolled(BrowserWindowInterface* browser) {
 }
 void NotifyShellWindow(BrowserWindowInterface* browser) {
   if (!Enabled() || !browser) return;
-  if (auto* state = FindWindow(WindowId(browser).c_str())) state->Changed();
+  if (auto* state = FindWindow(WindowId(browser).c_str())) state->ActiveChanged();
 }
 void NotifyShellModal(BrowserWindowInterface* browser) {
   if (!Enabled() || !browser) return;

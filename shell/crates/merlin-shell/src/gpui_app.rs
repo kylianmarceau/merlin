@@ -138,7 +138,11 @@ pub fn receive(json: &str) {
         }
     };
     let schedule = EVENTS.with_borrow_mut(|queue| {
-        if let EngineEvent::Snapshot { snapshot } = &event {
+        // Only a full snapshot can replace its predecessors. A tab update
+        // depends on the preceding delivery even if they arrive together.
+        if let EngineEvent::Snapshot { snapshot } = &event
+            && snapshot.tab_update.is_none()
+        {
             queue.events.retain(
                 |queued| !matches!(queued, EngineEvent::Snapshot { snapshot: old } if old.window_id == snapshot.window_id),
             );

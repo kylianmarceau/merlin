@@ -311,6 +311,39 @@ pub fn remember_pinned_homes(homes: &BTreeMap<String, PinnedHome>, tabs: &[Arc<T
     Some(next)
 }
 
+/// Expand a sparse tab update against the raw engine state, never the
+/// filtered or WebKit-overlaid view. On a missed event, move or ID mismatch,
+/// leave the current state intact and request a full read from Chromium.
+pub fn expand_tabs(previous: Option<&Snapshot>, next: &mut Snapshot) -> bool {
+    let Some(update) = next.tab_update.as_ref() else { return true };
+    let Some(last) = previous else { return false };
+    if last.window_id != next.window_id
+        || last.session != next.session
+        || last.private != next.private
+        || update.base_revision != last.revision
+        || next.revision <= last.revision
+        || update.count != last.tabs.len()
+        || update.indices.len() != next.tabs.len()
+        || (next.active_tab_id != last.active_tab_id
+            && next.active_tab_id.as_ref().is_some_and(|id| !next.tabs.iter().any(|tab| &tab.id == id)))
+    {
+        return false;
+    }
+    for (n, (&index, tab)) in update.indices.iter().zip(&next.tabs).enumerate() {
+        let Some(old) = last.tabs.get(index) else { return false };
+        if tab.id != old.id || tab.shared_from != old.shared_from || update.indices[..n].contains(&index) {
+            return false;
+        }
+    }
+    let mut tabs = last.tabs.clone();
+    for (&index, tab) in update.indices.iter().zip(std::mem::take(&mut next.tabs)) {
+        tabs[index] = tab;
+    }
+    next.tabs = tabs;
+    next.tab_update = None;
+    true
+}
+
 /// Keeps the previous `Arc`s for tabs and downloads that did not change, so
 /// their rows skip drawing: a snapshot arrives whenever any tab loads, but
 /// usually only one row changed.
@@ -382,6 +415,9 @@ impl BrowserStore {
     /// Applies a validated snapshot unless an equal or newer one from this
     /// session is shown. True when it was applied.
     pub fn accept_snapshot(&mut self, next: Snapshot, prefs: &ShellPrefs) -> bool {
+        if next.tab_update.is_some() {
+            return false;
+        }
         let current = self.state.engine_snapshot.clone();
         if let Some(current) = &current
             && current.session == next.session
@@ -643,6 +679,44 @@ mod tests {
 
     fn tab(id: &str, title: &str) -> Tab {
         Tab { id: id.into(), title: title.into(), url: "https://a.test/".into(), ..Tab::default() }
+    }
+
+    #[test]
+    fn tab_updates_share_untouched_rows_and_preserve_window_updates() {
+        let last = with_tabs(1, vec![tab("a", "Page"), tab("b", "Old")], Some("a"));
+        let mut next = with_tabs(6, vec![tab("b", "Reloaded")], Some("b"));
+        next.tab_update = Some(merlin_protocol::TabUpdate { base_revision: 1.0, count: 2, indices: vec![1] });
+        assert!(expand_tabs(Some(&last), &mut next));
+        assert!(Arc::ptr_eq(&next.tabs[0], &last.tabs[0]));
+        assert_eq!(next.tabs[1].title, "Reloaded");
+        assert!(next.tab_update.is_none());
+        let mut progress = with_tabs(7, vec![], Some("b"));
+        progress.tab_update = Some(merlin_protocol::TabUpdate { base_revision: 6.0, count: 2, indices: vec![] });
+        progress.toolbar_hidden = Some(true);
+        assert!(expand_tabs(Some(&next), &mut progress));
+        assert_eq!(progress.toolbar_hidden, Some(true));
+        assert!(Arc::ptr_eq(&progress.tabs[1], &next.tabs[1]));
+    }
+
+    #[test]
+    fn sparse_updates_require_the_exact_strip_and_delivery() {
+        let last = with_tabs(2, vec![tab("a", "Page"), tab("b", "Second")], Some("a"));
+        let mut next = with_tabs(3, vec![tab("a", "Changed")], Some("a"));
+        next.tab_update = Some(merlin_protocol::TabUpdate { base_revision: 2.0, count: 2, indices: vec![0] });
+        assert!(!expand_tabs(None, &mut next));
+        for other in [
+            Snapshot { private: true, ..last.clone() },
+            Snapshot { session: "new".into(), ..last.clone() },
+            Snapshot { window_id: "peer".into(), ..last.clone() },
+            Snapshot { revision: 1.0, ..last.clone() },
+            with_tabs(2, vec![tab("b", "Second"), tab("a", "Page")], Some("a")),
+            with_tabs(2, vec![tab("a", "Page")], Some("a")),
+        ] {
+            assert!(!expand_tabs(Some(&other), &mut next));
+        }
+        next.tab_update.as_mut().unwrap().indices = vec![2];
+        assert!(!expand_tabs(Some(&last), &mut next));
+        assert_eq!(next.tabs.len(), 1);
     }
 
     fn palette(visible: bool) -> CommandPalette {

@@ -435,6 +435,17 @@ pub enum Welcome {
     Ready,
 }
 
+/// A sparse snapshot has the complete window state but only changed tab
+/// rows, in the same order as `indices`. The base revision is the previous
+/// delivery, since several engine revisions can coalesce in a frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabUpdate {
+    pub base_revision: f64,
+    pub count: usize,
+    pub indices: Vec<usize>,
+}
+
 /// `Snapshot`: a window's whole state.
 ///
 /// Tabs and downloads are `Arc`s so the store can keep unchanged ones as the
@@ -445,6 +456,8 @@ pub struct Snapshot {
     pub session: String,
     pub window_id: String,
     pub revision: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_update: Option<TabUpdate>,
     pub private: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,

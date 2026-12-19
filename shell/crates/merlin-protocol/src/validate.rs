@@ -76,7 +76,7 @@ fn is_download(download: &Download) -> bool {
 /// `validateSnapshot`: a snapshot for `window_id` whose references hold.
 pub fn validate_snapshot(s: &Snapshot, window_id: &str) -> Result<(), ProtocolError> {
     const INVALID: &str = "Invalid browser snapshot";
-    ensure(!s.session.is_empty() && s.window_id == window_id, INVALID)?;
+    ensure(s.tab_update.is_none() && !s.session.is_empty() && s.window_id == window_id, INVALID)?;
     ensure(is_safe_integer(s.revision) && s.revision >= 0.0, INVALID)?;
     if let Some(data) = &s.data {
         ensure(data.is_empty() || is_space_data(data), "Invalid space data")?;
