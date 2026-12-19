@@ -124,6 +124,19 @@ pub fn bookmark_title(item: &merlin_protocol::BookmarkItem) -> String {
         .to_owned()
 }
 
+/// Index a partially measured horizontal bookmark bar. Each offset is
+/// the start of an item, plus one final offset just past the last gap.
+/// Leave a viewport of overscan at each end. The scroll view can still
+/// report its previous offset after deletions.
+pub fn bar_range(offsets: &[f32], offset: f32, viewport: f32) -> std::ops::Range<usize> {
+    let count = offsets.len().saturating_sub(1);
+    let offset = offset.min((offsets.last().copied().unwrap_or_default() - viewport).max(0.0));
+    let (left, right) = crate::visible_rows::band(offset, viewport);
+    let first = offsets.partition_point(|&start| start <= left).saturating_sub(1).min(count);
+    let last = offsets.partition_point(|&start| start < right).min(count);
+    first..last
+}
+
 /// What VoiceOver says for a bookmark's row.
 pub fn bookmark_label(item: &merlin_protocol::BookmarkItem) -> String {
     let title = bookmark_title(item);
@@ -179,6 +192,14 @@ pub fn bookmark_choice(item: &merlin_protocol::BookmarkItem, id: &str) -> Option
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_bookmarks_bar_draws_only_the_viewport_and_overscan() {
+        let offsets: Vec<_> = (0..=10_000).map(|i| i as f32 * 50.0).collect();
+        assert_eq!(super::bar_range(&offsets, 0.0, 100.0), 0..4);
+        assert_eq!(super::bar_range(&offsets, 200.0, 100.0), 2..8);
+        assert_eq!(super::bar_range(&offsets[..9], 5_000.0, 100.0), 4..8);
+        assert_eq!(super::bar_range(&[0.0], 0.0, 100.0), 0..0);
+    }
 
     fn mark(id: &str, title: &str, url: Option<&str>, count: Option<f64>) -> BookmarkItem {
         BookmarkItem {
