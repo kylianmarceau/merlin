@@ -379,17 +379,17 @@ class ReactBrowserWindow final : public BrowserWindow,
     root_ = nullptr;
     Mount();
   }
-  // A window restored as one of its Merlin window's hidden ones gets its
-  // interface ready but stays off screen (merlin_space_windows.h).
+  // A restored hidden Space owns its tabs immediately, but needs no
+  // shell root, drawable or presentation deadline until first reveal.
   void Show() override {
-    Mount(); HoldUntilDrawn();
     if (!SpaceWindowShows(browser_)) return;
+    Mount(); HoldUntilDrawn();
     InWindowsMenu(true);
     BrowserActiveStateManager::From(browser_)->DidBecomeActive(); widget_->Show(); WatchWindowSight();
   }
   void ShowInactive() override {
-    Mount(); HoldUntilDrawn();
     if (!SpaceWindowShows(browser_)) return;
+    Mount(); HoldUntilDrawn();
     InWindowsMenu(true);
     widget_->ShowInactive(); WatchWindowSight();
   }

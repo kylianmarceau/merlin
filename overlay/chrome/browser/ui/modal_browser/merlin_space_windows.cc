@@ -226,6 +226,18 @@ void ShowOne(std::string group, gfx::Rect bounds) {
 
 // A new window of `group` for `profile`, where `from` is, with one tab of
 // `url` in space `space`. Not yet shown.
+// A restored hidden window may not have a shell subscriber yet. Queue the
+// requested Space until the first draw. Already drawn windows deliver on
+// the next turn. Ignore a reveal superseded by another group switch.
+void SwitchOnReveal(BrowserWindowInterface* browser, const std::string& space) {
+  WhenReactWindowDrawn(browser, base::BindOnce(
+      [](base::WeakPtr<BrowserWindowInterface> target, std::string id) {
+        if (target && !IsHiddenSpaceWindow(target.get())) {
+          SendShellSpaceEvent(target.get(), "switch", "", id);
+        }
+      }, browser->GetWeakPtr(), space));
+}
+
 BrowserWindowInterface* CreateWindow(BrowserWindowInterface* from,
                                      const std::string& group,
                                      Profile* profile,
@@ -427,7 +439,7 @@ void ShowSpaceData(BrowserWindowInterface* browser,
     return;
   }
   if (BrowserWindowInterface* existing = WindowFor(member->group, data)) {
-    SendShellSpaceEvent(existing, "switch", "", space);
+    SwitchOnReveal(existing, space);
     existing->GetWindow()->Show();
     std::move(done).Run(std::string());
     return;
@@ -450,7 +462,7 @@ void ShowSpaceData(BrowserWindowInterface* browser,
             // Another request may have made the window meanwhile.
             BrowserWindowInterface* next = WindowFor(group, data);
             if (next) {
-              SendShellSpaceEvent(next, "switch", "", space);
+              SwitchOnReveal(next, space);
             } else {
               next = CreateWindow(from.get(), group, profile, GURL(url::kAboutBlankURL), space);
             }
@@ -517,7 +529,7 @@ void MoveTabToSpaceData(BrowserWindowInterface* browser,
               return;
             }
             if (showing) {
-              SendShellSpaceEvent(next, "switch", "", space);
+              SwitchOnReveal(next, space);
               next->GetWindow()->Show();
             }
             strip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE);
