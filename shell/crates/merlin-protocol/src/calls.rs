@@ -312,6 +312,14 @@ pub enum Request {
     },
     #[serde(rename = "downloads.list")]
     DownloadsList {},
+    /// The Library pages by stable ID. Clear still requests all IDs.
+    #[serde(rename = "downloads.list")]
+    DownloadsPage {
+        page_size: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after_id: Option<String>,
+        query: String,
+    },
     /// Clears Chromium's and WebKit's data together. `since`: seconds since
     /// the Unix epoch (0: all time). `site` limits it to one host.
     #[serde(rename = "privacy.clearData")]

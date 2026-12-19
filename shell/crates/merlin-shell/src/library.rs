@@ -6,12 +6,15 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, SharedString, Task, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, Focusable, ListAlignment, ListState, SharedString, Task, Window, div,
+    prelude::*,
+};
 use merlin_protocol::validate::Answer;
-use merlin_protocol::{BookmarkItem, BookmarkView, Download, HistoryItem, Request};
+use merlin_protocol::{BookmarkItem, BookmarkView, HistoryItem, Request};
 use merlin_state::library::{
-    BookmarkAction, bookmark_detail, bookmark_name, bookmark_row_actions, day_label, filter_downloads, fold_repeats,
-    merge_downloads, move_target, visits,
+    BookmarkAction, DOWNLOAD_PAGE, DownloadPages, bookmark_detail, bookmark_name, bookmark_row_actions, day_label, fold_repeats,
+    move_target, visits,
 };
 use merlin_state::store::Panel;
 use merlin_theme::Role;
@@ -88,7 +91,10 @@ pub struct LibraryData {
     busy: bool,
     action_error: Option<String>,
 
-    downloads: Option<Vec<Download>>,
+    downloads: Option<DownloadPages>,
+    downloads_text: String,
+    downloads_generation: u64,
+    downloads_list: Rows,
     downloads_loading: bool,
     downloads_error: Option<String>,
     /// The snapshot's downloads the full list was last read for.
@@ -263,19 +269,45 @@ fn mutate(data: &Data, model: &Entity<WindowModel>, request: Request, cx: &mut A
     .detach();
 }
 
-/// Reads every download; the snapshot only carries the recent ones.
-fn load_downloads(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
-    data.update(cx, |d, _| d.downloads_loading = true);
-    let answer = model.read(cx).engine().clone().request(&Request::DownloadsList {}, cx);
+/// Keep the same scroll anchor while appending rows or updating progress.
+#[derive(Default)]
+struct Rows(Option<ListState>);
+
+impl Rows {
+    fn state(&mut self, count: usize) -> ListState {
+        let state = self.0.get_or_insert_with(|| ListState::new(count, ListAlignment::Top, pt(geometry::ROW_TALL)));
+        let old = state.item_count();
+        if old != count {
+            let common = old.min(count);
+            state.splice(common..old, count - common);
+        }
+        state.clone()
+    }
+}
+
+/// Search the full download history in Chromium, a page at a time.
+fn load_downloads(data: &Data, model: &Entity<WindowModel>, append: bool, cx: &mut App) {
+    let (mine, query, after_id) = data.update(cx, |d, cx| {
+        d.downloads_generation += 1;
+        d.downloads_loading = true;
+        d.downloads_error = None;
+        let after = if append { d.downloads.as_ref().and_then(DownloadPages::cursor) } else { None };
+        cx.notify();
+        (d.downloads_generation, d.downloads_text.clone(), after)
+    });
+    let request = Request::DownloadsPage { page_size: DOWNLOAD_PAGE + 1, after_id, query };
+    let answer = model.read(cx).engine().request(&request, cx);
     let data = data.clone();
     cx.spawn(async move |cx| {
         let answer = answer.await;
         data.update(cx, |d, cx| {
+            if d.downloads_generation != mine {
+                return;
+            }
             d.downloads_loading = false;
             match answer {
-                Ok(Answer::Downloads(all)) => {
-                    d.downloads = Some(all);
-                    d.downloads_error = None;
+                Ok(Answer::Downloads(rows)) => {
+                    d.downloads.get_or_insert_with(DownloadPages::default).receive(rows, append);
                 }
                 Ok(other) => d.downloads_error = Some(format!("downloads.list answered {other:?}")),
                 Err(error) => d.downloads_error = Some(error.0),
@@ -357,9 +389,12 @@ impl Library {
         let section = Section::of(panel);
         let open = section.is_some();
         if panel != self.open {
+            if self.open.is_some() && !open {
+                // Release large folders immediately. Outstanding replies can only
+                // reach the old entity, never a later opening of this sheet.
+                self.data = cx.new(|_| LibraryData::default());
+            }
             if self.open.is_none() && open {
-                // Each opening starts afresh, as the sheet mounts anew.
-                self.data.update(cx, |d, _| *d = LibraryData::default());
                 for field in [&self.history_field, &self.bookmarks_field, &self.downloads_field] {
                     field.update(cx, |f, cx| f.set_text("", cx));
                 }
@@ -845,14 +880,21 @@ impl Library {
         let live_ids = live.iter().map(|d| d.id.as_str()).collect::<Vec<_>>().join(",");
         if data.read(cx).live_ids.as_deref() != Some(live_ids.as_str()) {
             data.update(cx, |d, _| d.live_ids = Some(live_ids));
-            load_downloads(&data, model, cx);
+            load_downloads(&data, model, false, cx);
         }
-        let (all, loading, error) = {
+        let (shown, loaded, loading, error, more, searching) = {
             let d = data.read(cx);
-            (d.downloads.clone(), d.downloads_loading, d.downloads_error.clone())
+            let empty = DownloadPages::default();
+            let pages = d.downloads.as_ref().unwrap_or(&empty);
+            (
+                pages.shown(&live, &d.downloads_text),
+                d.downloads.is_some(),
+                d.downloads_loading,
+                d.downloads_error.clone(),
+                pages.more,
+                !d.downloads_text.is_empty(),
+            )
         };
-        let query = self.downloads_field.read(cx).text().to_owned();
-        let shown = filter_downloads(merge_downloads(&live, all.as_deref().unwrap_or_default()), &query);
         let mut list: Vec<AnyElement> = Vec::new();
         match &error {
             Some(error) if shown.is_empty() => {
@@ -860,7 +902,7 @@ impl Library {
                 list.push(load_failed(
                     "your downloads",
                     error.clone(),
-                    move |cx| load_downloads(&retry, &retry_model, cx),
+                    move |cx| load_downloads(&retry, &retry_model, false, cx),
                     window,
                     cx,
                 ));
@@ -878,11 +920,10 @@ impl Library {
                     ))
                     .into_any_element(),
             ),
-            None if loading && all.is_none() && shown.is_empty() => list.push(
+            None if loading && !loaded && shown.is_empty() => list.push(
                 div().flex().justify_center().p(pt(space::MD)).child(spinner("downloads-loading", false)).into_any_element(),
             ),
-            None if all.is_some() && shown.is_empty() => {
-                let searching = !query.trim().is_empty();
+            None if loaded && shown.is_empty() => {
                 list.push(
                     empty_state(
                         "arrow.down.to.line",
@@ -897,9 +938,21 @@ impl Library {
             }
             None => {}
         }
-        for d in &shown {
-            list.push(crate::downloads::download_row(model, d, window, cx));
-        }
+        let rows = data.update(cx, |d, _| d.downloads_list.state(shown.len() + usize::from(more)));
+        let row_model = model.clone();
+        let scroll = gpui::list(rows, move |index, window, cx| {
+            if let Some(download) = shown.get(index) {
+                return crate::downloads::download_row(&row_model, download, window, cx);
+            }
+            let (data, model) = (data.clone(), row_model.clone());
+            Button::new("downloads-older", "Show Older")
+                .variant(ButtonVariant::Ghost)
+                .disabled(loading)
+                .on_click(move |_, _, cx| load_downloads(&data, &model, true, cx))
+                .into_any_element()
+        })
+        .size_full()
+        .pb(pt(space::XL));
         let folder = model.clone();
         div()
             .size_full()
@@ -916,7 +969,8 @@ impl Library {
                         .into_any_element(),
                 ),
             ))
-            .child(div().id("library-downloads").flex_1().min_h_0().overflow_y_scroll().pb(pt(space::XL)).children(list))
+            .children(list)
+            .child(div().id("library-downloads").flex_1().min_h_0().child(scroll))
             .into_any_element()
     }
 
@@ -1008,8 +1062,7 @@ impl Library {
         Some(dialog.into_any_element())
     }
 
-    /// The search fields: history and bookmarks search as typing pauses;
-    /// downloads filter at once.
+    /// Search as typing pauses, including items outside the loaded pages.
     pub fn on_search(&mut self, model: &Entity<WindowModel>, which: SearchField, event: &FieldEvent, cx: &mut App) {
         if !matches!(event, FieldEvent::Changed) {
             return;
@@ -1017,10 +1070,7 @@ impl Library {
         let field = match which {
             SearchField::History => &self.history_field,
             SearchField::Bookmarks => &self.bookmarks_field,
-            SearchField::Downloads => {
-                model.update(cx, |_, cx| cx.notify());
-                return;
-            }
+            SearchField::Downloads => &self.downloads_field,
         };
         let typed = field.read(cx).text().trim().to_owned();
         let (data, model) = (self.data.clone(), model.clone());
@@ -1031,7 +1081,15 @@ impl Library {
                     data.update(cx, |d, _| d.history_text = typed);
                     load_history(&data, &model, None, cx);
                 }
-                _ => {
+                SearchField::Downloads => {
+                    data.update(cx, |d, _| {
+                        d.downloads_text = typed;
+                        d.downloads_list = Rows::default();
+                        d.downloads = None;
+                    });
+                    load_downloads(&data, &model, false, cx);
+                }
+                SearchField::Bookmarks => {
                     data.update(cx, |d, _| d.bookmark_text = typed);
                     search_bookmarks(&data, &model, cx);
                 }
