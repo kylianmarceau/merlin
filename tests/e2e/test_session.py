@@ -16,13 +16,14 @@ from merlin_e2e import MerlinTestCase
 
 class SessionWarmupCase(MerlinTestCase):
     def restart_visited_tabs(self) -> list[str]:
-        paths = [f"/page?warm={i}" for i in range(8)]
+        paths = [f"/restore-probe?warm={i}" for i in range(8)]
         urls = [self.server.url(path, "restore.test") for path in paths]
         self.browser.open(paths[0], "restore.test")
         for url in urls[1:]:
             self.browser.browserctl("open", url=url, where="tab")
         self.wait(lambda: self.requested_pages() == set(paths), "all eight pages to load")
         self.wait(lambda: [t["url"] for t in self.browser.tabs()] == urls, "all pages to commit")
+        self.wait(lambda: not any(t["loading"] for t in self.browser.snapshot()["tabs"]), "all eight loads to finish")
         self.assertEqual(self.browser.active_tab()["url"], urls[-1])
         self.browser.restart(after_quit=self.server.clear)
         self.wait(lambda: [t["url"] for t in self.browser.tabs()] == urls, "all eight entries restored")
@@ -30,7 +31,7 @@ class SessionWarmupCase(MerlinTestCase):
         return paths
 
     def requested_pages(self) -> set[str]:
-        return {r.path for r in self.server.requests_to("/page?warm=", "restore.test")}
+        return {r.path for r in self.server.requests_to("/restore-probe?warm=", "restore.test")}
 
 
 class SessionWarmupTest(SessionWarmupCase):

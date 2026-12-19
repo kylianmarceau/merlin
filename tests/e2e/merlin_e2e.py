@@ -566,6 +566,10 @@ class PageServer:
                                f"fetch({json.dumps(base)} + i, {{mode: 'no-cors', cache: 'no-store'}})"
                                ".catch(() => {}).finally(() => { document.getElementById('done').textContent = ++done; });"
                                "</script>").encode(), {}
+        if path.startswith("/restore-probe?"):
+            # Count actual restored documents. A cache hit would be
+            # indistinguishable from an unopened tab in the server log.
+            return 200, html, PAGE_HTML.encode(), {"Cache-Control": "no-store"}
         if path.startswith("/set-cookie?"):
             # /set-cookie?name=value sets a session cookie for the host.
             return 200, html, PAGE_HTML.encode(), {"Set-Cookie": f"{path.split('?', 1)[1]}; Path=/"}
