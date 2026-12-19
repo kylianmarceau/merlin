@@ -68,6 +68,27 @@ pub fn can_sleep_page(tab: &Tab, active_id: Option<&str>, url: &str, loading: bo
         && site_of(url).is_some()
 }
 
+/// Time since a live WebKit page left the foreground. Track the transition
+/// instead of the last snapshot so a long, quiet visit also gets a grace period.
+#[derive(Default)]
+pub struct BackgroundAge(Option<std::time::Instant>);
+
+impl BackgroundAge {
+    pub fn observe(&mut self, visible: bool, now: std::time::Instant) {
+        if visible {
+            self.0 = None;
+        } else {
+            self.0.get_or_insert(now);
+        }
+    }
+
+    /// Critical pressure skips only the grace period. The page and media
+    /// protections still apply. Longer background times sort first.
+    pub fn eligible_since(&self, now: std::time::Instant, critical: bool) -> Option<std::time::Instant> {
+        self.0.filter(|since| critical || now.saturating_duration_since(*since).as_secs() >= 60)
+    }
+}
+
 /// How long Chromium has to settle on the site before the shell asks again.
 pub const LEAVE_TIMEOUT_MS: f64 = 3000.0;
 /// After this many tries a tab with no page before the site goes to a blank
@@ -593,6 +614,23 @@ mod tests {
             decide(&person("https://www.netflix.com/title/9"), Some(&shown), engine_of, 0.0),
             Step::Follow("https://www.netflix.com/title/9".into())
         );
+    }
+
+    #[test]
+    fn background_age_starts_on_hide_and_resets_on_reactivation() {
+        let start = std::time::Instant::now();
+        let later = start + std::time::Duration::from_secs(60);
+        let mut age = BackgroundAge::default();
+        age.observe(true, start);
+        assert!(age.eligible_since(later, true).is_none());
+        age.observe(false, start);
+        assert!(age.eligible_since(start, false).is_none());
+        assert_eq!(age.eligible_since(start, true), Some(start));
+        age.observe(false, later);
+        assert_eq!(age.eligible_since(later, false), Some(start));
+        age.observe(true, later);
+        age.observe(false, later);
+        assert!(age.eligible_since(later, false).is_none());
     }
 
     #[test]

@@ -559,6 +559,9 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   private var queued = false
   private var lastMainMethod = "GET"
   private var hadEdits = false
+  // Back/forward entries can alias one document (pushState, fragments,
+  // frames). Never clear protection on a URL change or a failed navigation.
+  private var editedEntry: WKBackForwardListItem?
   var permitsSleep: Bool {
     !closed && !crashed && !hadEdits && lastMainMethod == "GET" && popups.isEmpty &&
       !webView.isLoading && !webView.pageIsEditing && webView.cameraCaptureState == .none &&
@@ -644,7 +647,11 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   }
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-    if message.name == Self.editFocusMessage, message.body as? String == "edited" { hadEdits = true; return }
+    if message.name == Self.editFocusMessage, message.body as? String == "edited" {
+      hadEdits = true
+      editedEntry = webView.backForwardList.currentItem
+      return
+    }
     if message.name == Self.editFocusMessage, message.frameInfo.isMainFrame, let editing = message.body as? Bool {
       webView.pageIsEditing = editing
     }
@@ -815,6 +822,15 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     self.webView.pageIsEditing = true
+    // A replacement main document with no other history cannot navigate
+    // back to the edited entry. In ambiguous cases keep the page awake.
+    let history = webView.backForwardList
+    if hadEdits, let editedEntry, let current = history.currentItem,
+       current !== editedEntry, current.url != editedEntry.url,
+       history.backItem == nil, history.forwardItem == nil {
+      hadEdits = false
+      self.editedEntry = nil
+    }
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
