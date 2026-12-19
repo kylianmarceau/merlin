@@ -421,8 +421,8 @@ class PageIdentityTest(WebKitCase):
         self.browser.command("workspace delete wk")
 
 
-class SessionRestoreTest(WebKitCase):
-    """A WebKit tab comes back in WebKit, at its own address, when Merlin starts again."""
+class UnopenedImportRestoreTest(WebKitCase):
+    """Quit and restore a fresh session with both imports still unopened."""
 
     def test_unopened_imports_wait_for_selection_after_restart(self) -> None:
         foreground = self.browser.open("/page?restart-foreground")
@@ -435,10 +435,10 @@ class SessionRestoreTest(WebKitCase):
         time.sleep(1)  # the session is written on its own schedule
         self.assertFalse(self.server.requests_to("/page?unopened="))
         self.browser.restart(after_quit=self.server.clear)
-        self.wait(lambda: self.server.chromium_requests("/page?restart-foreground"), "the foreground reload")
-        self.wait(lambda: any(t["url"] == foreground and not t["loading"] for t in self.browser.snapshot()["tabs"]),
-                  "the foreground page to finish loading")
-        self.assertEqual(self.browser.active_tab()["url"], foreground)
+        # A session restore can use the HTTP cache. Check the actual document.
+        self.wait(lambda: self.browser.active_tab()["url"] == foreground and
+                  self.browser.eval("location.href + ' ' + document.readyState") == f"{foreground} complete",
+                  "the foreground document to return")
         tabs = {t["url"]: t for t in self.browser.snapshot()["tabs"]}
         self.assertFalse(self.server.requests_to("/page?unopened="))
 
@@ -454,6 +454,10 @@ class SessionRestoreTest(WebKitCase):
         self.assertFalse(self.server.requests_to(chromium))
         activate(chromium_url)
         self.wait(lambda: self.server.chromium_requests(chromium), "Chromium to load the selected tab")
+
+
+class SessionRestoreTest(WebKitCase):
+    """A WebKit tab comes back in WebKit, at its own address, when Merlin starts again."""
 
     def test_quit_and_restore(self) -> None:
         background = self.webkit_url("/page?background-restore=1")
