@@ -600,9 +600,14 @@ constexpr char kScrollTemplate[] = R"JS(
                                                            innerHeight / 2));
   if (!target) {
     // Pages whose document does not scroll but an inner panel does.
-    let best = 0, seen = 0;
-    for (const e of document.querySelectorAll('body *')) {
-      if (++seen > 3000) break;
+    // Walk only the bounded prefix in document order. A static NodeList
+    // would first collect the entire page on every repeated scroll key.
+    const body = document.querySelector('body');
+    const walker = body && document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT);
+    let best = 0;
+    for (let seen = 0; walker && seen < 3000; ++seen) {
+      const e = walker.nextNode();
+      if (!e) break;
       if (!canScroll(e)) continue;
       const r = e.getBoundingClientRect();
       const area = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) *

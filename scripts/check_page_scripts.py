@@ -163,6 +163,45 @@ assert.equal(activate(1, 0), null);
 assert.equal(show(1), false);
 """
 
+scroll_targets = r"""
+const assert = require('node:assert/strict');
+let visited = 0, scrolled;
+function panel(size) {
+  return {
+    nodeType: 1, scrollHeight: 200, clientHeight: 100,
+    getBoundingClientRect: () => ({top: 0, left: 0, bottom: size, right: size}),
+    scrollBy({top}) { scrolled = [size, top]; }
+  };
+}
+global.innerWidth = global.innerHeight = 100;
+global.NodeFilter = {SHOW_ELEMENT: 1};
+global.getComputedStyle = () => ({overflowY: 'auto'});
+const root = panel(100);
+root.scrollHeight = root.clientHeight;
+const body = {}, small = panel(20), large = panel(60), last = panel(90);
+global.document = {
+  body, scrollingElement: root, elementFromPoint: () => null,
+  querySelector: name => name === 'body' ? body : null,
+  createTreeWalker(element) {
+    assert.equal(element, body);
+    return {nextNode() {
+      ++visited;
+      return visited < 3000 ? small : visited === 3000 ? large : last;
+    }};
+  }
+};
+"""
+scroll_targets += "const scroll = " + raw("kScrollTemplate") + ";\n"
+scroll_targets += r"""
+scroll('down', 2, 60, false);
+assert.equal(visited, 3000);
+assert.deepEqual(scrolled, [60, 120]);
+document.activeElement = small;
+scroll('up', 1, 60, false);
+assert.deepEqual(scrolled, [20, -60]);
+assert.equal(visited, 3000);
+"""
+
 # The ad blocker's cosmetic script is delivered by the native isolated-world agent.
 cosmetics = SRC.parents[3] / "renderer/merlin_adblock/cosmetics.js"
 cases["native cosmetics"] = cosmetics.read_text().replace("MERLIN_PROCEDURAL_RULES", "[]").replace("MERLIN_COLLECT_IDENTIFIERS", "true")
@@ -184,7 +223,8 @@ with tempfile.TemporaryDirectory() as d:
             print(f"{name}: syntax error\n{r.stderr}")
         else:
             print(f"{name}: ok")
-for name, js in [("field safety", field_safety), ("page handles", page_handles)]:
+for name, js in [("field safety", field_safety), ("page handles", page_handles),
+                 ("scroll targets", scroll_targets)]:
     r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
     if r.returncode:
         failed = True
