@@ -4,7 +4,7 @@
 //! shows an empty slot; WebKit tabs and muted or paused ones carry a
 //! badge.
 
-use std::collections::HashMap;
+use crate::image_cache::{ImageCache, retire};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -30,7 +30,7 @@ type ImageKey = (u64, Option<[u8; 4]>);
 
 #[derive(Default)]
 struct Decoded {
-    images: HashMap<ImageKey, Option<Arc<RenderImage>>>,
+    images: ImageCache<ImageKey, CACHE_LIMIT, { 16 * 1024 * 1024 }>,
 }
 
 impl Global for Decoded {}
@@ -66,10 +66,8 @@ fn render_image(url: &str, ink: Option<Rgba>, cx: &mut App) -> Option<Arc<Render
         }
         Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(pixels), 1)))
     });
-    if decoded.images.len() >= CACHE_LIMIT {
-        decoded.images.clear();
-    }
-    decoded.images.insert(key, image.clone());
+    let retired = decoded.images.insert(key, image.clone());
+    retire(retired, cx);
     image
 }
 
