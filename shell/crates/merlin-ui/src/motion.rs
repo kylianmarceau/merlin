@@ -459,6 +459,40 @@ pub fn use_since<K: Clone + PartialEq + 'static>(
     })
 }
 
+/// Keep pending rows interactive only as long as their existing grace
+/// period permits. A single wakeup replaces per-frame polling. Clearing
+/// the pending flag or removing the element drops the timer.
+pub fn use_deadline(
+    id: impl Into<ElementId>,
+    pending: bool,
+    visible: bool,
+    delay: Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let state = window.use_keyed_state(id, cx, |_, _| (None::<Instant>, None::<gpui::Task<()>>));
+    state.update(cx, |(since, timer), cx| {
+        if !pending {
+            *since = None;
+            *timer = None;
+            return false;
+        }
+        let elapsed = since.get_or_insert_with(Instant::now).elapsed();
+        if elapsed >= delay {
+            return true;
+        }
+        if !visible {
+            *timer = None;
+        } else if timer.is_none() {
+            *timer = Some(window.spawn(cx, async move |cx| {
+                cx.background_executor().timer(delay - elapsed).await;
+                let _ = cx.update(|window, _| window.refresh());
+            }));
+        }
+        false
+    })
+}
+
 /// A refused input's shake (`useShake`): its sideways shift and, with
 /// reduced motion, a red flash instead, `elapsed` after the refusal.
 pub fn shake_at(elapsed: Duration, reduce: bool) -> (f64, f64, bool) {

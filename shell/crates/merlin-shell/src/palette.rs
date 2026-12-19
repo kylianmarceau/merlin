@@ -70,14 +70,14 @@ impl Palette {
             match model.snapshot() {
                 Some(snapshot) => {
                     let shown = overlays(snapshot, state.panel, state.popover, state.revealed_prompt_id.as_deref());
-                    let palette = shown.palette.then(|| snapshot.modal.palette.clone()).flatten();
+                    let palette = shown.palette.then(|| snapshot.clone());
                     (palette, shown.panel == Some(Panel::Command))
                 }
                 None => (None, false),
             }
         };
         let height = f32::from(window.viewport_size().height);
-        if let Some(palette) = palette {
+        if let Some(palette) = palette.as_ref().and_then(|s| s.modal.palette.as_ref()) {
             self.command_open = false;
             return Some(self.menu(model, palette, height, window, cx));
         }
@@ -108,7 +108,7 @@ impl Palette {
     fn menu<T>(
         &mut self,
         model: &Entity<WindowModel>,
-        palette: CommandPalette,
+        palette: &CommandPalette,
         height: f32,
         window: &mut Window,
         cx: &mut Context<T>,

@@ -10,7 +10,7 @@ use merlin_theme::Role;
 use merlin_theme::motion::duration;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
-use merlin_ui::motion::use_since;
+use merlin_ui::motion::use_deadline;
 use merlin_ui::overlay::PopupRow;
 use merlin_ui::style::theme;
 
@@ -151,12 +151,14 @@ impl SearchField {
         cx: &mut App,
     ) -> Results<'a> {
         let rows = search_rows(omnibox, &self.typed);
-        let since =
-            use_since(gpui::ElementId::Name(format!("{id}-pending").into()), rows.pending, false, window, cx).unwrap_or_default();
-        let stale = rows.pending && since >= duration::STALE_ROWS;
-        if rows.pending && !rows.items.is_empty() && !stale {
-            window.request_animation_frame();
-        }
+        let stale = use_deadline(
+            gpui::ElementId::Name(format!("{id}-pending").into()),
+            rows.pending,
+            !rows.items.is_empty(),
+            duration::STALE_ROWS,
+            window,
+            cx,
+        );
         Results { items: rows.items, selected: rows.selected(stale), pending: rows.pending, stale }
     }
 

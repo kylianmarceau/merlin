@@ -9,7 +9,7 @@ use merlin_state::omnibox::{SearchOwner, current_suggestions, row_highlighted};
 use merlin_state::store::{AnchorName, Panel};
 use merlin_theme::motion::{curve, duration};
 use merlin_theme::tokens::{geometry, radius, space};
-use merlin_ui::motion::{use_since, use_tween};
+use merlin_ui::motion::{use_deadline, use_tween};
 use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, place_popover};
 use merlin_ui::rows::MenuRow;
 use merlin_ui::style::{pt, theme};
@@ -71,11 +71,7 @@ pub fn suggestions(
     let omnibox = model.read(cx).state().omnibox.clone();
     let pending = current_suggestions(omnibox.as_ref()).is_empty();
     let waiting = pending && !dropdown.items.is_empty();
-    let since = use_since("suggestions-waiting", waiting, false, window, cx).unwrap_or_default();
-    let stale = waiting && since >= duration::STALE_ROWS;
-    if waiting && !stale {
-        window.request_animation_frame();
-    }
+    let stale = use_deadline("suggestions-waiting", waiting, true, duration::STALE_ROWS, window, cx);
     let reduce = theme(cx).reduce_motion;
     let open = dropdown.joined.is_some();
     // It unfolds the first time it opens; later answers change its height at once.
