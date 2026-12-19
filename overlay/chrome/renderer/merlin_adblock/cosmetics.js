@@ -6,10 +6,25 @@
   'use strict';
   const MAX_ROOTS = 512, MAX_SEEN = 8192, MAX_TEXT = 65536;
   const seenClass = new Set(), seenId = new Set();
-  const classes = [], ids = [], roots = [];
-  let walker = null, node = null, ruleIndex = 0, paused = false;
+  const classes = [], ids = [], roots = new Set();
+  let walker = null, node = null, ruleIndex = 0, paused = false, overflow = false;
   function enqueue(root) {
-    if (root && roots.length < MAX_ROOTS) roots.push(root.nodeType === 3 ? root.parentElement : root);
+    if (root?.nodeType === 3) root = root.parentElement;
+    if (!root || roots.has(root) || roots.has(document) || covered(root)) return;
+    if (root === document) {
+      roots.clear();
+      overflow = false;
+    }
+    roots.add(root);
+  }
+  function covered(root) {
+    // Only pending work covers a subtree. A mutation under the active
+    // iterator can be behind its cursor and must get another pass.
+    if (!roots.size) return false;
+    let parent = root.parentNode;
+    for (let depth = 0; parent && depth < 32; ++depth, parent = parent.parentNode)
+      if (roots.has(parent)) return true;
+    return false;
   }
   function identifier(value, seen, queue) {
     if (value && value.length <= 256 && seen.size < MAX_SEEN && !seen.has(value)) {
@@ -73,7 +88,8 @@
         }).slice(0, 64);
       } else { return; }
     }
-    for (const element of new Set(matches)) {
+    if (!matches.length) return;
+    for (const element of matches.length === 1 ? matches : new Set(matches)) {
       if (!element.isConnected) continue;
       const action = rule.action || {type: 'style', arg: 'display:none!important;'};
       if (action.type === 'remove') element.remove();
@@ -114,24 +130,23 @@
   }
   const observer = new MutationObserver(records => {
     for (const change of records) {
-      if (change.type === 'childList') {
+      if (rules.length) {
+        // The parent must be checked for text and child-dependent rules.
+        // Its traversal already includes all newly inserted descendants.
+        enqueue(change.target);
+      } else if (change.type === 'childList') {
         for (const added of change.addedNodes) {
           if (added.nodeType === 1) enqueue(added);
-          else if (rules.length) enqueue(added);
-          if (roots.length === MAX_ROOTS) break;
+          if (roots.size === MAX_ROOTS) break;
         }
-        // Procedural rules can depend on a parent's text or children.
-        if (rules.length) enqueue(change.target);
-      } else if (rules.length) {
-        enqueue(change.target);
       } else {
         collect(change.target);  // class/id change on one element
       }
-      if (roots.length === MAX_ROOTS) break;
+      if (roots.size === MAX_ROOTS) { overflow = true; break; }
     }
     // A pass with nothing queued does nothing (a page's clock rewriting its
     // text, without procedural rules), so it needn't wake the page for one.
-    if (roots.length || classes.length || ids.length || walker || node) schedule();
+    if (roots.size || classes.length || ids.length || walker || node) schedule();
   });
   // Without procedural rules only element additions and class/id changes
   // matter, so ordinary attribute and text churn is not observed at all.
@@ -146,10 +161,13 @@
         if (walker) node = walker.nextNode();
         if (!node) {
           walker = null;
-          const root = roots.shift(); if (!root) break;
-          if (root !== document && !root.isConnected) continue;
-          walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-          node = root.nodeType === 1 ? root : walker.nextNode();
+          const root = roots.values().next().value; if (!root) break;
+          roots.delete(root);
+          if (root !== document && (!root.isConnected || covered(root))) continue;
+          // A procedural rule can remove the current element or an ancestor.
+          // NodeIterator keeps its place across removals and includes the root.
+          walker = document.createNodeIterator(root, NodeFilter.SHOW_ELEMENT);
+          node = walker.nextNode();
           if (!node) continue;
         }
         ruleIndex = 0;
@@ -164,7 +182,7 @@
       const report = JSON.stringify({classes: classes.splice(0), ids: ids.splice(0)});
       globalThis.__merlinAdblockReport?.(report);
     }
-    return !!(node || walker || roots.length);
+    return !!(node || walker || roots.size);
   }
   function pump(deadline) {
     scheduled = false;
@@ -174,9 +192,16 @@
     if (work(budget)) schedule();
   }
   observe(); enqueue(document); schedule();
-  addEventListener('pagehide', () => { paused = true; observer.disconnect(); roots.length = 0; walker = node = null; });
-  addEventListener('pageshow', () => { paused = false; observe(); enqueue(document); schedule(); });
-  globalThis.__merlinAdblockRescan = () => { enqueue(document); schedule(); };
+  addEventListener('pagehide', () => { paused = true; observer.disconnect(); roots.clear(); walker = node = null; });
+  addEventListener('pageshow', () => {
+    if (!paused) return;
+    paused = false; observe(); enqueue(document); schedule();
+  });
+  globalThis.__merlinAdblockRescan = () => {
+    // Generic selectors depend only on class/id names, already observed.
+    // Recover a capped queue, and always recheck path-sensitive rules.
+    if (rules.length || overflow) { enqueue(document); schedule(); }
+  };
   // Diagnostic hook: run one bounded slice now.
   globalThis.__merlinAdblockTick = () => { if (!paused) work(3); };
 })(MERLIN_PROCEDURAL_RULES, MERLIN_COLLECT_IDENTIFIERS);

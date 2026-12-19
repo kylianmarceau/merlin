@@ -206,6 +206,112 @@ assert.equal(visited, 3000);
 cosmetics = SRC.parents[3] / "renderer/merlin_adblock/cosmetics.js"
 cases["native cosmetics"] = cosmetics.read_text().replace("MERLIN_PROCEDURAL_RULES", "[]").replace("MERLIN_COLLECT_IDENTIFIERS", "true")
 
+cosmetic_fixture = r"""
+const assert = require('node:assert/strict');
+const events = {}, idle = [], ids = [], scans = [];
+let notify, visits = 0;
+global.performance = {now: () => 0};
+global.requestIdleCallback = cb => idle.push(cb);
+global.addEventListener = (name, cb) => events[name] = cb;
+global.MutationObserver = class {
+  constructor(cb) { notify = cb; }
+  observe() {}
+  disconnect() {}
+};
+global.__merlinAdblockReport = data => ids.push(...JSON.parse(data).ids);
+global.NodeFilter = {SHOW_ELEMENT: 1};
+global.location = {pathname: '/start', search: ''};
+global.document = {
+  nodeType: 9, children: [],
+  createNodeIterator(root) {
+    scans.push(root);
+    const stack = [root];
+    return {nextNode() {
+      while (stack.length) {
+        const element = stack.pop();
+        for (let i = element.children.length; i--;) stack.push(element.children[i]);
+        if (element.nodeType === 1) return element;
+      }
+      return null;
+    }};
+  }
+};
+function add(parentNode, id = '') {
+  const element = {
+    id, parentNode, nodeType: 1, children: [], classList: [], isConnected: true,
+    matches(selector) { ++visits; return selector === '.ad' && this.ad; },
+    hasAttribute(name) { return name === 'ad' && this.ad; },
+    removeAttribute() { this.ad = false; }
+  };
+  parentNode.children.push(element);
+  return element;
+}
+function insert(target, ...addedNodes) { return {type: 'childList', target, addedNodes}; }
+function flush() {
+  let slices = 0;
+  while (idle.length) {
+    assert.ok(++slices < 100);
+    idle.shift()();
+  }
+}
+const body = add(document);
+"""
+procedural = """[{selector:[{type:'css-selector', arg:'.ad'},
+                            {type:'matches-path', arg:'/feed/'}],
+                  action:{type:'remove-attr', arg:'ad'}}]"""
+cosmetic_scans = cosmetic_fixture + cosmetics.read_text().replace(
+    "MERLIN_PROCEDURAL_RULES", procedural).replace("MERLIN_COLLECT_IDENTIFIERS", "true")
+cosmetic_scans += r"""
+flush();
+events.pageshow();
+flush();
+assert.equal(visits, 1);
+const feed = add(body), card = add(feed), label = add(card, 'label');
+label.ad = true;
+notify([insert(card, label), insert(body, feed), insert(feed, card), insert(body, feed)]);
+flush();
+assert.equal(visits, 5);
+assert.deepEqual(ids, ['label']);
+assert.equal(label.ad, true);
+location.pathname = '/feed';
+__merlinAdblockRescan();
+flush();
+assert.equal(label.ad, false);
+const burst = Array.from({length: 10000}, () => add(feed));
+visits = 0;
+notify(burst.map(row => insert(feed, row)));
+idle.shift()();
+assert.ok(visits > 0 && visits < burst.length);
+burst[0].ad = true;
+notify([{type: 'attributes', target: burst[0]}]);
+flush();
+assert.equal(visits, 10004); // feed + card + label + burst + one revisit
+assert.equal(burst[0].ad, false);
+events.pagehide();
+label.ad = true;
+events.pageshow();
+flush();
+assert.equal(label.ad, false);
+assert.deepEqual(ids, ['label']);
+"""
+cosmetic_ids = cosmetic_fixture + cases["native cosmetics"] + r"""
+flush();
+const item = add(body, 'item'), nested = add(item, 'nested');
+notify([insert(body, item), insert(item, nested)]);
+flush();
+__merlinAdblockRescan();
+flush();
+assert.deepEqual(ids, ['item', 'nested']);
+assert.equal(scans.length, 2);
+const burst = Array.from({length: 513}, (_, i) => add(body, String(i)));
+notify([insert(body, ...burst)]);
+flush();
+assert.equal(ids.length, 514);
+__merlinAdblockRescan();
+flush();
+assert.equal(ids.length, 515);
+"""
+
 failed = False
 with tempfile.TemporaryDirectory() as d:
     for name, js in cases.items():
@@ -224,7 +330,8 @@ with tempfile.TemporaryDirectory() as d:
         else:
             print(f"{name}: ok")
 for name, js in [("field safety", field_safety), ("page handles", page_handles),
-                 ("scroll targets", scroll_targets)]:
+                 ("scroll targets", scroll_targets), ("cosmetic scans", cosmetic_scans),
+                 ("cosmetic identifiers", cosmetic_ids)]:
     r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
     if r.returncode:
         failed = True
