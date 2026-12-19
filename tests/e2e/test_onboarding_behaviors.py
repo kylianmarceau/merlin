@@ -48,6 +48,7 @@ class OnboardingBehaviorTests(unittest.TestCase):
         imported = [t for t in snapshot["tabs"] if "/page?deferred=" in t["url"]]
         self.assertEqual(len(imported), len(rows))
         self.assertTrue(all(t.get("deferredLoad") and not t["loading"] for t in imported))
+        self.assertFalse(any(t["discarded"] for t in imported), "unopened tabs should not show as asleep")
         pinned = [t for t in imported if t["pinned"]]
         self.assertEqual([t["title"] for t in pinned], ["Saved 4"])
         self.assertFalse(server.requests_to("/page?deferred="))

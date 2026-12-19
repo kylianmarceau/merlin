@@ -395,6 +395,7 @@ class PageIdentityTest(WebKitCase):
                                            if t["url"] == url and t["id"] != original), None),
                              "the restored WebKit tab")
         self.assertTrue(restored.get("deferredLoad"), restored)
+        self.assertFalse(restored["discarded"], "restored entries should not show as asleep")
         time.sleep(0.3)  # allow the shell to process the restored set of tabs
         self.assertFalse(self.server.webkit_requests(path))
         reply = self.browser.shell_call("tabs.activate", {"tabId": str(restored["id"])})
