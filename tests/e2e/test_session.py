@@ -81,6 +81,15 @@ class SessionRestoreTest(MerlinTestCase):
         self.assertFalse([p for p in self.browser.cdp.pages() if "session=private" in p["url"]],
                          "a private tab came back")
 
+    def test_native_start_restores_after_quit(self) -> None:
+        self.browser.open("/page?beside=start", "restore.test")
+        self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
+        self.wait(lambda: len(self.browser.tabs()) == 2, "the native start tab")
+        self.browser.restart()
+        self.wait(lambda: len(self.browser.tabs()) == 2, "both restored tabs")
+        self.assertEqual(self.shown()[0], self.server.url("/page?beside=start", "restore.test"))
+        self.assertTrue(self.browser.snapshot()["tabs"][1]["start"])
+
     def test_quitting_restores_the_session(self) -> None:
         urls = self.open_tabs()
         self.browser.restart()
