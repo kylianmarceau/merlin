@@ -73,7 +73,7 @@ fn render_image(url: &str, ink: Option<Rgba>, cx: &mut App) -> Option<Arc<Render
 
 /// A tab's icon in its fixed square (16 pt, 20 pt large), so a title
 /// never moves when the icon arrives.
-#[derive(Debug, IntoElement)]
+#[derive(IntoElement)]
 pub struct Favicon {
     tab: Arc<Tab>,
     /// The icon's data URL, once Chromium has sent it.
@@ -82,11 +82,26 @@ pub struct Favicon {
     large: bool,
     busy: bool,
     badges: bool,
+    on_visible: Option<IconRequest>,
+}
+
+type IconRequest = Box<dyn Fn(&Window, &mut App)>;
+type PageRequest = Box<dyn Fn(&mut App)>;
+
+impl std::fmt::Debug for Favicon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Favicon").field("tab", &self.tab.id).finish_non_exhaustive()
+    }
 }
 
 impl Favicon {
     pub fn new(tab: Arc<Tab>, url: Option<String>, tone: Option<IconTone>) -> Self {
-        Self { tab, url, tone, large: false, busy: false, badges: false }
+        Self { tab, url, tone, large: false, busy: false, badges: false, on_visible: None }
+    }
+
+    pub fn on_visible(mut self, load: impl Fn(&Window, &mut App) + 'static) -> Self {
+        self.on_visible = Some(Box::new(load));
+        self
     }
 
     pub fn large(mut self, large: bool) -> Self {
@@ -114,7 +129,18 @@ impl RenderOnce for Favicon {
         let side = pt(if self.large { geometry::ICON_LARGE } else { geometry::FAVICON });
         let symbol_size = if self.large { IconSize::Regular } else { IconSize::Small };
         let sleeping = self.badges && tab.discarded == Some(true) && !tab.pinned;
-        let slot = div().size(side).flex().items_center().justify_center();
+        let mut slot = div().size(side).flex().items_center().justify_center();
+        if !sleeping
+            && tab.symbol.is_none()
+            && let Some(load) = self.on_visible
+        {
+            slot = slot.on_children_prepainted(move |children, window, cx| {
+                let viewport = window.content_mask().bounds.dilate(side);
+                if children.first().is_some_and(|bounds| viewport.intersects(bounds)) {
+                    load(window, cx);
+                }
+            });
+        }
         let face = if sleeping {
             slot.radius(Radius::Xs).fill(Role::IconDisabled, &theme).into_any_element()
         } else if let Some(symbol) = tab.symbol.clone() {
@@ -167,7 +193,7 @@ impl RenderOnce for Favicon {
 pub struct PageIcon {
     url: Option<String>,
     tone: Option<IconTone>,
-    on_visible: Option<Box<dyn Fn(&mut App)>>,
+    on_visible: Option<PageRequest>,
 }
 
 impl std::fmt::Debug for PageIcon {

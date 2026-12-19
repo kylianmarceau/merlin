@@ -19,7 +19,6 @@ use merlin_state::visible_rows::{Slot, visible_rows};
 use merlin_theme::Role;
 use merlin_theme::tokens::{geometry, opacity};
 use merlin_ui::button::{IconButton, IconButtonSize};
-use merlin_ui::favicon::Favicon;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::use_eased;
@@ -58,11 +57,7 @@ pub fn tab_row(
     let reduce = theme.reduce_motion;
     let wash = use_eased((id.clone(), "wash"), !active && (hovered || place.lifted), reduce, window, cx);
     let title = tab_title(tab, "New Tab");
-    let (url, tone) = {
-        let state = model.read(cx).state();
-        let key = tab.favicon.as_deref().unwrap_or_default();
-        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-    };
+    let favicon = crate::actions::tab_icon(model, tab, cx);
     let muted = tab.muted == Some(true);
     let sound = (tab.audible && !muted) || (muted && hovered);
     let cover = || div().absolute().inset_0().radius(Radius::Row);
@@ -86,7 +81,7 @@ pub fn tab_row(
                 cx.notify();
             });
         })
-        .child(Favicon::new(tab.clone(), url, tone).busy(tab.loading && !active).badges(true))
+        .child(favicon.busy(tab.loading && !active).badges(true))
         .child(
             div()
                 .flex_1()

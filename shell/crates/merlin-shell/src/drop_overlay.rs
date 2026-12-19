@@ -18,7 +18,6 @@ use merlin_state::tab_drag::{
 use merlin_theme::Role;
 use merlin_theme::motion::{duration, presence, spring};
 use merlin_theme::tokens::{geometry, radius, space};
-use merlin_ui::favicon::Favicon;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::motion::{use_eased, use_presence, use_spring};
 use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, color, pt, text, theme};
@@ -122,11 +121,7 @@ fn drag_card(
     cx: &mut App,
 ) -> AnyElement {
     let theme = theme(cx);
-    let (url, tone) = {
-        let state = model.read(cx).state();
-        let key = tab.favicon.as_deref().unwrap_or_default();
-        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-    };
+    let favicon = crate::actions::tab_icon(model, tab, cx);
     let sign = outcome.map(|outcome| match outcome {
         DropOutcome::Split(_) => ("rectangle.split.2x1", Role::DropZoneActiveText),
         DropOutcome::Window => ("arrow.up.forward.app", Role::IconSecondary),
@@ -147,7 +142,7 @@ fn drag_card(
                 .max_w(pt(geometry::TAB_DRAG_CARD_MAX))
                 .px(pt(space::MD))
                 .h(pt(geometry::CONTROL + space::XS))
-                .child(Favicon::new(tab.clone(), url, tone))
+                .child(favicon)
                 .child(
                     text(tab_title(tab, "New Tab"), TextVariant::Body, None, &theme)
                         .weight(Weight::Medium)

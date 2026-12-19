@@ -26,7 +26,6 @@ use merlin_theme::motion::spring;
 use merlin_theme::tokens::{geometry, radius};
 use merlin_theme::{Mode, Role, Theme};
 use merlin_ui::button::frame_probe;
-use merlin_ui::favicon::Favicon;
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::{use_arrival, use_spring};
 use merlin_ui::popover::{Frame, Placement, Popover};
@@ -219,11 +218,7 @@ fn cell(
 /// with its icon.
 fn incoming_tile(model: &Entity<WindowModel>, tab: &Arc<Tab>, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
-    let (url, tone) = {
-        let state = model.read(cx).state();
-        let key = tab.favicon.as_deref().unwrap_or_default();
-        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-    };
+    let favicon = crate::actions::tab_icon(model, tab, cx);
     div()
         .size_full()
         .radius(Radius::Tile)
@@ -234,7 +229,7 @@ fn incoming_tile(model: &Entity<WindowModel>, tab: &Arc<Tab>, cx: &mut App) -> A
         .flex()
         .items_center()
         .justify_center()
-        .child(Favicon::new(tab.clone(), url, tone).large(true))
+        .child(favicon.large(true))
         .into_any_element()
 }
 
@@ -333,11 +328,7 @@ fn favourite_tile(
     let id = ElementId::from(SharedString::from(format!("favourite-{}", tab.id)));
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
-    let (url, tone) = {
-        let state = model.read(cx).state();
-        let key = tab.favicon.as_deref().unwrap_or_default();
-        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-    };
+    let favicon = crate::actions::tab_icon(model, tab, cx);
     let unread = unread_in(Some(&tab.title));
     let (press, tab_id) = (model.clone(), tab.id.clone());
     let (lift, lift_id) = (model.clone(), tab.id.clone());
@@ -369,7 +360,7 @@ fn favourite_tile(
         .child(
             div()
                 .relative()
-                .child(Favicon::new(tab.clone(), url, tone).large(true).busy(tab.loading && !active).badges(true))
+                .child(favicon.large(true).busy(tab.loading && !active).badges(true))
                 .children(unread.map(|unread| unread_badge(unread, geometry::ICON_LARGE, &theme))),
         )
         // A tile that has left its pinned page says so with a dot under the icon.
@@ -433,15 +424,8 @@ fn folder_tile(
     let counts: Vec<Option<Unread>> = tabs.iter().map(|t| unread_in(Some(&t.title))).collect();
     let total: u32 = counts.iter().map(|u| if let Some(Unread::Count(n)) = u { *n } else { 0 }).sum();
     let unread = if total > 0 { Some(Unread::Count(total)) } else { counts.contains(&Some(Unread::Dot)).then_some(Unread::Dot) };
-    let icons: Vec<AnyElement> = tabs
-        .iter()
-        .take(4)
-        .map(|tab| {
-            let state = model.read(cx).state();
-            let key = tab.favicon.as_deref().unwrap_or_default();
-            Favicon::new(tab.clone(), state.favicons.get(key).cloned(), state.icon_tones.get(key).copied()).into_any_element()
-        })
-        .collect();
+    let icons: Vec<AnyElement> =
+        tabs.iter().take(4).map(|tab| crate::actions::tab_icon(model, tab, cx).into_any_element()).collect();
     let tile = div()
         .id(element_id)
         .relative()

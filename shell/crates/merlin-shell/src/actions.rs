@@ -248,6 +248,71 @@ impl WindowModel {
     }
 }
 
+/// Cap synchronous PNG reads. A successful lookup redraws the visible
+/// rows, which put the next batch in line. Scrolling past hundreds of
+/// tabs therefore never creates a backlog of off-screen work.
+const ICONS_PER_FRAME: usize = 6;
+
+#[derive(Default)]
+pub(crate) struct VisibleIcons(Vec<(String, String)>);
+
+impl VisibleIcons {
+    /// True only when this window needs to schedule its first callback.
+    fn request(&mut self, tab: &str, key: &str) -> bool {
+        if self.0.len() >= ICONS_PER_FRAME || self.0.iter().any(|(_, k)| k == key) {
+            return false;
+        }
+        self.0.push((tab.into(), key.into()));
+        self.0.len() == 1
+    }
+}
+
+pub(crate) fn tab_icon(
+    model: &gpui::Entity<WindowModel>,
+    tab: &std::sync::Arc<merlin_protocol::Tab>,
+    cx: &gpui::App,
+) -> merlin_ui::favicon::Favicon {
+    let state = model.read(cx).state();
+    let key = tab.favicon.as_deref().unwrap_or_default();
+    let url = state.favicons.get(key);
+    let icon = merlin_ui::favicon::Favicon::new(tab.clone(), url.cloned(), state.icon_tones.get(key).copied());
+    if url.is_some() || !merlin_state::favicon::loads_from_chromium(key) {
+        return icon;
+    }
+    let (model, tab, key) = (model.downgrade(), tab.id.clone(), key.to_owned());
+    icon.on_visible(move |window, cx| {
+        if model.update(cx, |m, _| m.visible_icons.request(&tab, &key)).unwrap_or(false) {
+            let model = model.clone();
+            window.on_next_frame(move |_, cx| {
+                let _ = model.update(cx, |model, cx| {
+                    for (id, key) in std::mem::take(&mut model.visible_icons.0) {
+                        model.load_favicon(&id, &key, cx);
+                    }
+                });
+            });
+        }
+    })
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::{ICONS_PER_FRAME, VisibleIcons};
+
+    #[test]
+    fn only_a_bounded_batch_of_unique_icons_wakes_the_window_once() {
+        let mut batch = VisibleIcons::default();
+        assert!(batch.request("1", "same"));
+        assert!(!batch.request("2", "same"));
+        for i in 0..500 {
+            assert!(!batch.request("3", &i.to_string()));
+        }
+        assert_eq!(batch.0.len(), ICONS_PER_FRAME);
+        assert_eq!(batch.0[1].1, "0");
+        batch.0.clear();
+        assert!(batch.request("3", "next"));
+    }
+}
+
 impl WindowModel {
     /// Asks Chromium for a tab's icon once, and learns whether it is all
     /// one dark or light colour.

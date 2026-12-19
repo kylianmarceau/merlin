@@ -66,6 +66,7 @@ pub fn overlay(
     switcher: &TabSwitcher,
     grid: Grid,
     images: &HashMap<String, Option<Arc<RenderImage>>>,
+    favicon: impl Fn(&Arc<merlin_protocol::Tab>) -> Favicon,
     choose: impl Fn(Option<usize>, &mut App) + Clone + 'static,
     theme: &Theme,
 ) -> AnyElement {
@@ -87,8 +88,7 @@ pub fn overlay(
             let Some(tab) = state.all_tabs.iter().find(|t| t.id == *id) else { continue };
             let index = grid.shown.start + row * grid.columns + col;
             let selected = switcher.selected as usize == index;
-            let key = tab.favicon.as_deref().unwrap_or_default();
-            let icon = || Favicon::new(tab.clone(), state.favicons.get(key).cloned(), state.icon_tones.get(key).copied());
+            let icon = || favicon(tab);
             let preview = match images.get(id) {
                 Some(Some(image)) => {
                     img(ImageSource::Render(image.clone())).size_full().object_fit(ObjectFit::Cover).into_any_element()

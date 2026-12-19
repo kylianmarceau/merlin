@@ -17,7 +17,6 @@ use merlin_theme::chrome::GlassState;
 use merlin_theme::motion::presence;
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::{IconButton, IconButtonSize};
-use merlin_ui::favicon::Favicon;
 use merlin_ui::motion::{use_eased, use_latest, use_presence};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, theme};
 use merlin_ui::surface::{CONTROL_GLASS_STRENGTH, Panel, glass_fill};
@@ -61,11 +60,7 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
     let playing = media_playing(tab);
     let artist = media.as_ref().filter(|m| !m.artist.is_empty()).map(|m| format!(", {}", m.artist)).unwrap_or_default();
     let label = format!("{title}{artist}, {} in {page}. Go to tab", if playing { "playing" } else { "paused" });
-    let (icon_url, tone) = {
-        let state = model.read(cx).state();
-        let key = tab.favicon.as_deref().unwrap_or_default();
-        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-    };
+    let favicon = crate::actions::tab_icon(model, tab, cx);
     let back = model.clone();
     let tab_id = tab.id.clone();
     let pressed = merlin_ui::style::color(theme.colors.get(Role::TabPressed));
@@ -83,7 +78,7 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
         .py(pt(Space::Xs.value()))
         .radius(Radius::Row)
         .active(move |row| row.bg(pressed))
-        .child(Favicon::new(tab.clone(), icon_url, tone))
+        .child(favicon)
         .child(
             div()
                 .flex_1()

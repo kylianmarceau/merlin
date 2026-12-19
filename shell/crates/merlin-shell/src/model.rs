@@ -27,6 +27,8 @@ pub struct WindowModel {
     finishing_timer: Option<gpui::Task<()>>,
     /// Icons asked of Chromium and not yet answered, by key.
     pub(crate) favicon_loads: std::collections::HashSet<String>,
+    /// Only missing tab icons in the current viewport are queued.
+    pub(crate) visible_icons: crate::actions::VisibleIcons,
     /// When tabs' hover cards open and close.
     pub(crate) cards: crate::hover_card::CardGate,
     pub(crate) card_timer: Option<gpui::Task<()>>,
@@ -72,6 +74,7 @@ impl WindowModel {
                 store: BrowserStore::new(window_id),
                 last_closed: None,
                 favicon_loads: std::collections::HashSet::new(),
+                visible_icons: Default::default(),
                 downloads_finishing: false,
                 downloads_running: 0,
                 finishing_timer: None,
@@ -132,16 +135,6 @@ impl WindowModel {
         cx.notify();
     }
 
-    /// Asks for the icons of tabs whose icon the window hasn't got.
-    fn load_missing_favicons(&mut self, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.snapshot().cloned() else { return };
-        for tab in &snapshot.tabs {
-            if let Some(key) = &tab.favicon {
-                self.load_favicon(&tab.id, key, cx);
-            }
-        }
-    }
-
     /// Shows the engine's snapshot again with the window's own overlays
     /// (tab names and symbols, WebKit's pages).
     pub fn refresh_overlay(&mut self, prefs: &merlin_state::ShellPrefs, cx: &mut Context<Self>) {
@@ -166,7 +159,6 @@ impl WindowModel {
                 self.finish_joining(cx);
                 if accepted {
                     crate::webkit::reconcile(self, cx);
-                    self.load_missing_favicons(cx);
                     self.follow_downloads(cx);
                     self.drop_lost_card(cx);
                 }
@@ -221,7 +213,6 @@ impl WindowModel {
         }
         self.sync_spaces(cx);
         self.finish_joining(cx);
-        self.load_missing_favicons(cx);
         self.follow_downloads(cx);
         self.drop_lost_card(cx);
     }
