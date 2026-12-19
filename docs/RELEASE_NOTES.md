@@ -1,3 +1,38 @@
+## Merlin 0.6.11
+
+**Open more tabs with less memory.** New Start tabs use Merlin’s native
+interface without loading an empty webpage. When you type an address,
+Merlin starts preparing that tab to load the page.
+
+* **Resume a session.** With Memory Saver on, Merlin prioritizes the
+  active page and leaves most background pages unloaded. Imported tabs
+  also wait until you visit them. The first visit may take longer
+  because the page may need to load from the network.
+* **Switch tabs and Spaces.** Merlin updates only the tab rows that
+  changed and releases graphics resources from hidden windows. It
+  keeps recently visited pages available longer under memory pressure.
+* **Browse large libraries.** Downloads load in batches. History,
+  bookmarks and tab icons do less work for items outside the window.
+* **Choose a Start page.** Echo, Keycap, Merlin 98 and Signal now follow
+  the light or dark appearance, including their previews in
+  **Settings › Appearance › New Tab design**.
+
+See the [performance measurements](https://github.com/kylianmarceau/merlin/blob/v0.6.11/docs/gpui/runtime-measurements.md)
+for test conditions and tradeoffs. These results compare development builds
+before and after the optimizations.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.10, open **Settings › General › Check Now** and choose
+**Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/main/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.10
 
 **Adjust how much of the page shows through dropdowns.** On macOS 26
