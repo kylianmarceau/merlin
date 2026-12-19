@@ -9,6 +9,7 @@
 //! Page content is untrusted: everything is bounded on the way in, link
 //! targets are limited to web and mail URLs, and nothing here is persisted.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 /// Most blocks kept from one page.
@@ -311,13 +312,14 @@ impl PageDocument {
 
     /// Links in page order, each URL once: (text, url).
     pub fn links(&self) -> Vec<(String, String)> {
+        let mut seen = HashSet::new();
         let mut out: Vec<(String, String)> = Vec::new();
         for b in &self.blocks {
             for s in &b.spans {
                 if s.kind != SpanKind::Link || s.href.is_empty() {
                     continue;
                 }
-                if out.iter().any(|(_, u)| *u == s.href) {
+                if !seen.insert(s.href.as_str()) {
                     continue;
                 }
                 let text = one_line(&slice_chars(&b.text, s.start, s.end), 200);
