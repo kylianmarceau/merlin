@@ -40,6 +40,31 @@ class TabsTest(MerlinTestCase):
         self.assertEqual((tab["id"], tab["url"]), (starts[0]["id"], url))
         self.assertFalse(tab["canGoBack"])
 
+    def test_address_draft_on_start_does_not_commit_a_navigation(self) -> None:
+        self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
+        start = self.browser.snapshot()["tabs"][-1]
+        self.assertTrue(start["start"])
+        for i, text in enumerate(("", "fi", "field notes", "example.test/")):
+            reply = self.browser.shell_call("omnibox.query", {
+                "queryId": f"draft{i}", "text": text, "preventInline": True,
+            })
+            self.assertTrue(reply["ok"], reply)
+        self.assertTrue(self.browser.shell_call("omnibox.stop")["ok"])
+        draft = self.browser.snapshot()["tabs"][-1]
+        self.assertEqual((draft["id"], draft["url"]), (start["id"], "about:blank"))
+        self.assertTrue(draft["start"])
+        self.assertFalse(draft["canGoBack"])
+
+        url = self.server.url("/doc?typed")
+        query = {"queryId": "typed", "text": url}
+        self.assertTrue(self.browser.shell_call("omnibox.query", {**query, "preventInline": True})["ok"])
+        self.assertTrue(self.browser.shell_call("omnibox.enter", {**query, "newTab": False})["ok"])
+        self.wait(lambda: self.browser.active_tab()["url"] == url, "the typed destination")
+        self.wait(lambda: not self.browser.snapshot()["tabs"][-1]["start"], "first paint")
+        page = self.browser.snapshot()["tabs"][-1]
+        self.assertEqual(page["id"], start["id"])
+        self.assertFalse(page["canGoBack"])
+
     def test_d_closes_the_tab_and_u_reopens_it(self) -> None:
         page = self.server.url("/page")
         doc = self.server.url("/doc")
