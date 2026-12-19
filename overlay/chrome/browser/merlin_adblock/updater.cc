@@ -214,8 +214,14 @@ void Updater::Next() {
         base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
             base::BindOnce(
-                [](Bundle bundle) { return SaveBundleCache(bundle); },
-                std::move(bundle)),
+                [](Bundle bundle, base::FilePath packaged) {
+                  // A fresh profile may have loaded the packaged default
+                  // without writing an engine file. Keep its first successful
+                  // refresh's metadata even if no list contents changed.
+                  TryPackagedEngine(packaged, &bundle);
+                  return SaveBundleCache(bundle);
+                },
+                std::move(bundle), PackagedEnginePath()),
             base::BindOnce(
                 [](base::WeakPtr<Updater> self, bool ok) {
                   if (self)

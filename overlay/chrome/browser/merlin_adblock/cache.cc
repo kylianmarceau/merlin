@@ -19,8 +19,13 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
+#include "build/build_config.h"
 #include "components/merlin_adblock/resources/bundled_data.h"
 #include "crypto/hash.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "base/apple/bundle_locations.h"
+#endif
 
 namespace merlin_adblock {
 namespace {
@@ -225,6 +230,47 @@ std::map<std::string, std::string> ReadListsFile(const base::FilePath& path) {
   return texts;
 }
 }  // namespace
+
+base::FilePath PackagedEnginePath() {
+#if BUILDFLAG(IS_MAC)
+  auto app = base::apple::OuterBundlePath();
+  if (app.MatchesExtension(FILE_PATH_LITERAL(".app"))) {
+    return app.AppendASCII("Contents")
+        .AppendASCII("Resources")
+        .AppendASCII("MerlinAdblock.bin");
+  }
+#endif
+  return {};
+}
+
+void TryPackagedEngine(const base::FilePath& path, Bundle* bundle) {
+  if (path.empty() || bundle->from_cache || !bundle->cache.empty() ||
+      bundle->sources.empty() || !IsDigest(bundle->key))
+    return;
+  // The app snapshot contains no profile metadata. Check the versioned
+  // manifest identity before reading the body for a custom list selection.
+  constexpr size_t kHeader = kPrefix + crypto::hash::kSha256Size;
+  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  base::File::Info info;
+  std::array<uint8_t, crypto::hash::kSha256Size> key;
+  if (!file.IsValid() || !file.GetInfo(&info) ||
+      info.size <= static_cast<int64_t>(kHeader) ||
+      info.size > static_cast<int64_t>(kMaxCacheBytes) ||
+      !file.ReadAndCheck(kPrefix, key) ||
+      base::ToLowerASCII(base::HexEncode(key)) != bundle->key)
+    return;
+  std::string bytes(static_cast<size_t>(info.size), '\0');
+  if (!file.ReadAndCheck(0, base::as_writable_byte_span(bytes)) ||
+      !Valid(bytes, "MAP1") ||
+      base::as_byte_span(bytes).subspan(kPrefix, key.size()) != base::span(key))
+    return;
+  // InstallCached still validates the inner identity, format, checksums and
+  // FlatBuffers. Failure there takes the same rebuild path as a profile miss.
+  bytes.erase(0, kHeader);
+  bundle->cache = std::move(bytes);
+  bundle->cache_key = bundle->key;
+  bundle->from_cache = true;
+}
 
 base::FilePath ListsPath(const base::FilePath& engine_path) {
   return engine_path.empty() ? base::FilePath()

@@ -62,6 +62,10 @@ gn gen "$OUT"
 autoninja -C "$OUT" chrome
 
 cd "$ROOT"
+# Precompile the default snapshot for fresh profiles. Updated lists and
+# custom selections still use the normal per-profile engine cache.
+cargo run --release --locked -p merlin_adblock_core --example precompile -- \
+  "$SRC/$OUT/Merlin.app/Contents/Resources/MerlinAdblock.bin"
 # What the engine was built from, checked by assembly (scripts/lib/build_stamp.py).
 python3 scripts/stamp_build.py engine "$SRC/$OUT/Merlin.app" --since "$snapshot"
 OUT="$OUT" scripts/licenses.sh

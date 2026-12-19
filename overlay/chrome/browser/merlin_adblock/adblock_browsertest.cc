@@ -785,6 +785,61 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
+                       PackagedDefaultRequiresExactIdentityAndProfileMiss) {
+  base::ScopedAllowBlockingForTesting allow;
+  base::ScopedTempDir directory;
+  ASSERT_TRUE(directory.CreateUniqueTempDir());
+  const auto app = directory.GetPath().AppendASCII("MerlinAdblock.bin");
+  const auto profile = directory.GetPath().AppendASCII("current");
+  auto fresh = LoadBundle(profile, profile, service()->Groups());
+  ASSERT_FALSE(fresh.from_cache);
+  std::string payload, checksum;
+  ASSERT_TRUE(base::HexStringToString(fresh.key, &payload));
+  payload += "serialized engine";
+  ASSERT_TRUE(base::HexStringToString(TextDigest(payload), &checksum));
+  auto bytes = "MAP1" + checksum + payload;
+  ASSERT_TRUE(base::WriteFile(app, bytes));
+
+  auto custom = LoadBundle({}, {}, {"brave"});
+  TryPackagedEngine(app, &custom);
+  EXPECT_FALSE(custom.from_cache);
+  auto changed = fresh;
+  changed.sources.front().permissions ^= 1;
+  changed = IdentifyBundle(std::move(changed));
+  TryPackagedEngine(app, &changed);
+  EXPECT_FALSE(changed.from_cache);
+  auto resources = fresh;
+  resources.resources += " ";
+  resources = IdentifyBundle(std::move(resources));
+  TryPackagedEngine(app, &resources);
+  EXPECT_FALSE(resources.from_cache);
+
+  auto match = fresh;
+  TryPackagedEngine(app, &match);
+  EXPECT_TRUE(match.from_cache);
+  EXPECT_EQ(match.cache_key, match.key);
+  EXPECT_EQ(match.cache, "serialized engine");
+  EXPECT_FALSE(AllTextsLoaded(match.sources));
+  EXPECT_FALSE(base::PathExists(profile));
+  match.cache = "profile engine";
+  ASSERT_TRUE(SaveBundleCache(match));
+  auto existing = LoadBundle(profile, profile, service()->Groups());
+  TryPackagedEngine(app, &existing);
+  EXPECT_EQ(existing.cache, "profile engine");
+  auto metadata = LoadBundle(profile, profile, service()->Groups(), false);
+  TryPackagedEngine(app, &metadata);
+  EXPECT_TRUE(metadata.cache.empty());
+
+  bytes.back() ^= 1;
+  ASSERT_TRUE(base::WriteFile(app, bytes));
+  TryPackagedEngine(app, &fresh);
+  EXPECT_FALSE(fresh.from_cache);
+  ASSERT_TRUE(base::WriteFile(app, "MAP1"));
+  TryPackagedEngine(app, &fresh);
+  EXPECT_FALSE(fresh.from_cache);
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                        OfflineCacheIntegrityAndPreviousSnapshotRecovery) {
   EXPECT_EQ(48u, SourceExpiryHours("! Expires: 2 days\n", 6));
   EXPECT_EQ(1u, SourceExpiryHours("! Expires: 1 hour\r\n", 6));

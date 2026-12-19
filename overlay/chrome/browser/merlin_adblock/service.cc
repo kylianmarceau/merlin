@@ -240,8 +240,15 @@ void Service::Initialize() {
   auto write_cache = profile_->IsOffTheRecord() ? base::FilePath() : read_cache;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
-      base::BindOnce(&LoadBundle, read_cache, write_cache, Groups(),
-                     /*with_engine=*/true),
+      base::BindOnce(
+          [](base::FilePath read, base::FilePath write,
+             std::vector<std::string> groups, base::FilePath packaged) {
+            auto bundle = LoadBundle(std::move(read), std::move(write),
+                                     std::move(groups));
+            TryPackagedEngine(packaged, &bundle);
+            return bundle;
+          },
+          read_cache, write_cache, Groups(), PackagedEnginePath()),
       base::BindOnce(
           [](base::WeakPtr<Service> self, uint64_t configuration,
              Bundle bundle) {
