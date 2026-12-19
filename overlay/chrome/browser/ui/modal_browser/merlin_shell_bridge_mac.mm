@@ -257,19 +257,24 @@ struct ShellPrompt {
   modal_browser::ShellPromptReply draft;
   base::TimeTicks shown;
 };
-constexpr std::pair<std::string_view, std::string_view> kSetupFavoriteSites[] = {
-  {"gmail", "https://mail.google.com/"},
-  {"calendar", "https://calendar.google.com/"},
-  {"slack", "https://app.slack.com/"},
-  {"notion", "https://www.notion.so/"},
-  {"figma", "https://www.figma.com/"},
-  {"github", "https://github.com/"},
-  {"linear", "https://linear.app/"},
-  {"docs", "https://docs.google.com/"},
-  {"drive", "https://drive.google.com/"},
-  {"outlook", "https://outlook.office.com/mail/"},
-  {"youtube", "https://www.youtube.com/"},
-  {"spotify", "https://open.spotify.com/"},
+struct SetupFavorite {
+  std::string_view id;
+  const char16_t* title;
+  std::string_view site;
+};
+constexpr SetupFavorite kSetupFavoriteSites[] = {
+  {"gmail", u"Gmail", "https://mail.google.com/"},
+  {"calendar", u"Calendar", "https://calendar.google.com/"},
+  {"slack", u"Slack", "https://app.slack.com/"},
+  {"notion", u"Notion", "https://www.notion.so/"},
+  {"figma", u"Figma", "https://www.figma.com/"},
+  {"github", u"GitHub", "https://github.com/"},
+  {"linear", u"Linear", "https://linear.app/"},
+  {"docs", u"Docs", "https://docs.google.com/"},
+  {"drive", u"Drive", "https://drive.google.com/"},
+  {"outlook", u"Outlook", "https://outlook.office.com/mail/"},
+  {"youtube", u"YouTube", "https://www.youtube.com/"},
+  {"spotify", u"Spotify", "https://open.spotify.com/"},
 };
 
 bool SetupFlag(NSString* key) {
@@ -280,23 +285,29 @@ void AddSetupFavorites(BrowserWindowInterface* browser, const List* ids) {
   if (!ids || ids->empty())
     return;
   auto* strip = browser->GetTabStripModel();
-  for (const auto& [id, site] : kSetupFavoriteSites) {
+  for (const auto& [id, title, site] : kSetupFavoriteSites) {
     if (!std::ranges::any_of(*ids, [id](const base::Value& v) { return v.is_string() && v.GetString() == id; }))
       continue;
     const GURL url(site);
-    bool already_pinned = false;
+    int existing = TabStripModel::kNoTab;
     for (int i = 0; i < strip->count(); ++i) {
-      if (!strip->IsTabPinned(i))
-        continue;
-      auto* contents = strip->GetWebContentsAt(i);
-      if (contents->GetVisibleURL() == url ||
-          contents->GetVisibleURL().host() == url.host()) {
-        already_pinned = true;
+      const auto& current = strip->GetWebContentsAt(i)->GetVisibleURL();
+      if (strip->IsTabPinned(i) && current.host() == url.host()) {
+        existing = i;
+        break;
+      }
+      // Reuse an exact imported or live match without breaking up groups
+      // or splits. The tab keeps its history, page state and selection.
+      if (current == url && !strip->GetTabGroupForTab(i) && !strip->GetSplitForTab(i)) {
+        existing = i;
         break;
       }
     }
-    if (!already_pinned)
-      chrome::AddTabAt(browser, url, -1, false, std::nullopt, /*pinned=*/true);
+    if (existing == TabStripModel::kNoTab) {
+      modal_browser::AddDeferredTab(browser, url, title, /*pinned=*/true);
+    } else if (!strip->IsTabPinned(existing)) {
+      strip->SetTabPinned(existing, true);
+    }
   }
 }
 

@@ -234,6 +234,11 @@ class WelcomeTests(unittest.TestCase):
             return [tab for tab in browser.tabs() if tab.get("pinned") and tab["url"].startswith("https://github.com/")]
         wait_until(github_pins, message="catalog pin")
         self.assertEqual(len(github_pins()), 1)
+        favorite = next(t for t in browser.snapshot()["tabs"] if t["url"] == "https://github.com/")
+        self.assertTrue(favorite["pinned"])
+        self.assertTrue(favorite.get("deferredLoad"))
+        self.assertEqual(favorite["title"], "GitHub")
+        self.assertFalse(favorite["loading"])
         browser.restart()
         self.stage(browser, "")
         wait_until(github_pins, message="catalog pin restored")
