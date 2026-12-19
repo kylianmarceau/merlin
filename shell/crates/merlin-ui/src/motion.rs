@@ -459,6 +459,40 @@ pub fn use_since<K: Clone + PartialEq + 'static>(
     })
 }
 
+/// Keep pending rows interactive only as long as their existing grace
+/// period permits. A single wakeup replaces per-frame polling. Clearing
+/// the pending flag or removing the element drops the timer.
+pub fn use_deadline(
+    id: impl Into<ElementId>,
+    pending: bool,
+    visible: bool,
+    delay: Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let state = window.use_keyed_state(id, cx, |_, _| (None::<Instant>, None::<gpui::Task<()>>));
+    state.update(cx, |(since, timer), cx| {
+        if !pending {
+            *since = None;
+            *timer = None;
+            return false;
+        }
+        let elapsed = since.get_or_insert_with(Instant::now).elapsed();
+        if elapsed >= delay {
+            return true;
+        }
+        if !visible {
+            *timer = None;
+        } else if timer.is_none() {
+            *timer = Some(window.spawn(cx, async move |cx| {
+                cx.background_executor().timer(delay - elapsed).await;
+                let _ = cx.update(|window, _| window.refresh());
+            }));
+        }
+        false
+    })
+}
+
 /// A refused input's shake (`useShake`): its sideways shift and, with
 /// reduced motion, a red flash instead, `elapsed` after the refusal.
 pub fn shake_at(elapsed: Duration, reduce: bool) -> (f64, f64, bool) {
@@ -540,8 +574,7 @@ impl LoadingPhase {
         use merlin_theme::motion::Curve::{CubicOut, QuadIn};
         let hidden = LoadingBar { fill: 0.0, opacity: 0.0, comet: 0.0 };
         match self {
-            Self::Hidden => (hidden, false),
-            Self::Waiting(since) => (hidden, now.saturating_duration_since(since) < duration::LOAD_DELAY),
+            Self::Hidden | Self::Waiting(_) => (hidden, false),
             Self::Loading(since) => {
                 if reduce {
                     return (LoadingBar { fill: 0.32, opacity: 1.0, comet: 0.0 }, false);
@@ -591,16 +624,30 @@ impl LoadingPhase {
 
 /// The loading bar for a field under `id`.
 pub fn use_loading_bar(id: impl Into<ElementId>, loading: bool, reduce: bool, window: &mut Window, cx: &mut App) -> LoadingBar {
-    let state = window.use_keyed_state(id, cx, |_, _| LoadingPhase::Hidden);
+    let state = window.use_keyed_state(id, cx, |_, _| (LoadingPhase::Hidden, None::<gpui::Task<()>>));
     let now = Instant::now();
-    let (bar, moving) = state.update(cx, |phase, _| {
+    let (bar, moving) = state.update(cx, |(phase, timer), cx| {
         *phase = phase.next(loading, now, reduce);
+        // Wake once at the reveal deadline. Dropping this element or
+        // finishing a quick navigation cancels the outstanding wake.
+        if let LoadingPhase::Waiting(since) = *phase {
+            if timer.is_none() {
+                let deadline = since + duration::LOAD_DELAY;
+                *timer = Some(window.spawn(cx, async move |cx| {
+                    cx.background_executor().timer(deadline.saturating_duration_since(Instant::now())).await;
+                    let _ = cx.update(|window, _| window.refresh());
+                }));
+            }
+        } else {
+            *timer = None;
+        }
         let (bar, moving) = phase.sample(now, reduce);
         if !moving && matches!(phase, LoadingPhase::Finishing(..)) {
             *phase = LoadingPhase::Hidden;
         }
         (bar, moving)
     });
+    // Load completion comes from the tab model even when the bar is at rest.
     if moving {
         window.request_animation_frame();
     }
@@ -707,6 +754,22 @@ mod tests {
         assert_eq!(shake_at(duration::SHAKE, false), (0.0, 0.0, true));
         let (x, flash, _) = shake_at(duration::FAST, true);
         assert_eq!((x, flash), (0.0, 1.0));
+    }
+
+    #[test]
+    fn stalled_and_reduced_motion_loads_rest_until_the_model_changes() {
+        let start = Instant::now();
+        let waiting = LoadingPhase::Hidden.next(true, start, false);
+        assert!(!waiting.sample(start, false).1);
+        let shown = start + duration::LOAD_DELAY;
+        let loading = waiting.next(true, shown, false);
+        assert!(!loading.sample(shown, true).1);
+        assert_eq!(loading.next(false, shown, true), LoadingPhase::Hidden);
+        let stalled = shown + duration::LOAD_START + duration::LOAD_CREEP;
+        assert!(!loading.sample(stalled, false).1);
+        let finish = loading.next(false, stalled, false);
+        assert!(finish.sample(stalled, false).1);
+        assert!(matches!(finish.next(true, stalled, false), LoadingPhase::Loading(_)));
     }
 
     #[test]

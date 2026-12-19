@@ -120,6 +120,28 @@ fn script_links_never_become_links() {
 }
 
 #[test]
+fn links_keep_the_first_label_and_page_order_in_large_documents() {
+    let mut blocks = Vec::new();
+    for i in 0..5000 {
+        let mut item = block(BlockKind::Paragraph, 1, "one two again");
+        item.spans = vec![
+            span(0, 3, SpanKind::Link, &format!("https://test/b/{i}")),
+            span(4, 7, SpanKind::Link, &format!("https://test/a/{i}")),
+            span(8, 13, SpanKind::Link, "https://test/b/0"),
+        ];
+        blocks.push(item);
+    }
+    let links = PageDocument::new("", "", blocks).links();
+    assert_eq!(links.len(), 10_000);
+    let (pairs, remainder) = links.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for (i, pair) in pairs.iter().enumerate() {
+        assert_eq!(pair[0], ("one".into(), format!("https://test/b/{i}")));
+        assert_eq!(pair[1], ("two".into(), format!("https://test/a/{i}")));
+    }
+}
+
+#[test]
 fn outline_has_depths_relative_to_the_top_heading() {
     let outline = sample().outline();
     let summary: Vec<(BlockKind, u8, &str, &str, u32)> = outline

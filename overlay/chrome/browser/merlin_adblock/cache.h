@@ -4,7 +4,11 @@
 #include "chrome/browser/merlin_adblock/evaluator.h"
 
 namespace merlin_adblock {
-// All functions run on blocking background sequences, never on browser UI.
+// Resolve the outer application bundle on the UI thread.
+base::FilePath PackagedEnginePath();
+// File access always runs on blocking background sequences.
+// Only supplies bytes for the exact bundled selection on a profile cache miss.
+void TryPackagedEngine(const base::FilePath& path, Bundle* bundle);
 // Reads catalog metadata and, when `with_engine`, the serialized engine. List
 // text is not read; LoadSourceTexts() supplies it when a build needs it.
 Bundle LoadBundle(base::FilePath read_cache,

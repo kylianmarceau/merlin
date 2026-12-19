@@ -44,6 +44,22 @@ class InputMethodTest(MerlinTestCase):
     def mode(self) -> str:
         return self.browser.snapshot()["modal"]["mode"]
 
+    def test_insert_text_does_not_invalidate_the_window_per_key(self) -> None:
+        self.browser.focus("t")
+        self.press("x")
+        self.wait(lambda: self.mode() == "Insert", "Insert mode")
+        before = self.browser.snapshot()["revision"]
+        text = "jknenejk" * 3
+        self.press(text)
+        self.wait(lambda: self.field() == "x" + text, "all letters in the field")
+        after = self.browser.snapshot()["revision"]
+        # A favicon or other asynchronous page update can still arrive.
+        self.assertLess(after - before, len(text) // 2)
+        self.press("<Esc>")
+        self.wait(lambda: self.mode() == "Normal", "Normal mode")
+        self.press("g")
+        self.wait(lambda: self.browser.snapshot()["modal"]["pending"] == "g", "a pending key")
+
     def test_composing_in_a_field_never_runs_commands(self) -> None:
         self.browser.focus("t")
         self.press("x")  # the first key in a field enters Insert

@@ -633,3 +633,30 @@ fn identity_cache_loads_without_list_text_and_detects_corruption() {
         assert!(Generation::load_with_identity(identity, "[]", &corrupt).is_err());
     }
 }
+
+#[test]
+fn isolated_aliases_keep_their_world_across_documents_and_cache_loads() {
+    let resources = r#"[{"name":"only-isolated.js","world":"ISOLATED","aliases":["alias.js"],"kind":"template","content":"Z2xvYmFsVGhpcy5hZGJsb2NrRml4dHVyZSA9IHRydWU7","permission":1}]"#;
+    let rules = lists("news.test##+js(alias)\n##.generic", 1);
+    let built = Generation::build(&rules, resources).unwrap();
+    let loaded = Generation::load(&rules, resources, &built.serialize()).unwrap();
+    for engine in [&built, &loaded] {
+        let script = engine.cosmetics("https://news.test/");
+        assert!(script.script.is_empty());
+        assert!(script.isolated_script.contains("adblockFixture"));
+        let clean = engine.cosmetics("https://clean.test/");
+        assert!(clean.script.is_empty());
+        assert!(clean.isolated_script.is_empty());
+        assert_eq!(
+            engine.cosmetics("https://news.test/").isolated_script,
+            script.isolated_script
+        );
+    }
+    let untrusted = Generation::build(&lists("news.test##+js(alias)", 0), resources).unwrap();
+    assert!(
+        untrusted
+            .cosmetics("https://news.test/")
+            .isolated_script
+            .is_empty()
+    );
+}

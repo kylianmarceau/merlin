@@ -91,7 +91,7 @@ pub fn resize_edge(top: f32, width: f32, window: &mut Window, cx: &mut App) -> A
             state.update(cx, |edge, _| edge.back = None);
             prefs::set(cx, SimpleKey::sidebar_width, |prefs| prefs.sidebar_width = width);
         } else {
-            prefs::preview(cx, |prefs| prefs.sidebar_width = width);
+            prefs::preview_width(cx, width);
             window.request_animation_frame();
         }
     }
@@ -109,8 +109,9 @@ pub fn resize_edge(top: f32, width: f32, window: &mut Window, cx: &mut App) -> A
                 if phase != DispatchPhase::Capture || !event.dragging() || moving.read(cx).drag.is_none() {
                     return;
                 }
-                if let Some(width) = moving.update(cx, |edge, _| edge.follow(f32::from(event.position.x))) {
-                    prefs::preview(cx, |prefs| prefs.sidebar_width = width);
+                if let Some(width) = moving.update(cx, |edge, _| edge.follow(f32::from(event.position.x)))
+                    && prefs::preview_width(cx, width)
+                {
                     window.refresh();
                 }
             });

@@ -446,6 +446,101 @@ enum DisplayLinkMode {
     },
 }
 
+// Only immutable Metal objects are shared. Command queues, mutable textures,
+// frame state and sprite atlases stay with the individual window.
+#[derive(Clone)]
+struct WindowShaders {
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    pipelines: Pipelines,
+    depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+    depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+}
+
+struct DeviceShaders {
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    standard: Option<WindowShaders>,
+    deep: Option<WindowShaders>,
+}
+
+fn window_shaders(
+    device: &ProtocolObject<dyn MTLDevice>,
+    format: MTLPixelFormat,
+) -> Result<WindowShaders> {
+    // At most the two window formats of one GPU. All other pipeline
+    // inputs, including the sample count, are constant in Pipelines::new.
+    static SHADERS: Mutex<Option<DeviceShaders>> = Mutex::new(None);
+    let mut slot = SHADERS.lock();
+    if slot
+        .as_ref()
+        .is_none_or(|old| !ptr::eq(&*old.device, device))
+    {
+        *slot = Some(DeviceShaders {
+            device: device.retain(),
+            standard: None,
+            deep: None,
+        });
+    }
+    let compiled = slot.as_mut().unwrap();
+    let entry = if format == drawable_pixel_format(true) {
+        &mut compiled.deep
+    } else {
+        anyhow::ensure!(
+            format == drawable_pixel_format(false),
+            "unsupported window format"
+        );
+        &mut compiled.standard
+    };
+    if let Some(shaders) = entry {
+        return Ok(shaders.clone());
+    }
+    #[cfg(feature = "runtime_shaders")]
+    let library = device
+        .newLibraryWithSource_options_error(
+            &NSString::from_str(SHADERS_SOURCE_FILE),
+            Some(&objc2_metal::MTLCompileOptions::new()),
+        )
+        .context("building Metal library")?;
+    #[cfg(not(feature = "runtime_shaders"))]
+    let library = device
+        .newLibraryWithData_error(&dispatch2::DispatchData::from_static_bytes(
+            SHADERS_METALLIB,
+        ))
+        .context("loading Metal library")?;
+
+    let shaders = WindowShaders {
+        pipelines: Pipelines::new(device, &library, format)?,
+        library,
+        depth_write_state: build_depth_stencil_state(device, true)?,
+        depth_test_state: build_depth_stencil_state(device, false)?,
+    };
+    *entry = Some(shaders.clone());
+    Ok(shaders)
+}
+
+/// Prepares the common window shaders without allocating a throwaway layer.
+pub fn prewarm_window_shaders() -> Result<()> {
+    let device = MetalRenderer::create_device()?;
+    window_shaders(&device, drawable_pixel_format(false))?;
+    Ok(())
+}
+
+fn video_texture_cache(
+    device: &ProtocolObject<dyn MTLDevice>,
+) -> Result<CFRetained<CVMetalTextureCache>> {
+    let mut cache = ptr::null_mut();
+    // SAFETY: The output pointer is writable and both optional attribute dictionaries are absent.
+    let status = unsafe {
+        CVMetalTextureCache::create(None, None, device, None, ptr::NonNull::from(&mut cache))
+    };
+    anyhow::ensure!(
+        status == kCVReturnSuccess,
+        "creating CoreVideo Metal texture cache: status {status}"
+    );
+    let cache = ptr::NonNull::new(cache).context("retrieving CoreVideo Metal texture cache")?;
+    // SAFETY: The successful create call transfers ownership of this non-null cache.
+    Ok(unsafe { CFRetained::from_raw(cache) })
+}
+
 pub struct MetalRenderer {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     layer: Option<Retained<CAMetalLayer>>,
@@ -486,7 +581,7 @@ pub struct MetalRenderer {
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     sprite_atlas: Arc<MetalAtlas>,
     _atlas_reclaimer: AtlasReclaimer,
-    core_video_texture_cache: CFRetained<CVMetalTextureCache>,
+    core_video_texture_cache: Option<CFRetained<CVMetalTextureCache>>,
     /// Offscreen render target reused across `render_scene` calls when
     /// rendering headlessly without reading pixels back.
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
@@ -737,20 +832,6 @@ impl MetalRenderer {
         drawable_format: MTLPixelFormat,
         instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     ) -> Result<Self> {
-        #[cfg(feature = "runtime_shaders")]
-        let library = device
-            .newLibraryWithSource_options_error(
-                &NSString::from_str(SHADERS_SOURCE_FILE),
-                Some(&objc2_metal::MTLCompileOptions::new()),
-            )
-            .context("building Metal library")?;
-        #[cfg(not(feature = "runtime_shaders"))]
-        let library = device
-            .newLibraryWithData_error(&dispatch2::DispatchData::from_static_bytes(
-                SHADERS_METALLIB,
-            ))
-            .context("loading Metal library")?;
-
         // Shared memory can be used only if CPU and GPU share the same memory space.
         // https://developer.apple.com/documentation/metal/setting-resource-storage-modes
         // iOS does not support managed resources. Its simulator may report a
@@ -760,10 +841,13 @@ impl MetalRenderer {
         // https://developer.apple.com/documentation/metal/mtlgpufamily
         let is_apple_gpu = device.supportsFamily(MTLGPUFamily::Apple1);
 
-        let pipelines = Rc::new(Pipelines::new(&device, &library, drawable_format)?);
-
-        let depth_write_state = build_depth_stencil_state(&device, true)?;
-        let depth_test_state = build_depth_stencil_state(&device, false)?;
+        let WindowShaders {
+            library,
+            pipelines,
+            depth_write_state,
+            depth_test_state,
+        } = window_shaders(&device, drawable_format)?;
+        let pipelines = Rc::new(pipelines);
 
         let command_queue = device.newCommandQueue().context("creating command queue")?;
         let supports_shared_storage = cfg!(target_os = "ios") || is_apple_gpu;
@@ -773,19 +857,6 @@ impl MetalRenderer {
         )]
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone(), supports_shared_storage));
         let atlas_reclaimer = AtlasReclaimer::new(&sprite_atlas);
-        let mut cache = ptr::null_mut();
-        // SAFETY: The output pointer is writable and both optional attribute dictionaries are absent.
-        let status = unsafe {
-            CVMetalTextureCache::create(None, None, &device, None, ptr::NonNull::from(&mut cache))
-        };
-        anyhow::ensure!(
-            status == kCVReturnSuccess,
-            "creating CoreVideo Metal texture cache: status {status}"
-        );
-        let cache = ptr::NonNull::new(cache).context("retrieving CoreVideo Metal texture cache")?;
-        // SAFETY: The successful create call transfers ownership of this non-null cache.
-        let core_video_texture_cache = unsafe { CFRetained::from_raw(cache) };
-
         let frame_tap = layer
             .as_ref()
             .and(gpui::frame_tap::frame_tap_dir())
@@ -828,7 +899,7 @@ impl MetalRenderer {
             instance_buffer_pool,
             sprite_atlas,
             _atlas_reclaimer: atlas_reclaimer,
-            core_video_texture_cache,
+            core_video_texture_cache: None,
             #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
             headless_render_target: None,
             frame_tap,
@@ -1033,6 +1104,15 @@ impl MetalRenderer {
         let layer_opaque = self.opaque && !shows_native_views;
         if let Some(tap) = self.frame_tap.as_mut() {
             tap.capture(&self.device, &command_buffer, &texture);
+        }
+
+        if let Some(callback) = gpui::frame_tap::take_first_present() {
+            let handler = RcBlock::new(move |_: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                callback();
+            });
+            // SAFETY: Metal copies the live block, whose callback is a static
+            // function pointer and does not borrow the window or renderer.
+            unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&handler)) };
         }
 
         let rendered = mem::take(&mut self.composited_rendered);
@@ -2326,6 +2406,11 @@ impl MetalRenderer {
             return Ok(());
         }
 
+        // Most browser windows never submit a CoreVideo surface.
+        if self.core_video_texture_cache.is_none() {
+            self.core_video_texture_cache = Some(video_texture_cache(&self.device)?);
+        }
+        let cache = self.core_video_texture_cache.as_ref().unwrap();
         command_encoder.setRenderPipelineState(&pipelines.surfaces);
         // SAFETY: The SurfaceBounds instances match the shader layout and slot.
         // Metal retains the buffers, and writer.finish publishes CPU writes before submission.
@@ -2358,7 +2443,7 @@ impl MetalRenderer {
                 let status = unsafe {
                     CVMetalTextureCache::create_texture_from_image(
                         None,
-                        &self.core_video_texture_cache,
+                        cache,
                         image_buffer,
                         None,
                         format,
@@ -3339,6 +3424,28 @@ mod tests {
             "drawing into a leftover deep color drawable leaves the window's format alone"
         );
         assert_eq!(renderer.pipeline_builds(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn same_gpu_windows_share_compiled_shaders_only() -> Result<()> {
+        let device = MetalRenderer::create_device()?;
+        let pool = Arc::new(Mutex::new(InstanceBufferPool::default()));
+        let make = || {
+            MetalRenderer::new_internal(
+                device.clone(),
+                None,
+                true,
+                false,
+                drawable_pixel_format(false),
+                pool.clone(),
+            )
+        };
+        let one = make()?;
+        let two = make()?;
+        assert!(ptr::eq(&*one.pipelines.quads, &*two.pipelines.quads));
+        assert!(!Arc::ptr_eq(&one.sprite_atlas, &two.sprite_atlas));
+        assert!(one.core_video_texture_cache.is_none());
         Ok(())
     }
 

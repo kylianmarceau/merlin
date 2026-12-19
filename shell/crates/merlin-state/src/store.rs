@@ -156,6 +156,7 @@ pub struct BrowserState {
     /// Icon data URLs by favicon key, oldest first.
     pub favicons: HashMap<String, String>,
     favicon_order: VecDeque<String>,
+    page_icon_order: VecDeque<String>,
     pub icon_tones: HashMap<String, IconTone>,
     pub anchors: BTreeMap<AnchorName, Rect>,
     pub window_size: (f64, f64),
@@ -215,6 +216,7 @@ impl Default for BrowserState {
             omnibox: None,
             favicons: HashMap::new(),
             favicon_order: VecDeque::new(),
+            page_icon_order: VecDeque::new(),
             icon_tones: HashMap::new(),
             anchors: BTreeMap::new(),
             window_size: (0.0, 0.0),
@@ -284,48 +286,90 @@ fn is_blank(url: &str) -> bool {
 /// Each pinned tab's page when first seen pinned; unpinned and closed tabs
 /// are forgotten. `None` when nothing changed.
 pub fn remember_pinned_homes(homes: &BTreeMap<String, PinnedHome>, tabs: &[Arc<Tab>]) -> Option<BTreeMap<String, PinnedHome>> {
+    let mut known = 0;
+    let mut added = false;
+    for tab in tabs.iter().filter(|t| t.pinned) {
+        if homes.contains_key(&tab.id) {
+            known += 1;
+        } else if !tab.url.is_empty() && !is_blank(&tab.url) {
+            added = true;
+            break;
+        }
+    }
+    if !added && known == homes.len() {
+        return None;
+    }
     let mut next = BTreeMap::new();
-    let mut changed = false;
     for tab in tabs.iter().filter(|t| t.pinned) {
         let home = match homes.get(&tab.id) {
             Some(home) => home.clone(),
-            None if !tab.url.is_empty() && !is_blank(&tab.url) => {
-                changed = true;
-                PinnedHome { url: tab.url.clone(), title: tab.title.clone() }
-            }
+            None if !tab.url.is_empty() && !is_blank(&tab.url) => PinnedHome { url: tab.url.clone(), title: tab.title.clone() },
             None => continue,
         };
         next.insert(tab.id.clone(), home);
     }
-    (changed || next.len() != homes.len()).then_some(next)
+    Some(next)
+}
+
+/// Expand a sparse tab update against the raw engine state, never the
+/// filtered or WebKit-overlaid view. On a missed event, move or ID mismatch,
+/// leave the current state intact and request a full read from Chromium.
+pub fn expand_tabs(previous: Option<&Snapshot>, next: &mut Snapshot) -> bool {
+    let Some(update) = next.tab_update.as_ref() else { return true };
+    let Some(last) = previous else { return false };
+    if last.window_id != next.window_id
+        || last.session != next.session
+        || last.private != next.private
+        || update.base_revision != last.revision
+        || next.revision <= last.revision
+        || update.count != last.tabs.len()
+        || update.indices.len() != next.tabs.len()
+        || (next.active_tab_id != last.active_tab_id
+            && next.active_tab_id.as_ref().is_some_and(|id| !next.tabs.iter().any(|tab| &tab.id == id)))
+    {
+        return false;
+    }
+    for (n, (&index, tab)) in update.indices.iter().zip(&next.tabs).enumerate() {
+        let Some(old) = last.tabs.get(index) else { return false };
+        if tab.id != old.id || tab.shared_from != old.shared_from || update.indices[..n].contains(&index) {
+            return false;
+        }
+    }
+    let mut tabs = last.tabs.clone();
+    for (&index, tab) in update.indices.iter().zip(std::mem::take(&mut next.tabs)) {
+        tabs[index] = tab;
+    }
+    next.tabs = tabs;
+    next.tab_update = None;
+    true
 }
 
 /// Keeps the previous `Arc`s for tabs and downloads that did not change, so
 /// their rows skip drawing: a snapshot arrives whenever any tab loads, but
 /// usually only one row changed.
-pub fn share_unchanged(previous: &Snapshot, next: Snapshot) -> Snapshot {
-    fn reuse<T: PartialEq + HasId>(old: &[Arc<T>], fresh: Vec<Arc<T>>) -> Vec<Arc<T>> {
-        let by_id: HashMap<&str, &Arc<T>> = old.iter().map(|item| (item.id(), item)).collect();
-        let mut same = old.len() == fresh.len();
-        let merged: Vec<Arc<T>> = fresh
-            .into_iter()
-            .enumerate()
-            .map(|(i, item)| {
-                let kept = match by_id.get(item.id()) {
-                    Some(before) if ***before == *item => (*before).clone(),
-                    _ => item,
-                };
-                if old.get(i).is_none_or(|o| !Arc::ptr_eq(o, &kept)) {
-                    same = false;
+pub fn share_unchanged(previous: &Snapshot, mut next: Snapshot) -> Snapshot {
+    fn reuse<T: PartialEq + HasId>(old: &[Arc<T>], fresh: &mut [Arc<T>]) {
+        // Most snapshots have the same ordering, even during heavy loads.
+        // Allocate an index only on the first insert, removal or move.
+        let mut by_id = None;
+        for (i, item) in fresh.iter_mut().enumerate() {
+            let before = match old.get(i) {
+                Some(before) if before.id() == item.id() => before,
+                None if i == old.len() && by_id.is_none() => break,
+                _ => {
+                    let index = by_id.get_or_insert_with(|| old.iter().map(|t| (t.id(), t)).collect::<HashMap<_, _>>());
+                    let Some(before) = index.get(item.id()) else { continue };
+                    *before
                 }
-                kept
-            })
-            .collect();
-        if same { old.to_vec() } else { merged }
+            };
+            if !Arc::ptr_eq(before, item) && **before == **item {
+                *item = before.clone();
+            }
+        }
     }
-    let Snapshot { tabs, downloads, .. } = &next;
-    let (tabs, downloads) = (tabs.clone(), downloads.clone());
-    Snapshot { tabs: reuse(&previous.tabs, tabs), downloads: reuse(&previous.downloads, downloads), ..next }
+    reuse(&previous.tabs, &mut next.tabs);
+    reuse(&previous.downloads, &mut next.downloads);
+    next
 }
 
 /// Items kept by ID between snapshots.
@@ -371,6 +415,9 @@ impl BrowserStore {
     /// Applies a validated snapshot unless an equal or newer one from this
     /// session is shown. True when it was applied.
     pub fn accept_snapshot(&mut self, next: Snapshot, prefs: &ShellPrefs) -> bool {
+        if next.tab_update.is_some() {
+            return false;
+        }
         let current = self.state.engine_snapshot.clone();
         if let Some(current) = &current
             && current.session == next.session
@@ -501,11 +548,14 @@ impl BrowserStore {
         if self.state.favicons.get(key).is_some_and(|known| known == url) {
             return;
         }
+        // Browsing a long history must not evict the live tab strip,
+        // and a large tab session must not evict visible bookmark misses.
+        let order = if key.starts_with("page:") { &mut self.state.page_icon_order } else { &mut self.state.favicon_order };
         if self.state.favicons.insert(key.to_owned(), url.to_owned()).is_none() {
-            self.state.favicon_order.push_back(key.to_owned());
+            order.push_back(key.to_owned());
         }
-        if self.state.favicons.len() > FAVICON_LIMIT
-            && let Some(oldest) = self.state.favicon_order.pop_front()
+        if order.len() > FAVICON_LIMIT
+            && let Some(oldest) = order.pop_front()
         {
             self.state.favicons.remove(&oldest);
             self.state.icon_tones.remove(&oldest);
@@ -629,6 +679,44 @@ mod tests {
 
     fn tab(id: &str, title: &str) -> Tab {
         Tab { id: id.into(), title: title.into(), url: "https://a.test/".into(), ..Tab::default() }
+    }
+
+    #[test]
+    fn tab_updates_share_untouched_rows_and_preserve_window_updates() {
+        let last = with_tabs(1, vec![tab("a", "Page"), tab("b", "Old")], Some("a"));
+        let mut next = with_tabs(6, vec![tab("b", "Reloaded")], Some("b"));
+        next.tab_update = Some(merlin_protocol::TabUpdate { base_revision: 1.0, count: 2, indices: vec![1] });
+        assert!(expand_tabs(Some(&last), &mut next));
+        assert!(Arc::ptr_eq(&next.tabs[0], &last.tabs[0]));
+        assert_eq!(next.tabs[1].title, "Reloaded");
+        assert!(next.tab_update.is_none());
+        let mut progress = with_tabs(7, vec![], Some("b"));
+        progress.tab_update = Some(merlin_protocol::TabUpdate { base_revision: 6.0, count: 2, indices: vec![] });
+        progress.toolbar_hidden = Some(true);
+        assert!(expand_tabs(Some(&next), &mut progress));
+        assert_eq!(progress.toolbar_hidden, Some(true));
+        assert!(Arc::ptr_eq(&progress.tabs[1], &next.tabs[1]));
+    }
+
+    #[test]
+    fn sparse_updates_require_the_exact_strip_and_delivery() {
+        let last = with_tabs(2, vec![tab("a", "Page"), tab("b", "Second")], Some("a"));
+        let mut next = with_tabs(3, vec![tab("a", "Changed")], Some("a"));
+        next.tab_update = Some(merlin_protocol::TabUpdate { base_revision: 2.0, count: 2, indices: vec![0] });
+        assert!(!expand_tabs(None, &mut next));
+        for other in [
+            Snapshot { private: true, ..last.clone() },
+            Snapshot { session: "new".into(), ..last.clone() },
+            Snapshot { window_id: "peer".into(), ..last.clone() },
+            Snapshot { revision: 1.0, ..last.clone() },
+            with_tabs(2, vec![tab("b", "Second"), tab("a", "Page")], Some("a")),
+            with_tabs(2, vec![tab("a", "Page")], Some("a")),
+        ] {
+            assert!(!expand_tabs(Some(&other), &mut next));
+        }
+        next.tab_update.as_mut().unwrap().indices = vec![2];
+        assert!(!expand_tabs(Some(&last), &mut next));
+        assert_eq!(next.tabs.len(), 1);
     }
 
     fn palette(visible: bool) -> CommandPalette {
@@ -795,6 +883,21 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_merge_reuses_the_incoming_vector_even_when_tabs_move() {
+        let old = with_tabs(1, vec![tab("a", "A"), tab("b", "B")], None);
+        let fresh = with_tabs(2, vec![tab("c", "C"), tab("b", "B"), tab("a", "A")], None);
+        let storage = fresh.tabs.as_ptr();
+        let merged = share_unchanged(&old, fresh);
+        assert_eq!(storage, merged.tabs.as_ptr());
+        assert_eq!(merged.tabs[0].id, "c");
+        assert!(Arc::ptr_eq(&old.tabs[0], &merged.tabs[2]));
+        assert!(Arc::ptr_eq(&old.tabs[1], &merged.tabs[1]));
+        let same = with_tabs(3, vec![tab("a", "A"), tab("b", "B")], None);
+        let storage = same.tabs.as_ptr();
+        assert_eq!(storage, share_unchanged(&old, same).tabs.as_ptr());
+    }
+
+    #[test]
     fn tabs_keep_their_objects_when_only_freshly_parsed_nested_records_arrive() {
         let nested = |id: &str, percent: f64, playing: bool| Tab {
             audible: playing,
@@ -894,6 +997,22 @@ mod tests {
         find.find = Some(FindState { visible: true, text: String::new(), matches: 0.0, ordinal: 0.0, focus: 0.0 });
         store.accept_snapshot(find, &prefs());
         assert!(store.state.hover_card.is_none(), "the find bar");
+    }
+
+    #[test]
+    fn history_and_live_tabs_do_not_evict_each_other() {
+        let mut store = BrowserStore::new("w");
+        store.remember_favicon("page:missing", "");
+        for i in 0..=FAVICON_LIMIT {
+            store.remember_favicon(&i.to_string(), "icon");
+        }
+        assert_eq!(store.state.favicons["page:missing"], "");
+        for i in 0..FAVICON_LIMIT {
+            store.remember_favicon(&format!("page:{i}"), "");
+        }
+        assert!(!store.state.favicons.contains_key("page:missing"));
+        assert_eq!(store.state.favicons["1"], "icon");
+        assert_eq!(store.state.favicons.len(), 2 * FAVICON_LIMIT);
     }
 
     #[test]

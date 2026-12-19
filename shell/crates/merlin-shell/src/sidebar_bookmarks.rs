@@ -30,17 +30,50 @@ use crate::prefs;
 use crate::sidebar::sidebar_icon;
 use crate::tab_menu::menu_item;
 
+/// Only ask history about icons near the scroll viewport. The full row
+/// stays in layout and accessibility, including items scrolled out of view.
+pub(crate) fn page_icon(model: &Entity<WindowModel>, url: &str, cx: &mut App) -> AnyElement {
+    let key = page_icon_key(url);
+    let state = model.read(cx).state();
+    let mut icon = PageIcon::new(state.favicons.get(&key).cloned(), state.icon_tones.get(&key).copied());
+    if !state.favicons.contains_key(&key) && page_icon_loads(url) {
+        let model = model.downgrade();
+        let url = url.to_owned();
+        icon = icon.on_visible(move |cx| {
+            let (model, url) = (model.clone(), url.clone());
+            cx.defer(move |cx| {
+                let _ = model.update(cx, |model, cx| model.load_page_icon(&url, cx));
+            });
+        });
+    }
+    icon.into_any_element()
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) enum BookmarkVersion {
+    Model(u64),
+    Legacy(String),
+}
+
 impl WindowModel {
-    /// Reads the sidebar's bookmarks again when a tab's star changed since
-    /// they were read, or first. Bookmarks added elsewhere come when the
-    /// pointer reaches the section.
+    /// An edit on a different page or in another window also changes the
+    /// version. Older engines only report stars on open tabs.
     pub fn bar_bookmarks_due(&mut self, cx: &mut Context<Self>) {
-        let marks: String = self
-            .snapshot()
-            .map(|s| s.tabs.iter().map(|t| if t.bookmarked == Some(true) { '1' } else { '0' }).collect())
-            .unwrap_or_default();
+        let Some(snapshot) = self.snapshot() else { return };
+        let marks = match snapshot.bookmark_revision {
+            Some(revision) => BookmarkVersion::Model(revision),
+            None => BookmarkVersion::Legacy(
+                snapshot.tabs.iter().map(|t| if t.bookmarked == Some(true) { '1' } else { '0' }).collect(),
+            ),
+        };
         if self.bar_marks.as_ref() != Some(&marks) {
             self.bar_marks = Some(marks);
+            self.reload_bar_bookmarks(cx);
+        }
+    }
+
+    pub fn check_bar_on_hover(&mut self, cx: &mut Context<Self>) {
+        if self.bar_bookmarks.is_none() || matches!(self.bar_marks, Some(BookmarkVersion::Legacy(_))) {
             self.reload_bar_bookmarks(cx);
         }
     }
@@ -48,6 +81,7 @@ impl WindowModel {
     /// Reads the Bookmarks Bar folder and the first other folder with anything in it.
     pub fn reload_bar_bookmarks(&mut self, cx: &mut Context<Self>) {
         let engine = self.engine().clone();
+        let version = self.bar_marks.clone();
         let root = engine.request(&Request::BookmarksFolder { folder_id: None }, cx);
         cx.spawn(async move |this, cx| {
             let Ok(Answer::Bookmarks(root)) = root.await else { return };
@@ -63,8 +97,13 @@ impl WindowModel {
             }
             items.extend(other);
             let _ = this.update(cx, |model, cx| {
-                model.bar_bookmarks = Some(items);
-                cx.notify();
+                if model.bar_marks != version {
+                    return;
+                }
+                if model.bar_bookmarks.as_deref() != Some(items.as_slice()) {
+                    model.bar_bookmarks = Some(items.into());
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -72,9 +111,15 @@ impl WindowModel {
 
     /// Asks the history for a page's icon once; remembered even when there
     /// is none, so the row isn't asked again.
-    pub fn load_page_icon(&mut self, url: &str, cx: &mut Context<Self>) {
+    fn load_page_icon(&mut self, url: &str, cx: &mut Context<Self>) {
         let key = page_icon_key(url);
-        if !page_icon_loads(url) || self.state().favicons.contains_key(&key) || !self.favicon_loads.insert(key.clone()) {
+        // Each reply redraws the view. Remaining visible slots get a
+        // turn on the next frame, without a queue of obsolete scroll work.
+        const MAX_IN_FLIGHT: usize = 16;
+        if self.favicon_loads.len() >= MAX_IN_FLIGHT
+            || self.state().favicons.contains_key(&key)
+            || !self.favicon_loads.insert(key.clone())
+        {
             return;
         }
         let answer = self.engine().request(&Request::FaviconsPage { url: url.to_owned() }, cx);
@@ -304,7 +349,7 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
             // Bookmarks added elsewhere appear when the pointer comes to the section.
             .on_hover(move |over, _, cx| {
                 if *over {
-                    reload.update(cx, |model, cx| model.reload_bar_bookmarks(cx));
+                    reload.update(cx, |model, cx| model.check_bar_on_hover(cx));
                 }
             })
             .child(heading)
@@ -350,16 +395,7 @@ fn bookmark_row(model: &Entity<WindowModel>, item: &BookmarkItem, window: &mut W
     let face = if item.folder {
         icon("folder", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx).into_any_element()
     } else {
-        let url = item.url.clone().unwrap_or_default();
-        let key = page_icon_key(&url);
-        let (icon_url, tone, known) = {
-            let state = model.read(cx).state();
-            (state.favicons.get(&key).cloned(), state.icon_tones.get(&key).copied(), state.favicons.contains_key(&key))
-        };
-        if !known {
-            model.update(cx, |model, cx| model.load_page_icon(&url, cx));
-        }
-        PageIcon::new(icon_url, tone).into_any_element()
+        page_icon(model, item.url.as_deref().unwrap_or_default(), cx)
     };
     let (press, menu) = (model.clone(), model.clone());
     let (pressed_item, menu_item_) = (item.clone(), item.clone());

@@ -24,7 +24,7 @@ pub async fn apply(model: &Entity<WindowModel>, choices: &Value, cx: &mut AsyncA
     // The Settings labels Sage and Ember still have the original fern and iris IDs.
     let accent = ACCENTS.into_iter().find(|&id| accent_label(id) == choices.color).ok_or("Choose a Space colour.")?;
     let engine = cx.update(|cx| model.read(cx).engine().clone());
-    let Answer::Snapshot(initial) = engine.call(&Call::WindowSnapshot {}).map_err(|error| error.0)? else {
+    let Answer::Snapshot(initial) = engine.call(&Call::WindowSnapshot { tab_updates: false }).map_err(|error| error.0)? else {
         return Err("Merlin couldn’t read the browser window.".into());
     };
     if initial.private || !initial.onboarding {

@@ -7,7 +7,7 @@
 //! the page it goes beside a pane in a split view or to a window of its own.
 //! Where it goes is `merlin_state`'s (`tab_drag`, `drags`) to say.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use gpui::{
@@ -17,7 +17,7 @@ use gpui::{
 use merlin_macos::system::{Haptic, haptic};
 use merlin_protocol::Call;
 use merlin_state::drags::{DragEnd, Tick};
-use merlin_state::tab_drag::{ListDrag, contact_row, reorder_target, row_shift};
+use merlin_state::tab_drag::{ListDrag, contact_row, reorder_target, row_target};
 use merlin_theme::motion::{duration, spring};
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::motion::SpringValue;
@@ -53,7 +53,7 @@ pub(crate) struct RowDrags {
     pub lifted: Option<Lifted>,
     /// The places the dragged row would move if let go now, and the list's
     /// order when it was worked out.
-    list: Option<(ListDrag, String)>,
+    list: Option<(ListDrag, Vec<String>)>,
     /// Let go: the row holds its new place until the order catches up.
     settling: Option<Instant>,
     /// Grouping on contact: (dragged, rested on).
@@ -77,7 +77,7 @@ impl WindowModel {
     /// group aren't on screen, so they don't count.
     pub(crate) fn open_ids(&self) -> Vec<String> {
         let Some(snapshot) = self.snapshot() else { return Vec::new() };
-        let folded: Vec<&str> = snapshot.groups.iter().flatten().filter(|g| g.collapsed).map(|g| g.id.as_str()).collect();
+        let folded: HashSet<&str> = snapshot.groups.iter().flatten().filter(|g| g.collapsed).map(|g| g.id.as_str()).collect();
         snapshot
             .tabs
             .iter()
@@ -109,7 +109,7 @@ impl WindowModel {
             self.close_hover_card(cx);
         }
         let id = press.tab_id;
-        let width = crate::resize_edge::visible_width(self.state().window_size.0 as f32, prefs::get(cx).sidebar_width);
+        let width = crate::resize_edge::visible_width(self.state().window_size.0 as f32, prefs::sidebar_width(cx));
         let out = x > width + geometry::TEAR_OFF;
         let (x, y) = (f64::from(x), f64::from(y));
         let mut ticks = Vec::new();
@@ -128,8 +128,7 @@ impl WindowModel {
         ticks.into_iter().for_each(tick);
         self.row_drags.lifted = Some(Lifted { tab_id: id.clone(), dy: if outside { 0.0 } else { dy }, pinning });
         let still = outside || pinning;
-        self.row_steps(&id, Some(if still { 0 } else { (dy / ROW_STEP).round() as isize }));
-        self.row_rests(&id, (!still).then_some(f64::from(dy / ROW_STEP)));
+        self.row_steps(&id, (!still).then_some(f64::from(dy / ROW_STEP)));
         cx.notify();
     }
 
@@ -158,8 +157,7 @@ impl WindowModel {
             }
         });
         if let Some(calls) = pinned {
-            self.row_rests(&id, None);
-            self.row_steps(&id, None);
+            self.cancel_list_drag();
             for call in calls {
                 if !self.run(call, cx) {
                     break;
@@ -170,30 +168,31 @@ impl WindowModel {
         match end {
             DragEnd::Reorder => self.reorder_row(&id, (dy / ROW_STEP).round() as isize, cx),
             DragEnd::Moved(call) => {
-                self.row_rests(&id, None);
-                self.row_steps(&id, None);
+                self.cancel_list_drag();
                 self.run(call, cx);
             }
             DragEnd::Stayed => {
-                self.row_rests(&id, None);
-                self.row_steps(&id, None);
+                self.cancel_list_drag();
             }
         }
         cx.notify();
     }
 
-    /// The places the dragged row would move if let go now; `None` once the
-    /// drag ends without a move.
-    fn row_steps(&mut self, id: &str, moved: Option<isize>) {
-        let Some(moved) = moved else {
-            self.row_drags.list = None;
-            return;
-        };
+    fn cancel_list_drag(&mut self) {
+        self.row_drags.list = None;
+        self.row_drags.resting = None;
+        self.row_drags.contact = None;
+    }
+
+    /// The places the dragged row would move if let go now. Outside the
+    /// list or over favourites the rows return to their resting places.
+    fn row_steps(&mut self, id: &str, at: Option<f64>) {
         let ids = self.open_ids();
         let Some(from) = ids.iter().position(|other| other == id) else {
-            self.row_drags.list = None;
+            self.cancel_list_drag();
             return;
         };
+        let moved = at.unwrap_or_default().round() as isize;
         let steps = moved.clamp(-(from as isize), (ids.len() - 1 - from) as isize);
         if let Some((old, _)) = &self.row_drags.list
             && old.tab_id == id
@@ -201,23 +200,19 @@ impl WindowModel {
         {
             haptic(Haptic::Alignment);
         }
-        self.row_drags.list = Some((ListDrag { tab_id: id.to_owned(), from, steps }, ids.join(" ")));
+        self.row_rests(id, at, from, &ids);
+        self.row_drags.list = Some((ListDrag { tab_id: id.to_owned(), from, steps }, ids));
         self.row_drags.settling = None;
     }
 
     /// Where the dragged row is, in rows from its start, for grouping on
     /// contact; `None` once it leaves the list.
-    fn row_rests(&mut self, id: &str, at: Option<f64>) {
-        let ids = self.open_ids();
-        let from = ids.iter().position(|other| other == id);
+    fn row_rests(&mut self, id: &str, at: Option<f64>, from: usize, ids: &[String]) {
         let held = self.row_drags.contact.as_ref().filter(|(dragged, _)| dragged == id);
-        let index = match (at, from) {
-            (Some(at), Some(from)) => {
-                let resting_on = ids.get((from as isize + at.round() as isize).max(0) as usize);
-                contact_row(from, at, ids.len(), held.is_some_and(|(_, target)| Some(target) == resting_on))
-            }
-            _ => None,
-        };
+        let index = at.and_then(|at| {
+            let resting_on = ids.get((from as isize + at.round() as isize).max(0) as usize);
+            contact_row(from, at, ids.len(), held.is_some_and(|(_, target)| Some(target) == resting_on))
+        });
         let Some(index) = index else {
             self.row_drags.resting = None;
             self.row_drags.contact = None;
@@ -277,10 +272,9 @@ impl WindowModel {
     /// The list as it draws: a contact made by resting long enough, a drop
     /// whose order has arrived or never came. True while something moves
     /// on its own and another frame is wanted.
-    fn settle_rows(&mut self) -> bool {
-        let order = self.open_ids().join(" ");
+    fn settle_rows(&mut self, order: &[String]) -> bool {
         let drags = &mut self.row_drags;
-        let caught_up = drags.list.as_ref().is_some_and(|(_, seen)| *seen != order);
+        let caught_up = drags.list.as_ref().is_some_and(|(_, seen)| seen.as_slice() != order);
         let stale = drags.settling.is_some_and(|at| at.elapsed() >= duration::DROP_SETTLE);
         if caught_up || stale {
             drags.list = None;
@@ -293,23 +287,12 @@ impl WindowModel {
         if let Some((id, index, since)) = drags.resting.clone()
             && drags.contact.as_ref().is_none_or(|(dragged, _)| *dragged != id)
             && since.elapsed() >= duration::CONTACT
-            && let Some(target) = order.split(' ').nth(index)
+            && let Some(target) = order.get(index)
         {
             haptic(Haptic::Alignment);
             drags.contact = Some((id, target.to_owned()));
         }
-        drags.resting.is_some() || drags.settling.is_some()
-    }
-
-    /// How far row `id` is pushed aside (or, once dropped, carried) by a drag.
-    fn shift_target(&self, id: &str, ids: &[String]) -> f32 {
-        let drags = &self.row_drags;
-        let Some((list, _)) = drags.list.as_ref().filter(|_| drags.contact.is_none()) else { return 0.0 };
-        if list.tab_id == id {
-            return if drags.settling.is_some() { list.steps as f32 * ROW_STEP } else { 0.0 };
-        }
-        let place = ids.iter().position(|other| other == id).map_or(-1, |at| at as isize);
-        row_shift(Some(list), place) as f32 * ROW_STEP
+        (drags.resting.is_some() && drags.contact.is_none()) || drags.settling.is_some()
     }
 }
 
@@ -331,16 +314,33 @@ pub struct RowPlace {
 pub fn row_places(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> (HashMap<String, RowPlace>, AnyElement) {
     let reduce = merlin_ui::style::theme(cx).reduce_motion;
     let (places, moving) = model.update(cx, |model, _| {
-        let busy = model.settle_rows();
+        let drags = &model.row_drags;
+        // A press still needs the mouse listeners below. No row needs a
+        // spring or a place until a drag starts, or after it settles.
+        if drags.lifted.is_none()
+            && drags.list.is_none()
+            && drags.settling.is_none()
+            && drags.resting.is_none()
+            && drags.contact.is_none()
+            && drags.shifts.is_empty()
+        {
+            return (HashMap::new(), false);
+        }
         let ids = model.open_ids();
-        let lifted = model.row_drags.lifted.clone();
-        let contact = model.row_drags.contact.clone();
-        let targets: Vec<(String, f32)> = ids.iter().map(|id| (id.clone(), model.shift_target(id, &ids))).collect();
+        let mut moving = model.settle_rows(&ids);
+        let drags = &mut model.row_drags;
+        let list = drags.list.as_ref().filter(|_| drags.contact.is_none()).map(|(drag, _)| drag);
         let now = Instant::now();
-        let mut moving = busy;
         let mut places = HashMap::new();
-        for (id, target) in targets {
-            let shift = model.row_drags.shifts.entry(id.clone()).or_insert_with(|| SpringValue::at(spring::SNAPPY, 0.0));
+        for (index, id) in ids.into_iter().enumerate() {
+            let target = row_target(list, index, drags.settling.is_some()) as f32 * ROW_STEP;
+            let following = drags.lifted.as_ref().filter(|l| l.tab_id == id);
+            let dragged_contact = drags.contact.as_ref().is_some_and(|(dragged, _)| *dragged == id);
+            let target_contact = drags.contact.as_ref().is_some_and(|(_, target)| *target == id);
+            if target == 0.0 && following.is_none() && !dragged_contact && !target_contact && !drags.shifts.contains_key(&id) {
+                continue;
+            }
+            let shift = drags.shifts.entry(id.clone()).or_insert_with(|| SpringValue::at(spring::SNAPPY, 0.0));
             if reduce {
                 shift.jump(f64::from(target));
             } else {
@@ -348,19 +348,18 @@ pub fn row_places(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App
             }
             let value = shift.tick(now) as f32;
             moving |= shift.moving();
-            let following = lifted.as_ref().filter(|l| l.tab_id == id);
             places.insert(
-                id.clone(),
+                id,
                 RowPlace {
                     offset: following.map_or(value, |l| l.dy),
                     lifted: following.is_some(),
                     pinning: following.is_some_and(|l| l.pinning),
-                    dragged_contact: contact.as_ref().is_some_and(|(dragged, _)| *dragged == id),
-                    target_contact: contact.as_ref().is_some_and(|(_, target)| *target == id),
+                    dragged_contact,
+                    target_contact,
                 },
             );
         }
-        model.row_drags.shifts.retain(|id, shift| shift.moving() || ids.contains(id) && shift.value() != 0.0);
+        drags.shifts.retain(|id, shift| (shift.moving() || shift.value() != 0.0) && places.contains_key(id));
         (places, moving)
     });
     if moving {

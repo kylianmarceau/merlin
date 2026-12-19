@@ -15,7 +15,6 @@ use merlin_state::store::Panel;
 use merlin_state::surfaces::overlays;
 use merlin_theme::Role;
 use merlin_theme::tokens::{geometry, space};
-use merlin_ui::favicon::Favicon;
 use merlin_ui::field::{FieldEvent, FieldKey};
 use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint};
 use merlin_ui::rows::selection_scroll;
@@ -122,11 +121,7 @@ impl NewTabPopup {
                 .iter()
                 .enumerate()
                 .map(|(index, tab)| {
-                    let (url, tone) = {
-                        let state = model.read(cx).state();
-                        let key = tab.favicon.as_deref().unwrap_or_default();
-                        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-                    };
+                    let favicon = crate::actions::tab_icon(model, tab, cx);
                     let (model, id) = (model.clone(), tab.id.clone());
                     let title = if tab.title.is_empty() { tab.url.clone() } else { tab.title.clone() };
                     PopupRow::new(
@@ -142,7 +137,7 @@ impl NewTabPopup {
                         },
                     )
                     .detail("Switch to tab")
-                    .leading(Favicon::new(tab.clone(), url, tone))
+                    .leading(favicon)
                     .into_any_element()
                 })
                 .collect();

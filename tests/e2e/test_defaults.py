@@ -55,11 +55,11 @@ class DefaultsCase(MerlinTestCase):
     def command_line(self) -> str:
         return self.read_page("chrome://version/", "document.getElementById('command_line')?.textContent")
 
-    def disabled_features(self) -> set[str]:
+    def features(self, switch: str) -> set[str]:
         line = self.browser.eval("document.getElementById('command_line').textContent")
         found: set[str] = set()
         for part in line.split():
-            if part.startswith("--disable-features="):
+            if part.startswith(f"--{switch}-features="):
                 found.update(part.split("=", 1)[1].split(","))
         return found
 
@@ -85,12 +85,16 @@ class LeanDefaultsTest(DefaultsCase):
 
     def test_gemini_lens_cast_and_ai_apis_are_off(self) -> None:
         self.command_line()
-        missing = set(DISABLED_FEATURES) - self.disabled_features()
+        missing = set(DISABLED_FEATURES) - self.features("disable")
         self.assertFalse(missing, f"features left on: {sorted(missing)}")
         # Pages can't reach the built-in AI APIs.
         self.browser.open("/page")
         self.assertEqual(self.browser.eval(
             "['LanguageModel', 'Summarizer', 'Writer', 'Rewriter', 'Proofreader'].filter(n => n in self)"), [])
+
+    def test_cache_policy(self) -> None:
+        self.command_line()
+        self.assertIn("MemorySaverMemoryCoordinatorPolicy", self.features("enable"))
 
     def test_no_field_trials(self) -> None:
         # disable_fieldtrial_testing_config: none of Chromium's test
@@ -121,6 +125,15 @@ class LeanDefaultsTest(DefaultsCase):
         self.assertFalse([u for u in urls if "/search/warmup" in u], urls)
 
 
+class CachePolicyOverrideTest(DefaultsCase):
+    extra_args = ["--disable-features=MemorySaverMemoryCoordinatorPolicy"]
+
+    def test_explicit_opt_out(self) -> None:
+        self.command_line()
+        self.assertIn("MemorySaverMemoryCoordinatorPolicy", self.features("disable"))
+        self.assertNotIn("MemorySaverMemoryCoordinatorPolicy", self.features("enable"))
+
+
 class UpstreamDefaultsTest(DefaultsCase):
     """--modal-browser-upstream-defaults gives Chromium's own defaults back."""
 
@@ -128,7 +141,8 @@ class UpstreamDefaultsTest(DefaultsCase):
 
     def test_chromium_defaults_return(self) -> None:
         self.command_line()
-        self.assertFalse(set(DISABLED_FEATURES) & self.disabled_features())
+        self.assertFalse(set(DISABLED_FEATURES) & self.features("disable"))
+        self.assertNotIn("MemorySaverMemoryCoordinatorPolicy", self.features("enable"))
 
 
 if __name__ == "__main__":

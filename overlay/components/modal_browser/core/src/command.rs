@@ -537,11 +537,12 @@ impl CommandRegistry {
                 if spec.name == "buffer" {
                     // Rank tabs by the typed text, so `:b doc<Tab>`
                     // offers the docs tab first.
+                    let mut matcher = fuzzy::Matcher::new(rest);
                     let mut ranked: Vec<(i32, usize)> = tabs
                         .iter()
                         .enumerate()
                         .filter_map(|(i, t)| {
-                            let m = fuzzy::match_fields(rest.trim(), &[&t.title, &t.url])?;
+                            let m = matcher.match_fields(&[&t.title, &t.url])?;
                             Some((m.score, i))
                         })
                         .collect();
@@ -1042,12 +1043,15 @@ fn cmd_buffer(inv: &Invocation, ctx: &Context) -> Result<Effects, CommandError> 
     {
         return buffer_number(inv, ctx, n, only);
     }
+    let mut matcher = fuzzy::Matcher::new(&query);
     let best = ctx
         .tabs
         .iter()
         .enumerate()
         .filter_map(|(i, t)| {
-            fuzzy::match_fields(&query, &[&t.title, &t.url]).map(|m| (m.score, i, t))
+            matcher
+                .match_fields(&[&t.title, &t.url])
+                .map(|m| (m.score, i, t))
         })
         .max_by_key(|(score, i, _)| (*score, std::cmp::Reverse(*i)));
     match best {

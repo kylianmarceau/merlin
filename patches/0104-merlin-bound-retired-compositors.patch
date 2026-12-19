@@ -1,0 +1,130 @@
+diff --git a/content/browser/renderer_host/browser_compositor_view_mac.mm b/content/browser/renderer_host/browser_compositor_view_mac.mm
+--- a/content/browser/renderer_host/browser_compositor_view_mac.mm
++++ b/content/browser/renderer_host/browser_compositor_view_mac.mm
+@@ -9,11 +9,11 @@
+
+ #include <memory>
+ #include <utility>
+-#include <vector>
+
+ #include "base/command_line.h"
+ #include "base/containers/circular_deque.h"
+ #include "base/functional/bind.h"
++#include "base/memory_coordinator/memory_consumer.h"
+ #include "base/no_destructor.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/time/time.h"
+@@ -61,18 +61,63 @@
+   return *instance.get();
+ }
+
+-std::vector<std::unique_ptr<ui::RecyclableCompositorMac>>&
+-RetiredCompositors() {
+-  static base::NoDestructor<
+-      std::vector<std::unique_ptr<ui::RecyclableCompositorMac>>>
+-      instance;
+-  return *instance.get();
++// Deferred destruction is a short-lived latency optimization. A burst of
++// switches can outrun the best-effort drain, especially on a busy UI thread.
++// Bound both tiny compositors and the nominal area of large Retina surfaces.
++// One 32-bit image per pixel is a proxy, not a measure of driver allocations.
++class CompositorRetirement final : public base::MemoryConsumer {
++ public:
++  bool Paused() const { return base::TimeTicks::Now() < resume_after_; }
++
++  void Retire(std::unique_ptr<ui::RecyclableCompositorMac> compositor) {
++    constexpr size_t kMaxRetired = 4;
++    constexpr uint64_t kMaxPixels = 64 * 1024 * 1024 / 4;
++    const uint64_t pixels = compositor->pixel_size().Area64();
++    if (Paused() || pixels > kMaxPixels) {
++      return;
++    }
++    while (retired_.size() >= kMaxRetired || pixels_ + pixels > kMaxPixels) {
++      auto oldest = std::move(retired_.front());
++      pixels_ -= oldest->pixel_size().Area64();
++      retired_.pop_front();
++    }
++    pixels_ += pixels;
++    retired_.push_back(std::move(compositor));
++    TRACE_COUNTER("browser", "Merlin.RetiredCompositors", retired_.size());
++  }
++
++  void Drain() {
++    pixels_ = 0;
++    base::circular_deque<std::unique_ptr<ui::RecyclableCompositorMac>> old;
++    old.swap(retired_);
++    TRACE_COUNTER("browser", "Merlin.RetiredCompositors", 0);
++  }
++
++ private:
++  // Pressure notifications are repeated for stateless consumers. Back off
++  // on each one, including when a refill task is already queued. There is no
++  // timer to refill an idle browser after pressure subsides.
++  void OnUpdateMemoryLimit() override {}
++  void OnReleaseMemory() override {
++    resume_after_ = base::TimeTicks::Now() + base::Seconds(30);
++    SpareCompositor().reset();
++    Drain();
++  }
++
++  base::TimeTicks resume_after_;
++  uint64_t pixels_ = 0;
++  base::circular_deque<std::unique_ptr<ui::RecyclableCompositorMac>> retired_;
++};
++
++CompositorRetirement& Retirement() {
++  static base::NoDestructor<CompositorRetirement> instance;
++  return *instance;
+ }
+
+ void CompositorUpkeep() {
+-  RetiredCompositors().clear();
+-  if (g_compositor_recycling_disabled || SpareCompositor() ||
+-      GetBrowserCompositors().empty()) {
++  Retirement().Drain();
++  if (g_compositor_recycling_disabled || Retirement().Paused() ||
++      SpareCompositor() || GetBrowserCompositors().empty()) {
+     return;
+   }
+   SpareCompositor() =
+@@ -81,9 +126,21 @@
+
+ void ScheduleCompositorUpkeep() {
+   static bool scheduled = false;
+-  if (scheduled || g_compositor_recycling_disabled) {
++  if (scheduled || g_compositor_recycling_disabled || Retirement().Paused()) {
+     return;
+   }
++  // The shutdown path can run before any window ever requested a spare.
++  // Register lazily on the UI thread, never as a side effect of teardown.
++  using Traits = base::MemoryConsumerTraits;
++  static base::NoDestructor<base::MemoryConsumerRegistration> registration(
++      "MerlinCompositorRetirement",
++      Traits(Traits::EstimatedMemoryUsage::kMedium,
++             Traits::ReleaseMemoryDataAccess::kNone,
++             Traits::InformationRetention::kLossless,
++             Traits::ExecutionType::kSynchronous,
++             Traits::SupportsMemoryLimit::kNo, Traits::IsStateful::kNo),
++      &Retirement(),
++      base::MemoryConsumerRegistration::CheckUnregister::kDisabled);
+   scheduled = true;
+   GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
+       ->PostDelayedTask(FROM_HERE, base::BindOnce([] {
+@@ -95,7 +152,7 @@
+
+ void DropSpareCompositors() {
+   SpareCompositor().reset();
+-  RetiredCompositors().clear();
++  Retirement().Drain();
+ }
+
+ }  // namespace
+@@ -314,7 +371,7 @@
+     if (g_compositor_recycling_disabled) {
+       recyclable_compositor_.reset();
+     } else {
+-      RetiredCompositors().push_back(std::move(recyclable_compositor_));
++      Retirement().Retire(std::move(recyclable_compositor_));
+       ScheduleCompositorUpkeep();
+     }
+   }

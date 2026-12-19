@@ -216,6 +216,13 @@ pub struct ListDrag {
     pub steps: isize,
 }
 
+/// During a drag the lifted row follows the pointer. Once dropped it holds
+/// the destination until Chromium reports the new order.
+pub fn row_target(drag: Option<&ListDrag>, index: usize, settling: bool) -> isize {
+    let Some(drag) = drag else { return 0 };
+    if settling && index == drag.from { drag.steps } else { row_shift(Some(drag), index as isize) }
+}
+
 /// How many rows the row at `place` slides while another is dragged.
 pub fn row_shift(drag: Option<&ListDrag>, place: isize) -> isize {
     let Some(drag) = drag else { return 0 };
@@ -373,6 +380,19 @@ mod tests {
         assert_eq!([0, 1, 2, 3, 4].map(|p| row_shift(Some(&up), p)), [0, 1, 1, 0, 0]);
         assert_eq!(row_shift(None, 2), 0);
         assert_eq!(row_shift(Some(&down), -1), 0);
+    }
+
+    #[test]
+    fn only_the_dragged_row_changes_its_target_when_dropped() {
+        for (from, steps) in [(1, 2), (3, -2), (2, 0)] {
+            let drag = ListDrag { tab_id: "a".into(), from, steps };
+            for index in 0..5 {
+                let shift = row_shift(Some(&drag), index as isize);
+                assert_eq!(row_target(Some(&drag), index, false), shift);
+                assert_eq!(row_target(Some(&drag), index, true), if index == from { steps } else { shift });
+                assert_eq!(row_target(None, index, true), 0);
+            }
+        }
     }
 
     #[test]

@@ -18,6 +18,53 @@ class TabsTest(MerlinTestCase):
         self.wait(lambda: len(self.browser.tabs()) == 2, "t to open a tab")
         self.wait(lambda: self.browser.tabs()[1]["active"], "the new tab to be active")
 
+    def test_native_start_tabs_wait_for_real_navigation(self) -> None:
+        def renderers():
+            return sum(p["type"] == "renderer" for p in
+                       self.browser.cdp.call("SystemInfo.getProcessInfo")["processInfo"])
+
+        before = renderers()
+        for _ in range(6):
+            self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
+        self.wait(lambda: len(self.browser.tabs()) == 7, "the native start tabs")
+        starts = self.browser.snapshot()["tabs"][1:]
+        self.assertTrue(all(t["start"] and t["url"] == "about:blank" and not t["loading"] for t in starts))
+        # Allow a spare renderer to warm up, but never one per start tab.
+        self.assertLessEqual(renderers(), before + 1)
+        self.browser.browserctl("focus", tab=2)
+        url = self.server.url("/doc?first-navigation")
+        self.assertTrue(self.browser.browserctl("open", url=url, where="current")["ok"])
+        self.wait(lambda: self.server.requested("/doc?first-navigation"), "the first real request")
+        self.wait(lambda: not self.browser.snapshot()["tabs"][1]["start"], "the first real paint")
+        tab = self.browser.snapshot()["tabs"][1]
+        self.assertEqual((tab["id"], tab["url"]), (starts[0]["id"], url))
+        self.assertFalse(tab["canGoBack"])
+
+    def test_address_draft_on_start_does_not_commit_a_navigation(self) -> None:
+        self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
+        start = self.browser.snapshot()["tabs"][-1]
+        self.assertTrue(start["start"])
+        for i, text in enumerate(("", "fi", "field notes", "example.test/")):
+            reply = self.browser.shell_call("omnibox.query", {
+                "queryId": f"draft{i}", "text": text, "preventInline": True,
+            })
+            self.assertTrue(reply["ok"], reply)
+        self.assertTrue(self.browser.shell_call("omnibox.stop")["ok"])
+        draft = self.browser.snapshot()["tabs"][-1]
+        self.assertEqual((draft["id"], draft["url"]), (start["id"], "about:blank"))
+        self.assertTrue(draft["start"])
+        self.assertFalse(draft["canGoBack"])
+
+        url = self.server.url("/doc?typed")
+        query = {"queryId": "typed", "text": url}
+        self.assertTrue(self.browser.shell_call("omnibox.query", {**query, "preventInline": True})["ok"])
+        self.assertTrue(self.browser.shell_call("omnibox.enter", {**query, "newTab": False})["ok"])
+        self.wait(lambda: self.browser.active_tab()["url"] == url, "the typed destination")
+        self.wait(lambda: not self.browser.snapshot()["tabs"][-1]["start"], "first paint")
+        page = self.browser.snapshot()["tabs"][-1]
+        self.assertEqual(page["id"], start["id"])
+        self.assertFalse(page["canGoBack"])
+
     def test_d_closes_the_tab_and_u_reopens_it(self) -> None:
         page = self.server.url("/page")
         doc = self.server.url("/doc")
@@ -117,6 +164,37 @@ class TabsTest(MerlinTestCase):
         self.assertTrue(self.browser.shell_call("tabs.activate", {"tabId": tab_id})["ok"])
         self.assertEqual(self.browser.eval("document.getElementById('t').value"), "note")
 
+    def test_ending_a_split_resamples_the_active_page_edge(self) -> None:
+        m = self.browser
+        url = self.server.url("/doc?edge")
+        m.command(f"vsplit {url}")
+        self.wait(lambda: m.active_tab()["url"] == url and m.snapshot().get("split"), "a split")
+        self.wait(lambda: m.eval("document.readyState") == "complete", "the second document")
+        tab_id = m.snapshot()["activeTabId"]
+        session = m.active_session()
+
+        def edge_is_red(red):
+            color = next(t.get("surface") for t in m.snapshot()["tabs"] if t["id"] == tab_id)
+            if not color:
+                return False
+            difference = int(color[1:3], 16) - int(color[5:7], 16)
+            return difference > 30 if red else difference < -30
+
+        m.eval("""document.body.innerHTML = '';
+                  document.documentElement.style.background = '#152344';
+                  document.body.style.cssText = 'background:#152344; margin:0; height:4000px'; true""", session)
+        self.press("j")
+        self.wait(lambda: edge_is_red(False), "blue edge before ending the split")
+        # A page may repaint after its split changes with no navigation.
+        # Keep the active tab the same to exercise the layout-only update.
+        m.eval("""setTimeout(() => {
+                    document.body.style.background = document.documentElement.style.background = '#CF3420';
+                  }, 40); true""", session)
+        m.command("only")
+        self.wait(lambda: not m.snapshot().get("split"), "the split to close")
+        self.assertEqual(m.snapshot()["activeTabId"], tab_id)
+        self.wait(lambda: edge_is_red(True), "the red edge after ending the split")
+
     def test_vsplit_shows_two_pages(self) -> None:
         page = self.server.url("/page")
         doc = self.server.url("/doc")
@@ -144,6 +222,44 @@ class TabsTest(MerlinTestCase):
         self.wait(lambda: any(p["url"] == doc for p in self.browser.cdp.pages()), "doc to load")
         self.assertEqual(self.visibility(doc), "hidden")
         self.assertTrue(self.browser.tabs()[0]["active"])
+
+
+class SharedTabsTest(MerlinTestCase):
+    shell_preferences = {"sharedTabs": "on", "warnBeforeClosingWindow": "off"}
+
+    def test_shared_favicon_lookup_does_not_move_the_live_page(self) -> None:
+        browser = self.browser
+        page = browser.open("/icon-page?name=shared")
+        source = self.wait(
+            lambda: next((t for t in browser.snapshot()["tabs"] if t["url"] == page and t.get("favicon")), None),
+            "source tab favicon")
+        icon = browser.shell_call("favicons.get", {"tabId": source["id"]})
+        self.assertTrue(icon.get("ok"), icon)
+        self.assertTrue(icon["result"]["url"].startswith("data:image/png;base64,"))
+        original = browser.active_session()
+        browser.eval("globalThis.sharedProbe = 42", original)
+        reply = browser.browserctl("open", url=self.server.url("/doc?other"), where="window")
+        self.assertTrue(reply["ok"], reply)
+        self.wait(lambda: len({t["window"] for t in browser.tabs()}) == 2, "second normal window")
+        remote = self.wait(
+            lambda: next((t for t in browser.snapshot()["tabs"] if t.get("sharedFrom") and t["url"] == page), None),
+            "shared page in second window")
+        self.assertEqual(browser.shell_call("favicons.get", {"tabId": remote["id"]}), icon)
+        self.assertNotEqual(browser.snapshot()["activeTabId"], remote["id"])
+        reply = browser.shell_call("tabs.activate", {"tabId": remote["id"]})
+        self.assertTrue(reply.get("ok"), reply)
+
+        def transferred():
+            snapshot = browser.snapshot()
+            return any(t["url"] == page and not t.get("sharedFrom") and t["id"] == snapshot["activeTabId"]
+                       for t in snapshot["tabs"])
+
+        self.wait(transferred, "active page transferred")
+        self.assertEqual(browser.eval("sharedProbe", original), 42)
+        browser.command("browser close-window")
+        self.wait(lambda: len({t["window"] for t in browser.tabs()}) == 1, "closing the destination window")
+        self.wait(lambda: any(t["url"] == page for t in browser.tabs()), "the shared page retained")
+        self.assertEqual(browser.eval("sharedProbe", original), 42)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,293 @@
+"""Measure runtime costs on local pages with an isolated macOS profile.
+
+Run scripts/run_e2e_tests.sh --allow-other-build probe_runtime separately for
+each bundle. Timings are in ms, footprints in MiB, CPU in percent of one core.
+Use the same display and power settings and let other builds finish first.
+These probes report samples, with no machine-specific pass thresholds.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import statistics
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from merlin_e2e import ROOT, Merlin, PageServer, wait_until
+from probe_efficiency import report, timings
+
+PAGE = """<!doctype html><meta charset="utf-8"><title>Field notes</title>
+<style>
+  body { margin: 3em; font: 16px system-ui; }
+  main { display: grid; grid-template-columns: repeat(8,1fr); gap:8px; }
+  article { padding: 1em; background: #e2edf9; border-radius: 12px; }
+</style>
+<h1>Field notes</h1>
+<main>CARDS</main>
+""".replace("CARDS", "".join(
+    f"<article>Note {i}<p>One entry from the summer field journal.</p></article>" for i in range(64)
+)).encode()
+
+
+def now():
+    return time.time_ns() / 1e6
+
+
+class Journal(PageServer):
+    def __init__(self):
+        self.events = {}
+        self.gate = threading.Event()
+        super().__init__()
+
+    def respond(self, host, path):
+        if path.startswith("/paper/"):
+            index = int(path.split("/")[-1])
+            script = b"""<script>
+            function send(kind, t = performance.now()) {
+              fetch('/evt/KEY/' + kind + '/' + (performance.timeOrigin + t), {cache:'no-store'});
+            }
+            addEventListener('load', () => send('load'));
+            document.addEventListener('visibilitychange', () => {
+              if (!document.hidden) requestAnimationFrame(() => requestAnimationFrame(() => send('vis')));
+            });
+            new PerformanceObserver(list => {
+              for (const e of list.getEntries()) if (e.name === 'first-contentful-paint') send('fcp', e.startTime);
+            }).observe({type:'paint',buffered:true});
+            </script>""".replace(b'KEY', str(index).encode())
+            return 200, "text/html", PAGE + script, {"Cache-Control": "no-store"}
+        if path.startswith("/evt/"):
+            _, _, index, kind, stamp = path.split("/")
+            self.events[int(index), kind] = float(stamp)
+            return 204, "text/plain", b"", {}
+        if path == "/stalled":
+            return 200, "text/html", b'<title>Stalled</title><p>Article</p><img src="/hold">', {}
+        if path == "/hold":
+            self.gate.wait(40)
+            return 204, "text/plain", b"", {}
+        return super().respond(host, path)
+
+    def event(self, i, name, start):
+        wait_until(lambda: self.events.get((i, name), 0) > start, interval=.003, message=f"{i} {name}")
+        return round(self.events[i, name] - start, 2)
+
+
+class Runtime(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.meter = Path(temp.name) / "meter"
+        self.trace = Path(temp.name) / "startup.log"
+        subprocess.run(["xcrun", "clang", "-O2", ROOT / "scripts/final_bench/probe.c", "-o", self.meter], check=True)
+
+    @contextlib.contextmanager
+    def launch(self, trace=False):
+        with contextlib.closing(Journal()) as server:
+            env = {"MERLIN_STARTUP_TRACE": str(self.trace)} if trace else {}
+            with contextlib.closing(Merlin(server, extra_env=env)) as browser:
+                self.m, self.server = browser, server
+                time.sleep(1.7)
+                yield
+
+    def sample(self):
+        processes = self.m.cdp.call("SystemInfo.getProcessInfo")["processInfo"]
+        pid = next(p["id"] for p in processes if p["type"] == "browser")
+        return json.loads(subprocess.check_output([self.meter, self.m.app, str(pid)]))
+
+    def memory(self, settle=3):
+        time.sleep(settle)
+        samples = []
+        for _ in range(3):
+            processes = self.sample()["processes"]
+            row = {k: sum(p["footprint"] for p in processes if k == "total" or p["kind"] == k) / 2**20
+                   for k in ("total", "browser", "renderer", "gpu-process")}
+            row["renderers"] = sum(p["kind"] == "renderer" for p in processes)
+            samples.append(row)
+            time.sleep(.2)
+        return {k: round(statistics.median(r[k] for r in samples), 2) for k in samples[0]}
+
+    def cpu(self, stage, seconds):
+        before = self.sample()
+        time.sleep(seconds)
+        after = self.sample()
+        elapsed = (after["t"] - before["t"]) / 1000
+        a, b = [{p["pid"]: p for p in snap["processes"]} for snap in (before, after)]
+
+        def rate(key):
+            return sum(b[i][key] - a[i][key] for i in a.keys() & b.keys()) / elapsed
+
+        report(stage=stage, cpu=round(rate("cpu_ns") / 1e7, 2), cpu_mw=round(rate("energy_nj") / 1e6, 2),
+               changed_processes=len(a.keys() ^ b.keys()), loading=self.m.snapshot()["tabs"][0]["loading"])
+
+    def ok(self, response):
+        self.assertTrue(response.get("ok"), response)
+
+    def load(self, i, new_tab):
+        url = self.server.url(f"/paper/{i}", f"loaded{i}.test")
+        start = now()
+        if new_tab:
+            self.ok(self.m.shell_call("tabs.create", {"url": url}))
+        else:
+            self.ok(self.m.browserctl("open", url=url, where="current"))
+        return self.server.event(i, "load", start), self.server.event(i, "fcp", start)
+
+    def test_blank(self):
+        with self.launch():
+            report(stage="blank", n=1, **self.memory(1.8))
+            samples = []
+            for n in range(2, 21):
+                start = now()
+                self.ok(self.m.shell_call("tabs.create", {}))
+                wait_until(lambda: len(self.m.tabs()) == n, interval=.002)
+                samples.append(round(now() - start, 2))
+                time.sleep(.14)
+                if n in (10, 20):
+                    report(stage="blank", n=n, create=timings(samples), samples=samples, **self.memory())
+            fcp = []
+            for i, tab in enumerate(self.m.snapshot()["tabs"][::-1][:6]):
+                self.ok(self.m.shell_call("tabs.activate", {"tabId": tab["id"]}))
+                time.sleep(.3)
+                fcp.append(self.load(i, False)[1])
+            report(stage="first-real", fcp=timings(fcp), samples=fcp)
+
+    def test_loaded(self):
+        with self.launch(trace=True):
+            visits = []
+            for i in range(20):
+                visits.append(self.load(i, i > 0))
+                if i in (0, 9):
+                    report(stage="loaded", n=i + 1, **self.memory(1.8 if i == 0 else 3))
+            self.assertEqual(len(self.m.tabs()), 20)
+            loads, paints = zip(*visits)
+            report(stage="loaded", n=20, load=timings(loads), fcp=timings(paints), samples=visits, **self.memory(2.8))
+            switches = []
+            for i in range(20):
+                start = now()
+                self.ok(self.m.browserctl("focus", tab=i + 1))
+                switches.append(self.server.event(i, "vis", start))
+                time.sleep(.19)
+            report(stage="switched", switch=timings(switches), samples=switches, **self.memory())
+
+            def before_restart():
+                nonlocal start
+                start = now()
+                self.server.clear()
+                self.server.events.clear()
+
+            self.m.restart(after_quit=before_restart)
+            for wait in (2, 6, 14):
+                time.sleep(max(0, wait - (now() - start) / 1000))
+                events = self.server.events.copy()
+                report(stage="restore", secs=wait, tabs=len(self.m.tabs()), loads=sum(k == "load" for _, k in events),
+                       active_fcp=round(events[19, "fcp"] - start, 2) if (19, "fcp") in events else None,
+                       requests=len(self.server.requests_to("/paper/")), **self.memory(0))
+            report(stage="launch", trace=self.trace.read_text())
+
+    def test_stalled(self):
+        with self.launch():
+            self.load(0, False)
+            time.sleep(3)
+            self.cpu("idle", 4)
+            self.ok(self.m.browserctl("open", url=self.server.url("/stalled"), where="current"))
+            try:
+                wait_until(lambda: self.server.requested("/hold"))
+                time.sleep(1)
+                self.cpu("moving", 4)
+                time.sleep(6)
+                self.cpu("plateau", 5)
+            finally:
+                self.server.gate.set()
+            time.sleep(3)
+            self.cpu("finished", 4)
+
+    def test_windows(self):
+        with self.launch(trace=True):
+            report(stage="windows", n=1, **self.memory())
+            samples = []
+            for n in range(2, 7):
+                start = now()
+                self.ok(self.m.browserctl("open", url="about:blank", where="window"))
+                wait_until(lambda: len({t["window"] for t in self.m.tabs()}) >= n, interval=.003)
+                samples.append(round(now() - start, 2))
+                time.sleep(.5)
+            report(stage="windows", n=6, create=timings(samples), samples=samples,
+                   trace=self.trace.read_text(), **self.memory(4))
+
+    def test_presentation(self):
+        # Chrome's own tab switch start through presentation feedback.
+        # Keep each rotation in a separate trace so IDs need no global ordering.
+        with self.launch():
+            for i in range(8):
+                self.load(i, i > 0)
+            time.sleep(1.7)
+            for count in (4, 7):
+                cdp = self.m.cdp
+                cdp.events.clear()
+                cdp.call("Tracing.start", {"categories": "-*,latency", "transferMode": "ReportEvents"})
+                try:
+                    time.sleep(.42)
+                    for turn in range(28):
+                        i = 8 - count + turn % count
+                        start = now()
+                        self.ok(self.m.browserctl("focus", tab=i + 1))
+                        self.server.event(i, "vis", start)
+                        time.sleep(.12)
+                    time.sleep(.4)
+                finally:
+                    cdp.call("Tracing.end")
+
+                def collected():
+                    cdp.call("Browser.getVersion")
+                    return any(e["method"] == "Tracing.tracingComplete" for e in cdp.events)
+
+                wait_until(collected, message="tab presentation trace")
+                starts, successes, samples, hits = {}, 0, [], 0
+                for event in cdp.events:
+                    if event["method"] != "Tracing.dataCollected":
+                        continue
+                    for point in event["params"]["value"]:
+                        if point["name"] != "TabSwitching::Latency":
+                            continue
+                        key = point["pid"], point["id"]
+                        if point["ph"] == "b":
+                            measurement = point["args"]["tab_switch_measurement"]
+                            starts[key] = point["ts"]
+                            successes += measurement["result"] == "RESULT_SUCCESS"
+                            hits += measurement["tab_state"] == "STATE_WITH_SAVED_FRAMES"
+                        elif point["ph"] == "e" and key in starts:
+                            samples.append((point["ts"] - starts.pop(key)) / 1000)
+                self.assertEqual(len(samples), 28)
+                report(stage="presentation", n=count, successes=successes, saved=hits,
+                       ms=timings(samples), samples=samples)
+
+    def test_enter(self):
+        # The direct navigation probe bypasses the suggestion pipeline. Exercise
+        # the ordinary shell query and Enter path separately, after warming up.
+        with self.launch():
+            self.load(0, False)
+            time.sleep(2)
+            creates, paints, early = [], [], 0
+            for i in range(1, 13):
+                begin = now()
+                self.ok(self.m.shell_call("tabs.create", {}))
+                wait_until(lambda: len(self.m.tabs()) == i + 1, interval=.002)
+                creates.append(round(now() - begin, 2))
+                time.sleep(.2)
+                query = f"local{i}"
+                text = self.server.url(f"/paper/{i}", f"typed{i}.test")
+                self.ok(self.m.shell_call("omnibox.query", {"queryId": query, "text": text, "preventInline": True}))
+                time.sleep(.4)
+                start = now()
+                self.ok(self.m.shell_call("omnibox.enter", {"queryId": query, "text": text, "newTab": False}))
+                wait_until(lambda: (i, "fcp") in self.server.events, interval=.003, message="typed page paint")
+                elapsed = self.server.events[i, "fcp"] - start
+                if elapsed < 0:
+                    early += 1
+                else:
+                    paints.append(round(elapsed, 2))
+                self.assertEqual(self.m.active_tab()["url"], text)
+                time.sleep(.2)
+            report(stage="enter", create=timings(creates), early=early, samples=paints, fcp=timings(paints) if paints else None)

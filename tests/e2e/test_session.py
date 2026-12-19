@@ -14,6 +14,47 @@ import unittest
 from merlin_e2e import MerlinTestCase
 
 
+class SessionWarmupCase(MerlinTestCase):
+    def restart_visited_tabs(self) -> list[str]:
+        paths = [f"/restore-probe?warm={i}" for i in range(8)]
+        urls = [self.server.url(path, "restore.test") for path in paths]
+        self.browser.open(paths[0], "restore.test")
+        for url in urls[1:]:
+            self.browser.browserctl("open", url=url, where="tab")
+        self.wait(lambda: self.requested_pages() == set(paths), "all eight pages to load")
+        self.wait(lambda: [t["url"] for t in self.browser.tabs()] == urls, "all pages to commit")
+        self.wait(lambda: not any(t["loading"] for t in self.browser.snapshot()["tabs"]), "all eight loads to finish")
+        self.assertEqual(self.browser.active_tab()["url"], urls[-1])
+        self.browser.restart(after_quit=self.server.clear)
+        self.wait(lambda: [t["url"] for t in self.browser.tabs()] == urls, "all eight entries restored")
+        self.wait(lambda: paths[-1] in self.requested_pages(), "the active page to load")
+        return paths
+
+    def requested_pages(self) -> set[str]:
+        return {r.path for r in self.server.requests_to("/restore-probe?warm=", "restore.test")}
+
+
+class SessionWarmupTest(SessionWarmupCase):
+    def test_restore_defers_cold_tabs_until_activation(self) -> None:
+        paths = self.restart_visited_tabs()
+        # The upstream loader runs in successive waves after the first page.
+        time.sleep(7)
+        loaded = self.requested_pages()
+        self.assertLessEqual(len(loaded), 3, loaded)
+        cold = next(path for path in paths if path not in loaded)
+        self.browser.browserctl("focus", tab=paths.index(cold) + 1)
+        self.wait(lambda: cold in self.requested_pages(), "the selected deferred page to load")
+        self.assertEqual(self.browser.active_tab()["url"], self.server.url(cold, "restore.test"))
+
+
+class MemorySaverOffTest(SessionWarmupCase):
+    local_state = {"performance_tuning": {"high_efficiency_mode": {"state": 0}}}
+
+    def test_restore_respects_memory_saver_opt_out(self) -> None:
+        self.restart_visited_tabs()
+        self.wait(lambda: len(self.requested_pages()) >= 4, "upstream session warmup", timeout=20)
+
+
 class SessionRestoreTest(MerlinTestCase):
     def open_tabs(self) -> list[str]:
         """Three tabs, the first pinned, and a private window that must not come back."""
@@ -40,6 +81,15 @@ class SessionRestoreTest(MerlinTestCase):
         self.assertEqual(pinned, urls[:1])
         self.assertFalse([p for p in self.browser.cdp.pages() if "session=private" in p["url"]],
                          "a private tab came back")
+
+    def test_native_start_restores_after_quit(self) -> None:
+        self.browser.open("/page?beside=start", "restore.test")
+        self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
+        self.wait(lambda: len(self.browser.tabs()) == 2, "the native start tab")
+        self.browser.restart()
+        self.wait(lambda: len(self.browser.tabs()) == 2, "both restored tabs")
+        self.assertEqual(self.shown()[0], self.server.url("/page?beside=start", "restore.test"))
+        self.assertTrue(self.browser.snapshot()["tabs"][1]["start"])
 
     def test_quitting_restores_the_session(self) -> None:
         urls = self.open_tabs()

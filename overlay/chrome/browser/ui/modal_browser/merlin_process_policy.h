@@ -70,7 +70,8 @@ inline constexpr const char* kMerlinDisabledFeatures[] = {
 // Called by ChromeFeatureListCreator::SetUpFieldTrials (patches/0065) before
 // the browser's feature list is built. Adds kMerlinDisabledFeatures to
 // --disable-features on `command_line`, except features named in
-// --enable-features, which wins. No change with
+// --enable-features, which wins. Also enables Chromium's Memory Saver
+// cache policy unless explicitly overridden. No change with
 // --modal-browser-upstream-defaults.
 void AddMerlinDisabledFeatures(base::CommandLine& command_line);
 

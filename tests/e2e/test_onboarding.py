@@ -18,7 +18,7 @@ class OnboardingTest(unittest.TestCase):
         self.pointer = Path(directory.name) / "pointer"
         # A real pinned tab should be created without contacting GitHub.
         self.browser = Merlin(server, first_run=preferences is None, preferences=preferences,
-                              extra_args=["--host-resolver-rules=MAP * ~NOTFOUND"],
+                              extra_args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"],
                               extra_env={"MERLIN_E2E_POINTER": str(self.pointer)})
         self.addCleanup(self.browser.close)
 
@@ -85,7 +85,12 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(self.drive("finish"), "ok")
         self.wait_state("absent")
         wait_until(self.assert_choices, message="the reviewed settings to apply")
-        self.assertEqual(self.browser.snapshot()["activeTabId"], original["activeTabId"])
+        snapshot = self.browser.snapshot()
+        self.assertEqual(snapshot["activeTabId"], original["activeTabId"])
+        favorite = next(t for t in snapshot["tabs"] if t["url"] == "https://github.com/")
+        self.assertTrue(favorite["pinned"])
+        self.assertTrue(favorite.get("deferredLoad"))
+        self.assertFalse(favorite["loading"])
         self.browser.restart()
         wait_until(self.assert_choices, message="the saved settings and pin to return")
         self.assertEqual(self.drive("state"), "absent")
@@ -120,6 +125,35 @@ class OnboardingTest(unittest.TestCase):
         snapshot = self.browser.snapshot()
         self.assertFalse(snapshot["onboarding"])
         self.assertEqual(snapshot["appearance"], original)
+
+    def test_import_defers_tab_loads_and_preserves_pin_upgrades(self):
+        self.launch()
+        self.assert_setup_open()
+        browser = self.browser
+        server = browser.server
+        active = browser.snapshot()["activeTabId"]
+        rows = [{"url": server.url(f"/page?deferred={i}"), "title": f"Saved {i}"} for i in range(19)]
+        args = {"category": "tabs", "entries": rows + [dict(rows[4], pinned=True)]}
+        for added in (20, 0):
+            reply = browser.shell_call("setup.importBatch", args)
+            self.assertTrue(reply.get("ok"), reply)
+            self.assertEqual(reply["result"], added)
+        reply = browser.shell_call("setup.finish")
+        self.assertTrue(reply.get("ok"), reply)
+        self.wait_state("absent")
+        snapshot = browser.snapshot()
+        self.assertEqual(snapshot["activeTabId"], active)
+        imported = [t for t in snapshot["tabs"] if "/page?deferred=" in t["url"]]
+        self.assertCountEqual([t["url"] for t in imported], [row["url"] for row in rows])
+        self.assertTrue(all(t.get("deferredLoad") and not t["loading"] for t in imported))
+        self.assertFalse(any(t["discarded"] for t in imported), "unopened tabs should not show as asleep")
+        pinned = [t for t in imported if t["pinned"]]
+        self.assertEqual([t["title"] for t in pinned], ["Saved 4"])
+        self.assertFalse(server.requests_to("/page?deferred="))
+        reply = browser.shell_call("tabs.activate", {"tabId": pinned[0]["id"]})
+        self.assertTrue(reply.get("ok"), reply)
+        wait_until(lambda: server.requests_to("/page?deferred=4"), message="first activation loads the pin")
+        self.assertEqual({r.path for r in server.requests_to("/page?deferred=")}, {"/page?deferred=4"})
 
     def test_existing_profile_without_a_setup_marker_is_not_a_new_install(self):
         look = {"mode": "light", "accent": "graphite", "reduceMotion": True}

@@ -1,21 +1,31 @@
 #include "chrome/browser/merlin_adblock/cache.h"
 
 #include <algorithm>
+#include <array>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/files/file.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/json/json_reader.h"
+#include "base/no_destructor.h"
 #include "base/numerics/byte_conversions.h"
 #include "base/pickle.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/synchronization/lock.h"
+#include "build/build_config.h"
 #include "components/merlin_adblock/resources/bundled_data.h"
 #include "crypto/hash.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "base/apple/bundle_locations.h"
+#endif
 
 namespace merlin_adblock {
 namespace {
@@ -36,12 +46,21 @@ bool Valid(std::string_view bytes, std::string_view magic) {
   return base::as_byte_span(bytes.substr(4, crypto::hash::kSha256Size)) ==
          base::span(digest);
 }
-std::string Wrap(std::string_view magic, std::string_view payload) {
-  auto digest = crypto::hash::Sha256(base::as_byte_span(payload));
+std::string Wrap(std::string_view magic,
+                 std::initializer_list<std::string_view> pieces) {
+  size_t size = kPrefix;
+  for (auto piece : pieces)
+    size += piece.size();
   std::string bytes(magic);
-  bytes.reserve(kPrefix + payload.size());
-  bytes.append(reinterpret_cast<const char*>(digest.data()), digest.size());
-  bytes.append(payload);
+  bytes.reserve(size);
+  bytes.resize(kPrefix);
+  for (auto piece : pieces)
+    bytes.append(piece);
+  const auto digest =
+      crypto::hash::Sha256(std::string_view(bytes).substr(kPrefix));
+  base::as_writable_byte_span(bytes)
+      .subspan(4u, digest.size())
+      .copy_from(digest);
   return bytes;
 }
 std::string_view PickleView(const base::Pickle& pickle) {
@@ -72,20 +91,74 @@ struct EngineFile {
   std::vector<Source> sources;
   std::string engine;
 };
+
+// Keep one small fingerprint, never profile data or the engine itself. The
+// prefix includes the whole-file checksum. Expiry checks can reread just that
+// prefix and the exact metadata previously verified at startup or publication.
+// A miss, changed file, or request for engine bytes always verifies the entire
+// file. Multiple profiles may evict each other's hints without sharing rules.
+struct VerifiedHeader {
+  int64_t file_size = 0;
+  base::Time modified;
+  size_t length = 0;
+  std::array<uint8_t, crypto::hash::kSha256Size> digest = {};
+};
+struct HeaderCache {
+  base::Lock lock;
+  VerifiedHeader hint GUARDED_BY(lock);
+};
+HeaderCache& LastHeader() {
+  static base::NoDestructor<HeaderCache> cache;
+  return *cache;
+}
+void RememberHeader(std::string_view header, const base::File::Info& info) {
+  if (header.size() > 64 * 1024)
+    return;
+  VerifiedHeader hint{info.size, info.last_modified, header.size(),
+                      crypto::hash::Sha256(header)};
+  auto& cache = LastHeader();
+  base::AutoLock lock(cache.lock);
+  cache.hint = hint;
+}
+bool ReadVerifiedHeader(base::File& input,
+                        const base::File::Info& info,
+                        std::string& bytes) {
+  VerifiedHeader hint;
+  {
+    auto& cache = LastHeader();
+    base::AutoLock lock(cache.lock);
+    hint = cache.hint;
+  }
+  if (hint.file_size != info.size || hint.modified != info.last_modified)
+    return false;
+  bytes.resize(hint.length);
+  return input.ReadAndCheck(0, base::as_writable_byte_span(bytes)) &&
+         crypto::hash::Sha256(bytes) == hint.digest;
+}
 // Layout after the verified prefix: u32 header size | header pickle | engine.
 std::optional<EngineFile> ReadEngineFile(const base::FilePath& path,
                                          const std::vector<Source>& catalog,
                                          bool with_engine) {
-  if (path.empty())
+  if (path.empty() || path.ReferencesParent())
+    return std::nullopt;
+  base::File input(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  base::File::Info info;
+  if (!input.IsValid() || !input.GetInfo(&info) ||
+      info.size <= static_cast<int64_t>(kPrefix + 4) ||
+      info.size > static_cast<int64_t>(kMaxCacheBytes))
     return std::nullopt;
   std::string bytes;
-  if (!base::ReadFileToStringWithMaxSize(path, &bytes, kMaxCacheBytes) ||
-      !Valid(bytes, kEngineMagic) || bytes.size() < kPrefix + 4)
-    return std::nullopt;
+  const bool header_only = !with_engine && ReadVerifiedHeader(input, info, bytes);
+  if (!header_only) {
+    bytes.resize(static_cast<size_t>(info.size));
+    if (!input.ReadAndCheck(0, base::as_writable_byte_span(bytes)) ||
+        !Valid(bytes, kEngineMagic))
+      return std::nullopt;
+  }
   const size_t header_size = base::U32FromLittleEndian(
       base::as_byte_span(bytes).subspan(kPrefix).first<4u>());
   const size_t engine_at = kPrefix + 4 + header_size;
-  if (header_size > bytes.size() || engine_at >= bytes.size())
+  if (engine_at > bytes.size() || engine_at >= static_cast<size_t>(info.size))
     return std::nullopt;
   auto pickle = base::Pickle::WithUnownedBuffer(
       base::as_byte_span(bytes).subspan(kPrefix + 4, header_size));
@@ -113,6 +186,8 @@ std::optional<EngineFile> ReadEngineFile(const base::FilePath& path,
     source.text_loaded = false;
     source.cached_text = true;
   }
+  if (!header_only)
+    RememberHeader(std::string_view(bytes).substr(0, engine_at), info);
   if (with_engine) {
     // Reuse the file buffer for the engine bytes instead of copying 8 MiB.
     bytes.erase(0, engine_at);
@@ -155,6 +230,47 @@ std::map<std::string, std::string> ReadListsFile(const base::FilePath& path) {
   return texts;
 }
 }  // namespace
+
+base::FilePath PackagedEnginePath() {
+#if BUILDFLAG(IS_MAC)
+  auto app = base::apple::OuterBundlePath();
+  if (app.MatchesExtension(FILE_PATH_LITERAL(".app"))) {
+    return app.AppendASCII("Contents")
+        .AppendASCII("Resources")
+        .AppendASCII("MerlinAdblock.bin");
+  }
+#endif
+  return {};
+}
+
+void TryPackagedEngine(const base::FilePath& path, Bundle* bundle) {
+  if (path.empty() || bundle->from_cache || !bundle->cache.empty() ||
+      bundle->sources.empty() || !IsDigest(bundle->key))
+    return;
+  // The app snapshot contains no profile metadata. Check the versioned
+  // manifest identity before reading the body for a custom list selection.
+  constexpr size_t kHeader = kPrefix + crypto::hash::kSha256Size;
+  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  base::File::Info info;
+  std::array<uint8_t, crypto::hash::kSha256Size> key;
+  if (!file.IsValid() || !file.GetInfo(&info) ||
+      info.size <= static_cast<int64_t>(kHeader) ||
+      info.size > static_cast<int64_t>(kMaxCacheBytes) ||
+      !file.ReadAndCheck(kPrefix, key) ||
+      base::ToLowerASCII(base::HexEncode(key)) != bundle->key)
+    return;
+  std::string bytes(static_cast<size_t>(info.size), '\0');
+  if (!file.ReadAndCheck(0, base::as_writable_byte_span(bytes)) ||
+      !Valid(bytes, "MAP1") ||
+      base::as_byte_span(bytes).subspan(kPrefix, key.size()) != base::span(key))
+    return;
+  // InstallCached still validates the inner identity, format, checksums and
+  // FlatBuffers. Failure there takes the same rebuild path as a profile miss.
+  bytes.erase(0, kHeader);
+  bundle->cache = std::move(bytes);
+  bundle->cache_key = bundle->key;
+  bundle->from_cache = true;
+}
 
 base::FilePath ListsPath(const base::FilePath& engine_path) {
   return engine_path.empty() ? base::FilePath()
@@ -339,7 +455,7 @@ bool SaveBundleCache(const Bundle& bundle) {
     if (lists.size() + kPrefix > kMaxCacheBytes ||
         !base::CreateDirectory(bundle.cache_path.DirName()) ||
         !Publish(ListsPath(bundle.cache_path),
-                 Wrap(kListsMagic, PickleView(lists)), kListsMagic))
+                 Wrap(kListsMagic, {PickleView(lists)}), kListsMagic))
       return false;
   }
   std::string engine_storage;
@@ -365,16 +481,22 @@ bool SaveBundleCache(const Bundle& bundle) {
     header.WriteInt(static_cast<int>(std::clamp(source.expires_hours, 1u, 168u)));
   }
   const auto header_bytes = PickleView(header);
-  std::string payload;
-  payload.reserve(4 + header_bytes.size() + engine.size());
   const auto size =
       base::U32ToLittleEndian(static_cast<uint32_t>(header_bytes.size()));
-  payload.append(reinterpret_cast<const char*>(size.data()), size.size());
-  payload.append(header_bytes);
-  payload.append(engine);
-  if (payload.size() + kPrefix > kMaxCacheBytes ||
+  const size_t engine_at = kPrefix + size.size() + header_bytes.size();
+  if (engine_at + engine.size() > kMaxCacheBytes ||
       !base::CreateDirectory(bundle.cache_path.DirName()))
     return false;
-  return Publish(bundle.cache_path, Wrap(kEngineMagic, payload), kEngineMagic);
+  // Assemble directly in the final file buffer. Avoid an extra engine-sized
+  // intermediate while the list texts are live.
+  const auto bytes = Wrap(kEngineMagic,
+                          {base::as_string_view(size), header_bytes, engine});
+  if (!Publish(bundle.cache_path, bytes, kEngineMagic))
+    return false;
+  base::File::Info info;
+  if (base::GetFileInfo(bundle.cache_path, &info) &&
+      info.size == static_cast<int64_t>(bytes.size()) && !engine.empty())
+    RememberHeader(std::string_view(bytes).substr(0, engine_at), info);
+  return true;
 }
 }  // namespace merlin_adblock

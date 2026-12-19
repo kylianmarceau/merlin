@@ -214,8 +214,14 @@ void Updater::Next() {
         base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
             base::BindOnce(
-                [](Bundle bundle) { return SaveBundleCache(bundle); },
-                std::move(bundle)),
+                [](Bundle bundle, base::FilePath packaged) {
+                  // A fresh profile may have loaded the packaged default
+                  // without writing an engine file. Keep its first successful
+                  // refresh's metadata even if no list contents changed.
+                  TryPackagedEngine(packaged, &bundle);
+                  return SaveBundleCache(bundle);
+                },
+                std::move(bundle), PackagedEnginePath()),
             base::BindOnce(
                 [](base::WeakPtr<Updater> self, bool ok) {
                   if (self)
@@ -298,7 +304,11 @@ void Updater::Downloaded(std::optional<std::string> body) {
     Finish(false, "Could not refresh lists; previous rules retained");
     return;
   }
-  Source source = candidate_->sources[index_];
+  // The worker needs the previous list text for validation. Transfer it
+  // instead of copying potentially megabytes on UI. Validated() still needs
+  // the old digest, and replaces the slot before advancing to the next URL.
+  Source source = std::move(candidate_->sources[index_]);
+  candidate_->sources[index_].digest = source.digest;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::TaskPriority::BEST_EFFORT},
       base::BindOnce(&Validate, std::move(source), std::move(*body)),

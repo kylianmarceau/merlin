@@ -4,7 +4,7 @@
 //! shows an empty slot; WebKit tabs and muted or paused ones carry a
 //! badge.
 
-use std::collections::HashMap;
+use crate::image_cache::{ImageCache, retire};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -30,7 +30,7 @@ type ImageKey = (u64, Option<[u8; 4]>);
 
 #[derive(Default)]
 struct Decoded {
-    images: HashMap<ImageKey, Option<Arc<RenderImage>>>,
+    images: ImageCache<ImageKey, CACHE_LIMIT, { 16 * 1024 * 1024 }>,
 }
 
 impl Global for Decoded {}
@@ -66,16 +66,14 @@ fn render_image(url: &str, ink: Option<Rgba>, cx: &mut App) -> Option<Arc<Render
         }
         Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(pixels), 1)))
     });
-    if decoded.images.len() >= CACHE_LIMIT {
-        decoded.images.clear();
-    }
-    decoded.images.insert(key, image.clone());
+    let retired = decoded.images.insert(key, image.clone());
+    retire(retired, cx);
     image
 }
 
 /// A tab's icon in its fixed square (16 pt, 20 pt large), so a title
 /// never moves when the icon arrives.
-#[derive(Debug, IntoElement)]
+#[derive(IntoElement)]
 pub struct Favicon {
     tab: Arc<Tab>,
     /// The icon's data URL, once Chromium has sent it.
@@ -84,11 +82,26 @@ pub struct Favicon {
     large: bool,
     busy: bool,
     badges: bool,
+    on_visible: Option<IconRequest>,
+}
+
+type IconRequest = Box<dyn Fn(&Window, &mut App)>;
+type PageRequest = Box<dyn Fn(&mut App)>;
+
+impl std::fmt::Debug for Favicon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Favicon").field("tab", &self.tab.id).finish_non_exhaustive()
+    }
 }
 
 impl Favicon {
     pub fn new(tab: Arc<Tab>, url: Option<String>, tone: Option<IconTone>) -> Self {
-        Self { tab, url, tone, large: false, busy: false, badges: false }
+        Self { tab, url, tone, large: false, busy: false, badges: false, on_visible: None }
+    }
+
+    pub fn on_visible(mut self, load: impl Fn(&Window, &mut App) + 'static) -> Self {
+        self.on_visible = Some(Box::new(load));
+        self
     }
 
     pub fn large(mut self, large: bool) -> Self {
@@ -116,7 +129,18 @@ impl RenderOnce for Favicon {
         let side = pt(if self.large { geometry::ICON_LARGE } else { geometry::FAVICON });
         let symbol_size = if self.large { IconSize::Regular } else { IconSize::Small };
         let sleeping = self.badges && tab.discarded == Some(true) && !tab.pinned;
-        let slot = div().size(side).flex().items_center().justify_center();
+        let mut slot = div().size(side).flex().items_center().justify_center();
+        if !sleeping
+            && tab.symbol.is_none()
+            && let Some(load) = self.on_visible
+        {
+            slot = slot.on_children_prepainted(move |children, window, cx| {
+                let viewport = window.content_mask().bounds.dilate(side);
+                if children.first().is_some_and(|bounds| viewport.intersects(bounds)) {
+                    load(window, cx);
+                }
+            });
+        }
         let face = if sleeping {
             slot.radius(Radius::Xs).fill(Role::IconDisabled, &theme).into_any_element()
         } else if let Some(symbol) = tab.symbol.clone() {
@@ -165,15 +189,29 @@ impl RenderOnce for Favicon {
 
 /// A page's icon from the history, for a bookmark or a history row
 /// (`PageFavicon`): the globe until one comes, or when there is none.
-#[derive(Debug, IntoElement)]
+#[derive(IntoElement)]
 pub struct PageIcon {
     url: Option<String>,
     tone: Option<IconTone>,
+    on_visible: Option<PageRequest>,
+}
+
+impl std::fmt::Debug for PageIcon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PageIcon").field("tone", &self.tone).finish_non_exhaustive()
+    }
 }
 
 impl PageIcon {
     pub fn new(url: Option<String>, tone: Option<IconTone>) -> Self {
-        Self { url, tone }
+        Self { url, tone, on_visible: None }
+    }
+
+    /// The slot always has the same size, so its child's actual bounds
+    /// let the owner skip lookups behind a scroll container's clip.
+    pub fn on_visible(mut self, load: impl Fn(&mut App) + 'static) -> Self {
+        self.on_visible = Some(Box::new(load));
+        self
     }
 }
 
@@ -181,7 +219,15 @@ impl RenderOnce for PageIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let side = pt(geometry::FAVICON);
-        let slot = div().size(side).flex_none().flex().items_center().justify_center();
+        let mut slot = div().size(side).flex_none().flex().items_center().justify_center();
+        if let Some(load) = self.on_visible {
+            slot = slot.on_children_prepainted(move |children, window, cx| {
+                let viewport = window.content_mask().bounds.dilate(side);
+                if children.first().is_some_and(|bounds| viewport.intersects(bounds)) {
+                    load(cx);
+                }
+            });
+        }
         let ink = is_template(self.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
         match self.url.as_deref().filter(|url| !url.is_empty()).and_then(|url| render_image(url, ink, cx)) {
             Some(image) => slot.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),

@@ -45,6 +45,7 @@ class WebKitCase(MerlinTestCase):
         engines = {f"http://{host}:{cls.server.port}": "webkit" for host in cls.hosts}
         try:
             cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api,
+                                 first_run=cls.first_run,
                                  shell_preferences={**cls.shell_preferences, "siteEngines": json.dumps(engines)})
         except BaseException:
             cls.server.close()
@@ -377,6 +378,33 @@ class PageIdentityTest(WebKitCase):
             self.browser.command(line)
             self.wait(lambda: "Not available in WebKit tabs" in self.snapshot()["modal"]["message"], f":{line} to refuse")
 
+    def test_inactive_saved_webkit_page_waits_for_activation(self) -> None:
+        path = "/page?workspace-inactive=1"
+        url = self.show_in_webkit(path)
+        original = self.snapshot()["activeTabId"]
+        foreground = self.server.url("/doc?foreground")
+        self.browser.browserctl("open", url=foreground, where="tab")
+        self.wait(lambda: self.browser.active_tab()["url"] == foreground, "the foreground tab")
+        self.browser.command("space save inactive")
+        saved = self.browser.workspace_dir / "inactive.json"
+        self.wait(saved.exists, "the saved workspace")
+        self.browser.command("space save other")
+        self.server.clear()
+        self.browser.command("space open inactive")
+        self.wait(lambda: self.server.requests_to("/doc?foreground"), "restored foreground tab")
+        restored = self.wait(lambda: next((t for t in self.snapshot()["tabs"]
+                                           if t["url"] == url and t["id"] != original), None),
+                             "the restored WebKit tab")
+        self.assertTrue(restored.get("deferredLoad"), restored)
+        self.assertFalse(restored["discarded"], "restored entries should not show as asleep")
+        time.sleep(0.3)  # allow the shell to process the restored set of tabs
+        self.assertFalse(self.server.webkit_requests(path))
+        reply = self.browser.shell_call("tabs.activate", {"tabId": str(restored["id"])})
+        self.assertTrue(reply.get("ok"), reply)
+        self.webkit_load(path)
+        self.browser.command("workspace delete other")
+        self.browser.command("workspace delete inactive")
+
     def test_workspace_saves_and_restores_the_webkit_page(self) -> None:
         url = self.show_in_webkit("/page?workspace=1")
         self.browser.command("space save wk")
@@ -392,6 +420,45 @@ class PageIdentityTest(WebKitCase):
         self.assertEqual(len({t["window"] for t in self.browser.tabs()}), 1)
         self.browser.command("workspace delete other")
         self.browser.command("workspace delete wk")
+
+
+class UnopenedImportRestoreTest(WebKitCase):
+    """Quit and restore a fresh session with both imports still unopened."""
+
+    first_run = True
+
+    def test_unopened_imports_wait_for_selection_after_restart(self) -> None:
+        webkit, chromium = "/page?unopened=webkit", "/page?unopened=chromium"
+        webkit_url, chromium_url = self.webkit_url(webkit), self.server.url(chromium)
+        reply = self.browser.shell_call("setup.importBatch", {
+            "category": "tabs", "entries": [{"url": webkit_url}, {"url": chromium_url}],
+        })
+        self.assertEqual(reply.get("result"), 2, reply)
+        reply = self.browser.shell_call("setup.finish")
+        self.assertTrue(reply.get("ok"), reply)
+        foreground = self.browser.open("/page?restart-foreground")
+        time.sleep(1)  # the session is written on its own schedule
+        self.assertFalse(self.server.requests_to("/page?unopened="))
+        self.browser.restart(after_quit=self.server.clear)
+        # A session restore can use the HTTP cache. Check the actual document.
+        self.wait(lambda: self.browser.active_tab()["url"] == foreground and
+                  self.browser.eval("location.href + ' ' + document.readyState") == f"{foreground} complete",
+                  "the foreground document to return")
+        tabs = {t["url"]: t for t in self.browser.snapshot()["tabs"]}
+        self.assertFalse(self.server.requests_to("/page?unopened="))
+
+        def activate(url: str) -> None:
+            tab = tabs[url]
+            self.assertTrue(tab.get("deferredLoad"), tab)
+            self.assertFalse(tab["discarded"], tab)
+            reply = self.browser.shell_call("tabs.activate", {"tabId": tab["id"]})
+            self.assertTrue(reply.get("ok"), reply)
+
+        activate(webkit_url)
+        self.webkit_load(webkit)
+        self.assertFalse(self.server.requests_to(chromium))
+        activate(chromium_url)
+        self.wait(lambda: self.server.chromium_requests(chromium), "Chromium to load the selected tab")
 
 
 class SessionRestoreTest(WebKitCase):

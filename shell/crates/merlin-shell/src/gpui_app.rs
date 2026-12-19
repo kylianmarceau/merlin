@@ -45,6 +45,11 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         gpui::frame_tap::set_draw_hidden_windows(true);
     }
     let handle = gpui_platform::attached_macos_application().run_embedded(|cx| {
+        if std::env::var_os("MERLIN_STARTUP_TRACE").is_some() {
+            gpui::frame_tap::on_first_present(|| crate::trace::mark("first-present-callback"));
+            let first_key = std::sync::Once::new();
+            cx.observe_keystrokes(move |_, _, _| first_key.call_once(|| crate::trace::mark("first-shell-key"))).detach();
+        }
         crate::recovery::install_hook();
         merlin_macos::input::on_panic(crate::recovery::failed_outside_drawing);
         merlin_ui::field::bind_keys(cx);
@@ -132,7 +137,11 @@ pub fn receive(json: &str) {
         }
     };
     let schedule = EVENTS.with_borrow_mut(|queue| {
-        if let EngineEvent::Snapshot { snapshot } = &event {
+        // Only a full snapshot can replace its predecessors. A tab update
+        // depends on the preceding delivery even if they arrive together.
+        if let EngineEvent::Snapshot { snapshot } = &event
+            && snapshot.tab_update.is_none()
+        {
             queue.events.retain(
                 |queued| !matches!(queued, EngineEvent::Snapshot { snapshot: old } if old.window_id == snapshot.window_id),
             );

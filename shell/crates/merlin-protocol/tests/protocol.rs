@@ -416,6 +416,9 @@ fn every_call_and_request_in_the_vocabulary_has_a_variant() {
     let mut calls = method::CALLS.to_vec();
     calls.sort_unstable();
     let mut requests = method::REQUESTS.to_vec();
+    // Both the full-list and paged requests use downloads.list. Check the
+    // exact multiplicity so accidental aliases elsewhere still fail.
+    requests.push("downloads.list");
     requests.sort_unstable();
     assert_eq!(section("pub enum Call {", "\n}\n"), calls);
     assert_eq!(section("pub enum Request {", "\n}\n"), requests);
@@ -426,4 +429,18 @@ fn a_snapshot_round_trips_through_serde() {
     let s = valid(with(snapshot(7), json!({ "tabs": [tab("a")], "activeTabId": "a" }))).unwrap();
     let again: Snapshot = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
     assert_eq!(again, s);
+}
+
+#[test]
+fn download_pages_keep_the_full_list_request_compatible() {
+    let (method, args) =
+        Request::DownloadsPage { page_size: 101, after_id: Some("45".into()), query: "report".into() }.encode("7");
+    assert_eq!(method, "downloads.list");
+    assert_eq!(
+        serde_json::from_str::<Value>(&args).unwrap(),
+        json!({
+            "pageSize":101,"afterId":"45","query":"report","requestId":"7"
+        })
+    );
+    assert_eq!(Request::DownloadsList {}.encode("9").1, r#"{"requestId":"9"}"#);
 }

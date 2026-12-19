@@ -42,6 +42,48 @@ fn primaries(s: &ModalSession) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn large_bookmark_search_keeps_source_order_at_the_cutoff_and_marks_both_fields() {
+    use modal_browser_core::{ItemSource, ListItem, palette::MAX_PALETTE_ROWS};
+
+    let mut s = ModalSession::new();
+    s.run_command("palette bookmarks").unwrap();
+    let items = (0..5000)
+        .map(|i| ListItem {
+            title: if i == 4999 {
+                "hit".into()
+            } else {
+                format!("a hit {i}")
+            },
+            detail: "docs".into(),
+            value: format!("https://test/{i}"),
+            ..ListItem::default()
+        })
+        .collect();
+    s.set_items(ItemSource::Bookmarks, items, 0);
+    let initial = primaries(&s);
+    assert_eq!(initial.len(), MAX_PALETTE_ROWS);
+    assert_eq!(initial[0], "a hit 0");
+    s.palette_input("hit doc");
+    let rows = &s.palette().unwrap().rows;
+    assert_eq!(rows.len(), MAX_PALETTE_ROWS);
+    assert_eq!(rows[0].primary, "hit");
+    for (i, row) in rows[1..].iter().enumerate() {
+        assert_eq!(row.primary, initial[i]);
+        assert_eq!(row.primary_marks, [2, 3, 4]);
+        assert_eq!(row.secondary_marks, [0, 1, 2]);
+    }
+    s.palette_input("  ");
+    assert_eq!(primaries(&s), initial);
+    assert!(
+        s.palette()
+            .unwrap()
+            .rows
+            .iter()
+            .all(|r| r.primary_marks.is_empty())
+    );
+}
+
 // -- Command line ------------------------------------------------------------
 
 #[test]

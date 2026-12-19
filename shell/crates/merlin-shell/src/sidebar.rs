@@ -19,7 +19,6 @@ use merlin_theme::chrome::{SidebarSelection, sidebar_selection, tab_wash};
 use merlin_theme::tokens::{geometry, opacity, radius, shadow};
 use merlin_theme::{Rgba, Role};
 use merlin_ui::button::{IconButton, IconButtonSize};
-use merlin_ui::favicon::Favicon;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::use_eased;
@@ -198,11 +197,7 @@ fn tab_row(
     let wash =
         use_eased((id.clone(), "wash"), !active && (hovered || place.lifted), reduce || (theme.glass.on && active), window, cx);
     let title = tab_title(tab, "New Tab");
-    let (url, tone) = {
-        let state = model.read(cx).state();
-        let key = tab.favicon.as_deref().unwrap_or_default();
-        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-    };
+    let favicon = crate::actions::tab_icon(model, tab, cx);
     let muted = tab.muted == Some(true);
     let sound = (tab.audible && !muted) || (muted && hovered);
     let cover = || div().absolute().inset_0().rounded(pt(radius::SIDEBAR_TAB));
@@ -217,7 +212,7 @@ fn tab_row(
         .items_center()
         .gap(pt(geometry::TAB_ROW_TITLE_GAP))
         .pl(pt(geometry::TAB_ROW_INSET))
-        .child(Favicon::new(tab.clone(), url, tone).busy(tab.loading && !active).badges(true))
+        .child(favicon.busy(tab.loading && !active).badges(true))
         .child(
             div()
                 .flex_1()
@@ -386,12 +381,12 @@ pub fn tab_list(
     let active = snapshot.active_tab_id.as_deref();
     let selection = active.map(|id| (id, sidebar_selection(&theme(cx), tint)));
     let open: Vec<_> = snapshot.tabs.iter().filter(|t| !t.pinned).cloned().collect();
-    let groups = snapshot.groups.clone().unwrap_or_default();
+    let groups = snapshot.groups.as_deref().unwrap_or_default();
     let (places, follow) = crate::row_drag::row_places(model, window, cx);
     let place = |id: &str| places.get(id).cloned().unwrap_or_default();
     let mut list = div().relative().flex().flex_col().gap(pt(geometry::TAB_ROW_GAP)).child(follow);
     // No favourites: the first one's place is the band just above the list.
-    if !snapshot.tabs.iter().any(|t| t.pinned) {
+    if open.len() == snapshot.tabs.len() {
         let viewport = scroll.clone();
         list = list.child(crate::favourites::zone_probe(model, move |frame| Frame {
             // The drop target stays above the list even when the first row
@@ -400,6 +395,13 @@ pub fn tab_list(
             height: geometry::FAVOURITE,
             ..frame
         }));
+    }
+    // Ordinary tabs already have the right order. Let the same culling code
+    // draw them without allocating a group and a separate vector per tab.
+    if open.iter().all(|t| t.group.is_none() && t.split.is_none()) {
+        let units: Vec<&[Arc<Tab>]> = open.chunks(1).collect();
+        let (rows, _) = unit_rows(model, units, 0.0, band, selection, &place, scroll, window, cx);
+        return list.children(rows).into_any_element();
     }
     // Where the next row starts, down the list.
     let mut y = 0.0;
@@ -412,7 +414,7 @@ pub fn tab_list(
         }
         list.children(rows)
     };
-    for block in tab_blocks(&open, &groups) {
+    for block in tab_blocks(&open, groups) {
         let Some(group) = block.group else {
             loose.extend(tab_units(&block.tabs));
             continue;
@@ -438,7 +440,7 @@ pub fn tab_list(
 #[allow(clippy::too_many_arguments)]
 fn unit_rows(
     model: &Entity<WindowModel>,
-    units: Vec<Vec<Arc<Tab>>>,
+    units: Vec<impl AsRef<[Arc<Tab>]>>,
     start: f32,
     band: (f32, f32),
     selection: Option<(&str, SidebarSelection)>,
@@ -448,20 +450,29 @@ fn unit_rows(
     cx: &mut App,
 ) -> (Vec<AnyElement>, f32) {
     // A split view's rows sit a hairline apart on their pill.
-    let heights: Vec<f32> =
-        units.iter().map(|unit| unit.len() as f32 * geometry::TAB_ROW + (unit.len() - 1) as f32 * geometry::HAIRLINE).collect();
+    let heights: Vec<f32> = units
+        .iter()
+        .map(|unit| {
+            let count = unit.as_ref().len();
+            count as f32 * geometry::TAB_ROW + (count - 1) as f32 * geometry::HAIRLINE
+        })
+        .collect();
     let selected = |tab: &Tab| selection.filter(|(id, _)| *id == tab.id).map(|(_, paint)| paint);
-    let keep = |index: usize| units[index].iter().any(|tab| selected(tab).is_some() || place(&tab.id) != RowPlace::default());
+    let keep =
+        |index: usize| units[index].as_ref().iter().any(|tab| selected(tab).is_some() || place(&tab.id) != RowPlace::default());
     let (slots, end) = visible_rows(&heights, geometry::TAB_ROW_GAP, start, band, keep);
     let rows = slots
         .into_iter()
         .map(|slot| match slot {
             Slot::Space(height) => div().flex_shrink_0().h(pt(height)).into_any_element(),
             Slot::Row(index) => {
-                let unit = &units[index];
+                let unit = units[index].as_ref();
+                if let [tab] = unit {
+                    return tab_row(model, tab, selected(tab), &place(&tab.id), scroll, window, cx);
+                }
                 let rows: Vec<AnyElement> =
                     unit.iter().map(|tab| tab_row(model, tab, selected(tab), &place(&tab.id), scroll, window, cx)).collect();
-                if unit.len() > 1 { split_pill(rows, cx) } else { rows.into_iter().next().expect("a unit has a tab") }
+                split_pill(rows, cx)
             }
         })
         .collect();

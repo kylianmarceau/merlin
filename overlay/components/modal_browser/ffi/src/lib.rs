@@ -682,6 +682,9 @@ mod ffi {
         fn palette_select(self: &mut Session, index: u32) -> Outcome;
         /// The user clicked or scrolled the page with the pointer.
         fn on_pointer_activity(self: &mut Session) -> Outcome;
+        // Cheap predicates for tab-strip changes and click handling.
+        fn palette_visible(self: &Session) -> bool;
+        fn palette_is_list(self: &Session) -> bool;
         fn palette_state(self: &Session) -> PaletteState;
         fn submit_command_line(self: &mut Session, text: &str) -> Outcome;
         fn cancel_command_line(self: &mut Session) -> Outcome;
@@ -897,6 +900,16 @@ impl Session {
 
     fn on_pointer_activity(&mut self) -> Outcome {
         self.inner.on_pointer_activity().into()
+    }
+
+    fn palette_visible(&self) -> bool {
+        self.inner.palette().is_some()
+    }
+
+    fn palette_is_list(&self) -> bool {
+        self.inner
+            .palette()
+            .is_some_and(|p| PaletteKind::from(p.kind) != PaletteKind::CommandLine)
     }
 
     fn palette_state(&self) -> PaletteState {
@@ -2092,6 +2105,14 @@ pub mod testing {
 
     pub fn palette_key(s: &mut Session, key: PaletteKey) -> Outcome {
         s.palette_key(key)
+    }
+
+    pub fn palette_visible(s: &Session) -> bool {
+        s.palette_visible()
+    }
+
+    pub fn palette_is_list(s: &Session) -> bool {
+        s.palette_is_list()
     }
 
     pub fn palette_state(s: &Session) -> PaletteState {

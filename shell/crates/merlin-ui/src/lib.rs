@@ -26,6 +26,7 @@ pub mod field;
 pub mod gallery;
 pub mod gesture;
 pub mod icon;
+mod image_cache;
 pub mod menu;
 pub mod motion;
 pub mod overlay;

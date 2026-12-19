@@ -566,6 +566,10 @@ class PageServer:
                                f"fetch({json.dumps(base)} + i, {{mode: 'no-cors', cache: 'no-store'}})"
                                ".catch(() => {}).finally(() => { document.getElementById('done').textContent = ++done; });"
                                "</script>").encode(), {}
+        if path.startswith("/restore-probe?"):
+            # Count actual restored documents. A cache hit would be
+            # indistinguishable from an unopened tab in the server log.
+            return 200, html, PAGE_HTML.encode(), {"Cache-Control": "no-store"}
         if path.startswith("/set-cookie?"):
             # /set-cookie?name=value sets a session cookie for the host.
             return 200, html, PAGE_HTML.encode(), {"Set-Cookie": f"{path.split('?', 1)[1]}; Path=/"}
@@ -1250,6 +1254,8 @@ class MerlinTestCase(unittest.TestCase):
     extra_args: list[str] = []
     shell_preferences: dict[str, str] = {}
     shell_api = True
+    # A first-run case gets one test per class, with Voyager still open.
+    first_run = False
     local_state: dict = {}
     # Profile preferences the instance starts with, such as {"merlin": {"auto_pip": False}}.
     preferences: dict = {}
@@ -1259,7 +1265,8 @@ class MerlinTestCase(unittest.TestCase):
         cls.server = PageServer()
         try:
             cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api, cls.local_state,
-                                 preferences=cls.preferences, shell_preferences=cls.shell_preferences)
+                                 preferences=cls.preferences or None, shell_preferences=cls.shell_preferences,
+                                 first_run=cls.first_run)
         except BaseException:
             cls.server.close()
             raise
@@ -1270,7 +1277,10 @@ class MerlinTestCase(unittest.TestCase):
         cls.server.close()
 
     def setUp(self) -> None:
-        self.browser.reset()
+        if self.first_run:
+            self.assertTrue(self.browser.snapshot()["onboarding"])
+        else:
+            self.browser.reset()
         self.server.clear()
 
     # Shorthands

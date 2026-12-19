@@ -1,7 +1,7 @@
 //! SF Symbols (`Icon.tsx`): drawn by the platform into bitmaps, cached by
 //! name, size, weight, colour and scale, and shown as images.
 
-use std::collections::HashMap;
+use crate::image_cache::{ImageCache, retire};
 use std::sync::Arc;
 
 use gpui::{App, Global, ImageSource, ObjectFit, RenderImage, SharedString, Window, img, prelude::*};
@@ -82,20 +82,20 @@ struct Key {
 #[derive(Default)]
 struct Symbols {
     draw: Option<DrawSymbol>,
-    cache: HashMap<(SharedString, Key), Option<Arc<RenderImage>>>,
+    cache: ImageCache<(SharedString, Key), CACHE_LIMIT, { 8 * 1024 * 1024 }>,
 }
 
 impl Global for Symbols {}
 
-/// More than this many cached symbols and the cache starts again.
+/// Maximum number of decoded symbol variants.
 pub const CACHE_LIMIT: usize = 512;
 
 /// Lets icons draw with `draw`.
 pub fn install_symbols(draw: DrawSymbol, cx: &mut App) {
-    cx.set_global(Symbols { draw: Some(draw), cache: HashMap::new() });
+    cx.set_global(Symbols { draw: Some(draw), cache: ImageCache::default() });
 }
 
-fn symbol_image(request: &SymbolRequest<'_>, cx: &mut App) -> Option<Arc<RenderImage>> {
+fn symbol_image(name: &SharedString, request: &SymbolRequest<'_>, cx: &mut App) -> Option<Arc<RenderImage>> {
     let key = Key {
         points: request.points.to_bits(),
         weight: request.weight,
@@ -103,7 +103,6 @@ fn symbol_image(request: &SymbolRequest<'_>, cx: &mut App) -> Option<Arc<RenderI
         alpha: request.color.a.to_bits(),
         scale: request.scale.to_bits(),
     };
-    let name = SharedString::from(request.name.to_string());
     let symbols = cx.default_global::<Symbols>();
     if let Some(image) = symbols.cache.get(&(name.clone(), key)) {
         return image.clone();
@@ -112,10 +111,8 @@ fn symbol_image(request: &SymbolRequest<'_>, cx: &mut App) -> Option<Arc<RenderI
         let buffer = RgbaImage::from_raw(pixels.width, pixels.height, pixels.bgra)?;
         Some(Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(buffer), 1))))
     });
-    if symbols.cache.len() >= CACHE_LIMIT {
-        symbols.cache.clear();
-    }
-    symbols.cache.insert((name, key), image.clone());
+    let retired = symbols.cache.insert((name.clone(), key), image.clone());
+    retire(retired, cx);
     image
 }
 
@@ -143,7 +140,7 @@ pub fn icon_ink(
 ) -> impl IntoElement {
     let name: SharedString = name.into();
     let side = pt(points);
-    let image = symbol_image(&SymbolRequest { name: &name, points, weight, color: ink, scale: window.scale_factor() }, cx);
+    let image = symbol_image(&name, &SymbolRequest { name: &name, points, weight, color: ink, scale: window.scale_factor() }, cx);
     let frame = gpui::div().flex_none().size(side).flex().items_center().justify_center();
     match image {
         Some(image) => frame.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),

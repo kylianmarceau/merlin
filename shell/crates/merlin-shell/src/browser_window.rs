@@ -163,6 +163,7 @@ impl BrowserWindow {
                 this.palette.on_command_event(&this.model, event, cx)
             }),
             cx.observe_in(&model, window, Self::model_changed),
+            cx.observe_global::<crate::prefs::SidebarPreview>(|_, cx| cx.notify()),
             cx.on_focus_lost(window, Self::restore_focus),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
@@ -231,7 +232,9 @@ impl BrowserWindow {
         if let Some(facts) = this.watch.as_ref().map(WindowWatch::facts) {
             this.window_facts(facts, cx);
         }
+        crate::trace::mark("initial-snapshot-start");
         model.update(cx, |model, cx| model.read_snapshot(cx));
+        crate::trace::mark("initial-snapshot-ready");
         if model.read(cx).snapshot().is_some_and(|s| s.onboarding) {
             match crate::onboarding::Onboarding::new(window, cx) {
                 Ok(setup) => {
@@ -1200,7 +1203,7 @@ impl BrowserWindow {
         // While the window isn't in front its tabs fade back and the shell turns opaque, as macOS sidebars do.
         let inactive = use_eased("window-inactive", !window.is_window_active(), theme.reduce_motion, window, cx);
         let tabs_fade = (1.0 - inactive * (1.0 - f64::from(merlin_theme::tokens::INACTIVE_TABS))) as f32;
-        let sidebar_width = crate::resize_edge::visible_width(f32::from(viewport.width), prefs.sidebar_width);
+        let sidebar_width = crate::resize_edge::visible_width(f32::from(viewport.width), crate::prefs::sidebar_width(cx));
         let sidebar = side.then(|| {
             sidebar_column(
                 &self.model,

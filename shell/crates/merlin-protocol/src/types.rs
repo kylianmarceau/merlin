@@ -45,6 +45,9 @@ pub struct Tab {
     pub bookmarked: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discarded: Option<bool>,
+    /// An unopened workspace or imported page. Absent from older engines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_load: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_awake: Option<bool>,
     /// Changes when the page's icon does; empty when it has none.
@@ -405,6 +408,17 @@ pub struct Modal {
     pub hint_prefix: Option<String>,
 }
 
+/// A sparse snapshot has the complete window state but only changed tab
+/// rows, in the same order as `indices`. The base revision is the previous
+/// delivery, since several engine revisions can coalesce in a frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabUpdate {
+    pub base_revision: f64,
+    pub count: usize,
+    pub indices: Vec<usize>,
+}
+
 /// `Snapshot`: a window's whole state.
 ///
 /// Tabs and downloads are `Arc`s so the store can keep unchanged ones as the
@@ -415,6 +429,10 @@ pub struct Snapshot {
     pub session: String,
     pub window_id: String,
     pub revision: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_update: Option<TabUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmark_revision: Option<u64>,
     pub private: bool,
     #[serde(default)]
     pub onboarding: bool,

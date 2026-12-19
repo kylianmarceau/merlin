@@ -192,12 +192,16 @@ fn palette_state_with_utf16_marks() {
         ],
     );
     assert!(!testing::palette_state(&s).visible);
+    assert!(!testing::palette_visible(&s));
+    assert!(!testing::palette_is_list(&s));
     let o = testing::handle_key(&mut s, "b", NONE, page());
     assert_eq!(o.actions[0].kind, ActionKind::OpenPalette);
     assert_eq!(o.actions[0].palette, PaletteKind::Tabs);
     testing::palette_input(&mut s, "docs");
     let state = testing::palette_state(&s);
     assert!(state.visible);
+    assert!(testing::palette_visible(&s));
+    assert!(testing::palette_is_list(&s));
     assert_eq!(state.kind, PaletteKind::Tabs);
     assert_eq!(state.selected, 0);
     assert_eq!(state.rows[0].tab_id, 7);
@@ -212,7 +216,10 @@ fn palette_state_with_utf16_marks() {
 fn out_of_range_palette_key_cancels() {
     let mut s = new_session();
     testing::handle_key(&mut s, ":", NONE, page());
+    assert!(testing::palette_visible(&s));
+    assert!(!testing::palette_is_list(&s));
     let o = testing::palette_key(&mut s, PaletteKey { repr: 99 });
+    assert!(!testing::palette_visible(&s));
     assert_eq!(o.actions[0].kind, ActionKind::ClosePalette);
     assert_eq!(o.mode, Mode::Normal);
 }

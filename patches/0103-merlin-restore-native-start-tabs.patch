@@ -1,0 +1,27 @@
+diff --git a/chrome/browser/sessions/session_service_base.cc b/chrome/browser/sessions/session_service_base.cc
+--- a/chrome/browser/sessions/session_service_base.cc
++++ b/chrome/browser/sessions/session_service_base.cc
+@@ -651,11 +651,18 @@
+                                  : tab->GetController().GetEntryAtIndex(i);
+     CHECK(entry, base::NotFatalUntil::M163);
++    // Merlin's native Start tab deliberately uses a virtual about:blank on
++    // the initial empty entry. Other initial documents, including web-created
++    // about:blank popups, still have no restorable navigation.
++    const bool native_start = BUILDFLAG(IS_MAC) && entry->IsInitialEntry() &&
++                              entry->GetURL().is_empty() &&
++                              entry->GetVirtualURL().spec() == "about:blank";
+     if (ShouldTrackURLForRestore(entry->GetVirtualURL()) &&
+-        !entry->IsInitialEntry()) {
+-      // Don't try to persist initial NavigationEntry, as it is not actually
+-      // associated with any navigation and will just result in about:blank on
+-      // session restore.
++        (!entry->IsInitialEntry() || native_start)) {
++      // Synthesize the blank PageState from the virtual URL when restoring.
+       const SerializedNavigationEntry navigation =
+-          ContentSerializedNavigationBuilder::FromNavigationEntry(i, entry);
++          ContentSerializedNavigationBuilder::FromNavigationEntry(
++              i, entry,
++              native_start ? ContentSerializedNavigationBuilder::EXCLUDE_PAGE_STATE
++                           : ContentSerializedNavigationBuilder::DEFAULT);
+       command_storage_manager()->AppendRebuildCommand(
+           CreateUpdateTabNavigationCommand(session_id, navigation));

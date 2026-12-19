@@ -56,6 +56,28 @@ class DownloadsTest(MerlinTestCase):
     def file(self, name: str):
         return self.browser.downloads / name
 
+    def test_library_pages_skip_newer_items_and_filter_before_the_limit(self):
+        def finish(name):
+            download, row = self.start(name)
+            download.allow()
+            self.status(name, "done")
+            return row["id"]
+
+        def page(**args):
+            reply = self.browser.shell_call("downloads.list", {"pageSize": 1, **args})
+            self.assertTrue(reply.get("ok"), reply)
+            return [row["id"] for row in reply["result"]]
+
+        oldest = finish("library-notes.bin")
+        finish("library-other.bin")
+        newest = finish("library-notes-2.bin")
+        self.assertEqual(page(query="LIBRARY-NOTES"), [newest])
+        # A new item at the head must not shift a previously issued cursor.
+        finish("library-notes-3.bin")
+        self.assertEqual(page(query="library-notes", afterId=newest), [oldest])
+        self.assertEqual(page(query="library-notes", afterId=oldest), [])
+        self.assertEqual(page(afterId="invalid"), [])
+
     def test_pause_and_resume(self):
         download, row = self.start("paused.bin")
         self.ok(row, "pause")

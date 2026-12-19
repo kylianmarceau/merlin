@@ -1,30 +1,64 @@
 //! The bookmarks bar over the page (`bookmarks/BookmarksBar.tsx`,
 //! Settings › Appearance › Bookmarks): Chromium's Bookmarks Bar folder,
 //! where the star saves, then Other Bookmarks. A bookmark opens in the
-//! current tab (⌘: a new one); a folder opens as a menu. It reads the
-//! folders again when the pointer comes to it, so bookmarks added
-//! elsewhere appear.
+//! current tab (⌘: a new one); a folder opens as a menu. The sidebar
+//! and the bar share the read for each bookmark model revision.
+
+use std::rc::{Rc, Weak};
 
 use gpui::{AnyElement, App, ElementId, Entity, SharedString, Window, div, prelude::*};
 use merlin_protocol::BookmarkItem;
-use merlin_state::bookmarks::{bookmark_title, page_icon_key};
+use merlin_state::bookmarks::{bar_range, bookmark_title};
 use merlin_state::prefs::{BarSize, BookmarksBarWhen, ShellPrefs};
 use merlin_theme::Role;
 use merlin_theme::tokens::{geometry, space};
-use merlin_ui::favicon::PageIcon;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::use_hover_fade;
 use merlin_ui::press::Interaction;
-use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, pt, text, theme};
+use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, pt, text, text_width, theme};
 
 use crate::model::WindowModel;
+use crate::sidebar_bookmarks::page_icon;
 
 /// Whether the bar shows: always, or on the start page, when bookmarks
 /// show at all; never in full screen.
 pub fn shows(prefs: &ShellPrefs, on_start: bool, fullscreen: bool) -> bool {
     let when = if prefs.show_bookmarks { prefs.bookmarks_bar } else { BookmarksBarWhen::Never };
     !fullscreen && (when == BookmarksBarWhen::Always || (when == BookmarksBarWhen::NewTab && on_start))
+}
+
+/// Cache the widths we have actually reached, without holding the old
+/// bookmark model alive. An unseen suffix has a conservative width until
+/// scrolled into view. Widths before the viewport stay fixed.
+struct BarLayout {
+    items: Weak<[BookmarkItem]>,
+    large: bool,
+    offsets: Vec<f32>,
+}
+
+impl BarLayout {
+    fn new(items: &Rc<[BookmarkItem]>, large: bool) -> Self {
+        Self { items: Rc::downgrade(items), large, offsets: vec![0.0] }
+    }
+
+    fn measure(&mut self, items: &Rc<[BookmarkItem]>, large: bool, until: f32, window: &Window) {
+        if self.large != large || !self.items.ptr_eq(&Rc::downgrade(items)) {
+            *self = Self::new(items, large);
+        }
+        let variant = if large { TextVariant::Body } else { TextVariant::Label };
+        let mut x = *self.offsets.last().unwrap();
+        for item in &items[self.offsets.len() - 1..] {
+            if x >= until {
+                break;
+            }
+            let face = if item.folder { IconSize::Small.points() } else { geometry::FAVICON };
+            let label = text_width(&bookmark_title(item).into(), variant, window).ceil();
+            let width = label + face + space::XS + space::HAIR + space::SM * 2.0;
+            x += width.min(geometry::PAGE_LINK_MAX) + space::HAIR;
+            self.offsets.push(x);
+        }
+    }
 }
 
 pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -38,7 +72,35 @@ pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Wind
             .min_w_0()
             .truncate()
     });
-    let row: Vec<AnyElement> = items.unwrap_or_default().iter().map(|item| bar_item(model, item, large, window, cx)).collect();
+    let items = items.unwrap_or_default();
+    let scroll = window.use_keyed_state("bookmark-scroll", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+    let mut row = Vec::new();
+    if items.len() <= 32 {
+        row.extend(items.iter().map(|item| bar_item(model, item, large, None, window, cx)));
+    } else {
+        let viewport = f32::from(scroll.bounds().size.width);
+        let viewport = if viewport > 0.0 { viewport } else { f32::from(window.viewport_size().width) };
+        let offset = -f32::from(scroll.offset().x);
+        let layout = window.use_keyed_state("bookmark-layout", cx, |_, _| BarLayout::new(&items, large));
+        layout.update(cx, |layout, cx| {
+            layout.measure(&items, large, offset + 2.0 * viewport, window);
+            let x = &layout.offsets;
+            let visible = bar_range(x, offset, viewport);
+            let spacer = |width| div().flex_none().w(pt(width)).into_any_element();
+            if visible.start > 0 {
+                row.push(spacer(x[visible.start] - space::HAIR));
+            }
+            for i in visible.clone() {
+                let width = x[i + 1] - x[i] - space::HAIR;
+                row.push(bar_item(model, &items[i], large, Some(width), window, cx));
+            }
+            if visible.end < items.len() {
+                let unmeasured = items.len() + 1 - x.len();
+                let end = x.last().unwrap() + unmeasured as f32 * (geometry::PAGE_LINK_MAX + space::HAIR);
+                row.push(spacer(end - x[visible.end] - space::HAIR));
+            }
+        });
+    }
     div()
         .id("bookmarks-bar")
         .min_w_0()
@@ -51,7 +113,7 @@ pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Wind
         .fill(Role::ToolbarBackground, &theme)
         .on_hover(move |over, _, cx| {
             if *over {
-                reload.update(cx, |model, cx| model.reload_bar_bookmarks(cx));
+                reload.update(cx, |model, cx| model.check_bar_on_hover(cx));
             }
         })
         .child(
@@ -59,6 +121,7 @@ pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Wind
                 .id("bookmarks-bar-lane")
                 .size_full()
                 .overflow_x_scroll()
+                .track_scroll(&scroll)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -70,7 +133,14 @@ pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Wind
         .into_any_element()
 }
 
-fn bar_item(model: &Entity<WindowModel>, item: &BookmarkItem, large: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn bar_item(
+    model: &Entity<WindowModel>,
+    item: &BookmarkItem,
+    large: bool,
+    width: Option<f32>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let theme = theme(cx);
     let title = bookmark_title(item);
     let id = ElementId::Name(format!("bar-bookmark-{}", item.id).into());
@@ -80,16 +150,7 @@ fn bar_item(model: &Entity<WindowModel>, item: &BookmarkItem, large: bool, windo
     let face = if item.folder {
         icon("folder", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx).into_any_element()
     } else {
-        let url = item.url.clone().unwrap_or_default();
-        let key = page_icon_key(&url);
-        let (icon_url, tone, known) = {
-            let state = model.read(cx).state();
-            (state.favicons.get(&key).cloned(), state.icon_tones.get(&key).copied(), state.favicons.contains_key(&key))
-        };
-        if !known {
-            model.update(cx, |model, cx| model.load_page_icon(&url, cx));
-        }
-        PageIcon::new(icon_url, tone).into_any_element()
+        page_icon(model, item.url.as_deref().unwrap_or_default(), cx)
     };
     let (press, menu) = (model.clone(), model.clone());
     let (pressed_item, menu_item) = (item.clone(), item.clone());
@@ -107,6 +168,7 @@ fn bar_item(model: &Entity<WindowModel>, item: &BookmarkItem, large: bool, windo
         .h(pt(if large { geometry::CONTROL } else { geometry::CONTROL_COMPACT - space::HAIR }))
         .px(pt(space::SM))
         .max_w(pt(geometry::PAGE_LINK_MAX))
+        .when_some(width, |row, width| row.w(pt(width)))
         .radius(Radius::Sm)
         .child(div().absolute().inset_0().radius(Radius::Sm).fill(Role::FillHover, &theme).opacity(wash as f32))
         .when(pressed, |row| row.child(div().absolute().inset_0().radius(Radius::Sm).fill(Role::FillPressed, &theme)))

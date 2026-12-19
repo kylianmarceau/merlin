@@ -27,6 +27,12 @@ pub struct Prefs(pub Arc<ShellPrefs>);
 
 impl Global for Prefs {}
 
+/// Live resize redraws every window, without running the saved-preference
+/// observers for spaces, WebKit and the app's appearance on each movement.
+pub(crate) struct SidebarPreview(Option<f64>);
+
+impl Global for SidebarPreview {}
+
 /// Chromium shares Control-Tab order and automatic Picture in Picture
 /// across spaces. Read both on startup so the first keystroke needs no
 /// settings request, then follow Settings' confirmed changes.
@@ -67,6 +73,7 @@ pub fn recent_tabs_first(cx: &App) -> bool {
 /// Reads the saved preferences once, at boot.
 pub fn install(cx: &mut App) {
     cx.set_global(Prefs(Arc::new(ShellPrefs::load(&UserDefaults))));
+    cx.set_global(SidebarPreview(None));
 }
 
 /// The preferences as they are now.
@@ -80,14 +87,25 @@ fn change(cx: &mut App, edit: impl FnOnce(&mut ShellPrefs)) {
     cx.set_global(Prefs(Arc::new(next)));
 }
 
-/// Shows a value in every window without saving it, while it is being
-/// dragged (the sidebar's width); [`set`] saves it.
-pub fn preview(cx: &mut App, edit: impl FnOnce(&mut ShellPrefs)) {
-    change(cx, edit);
+pub fn sidebar_width(cx: &App) -> f64 {
+    cx.try_global::<SidebarPreview>().and_then(|preview| preview.0).unwrap_or_else(|| get(cx).sidebar_width)
+}
+
+/// Publish only a change in the width actually shown. The pointer can
+/// move while the edge stays snapped to the default.
+pub fn preview_width(cx: &mut App, width: f64) -> bool {
+    if sidebar_width(cx) == width {
+        return false;
+    }
+    cx.set_global(SidebarPreview(Some(width)));
+    true
 }
 
 /// Changes one simple preference in every window and saves it.
 pub fn set(cx: &mut App, key: SimpleKey, edit: impl FnOnce(&mut ShellPrefs)) {
+    if key == SimpleKey::sidebar_width && cx.try_global::<SidebarPreview>().is_some_and(|p| p.0.is_some()) {
+        cx.set_global(SidebarPreview(None));
+    }
     change(cx, edit);
     get(cx).save_simple(key, &UserDefaults);
 }
@@ -100,7 +118,7 @@ pub fn set_protected_video_in_webkit(cx: &mut App, on: bool) {
 /// Remembers which engine shows a site (an origin), or forgets the choice
 /// with `None`. A private session's choice stays in this process.
 pub fn set_site_engine(cx: &mut App, site: &str, engine: Option<PageEngine>, session: Option<&str>) {
-    let mut engines = merlin_state::private_site_prefs::site_prefs(&get(cx), session).site_engines;
+    let mut engines = merlin_state::private_site_prefs::site_engines(&get(cx), session).clone();
     match engine {
         Some(engine) => {
             engines.insert(site.to_owned(), engine);

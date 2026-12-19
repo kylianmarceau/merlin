@@ -114,6 +114,32 @@ fixture page (`MerlinTestCase.reset`).
   does something else meanwhile (switch tabs through browserctl) on another
   thread, while the key press waits on the busy page.
 
+## Bookmark idle, typing and imports
+
+Run these probes separately from builds and other benchmarks. The runner
+copies the selected app and uses disposable profiles.
+
+```bash
+MERLIN_E2E_DOMAIN_SUFFIX=idle scripts/run_e2e_tests.sh probe_bookmark_idle
+MERLIN_E2E_DOMAIN_SUFFIX=efficiency scripts/run_e2e_tests.sh probe_efficiency
+```
+
+The idle probe keeps 320 bookmark labels and varies the number of unique
+URLs around the old 300-entry cache boundary. It checks that a large folder
+settles within 10 percentage points of the small-folder CPU control.
+
+The typing probe sends two sets of 40 letters per tab count and verifies
+every character. It records window revisions, key round trips, process
+CPU and wakeups, plus 80 separate snapshot requests. Time pairs give
+the median and p95 in milliseconds. CPU percentages use one core as 100%.
+The process energy ledger excludes the display and other device costs.
+
+The import probe adds five batches of 20 local URLs and measures request
+count and summed physical footprint after three seconds. It also checks
+that selecting a deferred page loads just that page. A page already
+loaded before selection has no new request to time. Use the import time
+and first-selection time together to understand how much work moved.
+
 ## Download-history performance
 
 Run the snapshot probe against a specified assembled app.
@@ -127,7 +153,10 @@ The probe seeds 5,000 completed downloads from one real local download in its
 own profile, relaunches, verifies the ten most recent results and reads 300
 window snapshots. Its JSON result gives the median and p95 round-trip time
 over browserctl and browser-process CPU milliseconds per snapshot. It also
-removes the newest item and verifies its replacement. Set
+removes the newest item and verifies its replacement. A second measurement
+alternates pause and resume on a paced local download. Each timed update
+includes the action and a snapshot with the new state. The probe verifies
+row order after every change and checks that the file finishes. Set
 `MERLIN_PROBE_DOWNLOADS` and `MERLIN_PROBE_SNAPSHOTS` to vary the workload.
 Use separate E2E domain suffixes for concurrent runs. For a timing comparison,
 repeat on the same machine and append `--allow-other-build` when measuring

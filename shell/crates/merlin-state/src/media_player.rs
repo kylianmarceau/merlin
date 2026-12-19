@@ -1,9 +1,55 @@
 //! Which tab the sidebar's player is for (`state/mediaPlayer.ts`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
-use merlin_protocol::Tab;
+use merlin_protocol::{Snapshot, Tab};
+
+use crate::BrowserState;
+
+/// Keep only the active tab (for split detection) and possible players
+/// between renders. A presented snapshot and its all-spaces tabs change
+/// together. A weak reference lets old snapshots go immediately.
+#[derive(Debug, Default)]
+pub struct Player {
+    snapshot: Weak<Snapshot>,
+    candidates: Vec<Arc<Tab>>,
+    dismissed: BTreeSet<String>,
+    was_playing: BTreeMap<String, bool>,
+}
+
+impl Player {
+    pub fn tab(&mut self, state: &BrowserState) -> Option<Arc<Tab>> {
+        let Some(snapshot) = &state.snapshot else {
+            *self = Self::default();
+            return None;
+        };
+        let active = snapshot.active_tab_id.as_deref();
+        if self.snapshot.as_ptr() != Arc::as_ptr(snapshot) {
+            self.snapshot = Arc::downgrade(snapshot);
+            let tabs = if state.all_tabs.is_empty() { &snapshot.tabs } else { &state.all_tabs };
+            self.dismissed = keep_dismissed(&self.dismissed, tabs, &self.was_playing);
+            self.was_playing.clear();
+            self.candidates.clear();
+            for tab in tabs {
+                if tab.media.is_some() || tab.audible || Some(tab.id.as_str()) == active {
+                    self.candidates.push(tab.clone());
+                }
+                if self.dismissed.contains(&tab.id) {
+                    self.was_playing.insert(tab.id.clone(), media_playing(tab));
+                }
+            }
+        }
+        // Recency can change independently of the snapshot.
+        player_tab(&self.candidates, active, &state.recent_tabs, &self.dismissed).cloned()
+    }
+
+    pub fn dismiss(&mut self, id: String) {
+        let playing = self.candidates.iter().find(|t| t.id == id).is_some_and(|t| media_playing(t));
+        self.was_playing.insert(id.clone(), playing);
+        self.dismissed.insert(id);
+    }
+}
 
 /// Whether the tab's media plays: its media session's word, else whether it
 /// makes sound.
@@ -70,6 +116,42 @@ mod tests {
 
     fn id(tab: Option<&Arc<Tab>>) -> Option<&str> {
         tab.map(|tab| tab.id.as_str())
+    }
+
+    #[test]
+    fn player_tracks_background_tabs_across_spaces_and_dismissals_between_renders() {
+        let active = with("active", |t| t.split = Some("s".into()));
+        let mut state = BrowserState::default();
+        state.snapshot = Some(Arc::new(Snapshot {
+            tabs: vec![active.clone()],
+            active_tab_id: Some(active.id.clone()),
+            ..crate::testing::snapshot_value()
+        }));
+        state.all_tabs = vec![
+            active,
+            with("split", |t| {
+                t.split = Some("s".into());
+                t.audible = true;
+            }),
+            with("silent", |_| {}),
+            with("a", |t| t.media = media(true)),
+            with("b", |t| t.audible = true),
+        ];
+        let mut player = Player::default();
+        assert_eq!(id(player.tab(&state).as_ref()), Some("a"));
+        assert_eq!(player.candidates.len(), 4);
+        state.recent_tabs = vec!["b".into()];
+        assert_eq!(id(player.tab(&state).as_ref()), Some("b"));
+        player.dismiss("b".into());
+        assert_eq!(id(player.tab(&state).as_ref()), Some("a"));
+        for (audible, expected) in [(true, "a"), (false, "a"), (true, "b")] {
+            state.all_tabs[4] = with("b", |t| t.audible = audible);
+            state.snapshot = state.snapshot.as_deref().cloned().map(Arc::new);
+            assert_eq!(id(player.tab(&state).as_ref()), Some(expected));
+        }
+        state.all_tabs.clear();
+        state.snapshot = Some(crate::testing::snapshot_with(vec![Tab { audible: true, ..tab("c") }], None));
+        assert_eq!(id(player.tab(&state).as_ref()), Some("c"));
     }
 
     #[test]

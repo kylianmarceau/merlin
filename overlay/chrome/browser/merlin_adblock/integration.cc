@@ -7,6 +7,7 @@
 #include "base/unguessable_token.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/merlin_adblock/context.h"
+#include "chrome/browser/merlin_adblock/document_host.h"
 #include "chrome/browser/merlin_adblock/service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
@@ -55,10 +56,10 @@ class Preparation {
         FROM_HERE, base::Seconds(3),
         base::BindOnce(&Preparation::Finish, weak_factory_.GetWeakPtr()));
     auto* frame = nav.GetRenderFrameHost();
-    const GURL top =
+    top_ =
         nav.IsInOutermostMainFrame() ? effective_url_ : TopDocumentUrl(frame);
     service->Configure(
-        effective_url_, top,
+        effective_url_, top_,
         base::BindOnce(&Preparation::Configured, weak_factory_.GetWeakPtr()));
     return true;
   }
@@ -69,6 +70,7 @@ class Preparation {
     if (!resume_)
       return;
     auto* frame = Nav().GetRenderFrameHost();
+    PrepareGenericPolicy(Nav(), top_, *config);
     config->url = Nav().GetURL();
     config->token = base::UnguessableToken::Create().ToString();
     const bool site_scripts_blocked =
@@ -99,6 +101,7 @@ class Preparation {
   raw_ref<content::NavigationHandle> navigation_;
   mojo::AssociatedRemote<mojom::AdblockAgent> agent_;
   GURL effective_url_;
+  GURL top_;
   base::OnceClosure resume_;
   base::OneShotTimer timer_;
   base::WeakPtrFactory<Preparation> weak_factory_{this};

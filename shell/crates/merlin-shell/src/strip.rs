@@ -28,7 +28,6 @@ use merlin_theme::motion::{presence, spring};
 use merlin_theme::tokens::{geometry, opacity, radius, space};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize};
-use merlin_ui::favicon::Favicon;
 use merlin_ui::gesture::drag_region;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
@@ -574,11 +573,7 @@ fn strip_tab(
     let show_sound = !pinned && if muted { hovered } else { tab.audible };
     let trailing = geometry::STRIP_CLOSE_INSET + (usize::from(show_sound) + usize::from(close_on)) as f32 * geometry::ICON_BUTTON;
     let show_title = !icon_only && title_fits(width, trailing);
-    let (url, tone) = {
-        let state = model.read(cx).state();
-        let key = tab.favicon.as_deref().unwrap_or_default();
-        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-    };
+    let favicon = crate::actions::tab_icon(model, tab, cx);
     let face = |inset: f32| {
         div().absolute().top(pt(inset)).bottom(pt(inset)).left(pt(inset)).right(pt(inset)).rounded(pt(radius::TAB - inset))
     };
@@ -606,7 +601,7 @@ fn strip_tab(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Favicon::new(tab.clone(), url, tone).busy(tab.loading && !active).badges(true)),
+                .child(favicon.busy(tab.loading && !active).badges(true)),
         )
         .when(show_title, |row| {
             row.child(

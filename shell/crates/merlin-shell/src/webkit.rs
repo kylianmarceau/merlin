@@ -8,18 +8,18 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, Global, WeakEntity};
 use merlin_macos::webkit as native;
 use merlin_protocol::calls::{Call, EngineOverlay};
 use merlin_protocol::validate::Answer;
 use merlin_protocol::{Request, Snapshot};
-use merlin_state::engines::{EnginePrefs, PageEngine, engine_for, site_of};
-use merlin_state::private_site_prefs::{private_session, site_prefs};
+use merlin_state::engines::{PageEngine, engine_for_sites, site_of};
+use merlin_state::private_site_prefs::{private_session, site_engines};
 use merlin_state::webkit_model::{
-    LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_tab, decide, engine_overlay, icon_key,
-    overlay_snapshot,
+    BackgroundAge, LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_page, decide_visible,
+    engine_overlay, icon_key, overlay_snapshot,
 };
 
 use merlin_ui::menu::{MenuItem, show_menu};
@@ -41,10 +41,11 @@ struct WebKit {
     pages: Pages,
     windows: HashMap<String, WeakEntity<WindowModel>>,
     /// What Chromium was last told each WebKit tab shows, and its window.
-    told: HashMap<String, (String, String)>,
+    told: HashMap<String, (String, String, String)>,
     /// Restored tabs whose WebKit page now loads in Chromium.
     declined: HashSet<String>,
     pending_sleep: HashSet<String>,
+    background: HashMap<String, BackgroundAge>,
     trimming: bool,
     /// Each private window's registered space data.
     private: HashMap<String, String>,
@@ -53,10 +54,6 @@ struct WebKit {
 }
 
 impl Global for WebKit {}
-
-fn pages(cx: &App) -> HashMap<String, Arc<WebKitTab>> {
-    cx.try_global::<WebKit>().map(|w| w.pages.borrow().clone()).unwrap_or_default()
-}
 
 /// The tab's WebKit record, if it shows WebKit.
 pub fn tab(tab_id: &str, cx: &App) -> Option<Arc<WebKitTab>> {
@@ -108,13 +105,9 @@ pub fn follow_auto_pip(on: Option<bool>) {
 }
 
 /// Which engine shows `url` in this window.
-fn engine_of(snapshot: &Snapshot, url: &str, cx: &App) -> PageEngine {
-    let prefs = prefs::get(cx);
-    let scoped = site_prefs(&prefs, private_session(Some(snapshot)).as_deref());
-    engine_for(
-        url,
-        &EnginePrefs { protected_video_in_webkit: prefs.protected_video_in_webkit, site_engines: scoped.site_engines },
-    )
+fn routing<'a>(snapshot: &Snapshot, prefs: &'a merlin_state::ShellPrefs) -> impl Fn(&str) -> PageEngine + use<'a> {
+    let sites = site_engines(prefs, private_session(Some(snapshot)).as_deref());
+    move |url| engine_for_sites(url, sites, prefs.protected_video_in_webkit)
 }
 
 /// The space data a window's WebKit pages keep their sign-ins in.
@@ -124,7 +117,11 @@ fn webkit_data(snapshot: &Snapshot) -> String {
 }
 
 fn set(tab_id: &str, record: WebKitTab, cx: &mut App) {
-    cx.global::<WebKit>().pages.borrow_mut().insert(tab_id.to_owned(), Arc::new(record));
+    let pages = &cx.global::<WebKit>().pages;
+    if pages.borrow().get(tab_id).is_some_and(|old| **old == record) {
+        return;
+    }
+    pages.borrow_mut().insert(tab_id.to_owned(), Arc::new(record));
     changed(cx);
 }
 
@@ -139,6 +136,7 @@ fn remove(tab_id: &str, cx: &mut App) {
     if cx.global::<WebKit>().pages.borrow_mut().remove(tab_id).is_none() {
         return;
     }
+    cx.global_mut::<WebKit>().background.remove(tab_id);
     native::close(tab_id);
     changed(cx);
 }
@@ -163,9 +161,9 @@ fn changed(cx: &mut App) {
 
 /// WebKit's icons, under the favicon keys its tabs show.
 fn show_icons(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
-    let window_id = model.window_id().to_owned();
-    for wk in pages(cx).values() {
-        if wk.window_id != window_id {
+    let pages = cx.global::<WebKit>().pages.clone();
+    for wk in pages.borrow().values() {
+        if wk.window_id != model.window_id() {
             continue;
         }
         if let (Some(key), Some(icon)) = (&wk.favicon_key, &wk.favicon)
@@ -180,23 +178,24 @@ fn show_icons(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
 /// browserctl and session restore use WebKit's page rather than its own
 /// hidden one; and when a tab shows Chromium's page again.
 fn tell_chromium(cx: &mut App) {
-    let all = pages(cx);
     let mut calls: Vec<(String, String, Option<EngineOverlay>)> = Vec::new();
     {
         let state = cx.global_mut::<WebKit>();
-        for (tab_id, wk) in &all {
+        let all = state.pages.borrow();
+        for (tab_id, wk) in all.iter() {
             let Some((url, title)) = engine_overlay(Some(wk)) else { continue };
-            let key = format!("{url}\n{title}\n{}", wk.window_id);
-            if state.told.get(tab_id).is_some_and(|(told, _)| *told == key) || !state.windows.contains_key(&wk.window_id) {
+            if state.told.get(tab_id).is_some_and(|(u, t, w)| u == url && t == title && *w == wk.window_id)
+                || !state.windows.contains_key(&wk.window_id)
+            {
                 continue;
             }
-            state.told.insert(tab_id.clone(), (key, wk.window_id.clone()));
+            state.told.insert(tab_id.clone(), (url.to_owned(), title.to_owned(), wk.window_id.clone()));
             let overlay = EngineOverlay { engine: "webkit".to_owned(), url: url.to_owned(), title: title.to_owned() };
             calls.push((wk.window_id.clone(), tab_id.clone(), Some(overlay)));
         }
         let gone: Vec<String> = state.told.keys().filter(|id| !all.contains_key(*id)).cloned().collect();
         for tab_id in gone {
-            if let Some((_, window_id)) = state.told.remove(&tab_id) {
+            if let Some((_, _, window_id)) = state.told.remove(&tab_id) {
                 calls.push((window_id, tab_id, None));
             }
         }
@@ -234,8 +233,11 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
     }
     let Some(snapshot) = model.state().engine_snapshot.clone() else { return };
     follow_private_window(model, &snapshot, cx);
+    let prefs = prefs::get(cx);
+    let engine_of = routing(&snapshot, &prefs);
     let window_id = model.window_id().to_owned();
     let now = crate::settings::now_ms();
+    let observed = Instant::now();
     let active_split =
         snapshot.tabs.iter().find(|t| Some(&t.id) == snapshot.active_tab_id.as_ref()).and_then(|t| t.split.clone());
     let data = webkit_data(&snapshot);
@@ -251,11 +253,19 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
             patch(&tab.id, |r| r.window_id = id, cx);
         }
         let visible = Some(&tab.id) == snapshot.active_tab_id.as_ref() || (active_split.is_some() && active_split == tab.split);
+        if wk.is_some() {
+            let ages = &mut cx.global_mut::<WebKit>().background;
+            if let Some(age) = ages.get_mut(&tab.id) {
+                age.observe(visible, observed);
+            } else {
+                ages.entry(tab.id.clone()).or_default().observe(visible, observed);
+            }
+        }
         if let Some(wk) = &wk
             && (wk.asleep || (wk.deferred && wk.base.as_deref() == Some(tab.url.as_str())))
         {
             if visible {
-                if engine_of(&snapshot, &wk.url, cx) == PageEngine::Webkit {
+                if engine_of(&wk.url) == PageEngine::Webkit {
                     patch(
                         &tab.id,
                         |r| {
@@ -291,14 +301,28 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
             }
             continue;
         }
-        let step = decide(tab, wk.as_deref(), |url| engine_of(&snapshot, url, cx), now);
+        let step = decide_visible(tab, wk.as_deref(), visible, &engine_of, now);
         match step {
             Step::None => {}
+            Step::Defer => {
+                set(
+                    &tab.id,
+                    WebKitTab {
+                        url: tab.url.clone(),
+                        title: tab.title.clone(),
+                        deferred: true,
+                        window_id: window_id.clone(),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
             Step::Open(url) => {
                 set(
                     &tab.id,
                     WebKitTab {
                         url: url.clone(),
+                        title: wk.as_ref().filter(|w| w.deferred).map(|w| w.title.clone()).unwrap_or_default(),
                         loading: true,
                         window_id: window_id.clone(),
                         leaving_since: now,
@@ -423,55 +447,54 @@ fn recheck_later(cx: &mut App) {
 
 /// Closes the pages of tabs no window has any more.
 fn prune_later(cx: &mut App) {
-    if std::mem::replace(&mut cx.global_mut::<WebKit>().prune_queued, true) {
+    if cx.global::<WebKit>().pages.borrow().is_empty() || std::mem::replace(&mut cx.global_mut::<WebKit>().prune_queued, true) {
         return;
     }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(CLOSED_TAB_GRACE).await;
         cx.update(|cx| {
             cx.global_mut::<WebKit>().prune_queued = false;
-            let windows: Vec<Entity<WindowModel>> =
-                cx.global::<WebKit>().windows.values().filter_map(WeakEntity::upgrade).collect();
-            let open: HashSet<String> = windows
-                .iter()
-                .flat_map(|m| {
-                    m.read(cx)
-                        .state()
-                        .engine_snapshot
-                        .iter()
-                        .flat_map(|s| s.tabs.iter().map(|t| t.id.clone()))
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            for tab_id in pages(cx).keys() {
-                if !open.contains(tab_id) {
-                    remove(tab_id, cx);
+            let state = cx.global::<WebKit>();
+            let mut orphaned: HashSet<String> = state.pages.borrow().keys().cloned().collect();
+            for model in state.windows.values().filter_map(WeakEntity::upgrade) {
+                if orphaned.is_empty() {
+                    break;
                 }
+                if let Some(snapshot) = &model.read(cx).state().engine_snapshot {
+                    for tab in &snapshot.tabs {
+                        orphaned.remove(&tab.id);
+                    }
+                }
+            }
+            for tab_id in orphaned {
+                remove(&tab_id, cx);
             }
         });
     })
     .detach();
 }
 
-/// Puts a background WebKit tab's page to sleep, when nothing plays in it.
-fn sleep_tab(tab_id: &str, cx: &mut App, done: impl FnOnce(bool, &mut App) + 'static) {
-    let Some(wk) = tab(tab_id, cx) else { return done(false, cx) };
-    let Some(model) = cx.global::<WebKit>().windows.get(&wk.window_id).and_then(WeakEntity::upgrade) else {
-        return done(false, cx);
-    };
-    let Some(snapshot) = model.read(cx).state().engine_snapshot.clone() else { return done(false, cx) };
-    let Some(chromium) = snapshot.tabs.iter().find(|t| t.id == tab_id) else { return done(false, cx) };
-    let mut shown = (**chromium).clone();
-    shown.url = wk.url.clone();
-    shown.loading = wk.loading;
-    if wk.base.is_none()
-        || wk.deferred
-        || wk.asleep
-        || cx.global::<WebKit>().pending_sleep.contains(tab_id)
-        || !can_sleep_tab(&shown, snapshot.active_tab_id.as_deref())
-    {
-        return done(false, cx);
+/// Recheck guards just before asking WebKit, since another page may have
+/// taken time to answer. Ineligible tabs do not start an asynchronous check.
+fn sleep_target(tab_id: &str, cx: &App) -> Option<(Entity<WindowModel>, Arc<WebKitTab>)> {
+    let wk = tab(tab_id, cx)?;
+    let state = cx.global::<WebKit>();
+    if wk.base.is_none() || wk.deferred || wk.asleep || state.pending_sleep.contains(tab_id) {
+        return None;
     }
+    let model = state.windows.get(&wk.window_id)?.upgrade()?;
+    let snapshot = model.read(cx).state().engine_snapshot.as_ref()?;
+    let chromium = snapshot.tabs.iter().find(|t| t.id == tab_id)?;
+    can_sleep_page(chromium, snapshot.active_tab_id.as_deref(), &wk.url, wk.loading).then_some((model, wk))
+}
+
+/// Puts a background WebKit tab's page to sleep, when nothing plays in it.
+fn sleep_tab(
+    tab_id: &str,
+    (model, wk): (Entity<WindowModel>, Arc<WebKitTab>),
+    cx: &mut App,
+    done: impl FnOnce(bool, &mut App) + 'static,
+) {
     cx.global_mut::<WebKit>().pending_sleep.insert(tab_id.to_owned());
     let id = tab_id.to_owned();
     native::sleep(tab_id, &wk.url, move |slept| {
@@ -497,36 +520,69 @@ fn sleep_tab(tab_id: &str, cx: &mut App, done: impl FnOnce(bool, &mut App) + 'st
 /// Under memory pressure, Memory Saver puts background WebKit pages to
 /// sleep: one, or three when it is critical.
 fn trim(critical: bool, cx: &mut App) {
-    let windows: Vec<Entity<WindowModel>> = cx.global::<WebKit>().windows.values().filter_map(WeakEntity::upgrade).collect();
-    let mut candidates = Vec::new();
-    for model in &windows {
-        let Some(snapshot) = model.read(cx).state().engine_snapshot.clone() else { continue };
-        candidates
-            .extend(snapshot.tabs.iter().filter(|t| t.shared_from.is_none() && tab(&t.id, cx).is_some()).map(|t| t.id.clone()));
-    }
-    let Some(model) = windows.first() else { return };
-    if candidates.is_empty() || std::mem::replace(&mut cx.global_mut::<WebKit>().trimming, true) {
+    let state = cx.global::<WebKit>();
+    if state.trimming || state.pages.borrow().is_empty() {
         return;
     }
+    let now = Instant::now();
+    let mut candidates = Vec::new();
+    let mut first = None;
+    {
+        let pages = state.pages.borrow();
+        for model in state.windows.values().filter_map(WeakEntity::upgrade) {
+            first.get_or_insert_with(|| model.clone());
+            let Some(snapshot) = &model.read(cx).state().engine_snapshot else { continue };
+            for tab in &snapshot.tabs {
+                let Some(wk) = pages.get(&tab.id) else { continue };
+                if wk.deferred
+                    || wk.asleep
+                    || wk.base.is_none()
+                    || !can_sleep_page(tab, snapshot.active_tab_id.as_deref(), &wk.url, wk.loading)
+                {
+                    continue;
+                }
+                if let Some(since) = state.background.get(&tab.id).and_then(|age| age.eligible_since(now, critical)) {
+                    candidates.push((since, tab.id.clone()));
+                }
+            }
+        }
+    }
+    let Some(model) = first else { return };
+    if candidates.is_empty() {
+        return;
+    }
+    candidates.sort_unstable();
+    cx.global_mut::<WebKit>().trimming = true;
     // Memory Saver is Chromium's setting.
     let answer = model.read(cx).engine().clone().request(&Request::SettingsGet {}, cx);
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok(Answer::Preferences(p)) if p.memory_saver => trim_next(candidates, if critical { 3 } else { 1 }, cx),
+            Ok(Answer::Preferences(p)) if p.memory_saver => {
+                trim_next(candidates.into_iter(), if critical { 3 } else { 1 }, critical, cx)
+            }
             _ => cx.global_mut::<WebKit>().trimming = false,
         });
     })
     .detach();
 }
 
-fn trim_next(mut candidates: Vec<String>, remaining: usize, cx: &mut App) {
-    if remaining == 0 || candidates.is_empty() {
-        cx.global_mut::<WebKit>().trimming = false;
-        return;
+fn trim_next(mut candidates: std::vec::IntoIter<(Instant, String)>, remaining: usize, critical: bool, cx: &mut App) {
+    if remaining != 0 {
+        while let Some((since, next)) = candidates.next() {
+            // A reactivation during an earlier asynchronous check invalidates
+            // this candidate even if the user has left it again.
+            let age = cx.global::<WebKit>().background.get(&next);
+            if age.and_then(|a| a.eligible_since(Instant::now(), critical)) != Some(since) {
+                continue;
+            }
+            let Some(target) = sleep_target(&next, cx) else { continue };
+            return sleep_tab(&next, target, cx, move |slept, cx| {
+                trim_next(candidates, if slept { remaining - 1 } else { remaining }, critical, cx)
+            });
+        }
     }
-    let next = candidates.remove(0);
-    sleep_tab(&next, cx, move |slept, cx| trim_next(candidates, if slept { remaining - 1 } else { remaining }, cx));
+    cx.global_mut::<WebKit>().trimming = false;
 }
 
 /// A WebKit event's body (`pageState`, `openTab` and the rest).
@@ -691,7 +747,7 @@ pub fn navigate(model: &WindowModel, tab_id: &str, url: Option<&str>, cx: &mut A
     }
     let Some(snapshot) = model.state().engine_snapshot.clone() else { return false };
     if let Some(url) = url
-        && engine_of(&snapshot, url, cx) == PageEngine::Webkit
+        && routing(&snapshot, &prefs::get(cx))(url) == PageEngine::Webkit
     {
         native::load(tab_id, url, snapshot.private, &webkit_data(&snapshot));
         native::focus(tab_id);
@@ -782,13 +838,17 @@ pub fn sleep_from_menu(tab_id: &str, cx: &mut App) -> bool {
     let tab_id = tab_id.to_owned();
     // After this update: the rules read the window's model.
     cx.defer(move |cx| {
-        sleep_tab(&tab_id, cx, move |slept, cx| {
+        let done = move |slept: bool, cx: &mut App| {
             if !slept {
                 let _ = with_window(&window_id, cx, |model, cx| {
                     model.show_message("This tab is in use or has protected content.", false, cx);
                 });
             }
-        });
+        };
+        match sleep_target(&tab_id, cx) {
+            Some(target) => sleep_tab(&tab_id, target, cx, done),
+            None => done(false, cx),
+        }
     });
     true
 }

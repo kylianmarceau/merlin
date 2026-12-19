@@ -754,15 +754,16 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
         false,
         shell(SimpleKey::hide_toolbar_on_scroll, |p, on| p.hide_toolbar_on_scroll = on),
     ));
+    let sidebar_width = crate::prefs::sidebar_width(cx);
     if !top {
         tabs.push(
             FormRow::new(row_id("Sidebar width"), "Sidebar width")
                 .lit(pane.lit("Sidebar width"))
-                .detail(format!("{} points. Drag the sidebar's edge to change it.", prefs.sidebar_width.round()))
+                .detail(format!("{} points. Drag the sidebar's edge to change it.", sidebar_width.round()))
                 .control(
                     Button::new("settings-sidebar-width", "Reset")
                         .size(ButtonSize::Small)
-                        .disabled(prefs.sidebar_width == SIDEBAR_WIDTH.2)
+                        .disabled(sidebar_width == SIDEBAR_WIDTH.2)
                         .on_click(|_, _, cx| {
                             crate::prefs::set(cx, SimpleKey::sidebar_width, |p| p.sidebar_width = SIDEBAR_WIDTH.2)
                         }),

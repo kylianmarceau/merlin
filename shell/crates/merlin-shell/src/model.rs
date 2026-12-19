@@ -25,19 +25,17 @@ pub struct WindowModel {
     finishing_timer: Option<gpui::Task<()>>,
     /// Icons asked of Chromium and not yet answered, by key.
     pub(crate) favicon_loads: std::collections::HashSet<String>,
+    /// Only missing tab icons in the current viewport are queued.
+    pub(crate) visible_icons: crate::actions::VisibleIcons,
     /// When tabs' hover cards open and close.
     pub(crate) cards: crate::hover_card::CardGate,
     pub(crate) card_timer: Option<gpui::Task<()>>,
     /// The peeking tabs sliding away a moment after the pointer left them.
     pub(crate) peek_close: Option<gpui::Task<()>>,
-    /// The sidebar's bookmarks, once read, and the tabs' bookmarked marks
-    /// they were read for, so a star anywhere reads them again.
-    pub(crate) bar_bookmarks: Option<Vec<merlin_protocol::BookmarkItem>>,
-    pub(crate) bar_marks: Option<String>,
-    /// Tabs whose player was put away, and whether each tab played when
-    /// last looked at, so a dismissal ends when that tab plays again.
-    pub(crate) media_dismissed: std::collections::BTreeSet<String>,
-    pub(crate) media_was: std::collections::BTreeMap<String, bool>,
+    /// The sidebar and bar share the read for each bookmark model revision.
+    pub(crate) bar_bookmarks: Option<Rc<[merlin_protocol::BookmarkItem]>>,
+    pub(crate) bar_marks: Option<crate::sidebar_bookmarks::BookmarkVersion>,
+    pub(crate) media_player: merlin_state::media_player::Player,
     /// Numbers the address field's queries.
     pub(crate) query_counter: u64,
     /// Which space shows, and the tabs that join it.
@@ -72,6 +70,7 @@ impl WindowModel {
                 engine,
                 store: BrowserStore::new(window_id),
                 favicon_loads: std::collections::HashSet::new(),
+                visible_icons: Default::default(),
                 downloads_finishing: false,
                 downloads_running: 0,
                 finishing_timer: None,
@@ -80,8 +79,7 @@ impl WindowModel {
                 peek_close: None,
                 bar_bookmarks: None,
                 bar_marks: None,
-                media_dismissed: std::collections::BTreeSet::new(),
-                media_was: std::collections::BTreeMap::new(),
+                media_player: Default::default(),
                 query_counter: 0,
                 spaces: SpaceManager::default(),
                 row_drags: crate::row_drag::RowDrags::default(),
@@ -119,6 +117,10 @@ impl WindowModel {
         self.store.state.snapshot.as_ref()
     }
 
+    pub(crate) fn player_tab(&mut self) -> Option<Arc<Tab>> {
+        self.media_player.tab(&self.store.state)
+    }
+
     pub fn active_tab(&self) -> Option<&Arc<Tab>> {
         self.snapshot()?.active_tab()
     }
@@ -127,20 +129,6 @@ impl WindowModel {
     pub fn update_state(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut BrowserState)) {
         change(&mut self.store.state);
         cx.notify();
-    }
-
-    /// Asks for the icons of tabs whose icon the window hasn't got.
-    fn load_missing_favicons(&mut self, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.snapshot() else { return };
-        let missing: Vec<(String, String)> = snapshot
-            .tabs
-            .iter()
-            .filter_map(|tab| Some((tab.id.clone(), tab.favicon.clone()?)))
-            .filter(|(_, key)| !self.state().favicons.contains_key(key))
-            .collect();
-        for (tab_id, key) in missing {
-            self.load_favicon(&tab_id, &key, cx);
-        }
     }
 
     /// Shows the engine's snapshot again with the window's own overlays
@@ -159,7 +147,7 @@ impl WindowModel {
     /// Asks Chromium for the window's snapshot now (at start, and after a
     /// rebuild). True when one was accepted.
     pub fn read_snapshot(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.engine.call(&Call::WindowSnapshot {}) {
+        match self.engine.call(&Call::WindowSnapshot { tab_updates: true }) {
             Ok(Answer::Snapshot(snapshot)) => {
                 let accepted = self.store.accept_snapshot(*snapshot, &prefs::get(cx));
                 cx.notify();
@@ -167,6 +155,8 @@ impl WindowModel {
                 self.finish_joining(cx);
                 if accepted {
                     crate::webkit::reconcile(self, cx);
+                    self.follow_downloads(cx);
+                    self.drop_lost_card(cx);
                 }
                 accepted
             }
@@ -188,13 +178,45 @@ impl WindowModel {
     }
 
     /// One engine event for this window.
-    pub fn handle_event(&mut self, event: EngineEvent, cx: &mut Context<Self>) {
+    pub fn handle_event(&mut self, mut event: EngineEvent, cx: &mut Context<Self>) {
         if self.engine.receive(&event) {
             return;
         }
+        let mut window_only = false;
+        if let EngineEvent::Snapshot { snapshot } = &mut event {
+            let previous = self.store.state.engine_snapshot.as_deref();
+            if previous.is_some_and(|old| old.session == snapshot.session && old.revision >= snapshot.revision) {
+                return;
+            }
+            window_only = snapshot.tab_update.is_some()
+                && snapshot.tabs.is_empty()
+                && previous.is_some_and(|old| old.active_tab_id == snapshot.active_tab_id);
+            if !merlin_state::store::expand_tabs(previous, snapshot) {
+                self.read_snapshot(cx);
+                return;
+            }
+        }
+        // These events cannot change tab membership, routing, downloads or
+        // space selection. Keep the notification for their own UI changes.
+        let local = matches!(
+            event,
+            EngineEvent::HistorySwipe { .. }
+                | EngineEvent::OmniboxResults { .. }
+                | EngineEvent::AddressFocus { .. }
+                | EngineEvent::AddressRevert { .. }
+                | EngineEvent::EngineError { .. }
+        );
         let before = self.store.state.engine_snapshot.clone();
         let effects = self.store.handle_event(event, &prefs::get(cx));
         cx.notify();
+        if local || window_only {
+            debug_assert!(effects.is_empty());
+            if window_only {
+                self.follow_downloads(cx);
+            }
+            self.drop_lost_card(cx);
+            return;
+        }
         let after = &self.store.state.engine_snapshot;
         if !matches!((&before, after), (Some(b), Some(a)) if Arc::ptr_eq(b, a)) && after.is_some() {
             crate::webkit::reconcile(self, cx);
@@ -204,7 +226,6 @@ impl WindowModel {
         }
         self.sync_spaces(cx);
         self.finish_joining(cx);
-        self.load_missing_favicons(cx);
         self.follow_downloads(cx);
         self.drop_lost_card(cx);
     }

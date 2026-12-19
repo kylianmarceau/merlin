@@ -109,6 +109,7 @@ pub fn overlay(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -
         source.tab_switcher()?,
         grid,
         &thumbs.read(cx).images,
+        |tab| crate::actions::tab_icon(model, tab, cx),
         move |selection, cx| {
             pick.update(cx, |model, cx| {
                 if let Some(index) = selection {

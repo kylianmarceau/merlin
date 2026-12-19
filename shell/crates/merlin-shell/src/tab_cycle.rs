@@ -16,7 +16,7 @@ impl WindowModel {
     /// field before its Insert-mode notification reaches GPUI. Check the
     /// live mode only when starting the letter shortcut, never while cycling.
     pub fn can_start_control_t(&self) -> bool {
-        let Ok(Answer::Snapshot(current)) = self.engine().call(&Call::WindowSnapshot {}) else {
+        let Ok(Answer::Snapshot(current)) = self.engine().call(&Call::WindowSnapshot { tab_updates: false }) else {
             return false;
         };
         current.modal.mode == "Normal" && current.modal.modal_browsing != Some(false)

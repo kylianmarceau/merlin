@@ -12,6 +12,7 @@ these documents name are at that tag. How the shell works now is in
 | Document | What it holds |
 |---|---|
 | [baseline.md](baseline.md) | The 0.5.36 numbers each gate is compared with, and every gate's runs |
+| [Runtime measurements](runtime-measurements.md) | Memory, tab and window latency, large libraries and CPU before and after the December optimizations |
 | [PARITY.md](PARITY.md) | Every ported behaviour, with its React and Rust sources, and deliberate differences |
 | [STATUS.md](STATUS.md) | Which phases and gates are done, and what is left |
 

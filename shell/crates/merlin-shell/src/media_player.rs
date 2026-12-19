@@ -11,13 +11,12 @@ use gpui::{AnyElement, App, Entity, InteractiveElement, SharedString, Window, di
 use merlin_protocol::vocabulary::MediaAction;
 use merlin_protocol::{Call, Tab};
 use merlin_state::format::{display_host, tab_title};
-use merlin_state::media_player::{keep_dismissed, media_playing, player_tab};
+use merlin_state::media_player::media_playing;
 use merlin_theme::Role;
 use merlin_theme::chrome::GlassState;
 use merlin_theme::motion::presence;
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::{IconButton, IconButtonSize};
-use merlin_ui::favicon::Favicon;
 use merlin_ui::motion::{use_eased, use_latest, use_presence};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, theme};
 use merlin_ui::surface::{CONTROL_GLASS_STRENGTH, Panel, glass_fill};
@@ -27,21 +26,7 @@ use crate::model::WindowModel;
 
 /// The player, when a tab you have left has media or sound.
 pub fn media_player(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    // Media plays on in other spaces' tabs, so the player looks at every tab, not just the space's.
-    let tab = model.update(cx, |model, _| {
-        let state = model.state();
-        let tabs: Vec<Arc<Tab>> = if state.all_tabs.is_empty() {
-            model.snapshot().map(|s| s.tabs.clone()).unwrap_or_default()
-        } else {
-            state.all_tabs.clone()
-        };
-        let next = keep_dismissed(&model.media_dismissed, &tabs, &model.media_was);
-        model.media_dismissed = next;
-        model.media_was = tabs.iter().map(|t| (t.id.clone(), media_playing(t))).collect();
-        let active = model.snapshot().and_then(|s| s.active_tab_id.clone());
-        let recent = model.state().recent_tabs.clone();
-        player_tab(&tabs, active.as_deref(), &recent, &model.media_dismissed).cloned()
-    });
+    let tab = model.update(cx, |model, _| model.player_tab());
     let reduce = theme(cx).reduce_motion;
     let progress = use_presence("media-player", tab.is_some(), presence::MEDIA_PLAYER, reduce, window, cx)?;
     // The tab stays on the card while it goes.
@@ -75,11 +60,7 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
     let playing = media_playing(tab);
     let artist = media.as_ref().filter(|m| !m.artist.is_empty()).map(|m| format!(", {}", m.artist)).unwrap_or_default();
     let label = format!("{title}{artist}, {} in {page}. Go to tab", if playing { "playing" } else { "paused" });
-    let (icon_url, tone) = {
-        let state = model.read(cx).state();
-        let key = tab.favicon.as_deref().unwrap_or_default();
-        (state.favicons.get(key).cloned(), state.icon_tones.get(key).copied())
-    };
+    let favicon = crate::actions::tab_icon(model, tab, cx);
     let back = model.clone();
     let tab_id = tab.id.clone();
     let pressed = merlin_ui::style::color(theme.colors.get(Role::TabPressed));
@@ -97,7 +78,7 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
         .py(pt(Space::Xs.value()))
         .radius(Radius::Row)
         .active(move |row| row.bg(pressed))
-        .child(Favicon::new(tab.clone(), icon_url, tone))
+        .child(favicon)
         .child(
             div()
                 .flex_1()
@@ -197,7 +178,7 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
         close.child(IconButton::new("media-hide", "Hide player", "xmark").size(IconButtonSize::Small).tip(None).on_click(
             move |_, _, cx| {
                 dismiss.update(cx, |model, cx| {
-                    model.media_dismissed.insert(dismissed.clone());
+                    model.media_player.dismiss(dismissed.clone());
                     cx.notify();
                 });
             },

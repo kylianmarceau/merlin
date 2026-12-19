@@ -1,0 +1,36 @@
+diff --git a/chrome/browser/performance_manager/BUILD.gn b/chrome/browser/performance_manager/BUILD.gn
+--- a/chrome/browser/performance_manager/BUILD.gn
++++ b/chrome/browser/performance_manager/BUILD.gn
+@@ -175,4 +175,5 @@
+     "//chrome/browser/sessions",
+     "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/modal_browser:deferred_tab",
+     "//chrome/common:buildflags",
+     "//chrome/common:chrome_features",
+diff --git a/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc b/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
+--- a/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
++++ b/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
+@@ -24,4 +24,5 @@
+ #include "chrome/browser/performance_manager/policies/background_tab_loading_policy_helpers.h"
+ #include "chrome/browser/performance_manager/public/background_tab_loading_policy.h"
++#include "chrome/browser/ui/modal_browser/merlin_deferred_tab.h"
+ #include "components/favicon/content/content_favicon_driver.h"
+ #include "components/performance_manager/graph/page_node_impl.h"
+@@ -33,4 +34,5 @@
+ #include "components/performance_manager/public/persistence/site_data/site_data_reader.h"
+ #include "content/public/browser/browser_context.h"
++#include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/permission_controller.h"
+ #include "content/public/browser/permission_descriptor_util.h"
+@@ -118,3 +120,11 @@
+       favicon_driver->FetchFavicon(favicon_driver->GetActiveURL(),
+                                    /*is_same_document=*/false);
++    }
++
++    // Retain the favicon, but leave an unopened import or saved space tab
++    // for the normal load on first display, even after a browser restart.
++    if (content->GetVisibility() == content::Visibility::HIDDEN &&
++        modal_browser::IsDeferredEntry(
++            content->GetController().GetLastCommittedEntry())) {
++      continue;
+     }

@@ -26,6 +26,8 @@ bool ReactShellEnabled();
 // the start page (`start_page`) are left to React.
 void RevealActivePage(BrowserWindowInterface* browser, bool start_page);
 void NotifyShellWindow(BrowserWindowInterface* browser);
+// Local modal UI is not part of a tab shared with other windows.
+void NotifyShellModal(BrowserWindowInterface* browser);
 // A modal scroll (j, k, gg, G...) ran in `browser`'s active page: its edge
 // colour is read once the scroll has settled.
 void ShellPageScrolled(BrowserWindowInterface* browser);
@@ -57,6 +59,8 @@ bool OpenShellPanel(BrowserWindowInterface* browser, const char* panel);
 // False when the setting is off or `browser` has no React window or no tabs;
 // the caller then opens a tab as usual.
 bool OpenNewTabPopup(BrowserWindowInterface* browser);
+// A new tab requested by the shell, without a destination or web opener.
+bool AddShellStartTab(BrowserWindowInterface* browser);
 bool ReopenTabWithUndo(BrowserWindowInterface* browser);
 bool PeekShellOptionDownload(BrowserWindowInterface* browser,
                              content::WebContents* source, const GURL& url);

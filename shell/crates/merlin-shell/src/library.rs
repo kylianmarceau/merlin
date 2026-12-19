@@ -6,20 +6,21 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, SharedString, Task, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, Focusable, ListAlignment, ListState, SharedString, Task, Window, div,
+    prelude::*,
+};
 use merlin_protocol::validate::Answer;
-use merlin_protocol::{BookmarkItem, BookmarkView, Download, HistoryItem, Request};
-use merlin_state::bookmarks::page_icon_key;
+use merlin_protocol::{BookmarkItem, BookmarkView, HistoryItem, Request};
 use merlin_state::library::{
-    BookmarkAction, bookmark_detail, bookmark_name, bookmark_row_actions, day_label, filter_downloads, fold_repeats,
-    merge_downloads, move_target, visits,
+    BookmarkAction, DOWNLOAD_PAGE, DownloadPages, bookmark_detail, bookmark_name, bookmark_row_actions, day_label, move_target,
+    repeats_visit, visits,
 };
 use merlin_state::store::Panel;
 use merlin_theme::Role;
 use merlin_theme::motion::duration;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
-use merlin_ui::favicon::PageIcon;
 use merlin_ui::feedback::{NoticeTone, empty_state, notice, spinner};
 use merlin_ui::field::{Field, FieldEvent, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
@@ -29,6 +30,7 @@ use merlin_ui::rows::{ListRow, RowAction, RowKey, RunAction};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
 
 use crate::model::WindowModel;
+use crate::sidebar_bookmarks::page_icon;
 
 /// The keys a focused bookmark row answers to.
 const MOVE_UP: RowKey = RowKey { key: "up", cmd: false, alt: true, shift: false, ctrl: false };
@@ -73,6 +75,9 @@ enum Editing {
 pub struct LibraryData {
     history_text: String,
     history: Vec<HistoryItem>,
+    history_rows: Vec<HistoryRow>,
+    history_list: Rows,
+    last_heading: Option<usize>,
     history_done: bool,
     history_loading: bool,
     history_error: Option<String>,
@@ -80,16 +85,20 @@ pub struct LibraryData {
     generation: u64,
 
     folder_id: Option<String>,
-    folder: Option<BookmarkView>,
+    folder: Option<Rc<BookmarkView>>,
+    bookmark_list: Rows,
     folder_error: Option<String>,
     bookmark_text: String,
-    results: Option<BookmarkView>,
+    results: Option<Rc<BookmarkView>>,
     search_error: Option<String>,
     editing: Option<Editing>,
     busy: bool,
     action_error: Option<String>,
 
-    downloads: Option<Vec<Download>>,
+    downloads: Option<DownloadPages>,
+    downloads_text: String,
+    downloads_generation: u64,
+    downloads_list: Rows,
     downloads_loading: bool,
     downloads_error: Option<String>,
     /// The snapshot's downloads the full list was last read for.
@@ -119,6 +128,41 @@ impl std::fmt::Debug for Library {
 
 type Data = Entity<LibraryData>;
 
+enum HistoryRow {
+    Day { key: String, long: String, count: usize },
+    Visit { index: usize, time: String },
+}
+
+impl LibraryData {
+    /// Index only the new visits. Keep the original data so deleting one URL
+    /// can reveal visits previously folded under it as redirects.
+    fn index_history(&mut self, start: usize) {
+        if start == 0 {
+            self.history_rows.clear();
+            self.last_heading = None;
+        }
+        let mut dates = merlin_macos::dates::HistoryDates::default();
+        for (index, item) in self.history.iter().enumerate().skip(start) {
+            if let Some(HistoryRow::Visit { index: last, .. }) = self.history_rows.last()
+                && repeats_visit(&self.history[*last], item)
+            {
+                continue;
+            }
+            let key = dates.day_key(item.time);
+            if let Some(HistoryRow::Day { key: current, count, .. }) =
+                self.last_heading.and_then(|i| self.history_rows.get_mut(i))
+                && *current == key
+            {
+                *count += 1;
+            } else {
+                self.last_heading = Some(self.history_rows.len());
+                self.history_rows.push(HistoryRow::Day { key, long: dates.long_day(item.time), count: 1 });
+            }
+            self.history_rows.push(HistoryRow::Visit { index, time: dates.time_of_day(item.time) });
+        }
+    }
+}
+
 /// Reads a page of history: the newest, or the one older than `before`.
 fn load_history(data: &Data, model: &Entity<WindowModel>, before: Option<f64>, cx: &mut App) {
     let (text, mine) = data.update(cx, |d, cx| {
@@ -141,9 +185,13 @@ fn load_history(data: &Data, model: &Entity<WindowModel>, before: Option<f64>, c
             match answer {
                 Ok(Answer::History(page)) => {
                     if before.is_some() {
+                        let start = d.history.len();
                         d.history.extend(page.items);
+                        d.index_history(start);
                     } else {
                         d.history = page.items;
+                        d.history_list = Rows::default();
+                        d.index_history(0);
                     }
                     d.history_done = page.done;
                     d.history_error = None;
@@ -164,7 +212,10 @@ fn remove_history(data: &Data, model: &Entity<WindowModel>, url: String, cx: &mu
         let answer = answer.await;
         data.update(cx, |d, cx| {
             match answer {
-                Ok(_) => d.history.retain(|i| i.url != url),
+                Ok(_) => {
+                    d.history.retain(|i| i.url != url);
+                    d.index_history(0);
+                }
                 Err(error) => d.history_error = Some(error.0),
             }
             cx.notify();
@@ -186,7 +237,7 @@ fn refresh_bookmarks(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
             }
             match answer {
                 Ok(Answer::Bookmarks(view)) => {
-                    d.folder = Some(view);
+                    d.folder = Some(Rc::new(view));
                     d.folder_error = None;
                 }
                 Ok(other) => d.folder_error = Some(format!("bookmarks.folder answered {other:?}")),
@@ -219,7 +270,7 @@ fn search_bookmarks(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
             }
             match answer {
                 Ok(Answer::Bookmarks(view)) => {
-                    d.results = Some(view);
+                    d.results = Some(Rc::new(view));
                     d.search_error = None;
                 }
                 Ok(other) => d.search_error = Some(format!("bookmarks.search answered {other:?}")),
@@ -265,19 +316,45 @@ fn mutate(data: &Data, model: &Entity<WindowModel>, request: Request, cx: &mut A
     .detach();
 }
 
-/// Reads every download; the snapshot only carries the recent ones.
-fn load_downloads(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
-    data.update(cx, |d, _| d.downloads_loading = true);
-    let answer = model.read(cx).engine().clone().request(&Request::DownloadsList {}, cx);
+/// Keep the same scroll anchor while appending rows or updating progress.
+#[derive(Default)]
+struct Rows(Option<ListState>);
+
+impl Rows {
+    fn state(&mut self, count: usize) -> ListState {
+        let state = self.0.get_or_insert_with(|| ListState::new(count, ListAlignment::Top, pt(geometry::ROW_TALL)));
+        let old = state.item_count();
+        if old != count {
+            let common = old.min(count);
+            state.splice(common..old, count - common);
+        }
+        state.clone()
+    }
+}
+
+/// Search the full download history in Chromium, a page at a time.
+fn load_downloads(data: &Data, model: &Entity<WindowModel>, append: bool, cx: &mut App) {
+    let (mine, query, after_id) = data.update(cx, |d, cx| {
+        d.downloads_generation += 1;
+        d.downloads_loading = true;
+        d.downloads_error = None;
+        let after = if append { d.downloads.as_ref().and_then(DownloadPages::cursor) } else { None };
+        cx.notify();
+        (d.downloads_generation, d.downloads_text.clone(), after)
+    });
+    let request = Request::DownloadsPage { page_size: DOWNLOAD_PAGE + 1, after_id, query };
+    let answer = model.read(cx).engine().clone().request(&request, cx);
     let data = data.clone();
     cx.spawn(async move |cx| {
         let answer = answer.await;
         data.update(cx, |d, cx| {
+            if d.downloads_generation != mine {
+                return;
+            }
             d.downloads_loading = false;
             match answer {
-                Ok(Answer::Downloads(all)) => {
-                    d.downloads = Some(all);
-                    d.downloads_error = None;
+                Ok(Answer::Downloads(rows)) => {
+                    d.downloads.get_or_insert_with(DownloadPages::default).receive(rows, append);
                 }
                 Ok(other) => d.downloads_error = Some(format!("downloads.list answered {other:?}")),
                 Err(error) => d.downloads_error = Some(error.0),
@@ -316,20 +393,6 @@ fn header(field: &Entity<TextField>, actions: Option<AnyElement>) -> AnyElement 
         .child(div().flex_1().min_w_0().child(Field::new(field.clone()).icon("magnifyingglass")))
         .children(actions.map(|action| div().flex_none().child(action)))
         .into_any_element()
-}
-
-/// A page's icon from the history, asked for once.
-fn page_icon(model: &Entity<WindowModel>, url: &str, cx: &mut App) -> AnyElement {
-    let key = page_icon_key(url);
-    let (icon_url, tone, known) = {
-        let state = model.read(cx).state();
-        (state.favicons.get(&key).cloned(), state.icon_tones.get(&key).copied(), state.favicons.contains_key(&key))
-    };
-    if !known {
-        let (model, url) = (model.clone(), url.to_owned());
-        cx.defer(move |cx| model.update(cx, |model, cx| model.load_page_icon(&url, cx)));
-    }
-    PageIcon::new(icon_url, tone).into_any_element()
 }
 
 /// Opens `url` in a new tab and puts the Library away.
@@ -374,9 +437,12 @@ impl Library {
         let section = Section::of(panel);
         let open = section.is_some();
         if panel != self.open {
+            if self.open.is_some() && !open {
+                // Release large folders immediately. Outstanding replies can only
+                // reach the old entity, never a later opening of this sheet.
+                self.data = cx.new(|_| LibraryData::default());
+            }
             if self.open.is_none() && open {
-                // Each opening starts afresh, as the sheet mounts anew.
-                self.data.update(cx, |d, _| *d = LibraryData::default());
                 for field in [&self.history_field, &self.bookmarks_field, &self.downloads_field] {
                     field.update(cx, |f, cx| f.set_text("", cx));
                 }
@@ -470,30 +536,27 @@ impl Library {
     fn history<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
         let theme = theme(cx);
         let data = self.data.clone();
-        let (items, done, loading, error, query) = {
+        let (count, done, loading, error, query, before) = {
             let d = data.read(cx);
-            (fold_repeats(&d.history), d.history_done, d.history_loading, d.history_error.clone(), d.history_text.clone())
+            (
+                d.history_rows.len(),
+                d.history_done,
+                d.history_loading,
+                d.history_error.clone(),
+                d.history_text.clone(),
+                d.history.last().map(|i| i.time),
+            )
         };
-        let today = merlin_macos::dates::day_key(now_ms());
-        let yesterday = merlin_macos::dates::day_key(now_ms() - 86_400_000.0);
-        let mut days: Vec<(String, Vec<HistoryItem>)> = Vec::new();
-        for item in &items {
-            let day = merlin_macos::dates::day_key(item.time);
-            match days.last_mut() {
-                Some((key, list)) if *key == day => list.push(item.clone()),
-                _ => days.push((day, vec![item.clone()])),
-            }
-        }
         let mut list: Vec<AnyElement> = Vec::new();
         if let Some(error) = error.clone() {
-            if items.is_empty() && !loading {
+            if count == 0 && !loading {
                 let (retry, retry_model) = (data.clone(), model.clone());
                 list.push(load_failed("history", error, move |cx| load_history(&retry, &retry_model, None, cx), window, cx));
-            } else if !items.is_empty() {
+            } else if count > 0 {
                 list.push(notice("history-error", NoticeTone::Error, error, window, cx).into_any_element());
             }
         }
-        if !loading && items.is_empty() && error.is_none() {
+        if !loading && count == 0 && error.is_none() {
             let (title, detail) = if query.is_empty() {
                 ("No history yet", "Pages you visit appear here.")
             } else {
@@ -501,9 +564,14 @@ impl Library {
             };
             list.push(empty_state("clock", title, Some(detail.into()), None, window, cx).into_any_element());
         }
-        for (day, visits_of_day) in &days {
-            let long = merlin_macos::dates::long_day(visits_of_day[0].time);
-            list.push(
+        let footer = loading || (!done && count > 0);
+        let rows = data.update(cx, |d, _| d.history_list.state(count + usize::from(footer)));
+        let row_model = model.clone();
+        let mut dates = merlin_macos::dates::HistoryDates::default();
+        let scroll = gpui::list(rows, move |index, window, cx| match data.read(cx).history_rows.get(index) {
+            Some(HistoryRow::Day { key, long, count }) => {
+                let today = dates.day_key(now_ms());
+                let yesterday = dates.day_key(now_ms() - 86_400_000.0);
                 div()
                     .flex_none()
                     .flex()
@@ -511,60 +579,46 @@ impl Library {
                     .px(pt(space::SM))
                     .pt(pt(space::MD))
                     .pb(pt(space::XS))
-                    .child(div().flex_1().child(text(
-                        day_label(day, &today, &yesterday, &long),
-                        TextVariant::Group,
-                        None,
-                        &theme,
-                    )))
-                    .child(text(visits(visits_of_day.len()), TextVariant::Caption, Some(Role::TextTertiary), &theme))
-                    .into_any_element(),
-            );
-            for item in visits_of_day {
-                list.push(self.history_row(model, item, window, cx));
+                    .child(div().flex_1().child(text(day_label(key, &today, &yesterday, long), TextVariant::Group, None, &theme)))
+                    .child(text(visits(*count), TextVariant::Caption, Some(Role::TextTertiary), &theme))
+                    .into_any_element()
             }
-            list.push(div().flex_none().h(pt(space::SM)).into_any_element());
-        }
-        if loading {
-            list.push(div().flex().justify_center().p(pt(space::MD)).child(spinner("history-loading", false)).into_any_element());
-        } else if !done && !items.is_empty() {
-            let before = items.last().map(|i| i.time);
-            let (more, more_model) = (data.clone(), model.clone());
-            list.push(
+            Some(HistoryRow::Visit { index, time }) => {
+                let item = data.read(cx).history[*index].clone();
+                Self::history_row(&data, &row_model, &item, time.clone(), window, cx)
+            }
+            None if loading => {
+                div().flex().justify_center().p(pt(space::MD)).child(spinner("history-loading", false)).into_any_element()
+            }
+            None => {
+                let (more, more_model) = (data.clone(), row_model.clone());
                 Button::new("history-older", "Show Older")
                     .variant(ButtonVariant::Ghost)
                     .on_click(move |_, _, cx| load_history(&more, &more_model, before, cx))
-                    .into_any_element(),
-            );
-        }
+                    .into_any_element()
+            }
+        })
+        .size_full()
+        .px(pt(space::MD))
+        .pb(pt(space::XL));
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(header(&self.history_field, None))
-            .child(
-                div()
-                    .id("library-history")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(pt(space::MD))
-                    .pb(pt(space::XL))
-                    .flex()
-                    .flex_col()
-                    .gap(pt(geometry::HAIRLINE))
-                    .children(list),
-            )
+            .children(list)
+            .child(div().id("library-history").flex_1().min_h_0().child(scroll))
             .into_any_element()
     }
 
     /// A visit: when, what and where, with a remove button on hover.
-    fn history_row<T>(
-        &self,
+    fn history_row(
+        data: &Data,
         model: &Entity<WindowModel>,
         item: &HistoryItem,
+        time: String,
         window: &mut Window,
-        cx: &mut Context<T>,
+        cx: &mut App,
     ) -> AnyElement {
         let theme = theme(cx);
         let id = gpui::ElementId::Name(format!("history-{}-{}", item.url, item.time).into());
@@ -573,7 +627,7 @@ impl Library {
         let hovered = interaction.hovered(cx) || scope.contains_focused(window, cx);
         let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
         let (open_model, url) = (model.clone(), item.url.clone());
-        let (data, remove_model, remove_url) = (self.data.clone(), model.clone(), item.url.clone());
+        let (data, remove_model, remove_url) = (data.clone(), model.clone(), item.url.clone());
         let row = div()
             .id(id)
             .track_focus(&scope)
@@ -605,15 +659,10 @@ impl Library {
                     .cursor_pointer()
                     .on_click(move |_, _, cx| open_url(&open_model, url.clone(), cx))
                     .child(
-                        div().w(pt(geometry::TIME_COLUMN)).flex_none().child(
-                            text(
-                                merlin_macos::dates::time_of_day(item.time),
-                                TextVariant::Label,
-                                Some(Role::TextSecondary),
-                                &theme,
-                            )
-                            .weight(Weight::Regular),
-                        ),
+                        div()
+                            .w(pt(geometry::TIME_COLUMN))
+                            .flex_none()
+                            .child(text(time, TextVariant::Label, Some(Role::TextSecondary), &theme).weight(Weight::Regular)),
                     )
                     .child(page_icon(model, &item.url, cx))
                     .child(
@@ -702,7 +751,10 @@ impl Library {
                         .size(ButtonSize::Small)
                         .disabled(i == last)
                         .on_click(move |_, _, cx| {
-                            go.update(cx, |d, _| d.folder_id = id.clone());
+                            go.update(cx, |d, _| {
+                                d.folder_id = id.clone();
+                                d.bookmark_list = Rows::default();
+                            });
                             refresh_bookmarks(&go, &go_model, cx);
                         }),
                 );
@@ -738,37 +790,24 @@ impl Library {
             ),
             _ => {}
         }
-        if let Some(view) = &view {
+        let scroll = view.map(|view| {
             let count = view.items.len();
-            for (index, item) in view.items.iter().enumerate() {
-                list.push(self.bookmark_row(model, view, item, index, count, searching, window, cx));
-            }
-        }
-        div()
+            let rows = data.update(cx, |d, _| d.bookmark_list.state(count));
+            let row_model = model.clone();
+            let scroll = gpui::list(rows, move |index, window, cx| {
+                Self::bookmark_row(&data, &row_model, &view, &view.items[index], index, count, searching, window, cx)
+            })
             .size_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .children(crumbs)
-            .child(
-                div()
-                    .id("library-bookmarks")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(pt(space::MD))
-                    .pb(pt(space::XL))
-                    .flex()
-                    .flex_col()
-                    .gap(pt(geometry::HAIRLINE))
-                    .children(list),
-            )
-            .into_any_element()
+            .px(pt(space::MD))
+            .pb(pt(space::XL));
+            div().id("library-bookmarks").flex_1().min_h_0().child(scroll)
+        });
+        div().size_full().flex().flex_col().child(header).children(crumbs).children(list).children(scroll).into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn bookmark_row<T>(
-        &self,
+    fn bookmark_row(
+        data: &Data,
         model: &Entity<WindowModel>,
         view: &BookmarkView,
         item: &BookmarkItem,
@@ -776,10 +815,9 @@ impl Library {
         count: usize,
         searching: bool,
         window: &mut Window,
-        cx: &mut Context<T>,
+        cx: &mut App,
     ) -> AnyElement {
         let theme = theme(cx);
-        let data = self.data.clone();
         let run = |action: BookmarkAction| -> RunAction {
             let (data, model, item, parent) = (data.clone(), model.clone(), item.clone(), view.folder_id.clone());
             Rc::new(move |_, cx| match action {
@@ -861,6 +899,7 @@ impl Library {
                     open.update(cx, |d, _| {
                         d.bookmark_debounce = None;
                         d.folder_id = Some(item_.id.clone());
+                        d.bookmark_list = Rows::default();
                         d.bookmark_text.clear();
                     });
                     refresh_bookmarks(&open, &open_model, cx);
@@ -886,14 +925,21 @@ impl Library {
         let live_ids = live.iter().map(|d| d.id.as_str()).collect::<Vec<_>>().join(",");
         if data.read(cx).live_ids.as_deref() != Some(live_ids.as_str()) {
             data.update(cx, |d, _| d.live_ids = Some(live_ids));
-            load_downloads(&data, model, cx);
+            load_downloads(&data, model, false, cx);
         }
-        let (all, loading, error) = {
+        let (shown, loaded, loading, error, more, searching) = {
             let d = data.read(cx);
-            (d.downloads.clone(), d.downloads_loading, d.downloads_error.clone())
+            let empty = DownloadPages::default();
+            let pages = d.downloads.as_ref().unwrap_or(&empty);
+            (
+                pages.shown(&live, &d.downloads_text),
+                d.downloads.is_some(),
+                d.downloads_loading,
+                d.downloads_error.clone(),
+                pages.more,
+                !d.downloads_text.is_empty(),
+            )
         };
-        let query = self.downloads_field.read(cx).text().to_owned();
-        let shown = filter_downloads(merge_downloads(&live, all.as_deref().unwrap_or_default()), &query);
         let mut list: Vec<AnyElement> = Vec::new();
         match &error {
             Some(error) if shown.is_empty() => {
@@ -901,7 +947,7 @@ impl Library {
                 list.push(load_failed(
                     "your downloads",
                     error.clone(),
-                    move |cx| load_downloads(&retry, &retry_model, cx),
+                    move |cx| load_downloads(&retry, &retry_model, false, cx),
                     window,
                     cx,
                 ));
@@ -919,11 +965,10 @@ impl Library {
                     ))
                     .into_any_element(),
             ),
-            None if loading && all.is_none() && shown.is_empty() => list.push(
+            None if loading && !loaded && shown.is_empty() => list.push(
                 div().flex().justify_center().p(pt(space::MD)).child(spinner("downloads-loading", false)).into_any_element(),
             ),
-            None if all.is_some() && shown.is_empty() => {
-                let searching = !query.trim().is_empty();
+            None if loaded && shown.is_empty() => {
                 list.push(
                     empty_state(
                         "arrow.down.to.line",
@@ -939,13 +984,25 @@ impl Library {
             None => {}
         }
         let refresh: crate::downloads::OnRemoved = {
-            let model = model.clone();
-            Rc::new(move |cx| load_downloads(&data, &model, cx))
+            let (data, model) = (data.clone(), model.clone());
+            Rc::new(move |cx| load_downloads(&data, &model, false, cx))
         };
-        for d in shown {
-            let on_removed = (!live.iter().any(|item| item.id == d.id)).then(|| refresh.clone());
-            list.push(crate::downloads::download_row(model, d, on_removed, window, cx));
-        }
+        let rows = data.update(cx, |d, _| d.downloads_list.state(shown.len() + usize::from(more)));
+        let row_model = model.clone();
+        let scroll = gpui::list(rows, move |index, window, cx| {
+            if let Some(download) = shown.get(index) {
+                let on_removed = (!live.iter().any(|item| item.id == download.id)).then(|| refresh.clone());
+                return crate::downloads::download_row(&row_model, download.as_ref().clone(), on_removed, window, cx);
+            }
+            let (data, model) = (data.clone(), row_model.clone());
+            Button::new("downloads-older", "Show Older")
+                .variant(ButtonVariant::Ghost)
+                .disabled(loading)
+                .on_click(move |_, _, cx| load_downloads(&data, &model, true, cx))
+                .into_any_element()
+        })
+        .size_full()
+        .pb(pt(space::XL));
         let folder = model.clone();
         div()
             .size_full()
@@ -962,7 +1019,8 @@ impl Library {
                         .into_any_element(),
                 ),
             ))
-            .child(div().id("library-downloads").flex_1().min_h_0().overflow_y_scroll().pb(pt(space::XL)).children(list))
+            .children(list)
+            .child(div().id("library-downloads").flex_1().min_h_0().child(scroll))
             .into_any_element()
     }
 
@@ -1054,8 +1112,7 @@ impl Library {
         Some(dialog.into_any_element())
     }
 
-    /// The search fields: history and bookmarks search as typing pauses;
-    /// downloads filter at once.
+    /// Search as typing pauses, including items outside the loaded pages.
     pub fn on_search(&mut self, model: &Entity<WindowModel>, which: SearchField, event: &FieldEvent, cx: &mut App) {
         if !matches!(event, FieldEvent::Changed) {
             return;
@@ -1063,10 +1120,7 @@ impl Library {
         let field = match which {
             SearchField::History => &self.history_field,
             SearchField::Bookmarks => &self.bookmarks_field,
-            SearchField::Downloads => {
-                model.update(cx, |_, cx| cx.notify());
-                return;
-            }
+            SearchField::Downloads => &self.downloads_field,
         };
         let typed = field.read(cx).text().trim().to_owned();
         let (data, model) = (self.data.clone(), model.clone());
@@ -1077,8 +1131,19 @@ impl Library {
                     data.update(cx, |d, _| d.history_text = typed);
                     load_history(&data, &model, None, cx);
                 }
-                _ => {
-                    data.update(cx, |d, _| d.bookmark_text = typed);
+                SearchField::Downloads => {
+                    data.update(cx, |d, _| {
+                        d.downloads_text = typed;
+                        d.downloads_list = Rows::default();
+                        d.downloads = None;
+                    });
+                    load_downloads(&data, &model, false, cx);
+                }
+                SearchField::Bookmarks => {
+                    data.update(cx, |d, _| {
+                        d.bookmark_text = typed;
+                        d.bookmark_list = Rows::default();
+                    });
                     search_bookmarks(&data, &model, cx);
                 }
             });

@@ -555,6 +555,33 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
+                       GenericExceptionsFollowTheDocumentAndRulesGeneration) {
+  Rules("##.first-ad\n##.fresh-ad\nnews.test#@#.fresh-ad");
+  ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early")));
+  const auto insert_and_wait = [this](const std::string& name) {
+    return content::EvalJs(contents(), content::JsReplace(R"JS(
+      new Promise(resolve => {
+        const ad = document.createElement('div');
+        ad.className = $1;
+        document.body.append(ad);
+        const deadline = performance.now() + 10000;
+        const poll = () => {
+          if (getComputedStyle(ad).display === 'none') resolve(true);
+          else if (performance.now() > deadline) resolve(false);
+          else setTimeout(poll, 50);
+        };
+        poll();
+      })
+    )JS", name));
+  };
+  ASSERT_EQ(true, insert_and_wait("first-ad"));
+  const auto generation = service()->generation();
+  Rules("##.fresh-ad");
+  ASSERT_GT(service()->generation(), generation);
+  EXPECT_EQ(true, insert_and_wait("fresh-ad"));
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                        GenericHideExceptionKeepsSpecificRules) {
   Rules("##.generic-ad\nnews.test##.sponsor\n@@||news.test^$generichide");
   ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early")));
@@ -745,6 +772,101 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
+                       ExpiryReadsValidateMetadataAndNeverSupplyEngineBytes) {
+  base::ScopedAllowBlockingForTesting allow;
+  base::ScopedTempDir directory;
+  ASSERT_TRUE(directory.CreateUniqueTempDir());
+  const auto path = directory.GetPath().AppendASCII("engine");
+  auto bundle = LoadBundle({}, path, {"brave"});
+  ASSERT_FALSE(bundle.sources.empty());
+  bundle.sources.front().retrieved_at = 123456;
+  bundle.cache = "test engine bytes";
+  ASSERT_TRUE(SaveBundleCache(bundle));
+  auto metadata = LoadBundle(path, path, {"brave"}, /*with_engine=*/false);
+  ASSERT_TRUE(metadata.from_cache);
+  EXPECT_TRUE(metadata.cache.empty());
+  EXPECT_EQ(bundle.key, metadata.key);
+  ASSERT_FALSE(metadata.sources.empty());
+  EXPECT_EQ(123456, metadata.sources.front().retrieved_at);
+  EXPECT_FALSE(metadata.sources.front().text_loaded);
+
+  // An equal-size metadata edit must invalidate even an otherwise matching
+  // fingerprint. Restore the mtime to exercise the header digest check.
+  std::string original;
+  base::File::Info info;
+  ASSERT_TRUE(base::GetFileInfo(path, &info));
+  ASSERT_TRUE(base::ReadFileToString(path, &original));
+  const auto key_at = original.find(bundle.key);
+  ASSERT_NE(key_at, std::string::npos);
+  auto modified = original;
+  modified[key_at] = modified[key_at] == '0' ? '1' : '0';
+  ASSERT_TRUE(base::WriteFile(path, modified));
+  ASSERT_TRUE(base::TouchFile(path, info.last_accessed, info.last_modified));
+  EXPECT_FALSE(LoadBundle(path, path, {"brave"}, false).from_cache);
+
+  // An engine load must still check every byte, even with a known header.
+  original.back() ^= 1;
+  ASSERT_TRUE(base::WriteFile(path, original));
+  ASSERT_TRUE(base::TouchFile(path, info.last_accessed, info.last_modified));
+  EXPECT_FALSE(LoadBundle(path, path, {"brave"}).from_cache);
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
+                       PackagedDefaultRequiresExactIdentityAndProfileMiss) {
+  base::ScopedAllowBlockingForTesting allow;
+  base::ScopedTempDir directory;
+  ASSERT_TRUE(directory.CreateUniqueTempDir());
+  const auto app = directory.GetPath().AppendASCII("MerlinAdblock.bin");
+  const auto profile = directory.GetPath().AppendASCII("current");
+  auto fresh = LoadBundle(profile, profile, service()->Groups());
+  ASSERT_FALSE(fresh.from_cache);
+  std::string payload, checksum;
+  ASSERT_TRUE(base::HexStringToString(fresh.key, &payload));
+  payload += "serialized engine";
+  ASSERT_TRUE(base::HexStringToString(TextDigest(payload), &checksum));
+  auto bytes = "MAP1" + checksum + payload;
+  ASSERT_TRUE(base::WriteFile(app, bytes));
+
+  auto custom = LoadBundle({}, {}, {"brave"});
+  TryPackagedEngine(app, &custom);
+  EXPECT_FALSE(custom.from_cache);
+  auto changed = fresh;
+  changed.sources.front().permissions ^= 1;
+  changed = IdentifyBundle(std::move(changed));
+  TryPackagedEngine(app, &changed);
+  EXPECT_FALSE(changed.from_cache);
+  auto resources = fresh;
+  resources.resources += " ";
+  resources = IdentifyBundle(std::move(resources));
+  TryPackagedEngine(app, &resources);
+  EXPECT_FALSE(resources.from_cache);
+
+  auto match = fresh;
+  TryPackagedEngine(app, &match);
+  EXPECT_TRUE(match.from_cache);
+  EXPECT_EQ(match.cache_key, match.key);
+  EXPECT_EQ(match.cache, "serialized engine");
+  EXPECT_FALSE(AllTextsLoaded(match.sources));
+  EXPECT_FALSE(base::PathExists(profile));
+  match.cache = "profile engine";
+  ASSERT_TRUE(SaveBundleCache(match));
+  auto existing = LoadBundle(profile, profile, service()->Groups());
+  TryPackagedEngine(app, &existing);
+  EXPECT_EQ(existing.cache, "profile engine");
+  auto metadata = LoadBundle(profile, profile, service()->Groups(), false);
+  TryPackagedEngine(app, &metadata);
+  EXPECT_TRUE(metadata.cache.empty());
+
+  bytes.back() ^= 1;
+  ASSERT_TRUE(base::WriteFile(app, bytes));
+  TryPackagedEngine(app, &fresh);
+  EXPECT_FALSE(fresh.from_cache);
+  ASSERT_TRUE(base::WriteFile(app, "MAP1"));
+  TryPackagedEngine(app, &fresh);
+  EXPECT_FALSE(fresh.from_cache);
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                        OfflineCacheIntegrityAndPreviousSnapshotRecovery) {
   EXPECT_EQ(48u, SourceExpiryHours("! Expires: 2 days\n", 6));
   EXPECT_EQ(1u, SourceExpiryHours("! Expires: 1 hour\r\n", 6));
@@ -766,6 +888,10 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
   ASSERT_TRUE(
       SaveBundleCache(cached));  // Retains a complete previous snapshot.
   ASSERT_TRUE(base::WriteFile(path, "truncated cache"));
+  auto expiry = LoadBundle(path, path, service()->Groups(), false);
+  EXPECT_TRUE(expiry.from_cache);
+  EXPECT_TRUE(expiry.cache.empty());
+  EXPECT_EQ(identity, expiry.key);
   auto recovered = LoadBundle(path, path, service()->Groups());
   EXPECT_TRUE(recovered.from_cache);
   EXPECT_EQ(identity, recovered.key);

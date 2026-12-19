@@ -50,6 +50,13 @@ inline constexpr char kUpstreamDefaultsSwitch[] =
 
 class ExternalEditor;
 
+// An imported or restored background tab, loaded on its first activation.
+content::WebContents* AddDeferredTab(BrowserWindowInterface* browser,
+                                     const GURL& url,
+                                     const std::u16string& title,
+                                     bool pinned);
+bool IsDeferredTab(content::WebContents* contents);
+
 // Per-window owner of the modal layer in Merlin's React shell windows.
 // Created and destroyed by EmbedderBrowserWindowFeatures (the hook Chromium
 // provides for embedders), so no core BrowserWindowFeatures code is patched.
@@ -232,6 +239,7 @@ class ModalBrowserController : public BrowserOps,
   void OnTabGroupChanged(const TabGroupChange& change) override;
   void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override;
   void OnSplitTabChanged(const SplitTabChange& change) override;
+  void OnTabWillBeRemoved(tabs::TabInterface* tab, int index) override;
   void WillCloseAllTabs(TabStripModel* tab_strip_model) override;
 
   // content::WebContentsObserver:
@@ -326,9 +334,8 @@ class ModalBrowserController : public BrowserOps,
   // Moves `steps` tabs on among the tabs the shell shows (the favourites
   // and the active space's own); false when no space is showing.
   bool StepWithinSpace(int steps);
-  WorkspaceCapture CaptureWorkspace();
-  // Writes a pending autosave now, from the last capture taken before the
-  // window began closing its tabs.
+  WorkspaceCapture CaptureWorkspace(tabs::TabInterface* selected = nullptr);
+  // Writes a pending autosave before closing the window or changing spaces.
   void FlushAutosave();
   void ApplyConfigToBrowser();
   void FocusTabNumber(uint32_t number, std::string* error);
@@ -413,6 +420,9 @@ class ModalBrowserController : public BrowserOps,
   // Read-only exports (`:extract ... editor`), by increasing id.
   std::map<int, std::unique_ptr<ExternalEditor>> exports_;
   int next_export_ = 0;
+  // Selection at the last change while an autosave is pending. The shell
+  // activates the destination tab before announcing a change of space.
+  tabs::TabHandle autosave_active_;
   // The space the shell shows; empty before it says (all tabs count).
   std::string active_space_;
   // While a saved space's tabs are being added, the space they join.
@@ -423,9 +433,9 @@ class ModalBrowserController : public BrowserOps,
   // switching back keeps the folder in the file.
   std::map<std::string, std::string> space_projects_;
   base::OneShotTimer autosave_timer_;
-  // The window as the pending autosave will save it, taken at each change
-  // while the window is open. Closing tabs one by one never updates it.
-  std::optional<WorkspaceCapture> autosave_capture_;
+  // A detach can empty the window without WillCloseAllTabs. Keep the
+  // pre-removal state only until the strip tells us what remains.
+  std::optional<WorkspaceCapture> before_removal_;
   base::CancelableTaskTracker history_tracker_;
   // Registers this object on the window so From() can find it. Declared
   // after everything it may call into, so it unregisters first.

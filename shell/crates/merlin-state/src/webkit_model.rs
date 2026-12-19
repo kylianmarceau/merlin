@@ -35,8 +35,8 @@ pub struct WebKitTab {
     pub window_id: String,
     /// The pinned page was closed and will load again when selected.
     pub asleep: bool,
-    /// The session supplied this tab's metadata; its WebKit view awaits
-    /// first selection.
+    /// Its WebKit view awaits selection. A restored overlay already has a
+    /// base. An unopened workspace or import entry still has its own URL.
     pub deferred: bool,
     /// What Chromium's own tab shows behind the WebKit page once it has left
     /// the site: the page before it, or the start page. `None` until it has.
@@ -50,6 +50,12 @@ pub struct WebKitTab {
 /// Both menus and pressure events spare live views and protected tabs. Each
 /// engine checks its own media, forms and capture state again at discard.
 pub fn can_sleep_tab(tab: &Tab, active_id: Option<&str>) -> bool {
+    can_sleep_page(tab, active_id, &tab.url, tab.loading)
+}
+
+/// Check the actual page's navigation state with the owning tab's guards.
+/// Chromium can have a different page behind a live WebKit view.
+pub fn can_sleep_page(tab: &Tab, active_id: Option<&str>, url: &str, loading: bool) -> bool {
     Some(tab.id.as_str()) != active_id
         && tab.shared_from.is_none()
         && tab.split.is_none()
@@ -58,8 +64,29 @@ pub fn can_sleep_tab(tab: &Tab, active_id: Option<&str>) -> bool {
         && tab.discarded != Some(true)
         && !tab.audible
         && !tab.media.as_ref().is_some_and(|media| media.playing)
-        && !tab.loading
-        && site_of(&tab.url).is_some()
+        && !loading
+        && site_of(url).is_some()
+}
+
+/// Time since a live WebKit page left the foreground. Track the transition
+/// instead of the last snapshot so a long, quiet visit also gets a grace period.
+#[derive(Debug, Default)]
+pub struct BackgroundAge(Option<std::time::Instant>);
+
+impl BackgroundAge {
+    pub fn observe(&mut self, visible: bool, now: std::time::Instant) {
+        if visible {
+            self.0 = None;
+        } else {
+            self.0.get_or_insert(now);
+        }
+    }
+
+    /// Critical pressure skips only the grace period. The page and media
+    /// protections still apply. Longer background times sort first.
+    pub fn eligible_since(&self, now: std::time::Instant, critical: bool) -> Option<std::time::Instant> {
+        self.0.filter(|since| critical || now.saturating_duration_since(*since).as_secs() >= 60)
+    }
 }
 
 /// How long Chromium has to settle on the site before the shell asks again.
@@ -80,6 +107,8 @@ pub enum Leave {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     None,
+    /// Preserve the entry Chromium has prepared until it is visible.
+    Defer,
     /// Show the tab in WebKit at the address, then move Chromium's tab off it.
     Open(String),
     /// Chromium has left the site; this is where it is now.
@@ -110,10 +139,33 @@ pub enum Step {
     Migrate(String),
 }
 
+/// A pending workspace entry still belongs to Chromium. Evaluate its
+/// current address and preferences again at selection, including selection
+/// in the other pane of a split. A normal background link opens immediately.
+pub fn decide_visible(
+    tab: &Tab,
+    wk: Option<&WebKitTab>,
+    visible: bool,
+    engine_of: impl Fn(&str) -> PageEngine,
+    now: f64,
+) -> Step {
+    let pending = wk.filter(|wk| wk.deferred && wk.base.is_none());
+    if pending.is_none() && (wk.is_some() || visible || tab.deferred_load != Some(true)) {
+        return decide(tab, wk, engine_of, now);
+    }
+    match decide(tab, None, engine_of, now) {
+        Step::Open(url) if !visible && tab.deferred_load == Some(true) => {
+            if pending.is_some_and(|wk| wk.url == url && wk.title == tab.title) { Step::None } else { Step::Defer }
+        }
+        Step::None if pending.is_some() => Step::Close,
+        step => step,
+    }
+}
+
 /// What to do about one of Chromium's tabs, given the shell's WebKit page
 /// for it, if any.
 pub fn decide(tab: &Tab, wk: Option<&WebKitTab>, engine_of: impl Fn(&str) -> PageEngine, now: f64) -> Step {
-    let wanted = engine_of(&tab.url) == PageEngine::Webkit;
+    let wanted = || engine_of(&tab.url) == PageEngine::Webkit;
     let Some(wk) = wk else {
         if let Some(restore) = &tab.restore_in_web_kit {
             return if engine_of(&restore.url) == PageEngine::Webkit {
@@ -122,10 +174,10 @@ pub fn decide(tab: &Tab, wk: Option<&WebKitTab>, engine_of: impl Fn(&str) -> Pag
                 Step::Decline(restore.url.clone())
             };
         }
-        return if wanted && tab.crashed != Some(true) { Step::Open(tab.url.clone()) } else { Step::None };
+        return if wanted() && tab.crashed != Some(true) { Step::Open(tab.url.clone()) } else { Step::None };
     };
     let Some(base) = &wk.base else {
-        if !wanted {
+        if !wanted() {
             return Step::Settle(tab.url.clone());
         }
         // A navigation Chromium hasn't committed shows its address too, but
@@ -155,7 +207,7 @@ pub fn decide(tab: &Tab, wk: Option<&WebKitTab>, engine_of: impl Fn(&str) -> Pag
             Step::None
         };
     }
-    if wanted {
+    if wanted() {
         return Step::Follow(tab.url.clone());
     }
     // Merlin started this navigation for the person: it shows, wherever it is.
@@ -183,6 +235,10 @@ fn host_title(url: &str) -> String {
 
 /// One of Chromium's tabs as its WebKit page shows it.
 pub fn overlay_tab(tab: &Tab, wk: &WebKitTab) -> Tab {
+    if wk.deferred && wk.base.is_none() {
+        // The saved title, icon and address all describe this same page.
+        return Tab { engine: Some(TabEngine::Webkit), ..tab.clone() };
+    }
     let url = if wk.url.is_empty() { tab.url.clone() } else { wk.url.clone() };
     Tab {
         title: if wk.title.is_empty() { host_title(&url) } else { wk.title.clone() },
@@ -220,6 +276,7 @@ pub struct OverlayCache(HashMap<String, Overlaid>);
 /// Chromium's tab and WebKit's page, and the tab they made.
 #[derive(Debug)]
 struct Overlaid {
+    index: usize,
     source: Arc<Tab>,
     page: Arc<WebKitTab>,
     shown: Arc<Tab>,
@@ -232,26 +289,30 @@ pub fn overlay_snapshot(
     pages: &HashMap<String, Arc<WebKitTab>>,
     cache: &mut OverlayCache,
 ) -> Option<Snapshot> {
-    let mut changed = false;
-    let tabs = snapshot
-        .tabs
-        .iter()
-        .map(|tab| {
-            let Some(wk) = pages.get(&tab.id) else { return tab.clone() };
-            changed = true;
-            if let Some(kept) = cache.0.get(&tab.id)
-                && Arc::ptr_eq(&kept.source, tab)
-                && Arc::ptr_eq(&kept.page, wk)
-            {
-                return kept.shown.clone();
-            }
+    if pages.is_empty() {
+        cache.0.clear();
+        return None;
+    }
+    let mut result = None;
+    for (index, tab) in snapshot.tabs.iter().enumerate() {
+        let Some(wk) = pages.get(&tab.id) else { continue };
+        let shown = if let Some(kept) = cache.0.get_mut(&tab.id)
+            && Arc::ptr_eq(&kept.source, tab)
+            && Arc::ptr_eq(&kept.page, wk)
+        {
+            kept.index = index;
+            kept.shown.clone()
+        } else {
             let shown = Arc::new(overlay_tab(tab, wk));
-            cache.0.insert(tab.id.clone(), Overlaid { source: tab.clone(), page: wk.clone(), shown: shown.clone() });
+            cache.0.insert(tab.id.clone(), Overlaid { index, source: tab.clone(), page: wk.clone(), shown: shown.clone() });
             shown
-        })
-        .collect();
-    cache.0.retain(|id, _| pages.contains_key(id));
-    changed.then(|| Snapshot { tabs, ..snapshot.clone() })
+        };
+        result.get_or_insert_with(|| snapshot.clone()).tabs[index] = shown;
+    }
+    // A transferred tab can remain in the shared pages even after this
+    // window no longer shows it.
+    cache.0.retain(|id, entry| pages.contains_key(id) && snapshot.tabs.get(entry.index).is_some_and(|tab| &tab.id == id));
+    result
 }
 
 /// A short, stable key for an icon's data URL.
@@ -283,8 +344,15 @@ fn base36(mut value: u32) -> String {
 /// its address and title, or `None` when it shows no web page yet.
 pub fn engine_overlay(wk: Option<&WebKitTab>) -> Option<(&str, &str)> {
     let wk = wk?;
-    let lower = wk.url.get(..8).unwrap_or(&wk.url).to_ascii_lowercase();
-    (lower.starts_with("https://") || lower.starts_with("http://")).then_some((wk.url.as_str(), wk.title.as_str()))
+    // Chromium already knows the saved URL. An overlay here would turn
+    // the unopened entry into its own Back destination on a restart.
+    if wk.deferred && wk.base.is_none() {
+        return None;
+    }
+    let url = wk.url.as_str();
+    (url.get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+        || url.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://")))
+    .then_some((url, wk.title.as_str()))
 }
 
 #[cfg(test)]
@@ -332,6 +400,31 @@ mod tests {
         assert_eq!(decide(&tab("https://www.netflix.com/"), None, engine_of, 0.0), open("https://www.netflix.com/"));
         assert_eq!(decide(&tab("https://example.com/"), None, engine_of, 0.0), Step::None);
         assert_eq!(decide(&with("https://www.netflix.com/", |t| t.crashed = Some(true)), None, engine_of, 0.0), Step::None);
+    }
+
+    #[test]
+    fn only_unopened_background_entries_wait_for_selection_and_recheck_routing() {
+        let url = "https://www.netflix.com/";
+        let mut entry = tab(url);
+        let mut wire = serde_json::to_value(&entry).unwrap();
+        assert!(wire.get("deferredLoad").is_none());
+        assert_eq!(decide_visible(&entry, None, false, engine_of, 0.0), open(url));
+        wire["deferredLoad"] = true.into();
+        entry = serde_json::from_value(wire).unwrap();
+        entry.favicon = Some("saved".into());
+        assert_eq!(decide_visible(&entry, None, false, engine_of, 0.0), Step::Defer);
+        assert_eq!(decide_visible(&entry, None, true, engine_of, 0.0), open(url));
+        let page = WebKitTab { deferred: true, url: entry.url.clone(), title: entry.title.clone(), ..Default::default() };
+        assert_eq!(engine_overlay(Some(&page)), None);
+        let shown = overlay_tab(&entry, &page);
+        assert_eq!(shown.title, entry.title);
+        assert_eq!(shown.favicon, entry.favicon);
+        assert_eq!(shown.discarded, entry.discarded);
+        assert_eq!(decide_visible(&entry, Some(&page), false, engine_of, 5000.0), Step::None);
+        assert_eq!(decide_visible(&entry, Some(&page), true, engine_of, 5000.0), open(url));
+        assert_eq!(decide_visible(&entry, Some(&page), false, chromium, 5000.0), Step::Close);
+        entry.deferred_load = None;
+        assert_eq!(decide_visible(&entry, Some(&page), false, engine_of, 5000.0), open(url));
     }
 
     #[test]
@@ -429,6 +522,16 @@ mod tests {
         assert!(Arc::ptr_eq(&first.tabs[1], &second.tabs[1]));
         let renamed = HashMap::from([("b".to_owned(), Arc::new(WebKitTab { title: "New".into(), ..wk() }))]);
         assert!(!Arc::ptr_eq(&overlay_snapshot(&snapshot, &renamed, &mut cache).unwrap().tabs[1], &first.tabs[1]));
+        let mut reordered = snapshot.clone();
+        reordered.tabs.reverse();
+        assert!(overlay_snapshot(&reordered, &pages, &mut cache).is_some());
+        assert_eq!(cache.0.len(), 1);
+        reordered.tabs.remove(0);
+        assert!(overlay_snapshot(&reordered, &pages, &mut cache).is_none());
+        assert!(cache.0.is_empty());
+        assert!(overlay_snapshot(&snapshot, &pages, &mut cache).is_some());
+        assert!(overlay_snapshot(&snapshot, &HashMap::new(), &mut cache).is_none());
+        assert!(cache.0.is_empty());
     }
 
     #[test]
@@ -514,10 +617,32 @@ mod tests {
     }
 
     #[test]
+    fn background_age_starts_on_hide_and_resets_on_reactivation() {
+        let start = std::time::Instant::now();
+        let later = start + std::time::Duration::from_secs(60);
+        let mut age = BackgroundAge::default();
+        age.observe(true, start);
+        assert!(age.eligible_since(later, true).is_none());
+        age.observe(false, start);
+        assert!(age.eligible_since(start, false).is_none());
+        assert_eq!(age.eligible_since(start, true), Some(start));
+        age.observe(false, later);
+        assert_eq!(age.eligible_since(later, false), Some(start));
+        age.observe(true, later);
+        age.observe(false, later);
+        assert!(age.eligible_since(later, false).is_none());
+    }
+
+    #[test]
     fn a_tab_can_sleep_only_after_leaving_it_and_while_its_lifecycle_is_unprotected() {
         let live = with("https://example.com/", |t| t.keep_awake = Some(false));
         assert!(can_sleep_tab(&live, Some("other")));
         assert!(!can_sleep_tab(&live, Some(&live.id)));
+        assert!(!can_sleep_page(&live, Some("other"), "about:blank", false));
+        assert!(!can_sleep_page(&live, Some("other"), "https://example.com/", true));
+        let hidden = Tab { url: "about:blank".into(), loading: true, ..live.clone() };
+        assert!(can_sleep_page(&hidden, Some("other"), "https://example.com/", false));
+        assert!(!can_sleep_page(&hidden, Some(&live.id), "https://example.com/", false));
         let changes: [fn(&mut Tab); 10] = [
             |t| t.pinned = true,
             |t| t.split = Some("group".into()),

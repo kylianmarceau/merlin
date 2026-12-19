@@ -33,6 +33,14 @@ pub fn private_session(snapshot: Option<&Snapshot>) -> Option<String> {
     Some(snapshot.private_data.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| snapshot.window_id.clone()))
 }
 
+/// Only routing needs these choices, so don't copy the sites or folders.
+pub fn site_engines<'a>(prefs: &'a ShellPrefs, session: Option<&str>) -> &'a SiteEngines {
+    session
+        .and_then(|id| prefs.private_sessions.get(id))
+        .and_then(|choices| choices.site_engines.as_ref())
+        .unwrap_or(&prefs.site_engines)
+}
+
 /// The choices that apply: on disk, or a private session's copy.
 pub fn site_prefs(prefs: &ShellPrefs, session: Option<&str>) -> SitePrefs {
     let Some(session) = session else {
@@ -42,7 +50,7 @@ pub fn site_prefs(prefs: &ShellPrefs, session: Option<&str>) -> SitePrefs {
     // Routing keeps working in private windows; editing it makes a copy
     // for the session. Folders start empty.
     SitePrefs {
-        site_engines: choices.and_then(|c| c.site_engines.clone()).unwrap_or_else(|| prefs.site_engines.clone()),
+        site_engines: site_engines(prefs, Some(session)).clone(),
         favourite_folders: choices.and_then(|c| c.favourite_folders.clone()).unwrap_or_default(),
     }
 }
@@ -148,6 +156,7 @@ mod tests {
             ..ShellPrefs::default()
         };
         assert_eq!(site_prefs(&prefs, Some("Default")).site_engines.get(site), Some(&PageEngine::Webkit));
+        assert!(std::ptr::eq(site_engines(&prefs, Some("Default")), &prefs.site_engines));
         let edited = ShellPrefs {
             private_sessions: change_private_site_prefs(
                 &prefs.private_sessions,
@@ -156,6 +165,8 @@ mod tests {
             ),
             ..prefs
         };
+        assert!(site_engines(&edited, Some("Default")).is_empty());
+        assert!(std::ptr::eq(site_engines(&edited, Some("Profile 1")), &edited.site_engines));
         assert_eq!(site_prefs(&edited, Some("Default")).site_engines.get(site), None);
         assert_eq!(site_prefs(&edited, Some("Profile 1")).site_engines.get(site), Some(&PageEngine::Webkit));
         assert_eq!(site_prefs(&edited, None).site_engines.get(site), Some(&PageEngine::Webkit));
