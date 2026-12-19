@@ -15,8 +15,8 @@ use merlin_macos::webkit as native;
 use merlin_protocol::calls::{Call, EngineOverlay};
 use merlin_protocol::validate::Answer;
 use merlin_protocol::{Request, Snapshot};
-use merlin_state::engines::{EnginePrefs, PageEngine, engine_for, site_of};
-use merlin_state::private_site_prefs::{private_session, site_prefs};
+use merlin_state::engines::{PageEngine, engine_for_sites, site_of};
+use merlin_state::private_site_prefs::{private_session, site_engines};
 use merlin_state::webkit_model::{
     LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_tab, decide_visible, engine_overlay,
     icon_key, overlay_snapshot,
@@ -108,13 +108,9 @@ pub fn follow_auto_pip(on: Option<bool>) {
 }
 
 /// Which engine shows `url` in this window.
-fn engine_of(snapshot: &Snapshot, url: &str, cx: &App) -> PageEngine {
-    let prefs = prefs::get(cx);
-    let scoped = site_prefs(&prefs, private_session(Some(snapshot)).as_deref());
-    engine_for(
-        url,
-        &EnginePrefs { protected_video_in_webkit: prefs.protected_video_in_webkit, site_engines: scoped.site_engines },
-    )
+fn routing<'a>(snapshot: &Snapshot, prefs: &'a merlin_state::ShellPrefs) -> impl Fn(&str) -> PageEngine + use<'a> {
+    let sites = site_engines(prefs, private_session(Some(snapshot)).as_deref());
+    move |url| engine_for_sites(url, sites, prefs.protected_video_in_webkit)
 }
 
 /// The space data a window's WebKit pages keep their sign-ins in.
@@ -234,6 +230,8 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
     }
     let Some(snapshot) = model.state().engine_snapshot.clone() else { return };
     follow_private_window(model, &snapshot, cx);
+    let prefs = prefs::get(cx);
+    let engine_of = routing(&snapshot, &prefs);
     let window_id = model.window_id().to_owned();
     let now = crate::settings::now_ms();
     let active_split =
@@ -255,7 +253,7 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
             && (wk.asleep || (wk.deferred && wk.base.as_deref() == Some(tab.url.as_str())))
         {
             if visible {
-                if engine_of(&snapshot, &wk.url, cx) == PageEngine::Webkit {
+                if engine_of(&wk.url) == PageEngine::Webkit {
                     patch(
                         &tab.id,
                         |r| {
@@ -291,7 +289,7 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
             }
             continue;
         }
-        let step = decide_visible(tab, wk.as_deref(), visible, |url| engine_of(&snapshot, url, cx), now);
+        let step = decide_visible(tab, wk.as_deref(), visible, &engine_of, now);
         match step {
             Step::None => {}
             Step::Defer => {
@@ -705,7 +703,7 @@ pub fn navigate(model: &WindowModel, tab_id: &str, url: Option<&str>, cx: &mut A
     }
     let Some(snapshot) = model.state().engine_snapshot.clone() else { return false };
     if let Some(url) = url
-        && engine_of(&snapshot, url, cx) == PageEngine::Webkit
+        && routing(&snapshot, &prefs::get(cx))(url) == PageEngine::Webkit
     {
         native::load(tab_id, url, snapshot.private, &webkit_data(&snapshot));
         native::focus(tab_id);

@@ -100,7 +100,7 @@ pub fn set_protected_video_in_webkit(cx: &mut App, on: bool) {
 /// Remembers which engine shows a site (an origin), or forgets the choice
 /// with `None`. A private session's choice stays in this process.
 pub fn set_site_engine(cx: &mut App, site: &str, engine: Option<PageEngine>, session: Option<&str>) {
-    let mut engines = merlin_state::private_site_prefs::site_prefs(&get(cx), session).site_engines;
+    let mut engines = merlin_state::private_site_prefs::site_engines(&get(cx), session).clone();
     match engine {
         Some(engine) => {
             engines.insert(site.to_owned(), engine);
