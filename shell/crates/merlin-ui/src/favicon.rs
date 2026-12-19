@@ -165,15 +165,29 @@ impl RenderOnce for Favicon {
 
 /// A page's icon from the history, for a bookmark or a history row
 /// (`PageFavicon`): the globe until one comes, or when there is none.
-#[derive(Debug, IntoElement)]
+#[derive(IntoElement)]
 pub struct PageIcon {
     url: Option<String>,
     tone: Option<IconTone>,
+    on_visible: Option<Box<dyn Fn(&mut App)>>,
+}
+
+impl std::fmt::Debug for PageIcon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PageIcon").field("tone", &self.tone).finish_non_exhaustive()
+    }
 }
 
 impl PageIcon {
     pub fn new(url: Option<String>, tone: Option<IconTone>) -> Self {
-        Self { url, tone }
+        Self { url, tone, on_visible: None }
+    }
+
+    /// The slot always has the same size, so its child's actual bounds
+    /// let the owner skip lookups behind a scroll container's clip.
+    pub fn on_visible(mut self, load: impl Fn(&mut App) + 'static) -> Self {
+        self.on_visible = Some(Box::new(load));
+        self
     }
 }
 
@@ -181,7 +195,15 @@ impl RenderOnce for PageIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let side = pt(geometry::FAVICON);
-        let slot = div().size(side).flex_none().flex().items_center().justify_center();
+        let mut slot = div().size(side).flex_none().flex().items_center().justify_center();
+        if let Some(load) = self.on_visible {
+            slot = slot.on_children_prepainted(move |children, window, cx| {
+                let viewport = window.content_mask().bounds.dilate(side);
+                if children.first().is_some_and(|bounds| viewport.intersects(bounds)) {
+                    load(cx);
+                }
+            });
+        }
         let ink = is_template(self.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
         match self.url.as_deref().filter(|url| !url.is_empty()).and_then(|url| render_image(url, ink, cx)) {
             Some(image) => slot.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),

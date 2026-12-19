@@ -156,6 +156,7 @@ pub struct BrowserState {
     /// Icon data URLs by favicon key, oldest first.
     pub favicons: HashMap<String, String>,
     favicon_order: VecDeque<String>,
+    page_icon_order: VecDeque<String>,
     pub icon_tones: HashMap<String, IconTone>,
     pub anchors: BTreeMap<AnchorName, Rect>,
     pub window_size: (f64, f64),
@@ -215,6 +216,7 @@ impl Default for BrowserState {
             omnibox: None,
             favicons: HashMap::new(),
             favicon_order: VecDeque::new(),
+            page_icon_order: VecDeque::new(),
             icon_tones: HashMap::new(),
             anchors: BTreeMap::new(),
             window_size: (0.0, 0.0),
@@ -501,11 +503,14 @@ impl BrowserStore {
         if self.state.favicons.get(key).is_some_and(|known| known == url) {
             return;
         }
+        // Browsing a long history must not evict the live tab strip,
+        // and a large tab session must not evict visible bookmark misses.
+        let order = if key.starts_with("page:") { &mut self.state.page_icon_order } else { &mut self.state.favicon_order };
         if self.state.favicons.insert(key.to_owned(), url.to_owned()).is_none() {
-            self.state.favicon_order.push_back(key.to_owned());
+            order.push_back(key.to_owned());
         }
-        if self.state.favicons.len() > FAVICON_LIMIT
-            && let Some(oldest) = self.state.favicon_order.pop_front()
+        if order.len() > FAVICON_LIMIT
+            && let Some(oldest) = order.pop_front()
         {
             self.state.favicons.remove(&oldest);
             self.state.icon_tones.remove(&oldest);
@@ -894,6 +899,22 @@ mod tests {
         find.find = Some(FindState { visible: true, text: String::new(), matches: 0.0, ordinal: 0.0, focus: 0.0 });
         store.accept_snapshot(find, &prefs());
         assert!(store.state.hover_card.is_none(), "the find bar");
+    }
+
+    #[test]
+    fn history_and_live_tabs_do_not_evict_each_other() {
+        let mut store = BrowserStore::new("w");
+        store.remember_favicon("page:missing", "");
+        for i in 0..=FAVICON_LIMIT {
+            store.remember_favicon(&i.to_string(), "icon");
+        }
+        assert_eq!(store.state.favicons["page:missing"], "");
+        for i in 0..FAVICON_LIMIT {
+            store.remember_favicon(&format!("page:{i}"), "");
+        }
+        assert!(!store.state.favicons.contains_key("page:missing"));
+        assert_eq!(store.state.favicons["1"], "icon");
+        assert_eq!(store.state.favicons.len(), 2 * FAVICON_LIMIT);
     }
 
     #[test]

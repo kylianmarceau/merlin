@@ -29,6 +29,25 @@ use crate::model::WindowModel;
 use crate::prefs;
 use crate::tab_menu::menu_item;
 
+/// Only ask history about icons near the scroll viewport. The full row
+/// stays in layout and accessibility, including items scrolled out of view.
+pub(crate) fn page_icon(model: &Entity<WindowModel>, url: &str, cx: &mut App) -> AnyElement {
+    let key = page_icon_key(url);
+    let state = model.read(cx).state();
+    let mut icon = PageIcon::new(state.favicons.get(&key).cloned(), state.icon_tones.get(&key).copied());
+    if !state.favicons.contains_key(&key) && page_icon_loads(url) {
+        let model = model.downgrade();
+        let url = url.to_owned();
+        icon = icon.on_visible(move |cx| {
+            let (model, url) = (model.clone(), url.clone());
+            cx.defer(move |cx| {
+                let _ = model.update(cx, |model, cx| model.load_page_icon(&url, cx));
+            });
+        });
+    }
+    icon.into_any_element()
+}
+
 impl WindowModel {
     /// Reads the sidebar's bookmarks again when a tab's star changed since
     /// they were read, or first. Bookmarks added elsewhere come when the
@@ -62,8 +81,10 @@ impl WindowModel {
             }
             items.extend(other);
             let _ = this.update(cx, |model, cx| {
-                model.bar_bookmarks = Some(items);
-                cx.notify();
+                if model.bar_bookmarks.as_deref() != Some(items.as_slice()) {
+                    model.bar_bookmarks = Some(items.into());
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -71,9 +92,15 @@ impl WindowModel {
 
     /// Asks the history for a page's icon once; remembered even when there
     /// is none, so the row isn't asked again.
-    pub fn load_page_icon(&mut self, url: &str, cx: &mut Context<Self>) {
+    fn load_page_icon(&mut self, url: &str, cx: &mut Context<Self>) {
         let key = page_icon_key(url);
-        if !page_icon_loads(url) || self.state().favicons.contains_key(&key) || !self.favicon_loads.insert(key.clone()) {
+        // Each reply redraws the view. Remaining visible slots get a
+        // turn on the next frame, without a queue of obsolete scroll work.
+        const MAX_IN_FLIGHT: usize = 16;
+        if self.favicon_loads.len() >= MAX_IN_FLIGHT
+            || self.state().favicons.contains_key(&key)
+            || !self.favicon_loads.insert(key.clone())
+        {
             return;
         }
         let answer = self.engine().request(&Request::FaviconsPage { url: url.to_owned() }, cx);
@@ -335,16 +362,7 @@ fn bookmark_row(model: &Entity<WindowModel>, item: &BookmarkItem, window: &mut W
     let face = if item.folder {
         icon("folder", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx).into_any_element()
     } else {
-        let url = item.url.clone().unwrap_or_default();
-        let key = page_icon_key(&url);
-        let (icon_url, tone, known) = {
-            let state = model.read(cx).state();
-            (state.favicons.get(&key).cloned(), state.icon_tones.get(&key).copied(), state.favicons.contains_key(&key))
-        };
-        if !known {
-            model.update(cx, |model, cx| model.load_page_icon(&url, cx));
-        }
-        PageIcon::new(icon_url, tone).into_any_element()
+        page_icon(model, item.url.as_deref().unwrap_or_default(), cx)
     };
     let (press, menu) = (model.clone(), model.clone());
     let (pressed_item, menu_item_) = (item.clone(), item.clone());

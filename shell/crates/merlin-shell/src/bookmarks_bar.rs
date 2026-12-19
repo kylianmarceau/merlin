@@ -7,11 +7,10 @@
 
 use gpui::{AnyElement, App, ElementId, Entity, SharedString, Window, div, prelude::*};
 use merlin_protocol::BookmarkItem;
-use merlin_state::bookmarks::{bookmark_title, page_icon_key};
+use merlin_state::bookmarks::bookmark_title;
 use merlin_state::prefs::{BarSize, BookmarksBarWhen, ShellPrefs};
 use merlin_theme::Role;
 use merlin_theme::tokens::{geometry, space};
-use merlin_ui::favicon::PageIcon;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::use_hover_fade;
@@ -19,6 +18,7 @@ use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, pt, text, theme};
 
 use crate::model::WindowModel;
+use crate::sidebar_bookmarks::page_icon;
 
 /// Whether the bar shows: always, or on the start page, when bookmarks
 /// show at all; never in full screen.
@@ -82,16 +82,7 @@ fn bar_item(model: &Entity<WindowModel>, item: &BookmarkItem, large: bool, windo
     let face = if item.folder {
         icon("folder", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx).into_any_element()
     } else {
-        let url = item.url.clone().unwrap_or_default();
-        let key = page_icon_key(&url);
-        let (icon_url, tone, known) = {
-            let state = model.read(cx).state();
-            (state.favicons.get(&key).cloned(), state.icon_tones.get(&key).copied(), state.favicons.contains_key(&key))
-        };
-        if !known {
-            model.update(cx, |model, cx| model.load_page_icon(&url, cx));
-        }
-        PageIcon::new(icon_url, tone).into_any_element()
+        page_icon(model, item.url.as_deref().unwrap_or_default(), cx)
     };
     let (press, menu) = (model.clone(), model.clone());
     let (pressed_item, menu_item) = (item.clone(), item.clone());

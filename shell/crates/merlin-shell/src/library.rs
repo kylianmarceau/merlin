@@ -9,7 +9,6 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, SharedString, Task, Window, div, prelude::*};
 use merlin_protocol::validate::Answer;
 use merlin_protocol::{BookmarkItem, BookmarkView, Download, HistoryItem, Request};
-use merlin_state::bookmarks::page_icon_key;
 use merlin_state::library::{
     BookmarkAction, bookmark_detail, bookmark_name, bookmark_row_actions, day_label, filter_downloads, fold_repeats,
     merge_downloads, move_target, visits,
@@ -19,7 +18,6 @@ use merlin_theme::Role;
 use merlin_theme::motion::duration;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
-use merlin_ui::favicon::PageIcon;
 use merlin_ui::feedback::{NoticeTone, empty_state, notice, spinner};
 use merlin_ui::field::{Field, FieldEvent, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
@@ -29,6 +27,7 @@ use merlin_ui::rows::{ListRow, RowAction, RowKey, RunAction};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
 
 use crate::model::WindowModel;
+use crate::sidebar_bookmarks::page_icon;
 
 /// The keys a focused bookmark row answers to.
 const MOVE_UP: RowKey = RowKey { key: "up", cmd: false, alt: true, shift: false, ctrl: false };
@@ -314,20 +313,6 @@ fn header(field: &Entity<TextField>, actions: Option<AnyElement>) -> AnyElement 
         .child(div().flex_1().child(Field::new(field.clone()).icon("magnifyingglass")))
         .children(actions)
         .into_any_element()
-}
-
-/// A page's icon from the history, asked for once.
-fn page_icon(model: &Entity<WindowModel>, url: &str, cx: &mut App) -> AnyElement {
-    let key = page_icon_key(url);
-    let (icon_url, tone, known) = {
-        let state = model.read(cx).state();
-        (state.favicons.get(&key).cloned(), state.icon_tones.get(&key).copied(), state.favicons.contains_key(&key))
-    };
-    if !known {
-        let (model, url) = (model.clone(), url.to_owned());
-        cx.defer(move |cx| model.update(cx, |model, cx| model.load_page_icon(&url, cx)));
-    }
-    PageIcon::new(icon_url, tone).into_any_element()
 }
 
 /// Opens `url` in a new tab and puts the Library away.

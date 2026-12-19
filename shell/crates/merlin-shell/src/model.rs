@@ -34,7 +34,7 @@ pub struct WindowModel {
     pub(crate) peek_close: Option<gpui::Task<()>>,
     /// The sidebar's bookmarks, once read, and the tabs' bookmarked marks
     /// they were read for, so a star anywhere reads them again.
-    pub(crate) bar_bookmarks: Option<Vec<merlin_protocol::BookmarkItem>>,
+    pub(crate) bar_bookmarks: Option<Rc<[merlin_protocol::BookmarkItem]>>,
     pub(crate) bar_marks: Option<String>,
     /// Tabs whose player was put away, and whether each tab played when
     /// last looked at, so a dismissal ends when that tab plays again.
