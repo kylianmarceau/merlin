@@ -38,6 +38,7 @@
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/pref_names.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
@@ -663,7 +664,11 @@ void WindowState::Deliver() {
 }
 bool CommittedStartPage(content::WebContents* contents) {
   auto* entry = contents->GetController().GetLastCommittedEntry();
-  return entry && !entry->IsInitialEntry() && modal_browser::IsShellStartUrl(entry->GetURL());
+  if (!entry) return false;
+  // A native start tab still has its initial entry. Keep the start surface
+  // over the first navigation until the destination has painted too.
+  if (entry->IsInitialEntry()) return entry->GetVirtualURL() == GURL("about:blank");
+  return modal_browser::IsShellStartUrl(entry->GetURL());
 }
 bool WindowState::ShowsStartPage(content::WebContents* contents) const {
   if (modal_browser::IsShellStartUrl(contents->GetVisibleURL())) return true;
@@ -1496,6 +1501,9 @@ char* Call(const char* window, const char* method, const char* json) {
         return Error("This link couldn’t open in Peek");
       return Ok();
     }
+    if ((!url || url->empty()) && !args->FindString("opener") &&
+        modal_browser::AddShellStartTab(browser))
+      return Ok();
     const int opener = FindTab(strip, args->FindString("opener"));
     auto group = opener < 0 ? std::nullopt : strip->GetTabGroupForTab(opener);
     if (opener >= 0 && !group && SetupFlag(@"MerlinShell.groupLinkTabs") &&
@@ -2349,6 +2357,26 @@ void KeepSharedTabsOnWindowClose(BrowserWindowInterface* browser) {
     if (current >= 0)
       target->InsertDetachedTabAt(target->count(), source->DetachTabAtForInsertion(current), 0);
   }
+}
+
+bool AddShellStartTab(BrowserWindowInterface* browser) {
+  if (!Enabled() || !browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !FindWindow(WindowId(browser).c_str()) ||
+      browser->GetProfile()->GetPrefs()->GetString(prefs::kNewTabPageLocationOverride) != "about:blank")
+    return false;
+
+  // The shell paints and handles input on this surface. Keep a real tab and
+  // the initial empty document, so first navigation replaces it and no
+  // renderer or back entry is needed for the start page itself. Never use
+  // this path for URLs (including explicit about:blank) or web popups.
+  content::WebContents::CreateParams params(browser->GetProfile());
+  params.desired_renderer_state = content::WebContents::CreateParams::kNoRendererProcess;
+  auto contents = content::WebContents::Create(params);
+  contents->GetController().GetLastCommittedEntry()->SetVirtualURL(GURL("about:blank"));
+  auto* strip = browser->GetTabStripModel();
+  strip->AddWebContents(std::move(contents), TabStripModel::kNoTab, ui::PAGE_TRANSITION_TYPED,
+                        AddTabTypes::ADD_ACTIVE, strip->GetFocusedGroup());
+  return true;
 }
 
 bool OpenNewTabPopup(BrowserWindowInterface* browser) {

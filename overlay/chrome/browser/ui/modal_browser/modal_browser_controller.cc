@@ -503,7 +503,7 @@ void ModalBrowserController::OpenSearch(std::string_view terms,
 
 void ModalBrowserController::NewTab() {
 #if BUILDFLAG(IS_MAC)
-  if (OpenNewTabPopup(browser_.get())) {
+  if (OpenNewTabPopup(browser_.get()) || AddShellStartTab(browser_.get())) {
     return;
   }
 #endif

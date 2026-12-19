@@ -18,6 +18,28 @@ class TabsTest(MerlinTestCase):
         self.wait(lambda: len(self.browser.tabs()) == 2, "t to open a tab")
         self.wait(lambda: self.browser.tabs()[1]["active"], "the new tab to be active")
 
+    def test_native_start_tabs_wait_for_real_navigation(self) -> None:
+        def renderers():
+            return sum(p["type"] == "renderer" for p in
+                       self.browser.cdp.call("SystemInfo.getProcessInfo")["processInfo"])
+
+        before = renderers()
+        for _ in range(6):
+            self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
+        self.wait(lambda: len(self.browser.tabs()) == 7, "the native start tabs")
+        starts = self.browser.snapshot()["tabs"][1:]
+        self.assertTrue(all(t["start"] and t["url"] == "about:blank" and not t["loading"] for t in starts))
+        # Allow a spare renderer to warm up, but never one per start tab.
+        self.assertLessEqual(renderers(), before + 1)
+        self.browser.browserctl("focus", tab=2)
+        url = self.server.url("/doc?first-navigation")
+        self.assertTrue(self.browser.browserctl("open", url=url, where="current")["ok"])
+        self.wait(lambda: self.server.requested("/doc?first-navigation"), "the first real request")
+        self.wait(lambda: not self.browser.snapshot()["tabs"][1]["start"], "the first real paint")
+        tab = self.browser.snapshot()["tabs"][1]
+        self.assertEqual((tab["id"], tab["url"]), (starts[0]["id"], url))
+        self.assertFalse(tab["canGoBack"])
+
     def test_d_closes_the_tab_and_u_reopens_it(self) -> None:
         page = self.server.url("/page")
         doc = self.server.url("/doc")

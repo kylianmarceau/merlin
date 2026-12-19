@@ -59,6 +59,8 @@ bool OpenShellPanel(BrowserWindowInterface* browser, const char* panel);
 // False when the setting is off or `browser` has no React window or no tabs;
 // the caller then opens a tab as usual.
 bool OpenNewTabPopup(BrowserWindowInterface* browser);
+// A new tab requested by the shell, without a destination or web opener.
+bool AddShellStartTab(BrowserWindowInterface* browser);
 bool ReopenTabWithUndo(BrowserWindowInterface* browser);
 bool PeekShellOptionDownload(BrowserWindowInterface* browser,
                              content::WebContents* source, const GURL& url);
