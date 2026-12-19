@@ -8,13 +8,13 @@ use gpui::{
 use merlin_theme::motion::new_tab as motion;
 use merlin_theme::tokens::{
     font,
-    new_tab::{ECHO, echo as token, field_center},
+    new_tab::{echo as token, field_center},
     space,
 };
 use merlin_ui::field::TextField;
 use merlin_ui::motion::use_tween;
 use merlin_ui::press::Interaction;
-use merlin_ui::style::pt;
+use merlin_ui::style::{pt, theme};
 use merlin_ui::surface::shadow_of;
 
 use crate::address_field::OnEdit;
@@ -29,14 +29,14 @@ pub(super) fn baseline(mark: f32) -> f32 {
     mark * 1.25 + token::MARK_GAP + token::HEIGHT / 2.
 }
 
-fn falcon(mark: f32, spread: f32, fold: f32, top: Entity<Pixels>) -> impl IntoElement {
+fn falcon(mark: f32, spread: f32, fold: f32, top: Entity<Pixels>, colors: &'static token::Colors) -> impl IntoElement {
     canvas(
         move |bounds, _, cx| top.update(cx, |y, _| *y = bounds.top()),
         move |bounds: Bounds<Pixels>, (), window, _| {
             let unit = mark / 24. * (1. - 0.2 * fold);
             let center = bounds.center();
             let at = |x: f32, y: f32| point(center.x + pt((x - 11.) * unit), center.y + pt((y - 6.) * unit + 14. * fold));
-            let inks = token::FEATHERS;
+            let inks = colors.feathers;
             for (i, ink) in inks.into_iter().enumerate().rev() {
                 if spread < 0.01 {
                     break;
@@ -77,8 +77,8 @@ fn falcon(mark: f32, spread: f32, fold: f32, top: Entity<Pixels>) -> impl IntoEl
                     path,
                     linear_gradient(
                         159.,
-                        linear_color_stop(rgb(token::PLUME[0]), 0.14),
-                        linear_color_stop(rgb(token::PLUME[1]), 0.96),
+                        linear_color_stop(rgb(colors.plume[0]), 0.14),
+                        linear_color_stop(rgb(colors.plume[1]), 0.96),
                     ),
                 );
             }
@@ -87,10 +87,10 @@ fn falcon(mark: f32, spread: f32, fold: f32, top: Entity<Pixels>) -> impl IntoEl
     .size_full()
 }
 
-fn prompt() -> impl IntoElement {
+fn prompt(ink: u32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
-        |bounds: Bounds<Pixels>, (), window, _| {
+        move |bounds: Bounds<Pixels>, (), window, _| {
             let p = |x, y| bounds.origin + point(pt(x), pt(y));
             let mut path = PathBuilder::stroke(pt(token::STROKE));
             if let gpui::PathStyle::Stroke(style) = &mut path.style {
@@ -103,7 +103,7 @@ fn prompt() -> impl IntoElement {
             path.move_to(p(11., 17.));
             path.line_to(p(19., 17.));
             if let Ok(path) = path.build() {
-                window.paint_path(path, rgb(ECHO.caret));
+                window.paint_path(path, rgb(ink));
             }
         },
     )
@@ -122,6 +122,8 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let mode = theme(cx).mode;
+    let colors = token::colors(mode);
     let id = gpui::ElementId::from("echo-falcon");
     let interaction = Interaction::of(&id, window, cx);
     let top = window.use_keyed_state("echo-top", cx, |_, _| Pixels::default());
@@ -144,11 +146,11 @@ pub(super) fn render(
         .h(pt(mark * 1.25))
         .mb(pt(token::MARK_GAP))
         .flex_none()
-        .child(falcon(mark, spread, fold, top))
+        .child(falcon(mark, spread, fold, top, colors))
         .when(track, |bird| bird.on_mouse_move(|_, window, _| window.request_animation_frame()))
         .on_click(move |_, window, cx| window.focus(&focus, cx));
     let focus = field.focus_handle(cx);
-    let edge = if focus.is_focused(window) { token::FOCUSED } else { token::BORDER };
+    let edge = if focus.is_focused(window) { colors.focused } else { colors.border };
     let bar = div()
         .id("echo-search")
         .flex()
@@ -161,7 +163,7 @@ pub(super) fn render(
         .pr(pt(token::TRAILING))
         .gap(pt(token::GAP))
         .on_click(move |_, window, cx| window.focus(&focus, cx))
-        .child(prompt())
+        .child(prompt(colors.page.caret))
         .child(
             div()
                 .min_w_0()
@@ -171,7 +173,7 @@ pub(super) fn render(
                 .line_height(pt(token::LINE))
                 .child(field.clone()),
         )
-        .when(ready, |bar| bar.child(super::submit("↵", token::RETURN, on_go).bg(rgba(token::GO))));
+        .when(ready, |bar| bar.child(super::submit("↵", colors.arrow, mode, on_go).bg(rgba(colors.button))));
     let surface = div()
         .w_full()
         .flex_none()
@@ -180,8 +182,8 @@ pub(super) fn render(
         .rounded(pt(token::RADIUS))
         .border(pt(token::EDGE))
         .border_color(rgb(edge))
-        .bg(rgb(token::FIELD))
-        .shadow(shadow_of(token::SHADOW, merlin_theme::Rgba::BLACK, false))
+        .bg(rgb(colors.field))
+        .shadow(shadow_of(token::SHADOW, colors.shadow, false))
         .child(bar)
         .children(suggestions);
     div()

@@ -1,16 +1,83 @@
 //! The native New Tab dialog, sized on a two-point pixel grid.
-use crate::Rgba;
+use crate::{Mode, Rgba};
 
 pub const FONT: &str = "Pixelated MS Sans Serif";
-pub const FACE: Rgba = Rgba::hex(0xC0C0C0);
-pub const WHITE: Rgba = Rgba::hex(0xFFFFFF);
-pub const DARK: Rgba = Rgba::hex(0x0A0A0A);
-pub const GRAY: Rgba = Rgba::hex(0x808080);
-pub const LIGHT: Rgba = Rgba::hex(0xDFDFDF);
-pub const NAVY: Rgba = Rgba::hex(0x000080);
-pub const BLUE: Rgba = Rgba::hex(0x1084D0);
-pub const TIP: Rgba = Rgba::hex(0xFFFFE1);
-pub const BLACK: Rgba = Rgba::hex(0x000000);
+pub const WHITE: Rgba = Rgba::WHITE;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Colors {
+    pub face: Rgba,
+    pub field: Rgba,
+    pub ink: Rgba,
+    pub detail: Rgba,
+    pub disabled: Rgba,
+    pub outline: Rgba,
+    pub title_start: Rgba,
+    pub title_end: Rgba,
+    pub selected: Rgba,
+    pub tip: Rgba,
+    highlight: Rgba,
+    light: Rgba,
+    shade: Rgba,
+    shadow: Rgba,
+}
+
+// Keep the light source above the dialog in either mode. The search
+// field and results use the same pair of recessed edges.
+impl Colors {
+    pub fn inset(self) -> [Rgba; 4] {
+        [self.shade, self.highlight, self.shadow, self.light]
+    }
+
+    pub fn frame(self) -> [Rgba; 4] {
+        [self.light, self.shadow, self.highlight, self.shade]
+    }
+
+    pub fn button(self, pressed: bool) -> [Rgba; 4] {
+        if pressed {
+            [self.shadow, self.shade, self.shade, self.shade]
+        } else {
+            [self.highlight, self.shadow, self.light, self.shade]
+        }
+    }
+}
+
+pub const fn colors(mode: Mode) -> Colors {
+    match mode {
+        Mode::Light => Colors {
+            face: Rgba::hex(0xC0C0C0),
+            field: WHITE,
+            ink: Rgba::BLACK,
+            detail: Rgba::hex(0x535353),
+            disabled: Rgba::hex(0x808080),
+            outline: Rgba::BLACK,
+            title_start: Rgba::hex(0x000080),
+            title_end: Rgba::hex(0x1084D0),
+            selected: Rgba::hex(0x000080),
+            tip: Rgba::hex(0xFFFFE1),
+            highlight: WHITE,
+            light: Rgba::hex(0xDFDFDF),
+            shade: Rgba::hex(0x808080),
+            shadow: Rgba::hex(0x0A0A0A),
+        },
+        Mode::Dark => Colors {
+            face: Rgba::hex(0x394252),
+            field: Rgba::hex(0x171C25),
+            ink: Rgba::hex(0xF1F4FA),
+            detail: Rgba::hex(0xAAB8CB),
+            disabled: Rgba::hex(0xA0AEC1),
+            outline: Rgba::hex(0x070B13),
+            title_start: Rgba::hex(0x123C97),
+            title_end: Rgba::hex(0x1474B8),
+            selected: Rgba::hex(0x1B509E),
+            tip: Rgba::hex(0x494435),
+            highlight: Rgba::hex(0x8390A5),
+            light: Rgba::hex(0x566175),
+            shade: Rgba::hex(0x232B38),
+            shadow: Rgba::hex(0x0E141E),
+        },
+    }
+}
 
 pub const TYPE: f32 = 22.;
 pub const FRAME: f32 = 6.;
@@ -55,6 +122,25 @@ pub fn search_center(width: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::contrast_ratio;
+
+    #[test]
+    fn both_dialogs_keep_legible_controls_and_recessed_fields() {
+        let light = colors(Mode::Light);
+        let dark = colors(Mode::Dark);
+        assert!(dark.field.luminance() < dark.face.luminance());
+        assert!(light.field.luminance() > light.face.luminance());
+        for paint in [light, dark] {
+            assert!(contrast_ratio(paint.ink, paint.face) >= 4.5);
+            assert!(contrast_ratio(paint.ink, paint.tip) >= 4.5);
+            assert!(contrast_ratio(paint.detail, paint.field) >= 4.5);
+            assert!(contrast_ratio(WHITE, paint.selected) >= 4.5);
+            assert!(contrast_ratio(WHITE, paint.title_end) >= 3.);
+            let [upper, lower, _, _] = paint.inset();
+            assert!(upper.luminance() < paint.face.luminance());
+            assert!(lower.luminance() > paint.face.luminance());
+        }
+    }
 
     #[test]
     fn search_center_tracks_the_entry_row_across_widths() {

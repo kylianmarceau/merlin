@@ -1027,7 +1027,7 @@ fn set_look(model: &Entity<WindowModel>, cx: &mut App, edit: impl FnOnce(&mut me
 /// preview fills the tile with the page's own background.
 enum Preview {
     Wallpaper(Option<AnyElement>),
-    Page(NewTabDesign, &'static [u8]),
+    Page(NewTabDesign),
 }
 
 /// A picture to choose, with a ring when chosen or hovered and its title below.
@@ -1052,11 +1052,10 @@ fn preview_tile(
     };
     let (name, bytes, fit, surface, art) = match preview {
         Preview::Wallpaper(art) => ("settings-wallpaper", WALLPAPER, gpui::ObjectFit::Fill, None, art),
-        Preview::Page(design, bytes) => {
-            // Keep the entire miniature in view at every tile width. The
-            // page colour fills any space around its fixed-aspect artwork.
-            let surface = merlin_theme::color::c(crate::start_page::palette(design).surface);
-            (title, bytes, gpui::ObjectFit::Contain, Some(surface), None)
+        Preview::Page(design) => {
+            let (name, bytes) = new_tab_preview(design, theme.mode);
+            let surface = merlin_theme::color::c(crate::start_page::palette(design, theme.mode).surface);
+            (name, bytes, gpui::ObjectFit::Contain, Some(surface), None)
         }
     };
     let background = picture(name, bytes, None, cx).map(|image| {
@@ -1116,19 +1115,34 @@ fn preview_tile(
     interaction.wire(tile, true).into_any_element()
 }
 
+/// The artwork cache is keyed by name, so each finish needs its own key.
+fn new_tab_preview(design: NewTabDesign, mode: merlin_theme::Mode) -> (&'static str, &'static [u8]) {
+    use merlin_theme::Mode::{Dark, Light};
+    match (design, mode) {
+        (NewTabDesign::Echo, Light) => ("preview-echo-light", include_bytes!("start_page/art/previews/echo-light.png")),
+        (NewTabDesign::Echo, Dark) => ("preview-echo", include_bytes!("start_page/art/previews/echo.png")),
+        (NewTabDesign::Keycap, Light) => ("preview-keycap", include_bytes!("start_page/art/previews/keycap.png")),
+        (NewTabDesign::Keycap, Dark) => ("preview-keycap-dark", include_bytes!("start_page/art/previews/keycap-dark.png")),
+        (NewTabDesign::Merlin98, Light) => ("preview-merlin98", include_bytes!("start_page/art/previews/merlin98.png")),
+        (NewTabDesign::Merlin98, Dark) => ("preview-merlin98-dark", include_bytes!("start_page/art/previews/merlin98-dark.png")),
+        (NewTabDesign::Signal, Light) => ("preview-signal-light", include_bytes!("start_page/art/previews/signal-light.png")),
+        (NewTabDesign::Signal, Dark) => ("preview-signal", include_bytes!("start_page/art/previews/signal.png")),
+    }
+}
+
 fn new_tab_designs(chosen: NewTabDesign, window: &mut Window, cx: &mut App) -> AnyElement {
     let mut tile = |&design: &NewTabDesign| {
-        let (title, bytes): (&str, &[u8]) = match design {
-            NewTabDesign::Echo => ("Echo", include_bytes!("start_page/art/previews/echo.png")),
-            NewTabDesign::Keycap => ("Keycap", include_bytes!("start_page/art/previews/keycap.png")),
-            NewTabDesign::Merlin98 => ("Merlin 98", include_bytes!("start_page/art/previews/merlin98.png")),
-            NewTabDesign::Signal => ("Signal", include_bytes!("start_page/art/previews/signal.png")),
+        let title = match design {
+            NewTabDesign::Echo => "Echo",
+            NewTabDesign::Keycap => "Keycap",
+            NewTabDesign::Merlin98 => "Merlin 98",
+            NewTabDesign::Signal => "Signal",
         };
         preview_tile(
             title,
             design == chosen,
             true,
-            Preview::Page(design, bytes),
+            Preview::Page(design),
             move |cx| crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = design),
             window,
             cx,
