@@ -125,6 +125,10 @@ pub(super) fn park_layer(
     if let Some(parked_size) = parking.park(current) {
         renderer.update_drawable_size(parked_size);
         hand_over_now();
+        // An occluded window can miss the idle deadline entirely. Keep
+        // its on-screen drawable, just as we do for the idle path.
+        renderer.park_drawn_surfaces();
+        renderer.park_atlas();
         parking.release_pool(instance_buffer_pool);
     }
 }
@@ -253,10 +257,12 @@ mod tests {
 
         park_layer(&mut parking, &mut renderer, &pool);
         assert_eq!(layer_size(&renderer), PARKED_DRAWABLE_SIZE);
+        assert!(renderer.atlas_parked());
         park_layer(&mut parking, &mut renderer, &pool);
         assert!(parking.is_parked(), "parking twice keeps the full size");
 
         assert!(unpark_layer(&mut parking, &mut renderer));
+        assert!(!renderer.atlas_parked());
         assert_eq!(layer_size(&renderer), device_size(640, 400));
         let drawable = renderer.layer().unwrap().nextDrawable().unwrap();
         let texture = objc2_quartz_core::CAMetalDrawable::texture(&*drawable);
