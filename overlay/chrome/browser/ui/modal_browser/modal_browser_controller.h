@@ -334,7 +334,7 @@ class ModalBrowserController : public BrowserOps,
   // Moves `steps` tabs on among the tabs the shell shows (the favourites
   // and the active space's own); false when no space is showing.
   bool StepWithinSpace(int steps);
-  WorkspaceCapture CaptureWorkspace();
+  WorkspaceCapture CaptureWorkspace(tabs::TabInterface* selected = nullptr);
   // Writes a pending autosave before closing the window or changing spaces.
   void FlushAutosave();
   void ApplyConfigToBrowser();
@@ -420,6 +420,9 @@ class ModalBrowserController : public BrowserOps,
   // Read-only exports (`:extract ... editor`), by increasing id.
   std::map<int, std::unique_ptr<ExternalEditor>> exports_;
   int next_export_ = 0;
+  // Selection at the last change while an autosave is pending. The shell
+  // activates the destination tab before announcing a change of space.
+  tabs::TabHandle autosave_active_;
   // The space the shell shows; empty before it says (all tabs count).
   std::string active_space_;
   // While a saved space's tabs are being added, the space they join.

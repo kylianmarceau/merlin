@@ -1507,8 +1507,11 @@ void ModalBrowserController::NewWindow(bool private_window) {
 }
 
 ModalBrowserController::WorkspaceCapture
-ModalBrowserController::CaptureWorkspace() {
+ModalBrowserController::CaptureWorkspace(tabs::TabInterface* selected) {
   TabStripModel* strip = browser_->GetTabStripModel();
+  if (!selected) {
+    selected = strip->GetActiveTab();
+  }
   ::rust::Vec<ffi::WindowTab> tabs;
   std::map<split_tabs::SplitTabId, int32_t> split_numbers;
   std::map<tab_groups::TabGroupId, int32_t> group_numbers;
@@ -1564,7 +1567,7 @@ ModalBrowserController::CaptureWorkspace() {
         ::rust::String::lossy(Bounded(page.url.spec(), 8 * 1024)),
         ::rust::String::lossy(
             Bounded(base::UTF16ToUTF8(page.title), kMaxTabTextBytes)),
-        strip->IsTabPinned(i), i == strip->active_index(), split, layout,
+        strip->IsTabPinned(i), tab == selected, split, layout,
         split_ratio, group, ::rust::String::lossy(group_title),
         ::rust::String(group_color.data(), group_color.size()),
         group_collapsed, page.webkit});
@@ -3080,7 +3083,7 @@ void ModalBrowserController::OnWindowBoundsChanged() {
 void ModalBrowserController::OnTabWillBeRemoved(tabs::TabInterface*, int) {
   // Moving a whole group or split may remove several tabs in one change.
   if (autosave_timer_.IsRunning() && !before_removal_) {
-    before_removal_ = CaptureWorkspace();
+    before_removal_ = CaptureWorkspace(autosave_active_.Get());
   }
 }
 
@@ -3103,6 +3106,19 @@ void ModalBrowserController::ScheduleAutosave() {
   if (WindowClosing()) {
     FlushAutosave();
     return;
+  }
+  // An early flush must use the outgoing selection, even if the shell has
+  // already activated a tab in the next space. Ignore events from that tab
+  // until SetActiveSpace has flushed the previous one.
+  auto* active = browser_->GetTabStripModel()->GetActiveTab();
+  const auto handle = active ? active->GetHandle() : tabs::TabHandle();
+  if (handle != autosave_active_) {
+    const std::string space = active && !active_space_.empty()
+                                  ? GetTabSpace(active->GetContents())
+                                  : std::string();
+    if (!autosave_timer_.IsRunning() || space.empty() || space == active_space_) {
+      autosave_active_ = handle;
+    }
   }
   // The running timer is the dirty flag. Capture once at expiry, including
   // the latest titles and geometry from a load or live resize.
@@ -3131,7 +3147,7 @@ void ModalBrowserController::FlushAutosave() {
     return;
   }
   if (!capture && browser_->GetTabStripModel()) {
-    capture = CaptureWorkspace();
+    capture = CaptureWorkspace(autosave_active_.Get());
   }
   if (!capture || capture->tabs.empty()) {
     return;
