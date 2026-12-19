@@ -187,11 +187,11 @@ bool Washed(SkColor color) {
 }
 // The colour the joined tab and toolbar take: the page's theme-color, else
 // the main colour of its icon. Icons are analysed once per icon key.
-std::string SiteColor(content::WebContents* contents, std::map<std::string, std::string>& icon_colors) {
+std::string SiteColor(content::WebContents* contents, const std::string& key,
+                      std::map<std::string, std::string>& icon_colors) {
   if (const auto theme = contents->GetThemeColor(); theme && SkColorGetA(*theme) == SK_AlphaOPAQUE && !Washed(*theme)) {
     return HexColor(*theme);
   }
-  const auto key = FaviconKey(contents);
   if (key.empty()) return {};
   if (const auto found = icon_colors.find(key); found != icon_colors.end()) return found->second;
   const gfx::ImageSkia image = contents->GetController().GetLastCommittedEntry()->GetFavicon().image.AsImageSkia();
@@ -201,7 +201,6 @@ std::string SiteColor(content::WebContents* contents, std::map<std::string, std:
     const SkColor mean = color_utils::CalculateKMeanColorOfBitmap(rep.GetBitmap());
     if (!Washed(mean)) color = HexColor(SkColorSetA(mean, SK_AlphaOPAQUE));
   }
-  if (icon_colors.size() > 256) icon_colors.clear();
   icon_colors[key] = color;
   return color;
 }
@@ -712,6 +711,14 @@ void WindowState::TidyOldTabs() {
 void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripModelChange& change,
                                         const TabStripSelectionChange& selection) {
   if (selection.active_tab_changed()) toolbar_hidden = false;
+  // Drop only the affected media subscriptions when a tab moves, closes,
+  // or gets a replacement WebContents (including discards).
+  if (change.type() == TabStripModelChange::kRemoved) {
+    for (const auto& removed : change.GetRemove()->contents)
+      media_.erase(removed.contents.get());
+  } else if (change.type() == TabStripModelChange::kReplaced) {
+    media_.erase(change.GetReplace()->old_contents.get());
+  }
   NSString* preferred = [NSUserDefaults.standardUserDefaults stringForKey:@"MerlinShell.newTabPosition"];
   const bool adjacent = [preferred isEqualToString:@"adjacent"];
   if (change.type() == TabStripModelChange::kInserted &&
@@ -749,8 +756,12 @@ void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripMod
           previous ? previous->GetWeakPtr() : base::WeakPtr<content::WebContents>(), adjacent));
     }
   }
-  Observe(browser_->GetTabStripModel()->GetActiveWebContents());
-  scrolls_.Watch(web_contents());
+  auto* active = model->GetActiveWebContents();
+  const bool active_changed = active != web_contents();
+  if (active_changed) {
+    Observe(active);
+    scrolls_.Watch(active);
+  }
   // The hold belongs to the tab it started in.
   if (painting_ && painting_.get() != web_contents()) StopHoldingStartPage();
   if (!web_contents()) navigation_from_start_ = 0;
@@ -764,7 +775,8 @@ void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripMod
           if (state) modal_browser::ExpandActiveGroup(state->browser()->GetTabStripModel());
         }, weak_factory_.GetWeakPtr()));
   SyncSplitVisibility();
-  SampleEdgeSoon();
+  // Adding, moving or closing a background tab leaves the page unchanged.
+  if (active_changed) SampleEdgeSoon();
   Changed();
 }
 // Both halves of a split are on screen. The window only hears about the
@@ -830,6 +842,7 @@ Dict WindowState::DescribeTab(TabStripModel* strip, int i) {
   // formatting hides user names and spoofed hosts, and its security state
   // knows about certificate errors the scheme can't show.
   const auto shown = modal_browser::FormatShellDisplayUrl(contents->GetVisibleURL());
+  const auto favicon_key = FaviconKey(contents);
   Dict entry = Dict().Set("id", TabId(tab))
     .Set("title", base::UTF16ToUTF8(contents->GetTitle()))
     .Set("url", contents->GetVisibleURL().spec()).Set("displayUrl", shown.url).Set("displayHost", shown.host)
@@ -840,7 +853,7 @@ Dict WindowState::DescribeTab(TabStripModel* strip, int i) {
     .Set("discarded", contents->WasDiscarded())
     .Set("canGoBack", contents->GetController().CanGoBack())
     .Set("canGoForward", contents->GetController().CanGoForward())
-    .Set("favicon", FaviconKey(contents)).Set("start", ShowsStartPage(contents));
+    .Set("favicon", favicon_key).Set("start", ShowsStartPage(contents));
   if (modal_browser::IsDeferredTab(contents)) entry.Set("deferredLoad", true);
   if (auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents))
     entry.Set("keepAwake", !unit->IsAutoDiscardable());
@@ -850,7 +863,7 @@ Dict WindowState::DescribeTab(TabStripModel* strip, int i) {
   if (const auto group = strip->GetTabGroupForTab(i)) entry.Set("group", modal_browser::GroupKey(*group));
   // Every split, not only the one on screen, so the tabs can show each as one piece.
   if (const auto split = strip->GetSplitForTab(i)) entry.Set("split", split->ToString());
-  if (auto color = SiteColor(contents, icon_colors_); !color.empty()) entry.Set("color", std::move(color));
+  if (auto color = SiteColor(contents, favicon_key, icon_colors_); !color.empty()) entry.Set("color", std::move(color));
   if (const auto edge = modal_browser::PageEdgeColor::Get(contents)) entry.Set("surface", HexColor(*edge));
   if (const auto* identity = modal_browser::PageIdentity::FromWebContents(contents); identity && identity->user_initiated())
     entry.Set("userInitiated", true);
@@ -868,7 +881,13 @@ Dict WindowState::Snapshot() {
     for (int i = 0; i < strip->count(); ++i)
       tabs.Append(DescribeTab(strip, i));
   } else {
-    std::map<std::string, std::pair<WindowState*, int>> shared_tabs;
+    struct SharedTab {
+      WindowState* owner;
+      int index;
+      bool ordered = false;
+      bool appended = false;
+    };
+    std::map<std::string, SharedTab> shared_tabs;
     std::vector<std::string> discovered;
     for (const auto& [id, peer] : GetRegistry().windows) {
       if (!peer->SharesTabs() || peer->browser()->GetProfile() != browser_->GetProfile())
@@ -880,7 +899,7 @@ Dict WindowState::Snapshot() {
           continue;
         }
         const auto tab_id = TabId(peer_strip->GetTabAtIndex(i));
-        shared_tabs.emplace(tab_id, std::make_pair(peer.get(), i));
+        shared_tabs.emplace(tab_id, SharedTab{peer.get(), i});
         discovered.push_back(tab_id);
       }
       if (peer.get() != this) {
@@ -890,40 +909,51 @@ Dict WindowState::Snapshot() {
       }
     }
     auto& order = GetRegistry().shared_orders[browser_->GetProfile()];
-    std::erase_if(order, [&](const auto& id) { return !shared_tabs.contains(id); });
+    std::erase_if(order, [&](const auto& id) {
+      auto found = shared_tabs.find(id);
+      if (found == shared_tabs.end()) return true;
+      found->second.ordered = true;
+      return false;
+    });
     for (const auto& id : discovered) {
-      if (!std::ranges::contains(order, id)) order.push_back(id);
+      if (!shared_tabs.at(id).ordered) order.push_back(id);
     }
     // Keep each native group contiguous in the shared strip, even if it was
     // assembled from tabs that previously sat far apart.
-    std::set<std::string> appended;
     for (const auto& id : order) {
-      if (appended.contains(id)) continue;
-      const auto [owner, index] = shared_tabs.at(id);
+      auto& shared = shared_tabs.at(id);
+      if (shared.appended) continue;
+      auto* owner = shared.owner;
       auto* owner_strip = owner->browser()->GetTabStripModel();
-      const auto group = owner_strip->GetTabGroupForTab(index);
-      auto append = [&](const std::string& tab_id, int at) {
-        appended.insert(tab_id);
-        auto value = owner->DescribeTab(owner_strip, at);
+      const auto group = owner_strip->GetTabGroupForTab(shared.index);
+      auto append = [&](SharedTab& member) {
+        member.appended = true;
+        auto value = owner->DescribeTab(owner_strip, member.index);
         if (owner != this) value.Set("sharedFrom", WindowId(owner->browser()));
         tabs.Append(std::move(value));
       };
       if (!group) {
-        append(id, index);
-      } else {
-        for (int i = 0; i < owner_strip->count(); ++i) {
-          if (owner_strip->GetTabGroupForTab(i) != group || !owner->IsSharedTab(i)) continue;
-          append(TabId(owner_strip->GetTabAtIndex(i)), i);
-        }
+        append(shared);
+        continue;
+      }
+      // A native group is contiguous. Walk just this group, in strip order.
+      int first = shared.index;
+      while (first > 0 && owner_strip->GetTabGroupForTab(first - 1) == group) --first;
+      for (int i = first; i < owner_strip->count() && owner_strip->GetTabGroupForTab(i) == group; ++i) {
+        auto member = shared_tabs.find(TabId(owner_strip->GetTabAtIndex(i)));
+        if (member != shared_tabs.end()) append(member->second);
       }
     }
   }
-  // Watches of tabs that have gone (closed, or moved to another window).
-  std::erase_if(media_, [&](const auto& watch) {
+  std::erase_if(media_, [](const auto& watch) { return !watch.second->connected(); });
+  // Keep the live icons even in a strip larger than the spare cache. Clearing
+  // the whole map would repeat bitmap analysis on every subsequent snapshot.
+  if (icon_colors_.size() > static_cast<size_t>(strip->count()) + 256) {
+    std::set<std::string> live;
     for (int i = 0; i < strip->count(); ++i)
-      if (strip->GetWebContentsAt(i) == watch.first) return !watch.second->connected();
-    return true;
-  });
+      live.insert(FaviconKey(strip->GetWebContentsAt(i)));
+    std::erase_if(icon_colors_, [&](const auto& entry) { return !live.contains(entry.first); });
+  }
   // Running downloads and the most recent others; the Library asks for all
   // of them with downloads.list. The history can hold thousands.
   if (!recent_downloads_)
