@@ -8,7 +8,7 @@ use objc2_foundation::NSString;
 
 /// A short-lived group of formatters for one history render. Recreating
 /// these on the next render picks up locale and time zone changes.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct HistoryDates {
     day: Option<Retained<AnyObject>>,
     long: Option<Retained<AnyObject>>,
