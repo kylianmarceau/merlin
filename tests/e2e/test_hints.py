@@ -42,6 +42,31 @@ class HintsTest(MerlinTestCase):
         self.assertNotEqual(self.browser.eval("document.activeElement.id"), "field")
         self.assertEqual(self.browser.active_tab()["url"], self.server.url("/hints"))
 
+    def test_cancelled_hints_do_not_keep_an_entire_detached_subtree(self) -> None:
+        m = self.browser
+        session = m.active_session()
+
+        def collect():
+            # A WeakRef may keep its target until the end of the current
+            # job. Force collections from separate DevTools requests.
+            for _ in range(2):
+                m.cdp.call("HeapProfiler.collectGarbage", {}, session)
+            return m.cdp.call("Memory.getDOMCounters", {}, session)["nodes"]
+
+        initial = collect()
+        m.eval("""document.body.innerHTML = '<main><a href="#target">Target</a>'
+                  + '<section hidden>' + '<i>row</i>'.repeat(2000) + '</section></main>'; true""", session)
+        self.press("f")
+        self.wait(lambda: m.snapshot()["modal"].get("hints"), "a live link hint")
+        self.press("<Esc>")
+        self.wait(lambda: not m.snapshot()["modal"].get("hints"), "hints to close")
+        live = collect()
+        m.eval("document.body.replaceChildren(); true", session)
+        # Compare with this renderer's own baseline, allowing for unrelated
+        # document bookkeeping while detecting a retained common parent.
+        self.assertGreater(live - initial, 3000)
+        self.wait(lambda: collect() < initial + 500, "the detached hint subtree to be collected")
+
     def test_hint_on_a_field_enters_insert(self) -> None:
         self.show_hints("f")
         self.press("j")  # the fourth target, the text field
