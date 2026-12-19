@@ -51,6 +51,7 @@ struct WebKit {
     private: HashMap<String, String>,
     refresh_queued: bool,
     prune_queued: bool,
+    awaiting_owner: HashSet<String>,
 }
 
 impl Global for WebKit {}
@@ -137,6 +138,7 @@ fn remove(tab_id: &str, cx: &mut App) {
         return;
     }
     cx.global_mut::<WebKit>().background.remove(tab_id);
+    cx.global_mut::<WebKit>().awaiting_owner.remove(tab_id);
     native::close(tab_id);
     changed(cx);
 }
@@ -254,7 +256,11 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
         }
         let visible = Some(&tab.id) == snapshot.active_tab_id.as_ref() || (active_split.is_some() && active_split == tab.split);
         if wk.is_some() {
-            let ages = &mut cx.global_mut::<WebKit>().background;
+            let state = cx.global_mut::<WebKit>();
+            if !state.awaiting_owner.is_empty() {
+                state.awaiting_owner.remove(&tab.id);
+            }
+            let ages = &mut state.background;
             if let Some(age) = ages.get_mut(&tab.id) {
                 age.observe(visible, observed);
             } else {
@@ -470,8 +476,18 @@ fn prune_later(cx: &mut App) {
                     }
                 }
             }
+            // A transfer can start just before this timer fires. Give
+            // newly missing owners a full grace interval to reappear.
+            let previous = std::mem::take(&mut cx.global_mut::<WebKit>().awaiting_owner);
             for tab_id in orphaned {
-                remove(&tab_id, cx);
+                if previous.contains(&tab_id) {
+                    remove(&tab_id, cx);
+                } else {
+                    cx.global_mut::<WebKit>().awaiting_owner.insert(tab_id);
+                }
+            }
+            if !cx.global::<WebKit>().awaiting_owner.is_empty() {
+                prune_later(cx);
             }
         });
     })
