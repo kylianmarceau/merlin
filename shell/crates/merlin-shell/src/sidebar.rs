@@ -247,17 +247,24 @@ pub fn tab_list(model: &Entity<WindowModel>, band: (f32, f32), window: &mut Wind
     let Some(snapshot) = model.read(cx).snapshot().cloned() else { return div().into_any_element() };
     let active = snapshot.active_tab_id.clone();
     let open: Vec<_> = snapshot.tabs.iter().filter(|t| !t.pinned).cloned().collect();
-    let groups = snapshot.groups.clone().unwrap_or_default();
+    let groups = snapshot.groups.as_deref().unwrap_or_default();
     let (places, follow) = crate::row_drag::row_places(model, window, cx);
     let place = |id: &str| places.get(id).cloned().unwrap_or_default();
     let mut list = div().relative().flex().flex_col().gap(pt(geometry::TAB_ROW_GAP)).child(follow);
     // No favourites: the first one's place is the band just above the list.
-    if !snapshot.tabs.iter().any(|t| t.pinned) {
+    if open.len() == snapshot.tabs.len() {
         list = list.child(crate::favourites::zone_probe(model, |frame| Frame {
             y: frame.y - geometry::FAVOURITE - crate::favourites::TILE_GAP,
             height: geometry::FAVOURITE,
             ..frame
         }));
+    }
+    // Ordinary tabs already have the right order. Let the same culling code
+    // draw them without allocating a group and a separate vector per tab.
+    if open.iter().all(|t| t.group.is_none() && t.split.is_none()) {
+        let units: Vec<&[Arc<Tab>]> = open.chunks(1).collect();
+        let (rows, _) = unit_rows(model, units, 0.0, band, active.as_deref(), &place, window, cx);
+        return list.children(rows).into_any_element();
     }
     // Where the next row starts, down the list.
     let mut y = 0.0;
@@ -270,7 +277,7 @@ pub fn tab_list(model: &Entity<WindowModel>, band: (f32, f32), window: &mut Wind
         }
         list.children(rows)
     };
-    for block in tab_blocks(&open, &groups) {
+    for block in tab_blocks(&open, groups) {
         let Some(group) = block.group else {
             loose.extend(tab_units(&block.tabs));
             continue;
@@ -296,7 +303,7 @@ pub fn tab_list(model: &Entity<WindowModel>, band: (f32, f32), window: &mut Wind
 #[allow(clippy::too_many_arguments)]
 fn unit_rows(
     model: &Entity<WindowModel>,
-    units: Vec<Vec<Arc<Tab>>>,
+    units: Vec<impl AsRef<[Arc<Tab>]>>,
     start: f32,
     band: (f32, f32),
     active: Option<&str>,
@@ -305,22 +312,31 @@ fn unit_rows(
     cx: &mut App,
 ) -> (Vec<AnyElement>, f32) {
     // A split view's rows sit a hairline apart on their pill.
-    let heights: Vec<f32> =
-        units.iter().map(|unit| unit.len() as f32 * geometry::TAB_ROW + (unit.len() - 1) as f32 * geometry::HAIRLINE).collect();
-    let keep =
-        |index: usize| units[index].iter().any(|tab| active == Some(tab.id.as_str()) || place(&tab.id) != RowPlace::default());
+    let heights: Vec<f32> = units
+        .iter()
+        .map(|unit| {
+            let count = unit.as_ref().len();
+            count as f32 * geometry::TAB_ROW + (count - 1) as f32 * geometry::HAIRLINE
+        })
+        .collect();
+    let keep = |index: usize| {
+        units[index].as_ref().iter().any(|tab| active == Some(tab.id.as_str()) || place(&tab.id) != RowPlace::default())
+    };
     let (slots, end) = visible_rows(&heights, geometry::TAB_ROW_GAP, start, band, keep);
     let rows = slots
         .into_iter()
         .map(|slot| match slot {
             Slot::Space(height) => div().flex_shrink_0().h(pt(height)).into_any_element(),
             Slot::Row(index) => {
-                let unit = &units[index];
+                let unit = units[index].as_ref();
+                if let [tab] = unit {
+                    return tab_row(model, tab, active == Some(tab.id.as_str()), &place(&tab.id), window, cx);
+                }
                 let rows: Vec<AnyElement> = unit
                     .iter()
                     .map(|tab| tab_row(model, tab, active == Some(tab.id.as_str()), &place(&tab.id), window, cx))
                     .collect();
-                if unit.len() > 1 { split_pill(rows, cx) } else { rows.into_iter().next().expect("a unit has a tab") }
+                split_pill(rows, cx)
             }
         })
         .collect();
