@@ -748,6 +748,12 @@ bool RunDownloads(BrowserWindowInterface* browser,
   if (method != shell::method::kDownloadsList) {
     return false;
   }
+  if (auto limit = args.FindInt("pageSize")) {
+    Reply(std::move(reply), base::Value(MerlinDownloadsPage(
+        browser->GetProfile(), std::clamp(*limit, 1, 501),
+        args.FindString("afterId"), args.FindString("query"))));
+    return true;
+  }
   // Every download the profile remembers, newest first. Window snapshots
   // carry only the running and most recent ones.
   Reply(std::move(reply),

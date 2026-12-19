@@ -8,6 +8,8 @@
 #include <array>
 
 #include "base/files/file_path.h"
+#include "base/i18n/case_conversion.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
@@ -74,6 +76,33 @@ download::DownloadItem* Find(Profile* profile, uint32_t id) {
   return item && !item->IsTransient() ? item : nullptr;
 }
 
+base::DictValue DownloadRow(download::DownloadItem* d) {
+  const char* state =
+      d->GetState() == download::DownloadItem::COMPLETE    ? "complete"
+      : d->GetState() == download::DownloadItem::CANCELLED ? "cancelled"
+      : d->GetState() == download::DownloadItem::INTERRUPTED
+          ? "interrupted"
+          : "progress";
+  base::DictValue entry =
+      base::DictValue()
+          .Set("id", base::NumberToString(d->GetId()))
+          .Set("name", d->GetFileNameToReportUser().AsUTF8Unsafe())
+          .Set("received", static_cast<double>(d->GetReceivedBytes()))
+          .Set("total",
+               static_cast<double>(std::max<int64_t>(0, d->GetTotalBytes())))
+          .Set("state", state)
+          .Set("status", MerlinDownloadState(d))
+          .Set("detail", MerlinDownloadShortDetail(d))
+          .Set("url", d->GetURL().spec());
+  // A finished file's place on disk, so the shell can drag it out to
+  // Finder, Mail or a page's upload field.
+  if (d->GetState() == download::DownloadItem::COMPLETE &&
+      !d->GetFileExternallyRemoved() && !d->GetTargetFilePath().empty()) {
+    entry.Set("path", d->GetTargetFilePath().AsUTF8Unsafe());
+  }
+  return entry;
+}
+
 }  // namespace
 
 std::vector<download::DownloadItem*> MerlinDownloads(Profile* profile) {
@@ -91,6 +120,8 @@ std::vector<download::DownloadItem*> MerlinDownloads(Profile* profile) {
     }
   }
   std::sort(out.begin(), out.end(), [](const auto* a, const auto* b) {
+    if (a->GetStartTime() == b->GetStartTime())
+      return a->GetId() > b->GetId();
     return a->GetStartTime() > b->GetStartTime();
   });
   return out;
@@ -129,30 +160,39 @@ base::ListValue MerlinDownloadsList(Profile* profile,
     if (visible_ids) {
       visible_ids->push_back(d->GetId());
     }
-    const char* state =
-        d->GetState() == download::DownloadItem::COMPLETE    ? "complete"
-        : d->GetState() == download::DownloadItem::CANCELLED ? "cancelled"
-        : d->GetState() == download::DownloadItem::INTERRUPTED
-            ? "interrupted"
-            : "progress";
-    base::DictValue entry =
-        base::DictValue()
-            .Set("id", base::NumberToString(d->GetId()))
-            .Set("name", d->GetFileNameToReportUser().AsUTF8Unsafe())
-            .Set("received", static_cast<double>(d->GetReceivedBytes()))
-            .Set("total",
-                 static_cast<double>(std::max<int64_t>(0, d->GetTotalBytes())))
-            .Set("state", state)
-            .Set("status", MerlinDownloadState(d))
-            .Set("detail", MerlinDownloadShortDetail(d))
-            .Set("url", d->GetURL().spec());
-    // A finished file's place on disk, so the shell can drag it out to
-    // Finder, Mail or a page's upload field.
-    if (d->GetState() == download::DownloadItem::COMPLETE &&
-        !d->GetFileExternallyRemoved() && !d->GetTargetFilePath().empty()) {
-      entry.Set("path", d->GetTargetFilePath().AsUTF8Unsafe());
+    list.Append(DownloadRow(d));
+  }
+  return list;
+}
+
+base::ListValue MerlinDownloadsPage(Profile* profile,
+                                    size_t limit,
+                                    const std::string* after_id,
+                                    const std::string* query) {
+  base::ListValue list;
+  const auto downloads = MerlinDownloads(profile);
+  auto first = downloads.begin();
+  if (after_id) {
+    uint32_t id;
+    if (!base::StringToUint(*after_id, &id))
+      return list;
+    first = std::find_if(first, downloads.end(),
+                         [id](const auto* d) { return d->GetId() == id; });
+    if (first == downloads.end())
+      return list;
+    ++first;
+  }
+  const std::u16string needle =
+      query ? base::i18n::ToLower(base::UTF8ToUTF16(*query)) : std::u16string();
+  for (; first != downloads.end() && list.size() < limit; ++first) {
+    auto* item = *first;
+    if (!needle.empty()) {
+      const auto text = item->GetFileNameToReportUser().AsUTF8Unsafe() + " " +
+                        item->GetURL().spec();
+      if (base::i18n::ToLower(base::UTF8ToUTF16(text)).find(needle) == std::u16string::npos)
+        continue;
     }
-    list.Append(std::move(entry));
+    list.Append(DownloadRow(item));
   }
   return list;
 }
