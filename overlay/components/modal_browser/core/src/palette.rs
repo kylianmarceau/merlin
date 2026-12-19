@@ -334,45 +334,55 @@ impl Palette {
     /// Re-filters the list kinds by the current text.
     pub(crate) fn filter_items(&mut self) {
         let query = self.text.trim();
-        let hidden = if query.is_empty() {
-            self.hidden_by_folds()
+        self.rows.clear();
+        if query.is_empty() {
+            let hidden = self.hidden_by_folds();
+            self.rows.extend(
+                self.items
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !hidden.contains(i))
+                    .take(MAX_PALETTE_ROWS)
+                    .map(|(i, item)| {
+                        let mut row = item.clone();
+                        row.item = Some(i);
+                        row.folded = self.folded.contains(&i);
+                        row
+                    }),
+            );
         } else {
-            BTreeSet::new()
-        };
-        let folded = &self.folded;
-        let mut scored: Vec<(i32, usize, PaletteRow)> = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !hidden.contains(i))
-            .filter_map(|(i, item)| {
-                if query.is_empty() {
-                    let mut row = item.clone();
-                    row.item = Some(i);
-                    row.folded = folded.contains(&i);
-                    return Some((0, i, row));
+            // Outline results stay in page order. For ranked lists, partition
+            // by score and source index before cloning any row text.
+            let outline = self.kind == PaletteKind::Outline;
+            let mut scored: Vec<_> = self
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| {
+                    fuzzy::match_fields(query, &[&item.primary, &item.secondary]).map(|m| (i, m))
+                })
+                .take(if outline {
+                    MAX_PALETTE_ROWS
+                } else {
+                    usize::MAX
+                })
+                .collect();
+            if !outline {
+                let rank = |(i, m): &(usize, fuzzy::FieldsMatch)| (std::cmp::Reverse(m.score), *i);
+                if scored.len() > MAX_PALETTE_ROWS {
+                    scored.select_nth_unstable_by_key(MAX_PALETTE_ROWS, rank);
+                    scored.truncate(MAX_PALETTE_ROWS);
                 }
-                let m = fuzzy::match_fields(query, &[&item.primary, &item.secondary])?;
-                let mut row = item.clone();
+                scored.sort_unstable_by_key(rank);
+            }
+            self.rows.extend(scored.into_iter().map(|(i, mut m)| {
+                let mut row = self.items[i].clone();
                 row.item = Some(i);
-                row.primary_marks = m.positions[0].clone();
-                row.secondary_marks = m.positions[1].clone();
-                Some((m.score, i, row))
-            })
-            .collect();
-        // Best score first; ties keep the source order (MRU for tabs). The
-        // outline keeps page order even when searching, so matches read
-        // top to bottom.
-        if self.kind == PaletteKind::Outline {
-            scored.sort_by_key(|(_, i, _)| *i);
-        } else {
-            scored.sort_by_key(|(score, i, _)| (std::cmp::Reverse(*score), *i));
+                row.primary_marks = std::mem::take(&mut m.positions[0]);
+                row.secondary_marks = std::mem::take(&mut m.positions[1]);
+                row
+            }));
         }
-        self.rows = scored
-            .into_iter()
-            .take(MAX_PALETTE_ROWS)
-            .map(|(_, _, row)| row)
-            .collect();
         self.selected = (!self.rows.is_empty()).then_some(0);
     }
 
