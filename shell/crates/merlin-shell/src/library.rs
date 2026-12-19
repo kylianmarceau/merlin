@@ -342,7 +342,7 @@ fn load_downloads(data: &Data, model: &Entity<WindowModel>, append: bool, cx: &m
         (d.downloads_generation, d.downloads_text.clone(), after)
     });
     let request = Request::DownloadsPage { page_size: DOWNLOAD_PAGE + 1, after_id, query };
-    let answer = model.read(cx).engine().request(&request, cx);
+    let answer = model.read(cx).engine().clone().request(&request, cx);
     let data = data.clone();
     cx.spawn(async move |cx| {
         let answer = answer.await;

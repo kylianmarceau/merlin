@@ -98,7 +98,7 @@ pub fn move_target(index: usize, delta: i32) -> i64 {
 /// The next page starts after the last *displayed* ID, even during live updates.
 pub const DOWNLOAD_PAGE: usize = 100;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct DownloadPages {
     rows: Vec<Arc<Download>>,
     pub more: bool,

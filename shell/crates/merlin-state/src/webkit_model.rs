@@ -70,7 +70,7 @@ pub fn can_sleep_page(tab: &Tab, active_id: Option<&str>, url: &str, loading: bo
 
 /// Time since a live WebKit page left the foreground. Track the transition
 /// instead of the last snapshot so a long, quiet visit also gets a grace period.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct BackgroundAge(Option<std::time::Instant>);
 
 impl BackgroundAge {
