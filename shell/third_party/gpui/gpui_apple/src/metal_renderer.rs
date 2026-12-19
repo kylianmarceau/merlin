@@ -1106,6 +1106,15 @@ impl MetalRenderer {
             tap.capture(&self.device, &command_buffer, &texture);
         }
 
+        if let Some(callback) = gpui::frame_tap::take_first_present() {
+            let handler = RcBlock::new(move |_: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                callback();
+            });
+            // SAFETY: Metal copies the live block, whose callback is a static
+            // function pointer and does not borrow the window or renderer.
+            unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(&handler)) };
+        }
+
         let rendered = mem::take(&mut self.composited_rendered);
         let (composited, group_leases): (Vec<_>, Vec<_>) = composited
             .into_iter()

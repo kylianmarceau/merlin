@@ -13,6 +13,7 @@
 #include "chrome/browser/ui/modal_browser/merlin_page_identity.h"
 #include "chrome/browser/ui/modal_browser/merlin_tab_space.h"
 #include "base/time/time.h"
+#include "base/trace_event/trace_event.h"
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -464,6 +465,17 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   void TabChanged(tabs::TabInterface* tab);
   void ActiveChanged() { TabChanged(browser_->GetTabStripModel()->GetActiveTab()); }
   bool tab_updates = false;
+  // Only defer updates from other windows. This window's own navigation
+  // events still drive WebKit routing, crash handling and session state.
+  bool peer_refresh_pending = false;
+  void PeerChanged() {
+    auto* window = browser_->GetWindow();
+    if (window && (!window->IsVisible() || window->IsMinimized())) {
+      peer_refresh_pending = true;
+      return;
+    }
+    ScheduleSnapshot();
+  }
   void ScheduleSnapshot();
   int revision() const { return revision_; }
   bool SharesTabs();
@@ -599,6 +611,7 @@ class Registry : public BrowserCollectionObserver {
   }
   void OnBrowserCreated(BrowserWindowInterface* b) override {
     if (!ShellWindowType(b) || windows.contains(WindowId(b))) return;
+    TRACE_EVENT("browser", "Merlin.Shell.AttachWindow");
     auto state = std::make_unique<WindowState>(b);
     auto* profile = b->GetProfile();
     if (b->GetType() == BrowserWindowInterface::TYPE_NORMAL && !profile->IsOffTheRecord() &&
@@ -630,8 +643,10 @@ class Registry : public BrowserCollectionObserver {
   }
   void Emit(Dict event) {
     if (!reply_waiters.empty()) TakeReplyWaiter(event);
+    TRACE_EVENT("browser", "Merlin.Shell.EncodeAndDeliver");
     const auto json = base::WriteJson(event);
     if (!json) return;
+    TRACE_EVENT("browser", "Merlin.Shell.Notify", "bytes", json->size());
     // Callbacks can unsubscribe while delivering an event.
     const auto copy = listeners;
     for (const auto& [id, listener] : copy)
@@ -727,7 +742,7 @@ void WindowState::Deliver() {
   if (propagate && SharesTabs()) {
     for (const auto& [id, peer] : GetRegistry().windows) {
       if (peer.get() != this && peer->SharesTabs() && peer->browser()->GetProfile() == browser_->GetProfile())
-        peer->ScheduleSnapshot();
+        peer->PeerChanged();
     }
   }
 }
@@ -1017,6 +1032,8 @@ Dict WindowState::DescribeTab(TabStripModel* strip, int i) {
 }
 
 Dict WindowState::Snapshot(const std::vector<int>* changed) {
+  TRACE_EVENT("browser", "Merlin.Shell.Snapshot", "rows",
+              changed ? static_cast<int>(changed->size()) : browser_->GetTabStripModel()->count());
   auto* strip = browser_->GetTabStripModel();
   List tabs;
   List groups = modal_browser::GroupsSnapshot(strip);
@@ -2179,6 +2196,8 @@ void MerlinAutoPipWindowSightChanged(BrowserWindowInterface* browser,
                                       bool visible) {
   if (auto* state = FindWindow(WindowId(browser).c_str())) {
     state->auto_pip.WindowSightChanged(visible);
+    if (visible && std::exchange(state->peer_refresh_pending, false))
+      state->ScheduleSnapshot();
   }
 }
 

@@ -45,6 +45,11 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         gpui::frame_tap::set_draw_hidden_windows(true);
     }
     let handle = gpui_platform::attached_macos_application().run_embedded(|cx| {
+        if std::env::var_os("MERLIN_STARTUP_TRACE").is_some() {
+            gpui::frame_tap::on_first_present(|| crate::trace::mark("first-present-callback"));
+            let first_key = std::sync::Once::new();
+            cx.observe_keystrokes(move |_, _, _| first_key.call_once(|| crate::trace::mark("first-shell-key"))).detach();
+        }
         crate::recovery::install_hook();
         merlin_macos::input::on_panic(crate::recovery::failed_outside_drawing);
         merlin_ui::field::bind_keys(cx);

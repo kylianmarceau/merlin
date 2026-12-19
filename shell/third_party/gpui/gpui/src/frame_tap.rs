@@ -7,10 +7,24 @@ use std::sync::OnceLock;
 pub const FRAME_TAP_ENV: &str = "ARDIA_FRAME_TAP";
 pub const BACKGROUND_ENV: &str = "ARDIA_BACKGROUND";
 
+// Opt-in launch diagnostics. The callback may run on Metal's thread.
+static FIRST_PRESENT: OnceLock<fn()> = OnceLock::new();
+static REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn on_first_present(callback: fn()) {
+    let _ = FIRST_PRESENT.set(callback);
+}
+
+pub fn take_first_present() -> Option<fn()> {
+    let callback = *FIRST_PRESENT.get()?;
+    (!REQUESTED.swap(true, std::sync::atomic::Ordering::Relaxed)).then_some(callback)
+}
+
 static FRAME_TAP_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 /// Merlin: windows keep drawing while hidden or occluded (a test instance,
 /// whose windows sit behind the user's). Set before any window opens.
-static DRAW_HIDDEN_WINDOWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DRAW_HIDDEN_WINDOWS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Merlin: makes windows opened from now on keep drawing while hidden or
 /// occluded, as the frame tap's do, without tapping frames.

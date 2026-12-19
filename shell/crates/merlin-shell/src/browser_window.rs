@@ -240,7 +240,9 @@ impl BrowserWindow {
         if let Some(facts) = this.watch.as_ref().map(WindowWatch::facts) {
             this.window_facts(facts, cx);
         }
+        crate::trace::mark("initial-snapshot-start");
         model.update(cx, |model, cx| model.read_snapshot(cx));
+        crate::trace::mark("initial-snapshot-ready");
         this
     }
 

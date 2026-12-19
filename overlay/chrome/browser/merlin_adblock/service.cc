@@ -9,6 +9,7 @@
 
 #include "base/barrier_closure.h"
 #include "base/command_line.h"
+#include "base/trace_event/trace_event.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/files/file_util.h"
@@ -161,6 +162,7 @@ Service::Service(Profile* profile)
       gate_(base::MakeRefCounted<RequestGate>()),
       hold_rules_for_testing_(HoldRulesForTesting()),
       test_rules_path_(TestRulesPath()) {
+  TRACE_EVENT("loading", "MerlinAdblock.ProfileInit");
   pref_changes_.Init(profile_->GetPrefs());
   pref_changes_.Add(kExceptionsPref, base::BindRepeating(
       [](base::WeakPtr<Service> self) {
@@ -327,6 +329,7 @@ void Service::Installed(scoped_refptr<Evaluator> candidate,
       std::move(done).Run(ok);
     return;
   }
+  TRACE_EVENT("loading", "MerlinAdblock.Publish", "ready", ok);
   startup_timer_.Stop();
   if (ok) {
     evaluator_ = std::move(candidate);
