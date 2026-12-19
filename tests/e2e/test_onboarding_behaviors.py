@@ -36,6 +36,25 @@ class OnboardingBehaviorTests(unittest.TestCase):
         for category in ("bookmarks", "history"):
             self.assertEqual(self.call(browser, "setup.importBatch", {"category": category, "entries": [data[category]]}), 0)
 
+    def test_import_defers_tab_loads_and_preserves_pin_upgrades(self):
+        browser, server = self.launch()
+        active = browser.snapshot()["activeTabId"]
+        rows = [{"url": server.url(f"/page?deferred={i}"), "title": f"Saved {i}"} for i in range(19)]
+        args = {"category": "tabs", "entries": rows + [dict(rows[4], pinned=True)]}
+        self.assertEqual(self.call(browser, "setup.importBatch", args), 20)
+        self.assertEqual(self.call(browser, "setup.importBatch", args), 0)
+        snapshot = browser.snapshot()
+        self.assertEqual(snapshot["activeTabId"], active)
+        imported = [t for t in snapshot["tabs"] if "/page?deferred=" in t["url"]]
+        self.assertEqual(len(imported), len(rows))
+        self.assertTrue(all(t.get("deferredLoad") and not t["loading"] for t in imported))
+        pinned = [t for t in imported if t["pinned"]]
+        self.assertEqual([t["title"] for t in pinned], ["Saved 4"])
+        self.assertFalse(server.requests_to("/page?deferred="))
+        self.call(browser, "tabs.activate", {"tabId": pinned[0]["id"]})
+        wait_until(lambda: server.requests_to("/page?deferred=4"), message="first activation loads the pin")
+        self.assertEqual({r.path for r in server.requests_to("/page?deferred=")}, {"/page?deferred=4"})
+
     def test_search_choice_is_used_by_the_address_field_after_restart(self):
         browser, _ = self.launch()
         result = self.call(browser, "settings.set", {"key": "engine", "value": "kagi"})

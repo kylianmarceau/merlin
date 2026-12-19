@@ -50,6 +50,13 @@ inline constexpr char kUpstreamDefaultsSwitch[] =
 
 class ExternalEditor;
 
+// An imported or restored background tab, loaded on its first activation.
+content::WebContents* AddDeferredTab(BrowserWindowInterface* browser,
+                                     const GURL& url,
+                                     const std::u16string& title,
+                                     bool pinned);
+bool IsDeferredTab(content::WebContents* contents);
+
 // Per-window owner of the modal layer in Merlin's React shell windows.
 // Created and destroyed by EmbedderBrowserWindowFeatures (the hook Chromium
 // provides for embedders), so no core BrowserWindowFeatures code is patched.

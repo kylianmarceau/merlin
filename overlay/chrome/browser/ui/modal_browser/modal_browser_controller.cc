@@ -27,6 +27,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/supports_user_data.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
@@ -99,6 +100,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/focused_node_details.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host.h"
@@ -129,6 +131,10 @@ namespace modal_browser {
 DEFINE_USER_DATA(ModalBrowserController);
 
 namespace {
+
+// Only tabs created below are deferred. Other entries that need a reload
+// (discards or session restores) keep their own engine routing.
+constexpr char kDeferredTabKey[] = "merlin_deferred_tab";
 
 // browserctl shell-call drives the React shell's own API for end-to-end
 // tests (tests/e2e). Only an instance started for testing, with a throwaway
@@ -1799,6 +1805,47 @@ void ModalBrowserController::SetActiveSpace(
                 weak_factory_.GetWeakPtr(), name));
 }
 
+content::WebContents* AddDeferredTab(BrowserWindowInterface* browser,
+                                     const GURL& url,
+                                     const std::u16string& title,
+                                     bool pinned) {
+  sessions::SerializedNavigationEntry entry;
+  entry.set_index(0);
+  entry.set_virtual_url(url);
+  entry.set_original_request_url(url);
+  entry.set_title(title);
+  entry.set_transition_type(ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+  entry.set_timestamp(base::Time::Now());
+  auto* contents = chrome::AddRestoredTab(
+      browser, base::span_from_ref(entry), browser->GetTabStripModel()->count(),
+      /*selected_navigation=*/0, /*extension_app_id=*/std::string(),
+      /*group=*/std::nullopt, /*select=*/false, pinned, base::TimeTicks::Now(),
+      base::Time::Now(), /*storage_namespace=*/nullptr,
+      sessions::SerializedUserAgentOverride(), /*extra_data=*/{},
+      /*from_session_restore=*/false, /*is_active_browser=*/std::nullopt);
+  if (!contents) {
+    return nullptr;
+  }
+  if (auto* restored = contents->GetController().GetLastCommittedEntry()) {
+    restored->SetUserData(kDeferredTabKey,
+                          std::make_unique<base::SupportsUserData::Data>());
+  }
+  // Give the unloaded tab its icon from the favicon database.
+  if (auto* driver = favicon::ContentFaviconDriver::FromWebContents(contents)) {
+    driver->FetchFavicon(url, /*is_same_document=*/false);
+  }
+  return contents;
+}
+
+bool IsDeferredTab(content::WebContents* contents) {
+  auto& controller = contents->GetController();
+  if (!controller.NeedsReload()) {
+    return false;
+  }
+  auto* entry = controller.GetVisibleEntry();
+  return entry && entry->GetUserData(kDeferredTabKey);
+}
+
 void ModalBrowserController::RestoreWorkspace(
     const WorkspaceRestore& workspace) {
   // A saved space opens in this window as a space of its own, beside the
@@ -1832,29 +1879,8 @@ void ModalBrowserController::RestoreWorkspace(
     } else {
       // The others load when first shown, as with session restore, so a
       // large workspace opens at once.
-      sessions::SerializedNavigationEntry entry;
-      entry.set_index(0);
-      entry.set_virtual_url(url);
-      entry.set_original_request_url(url);
-      entry.set_title(base::UTF8ToUTF16(tab.title));
-      entry.set_transition_type(ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-      entry.set_timestamp(base::Time::Now());
-      contents = chrome::AddRestoredTab(
-          target, base::span_from_ref(entry), strip->count(),
-          /*selected_navigation=*/0, /*extension_app_id=*/std::string(),
-          /*group=*/std::nullopt, /*select=*/false, /*pin=*/false,
-          base::TimeTicks::Now(), base::Time::Now(),
-          /*storage_namespace=*/nullptr, sessions::SerializedUserAgentOverride(),
-          /*extra_data=*/{}, /*from_session_restore=*/false,
-          /*is_active_browser=*/std::nullopt);
-      // Its icon from the favicon database, so an unloaded tab does not
-      // show the blank globe.
-      if (contents) {
-        if (auto* driver =
-                favicon::ContentFaviconDriver::FromWebContents(contents)) {
-          driver->FetchFavicon(url, /*is_same_document=*/false);
-        }
-      }
+      contents = AddDeferredTab(target, url, base::UTF8ToUTF16(tab.title),
+                                /*pinned=*/false);
     }
     if (contents) {
       SetTabSpace(contents, space);

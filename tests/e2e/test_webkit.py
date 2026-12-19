@@ -377,6 +377,32 @@ class PageIdentityTest(WebKitCase):
             self.browser.command(line)
             self.wait(lambda: "Not available in WebKit tabs" in self.snapshot()["modal"]["message"], f":{line} to refuse")
 
+    def test_inactive_saved_webkit_page_waits_for_activation(self) -> None:
+        path = "/page?workspace-inactive=1"
+        url = self.show_in_webkit(path)
+        original = self.snapshot()["activeTabId"]
+        foreground = self.server.url("/doc?foreground")
+        self.browser.browserctl("open", url=foreground, where="tab")
+        self.wait(lambda: self.browser.active_tab()["url"] == foreground, "the foreground tab")
+        self.browser.command("space save inactive")
+        saved = self.browser.workspace_dir / "inactive.json"
+        self.wait(saved.exists, "the saved workspace")
+        self.browser.command("space save other")
+        self.server.clear()
+        self.browser.command("space open inactive")
+        self.wait(lambda: self.server.requests_to("/doc?foreground"), "restored foreground tab")
+        restored = self.wait(lambda: next((t for t in self.snapshot()["tabs"]
+                                           if t["url"] == url and t["id"] != original), None),
+                             "the restored WebKit tab")
+        self.assertTrue(restored.get("deferredLoad"), restored)
+        time.sleep(0.3)  # allow the shell to process the restored set of tabs
+        self.assertFalse(self.server.webkit_requests(path))
+        reply = self.browser.shell_call("tabs.activate", {"tabId": str(restored["id"])})
+        self.assertTrue(reply.get("ok"), reply)
+        self.webkit_load(path)
+        self.browser.command("workspace delete other")
+        self.browser.command("workspace delete inactive")
+
     def test_workspace_saves_and_restores_the_webkit_page(self) -> None:
         url = self.show_in_webkit("/page?workspace=1")
         self.browser.command("space save wk")

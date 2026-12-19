@@ -841,6 +841,7 @@ Dict WindowState::DescribeTab(TabStripModel* strip, int i) {
     .Set("canGoBack", contents->GetController().CanGoBack())
     .Set("canGoForward", contents->GetController().CanGoForward())
     .Set("favicon", FaviconKey(contents)).Set("start", ShowsStartPage(contents));
+  if (modal_browser::IsDeferredTab(contents)) entry.Set("deferredLoad", true);
   if (auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents))
     entry.Set("keepAwake", !unit->IsAutoDiscardable());
   if (auto media = Media(contents); !media.is_none()) entry.Set("media", std::move(media));
@@ -1106,6 +1107,14 @@ char* Call(const char* window, const char* method, const char* json) {
     if (history_service) journal = std::make_unique<ScopedDictPrefUpdate>(
         profile->GetPrefs(), "merlin.shell.imported_history");
     history::URLRows visits;
+    // Pinning a tab changes indices. Handles stay valid across reordering.
+    std::map<GURL, tabs::TabHandle> open_tabs;
+    if (*category == "tabs") {
+      for (int i = 0; i < strip->count(); ++i) {
+        auto* tab = strip->GetTabAtIndex(i);
+        open_tabs.try_emplace(tab->GetContents()->GetVisibleURL(), tab->GetHandle());
+      }
+    }
     int added = 0;
     for (const auto& value : *entries) {
       const auto* entry = value.GetIfDict();
@@ -1136,17 +1145,21 @@ char* Call(const char* window, const char* method, const char* json) {
         bookmarks->AddURL(parent, parent->children().size(), title, url);
         ++added;
       } else if (*category == "tabs") {
-        int existing = TabStripModel::kNoTab;
-        for (int i = 0; i < strip->count(); ++i) {
-          if (strip->GetWebContentsAt(i)->GetVisibleURL() == url) { existing = i; break; }
-        }
         const bool pinned = entry->FindBool("pinned").value_or(false);
-        if (existing != TabStripModel::kNoTab) {
-          if (pinned && !strip->IsTabPinned(existing)) { strip->SetTabPinned(existing, true); ++added; }
-          continue;
+        if (auto found = open_tabs.find(url); found != open_tabs.end()) {
+          if (auto* tab = found->second.Get()) {
+            if (pinned && !tab->IsPinned()) {
+              const int existing = strip->GetIndexOfTab(tab);
+              if (existing != TabStripModel::kNoTab) { strip->SetTabPinned(existing, true); ++added; }
+            }
+            continue;
+          }
         }
-        chrome::AddTabAt(browser, url, -1, false, std::nullopt, pinned);
-        ++added;
+        if (auto* contents = modal_browser::AddDeferredTab(browser, url, title, pinned)) {
+          if (auto* tab = tabs::TabInterface::MaybeGetFromContents(contents))
+            open_tabs.insert_or_assign(url, tab->GetHandle());
+          ++added;
+        }
       } else if (history_service) {
         const auto time = base::Time::FromSecondsSinceUnixEpoch(entry->FindDouble("time").value_or(0));
         if (time < base::Time::Now() - base::Days(90) || time > base::Time::Now() + base::Days(1)) continue;
