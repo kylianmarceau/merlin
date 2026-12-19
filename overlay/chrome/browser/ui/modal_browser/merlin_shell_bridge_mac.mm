@@ -1323,11 +1323,6 @@ char* Call(const char* window, const char* method, const char* json) {
     state->switcher->Cancel();
     return Ok();
   }
-  if (name == shell::method::kFaviconsGet) {
-    const int at = FindTab(strip, args->FindString("tabId"));
-    if (at < 0) return Error("Tab has closed or belongs to another window");
-    return Ok(FaviconData(strip->GetWebContentsAt(at)));
-  }
   if (name == shell::method::kOmniboxQuery) {
     const auto* query = args->FindString("queryId");
     const auto* text = args->FindString("text");
@@ -1640,6 +1635,9 @@ char* Call(const char* window, const char* method, const char* json) {
   }
   if (index < 0) return Error("Tab has closed or belongs to another window");
   auto* contents = strip->GetWebContentsAt(index);
+  // Shared tab IDs resolve through the same profile and ownership checks as
+  // the other tab methods above. Reading the icon never moves the tab.
+  if (name == shell::method::kFaviconsGet) return Ok(FaviconData(contents));
   if (name == shell::method::kFindFocus) {
     const auto focused = args->FindBool("focused");
     if (!focused) return Error("Missing find focus state");

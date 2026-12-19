@@ -46,7 +46,12 @@ class OnboardingBehaviorTests(unittest.TestCase):
 
     def test_shared_tab_moves_as_the_same_live_page_and_survives_source_window_close(self):
         browser, server = self.launch(sharedTabs="on", warnBeforeClosingWindow="off")
-        page = browser.open("/doc?shared")
+        page = browser.open("/icon-page?name=shared")
+        source = wait_until(
+            lambda: next((t for t in browser.snapshot()["tabs"] if t["url"] == page and t.get("favicon")), None),
+            message="source tab favicon")
+        icon = self.call(browser, "favicons.get", {"tabId": source["id"]})
+        self.assertTrue(icon)
         original = browser.active_session()
         browser.eval("globalThis.sharedProbe = 42", original)
         other = server.url("/doc?other")
@@ -56,6 +61,8 @@ class OnboardingBehaviorTests(unittest.TestCase):
         remote = wait_until(
             lambda: next((t for t in browser.snapshot()["tabs"] if t.get("sharedFrom") and t["url"] == page), None),
             message="shared page in second window")
+        self.assertEqual(self.call(browser, "favicons.get", {"tabId": remote["id"]}), icon)
+        self.assertNotEqual(browser.snapshot()["activeTabId"], remote["id"])
         self.call(browser, "tabs.activate", {"tabId": remote["id"]})
         wait_until(lambda: any(t["url"] == page and not t.get("sharedFrom") and
                                t["id"] == browser.snapshot()["activeTabId"] for t in browser.snapshot()["tabs"]),
