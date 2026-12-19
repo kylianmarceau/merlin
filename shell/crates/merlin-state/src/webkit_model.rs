@@ -138,7 +138,7 @@ pub fn decide_visible(
 /// What to do about one of Chromium's tabs, given the shell's WebKit page
 /// for it, if any.
 pub fn decide(tab: &Tab, wk: Option<&WebKitTab>, engine_of: impl Fn(&str) -> PageEngine, now: f64) -> Step {
-    let wanted = engine_of(&tab.url) == PageEngine::Webkit;
+    let wanted = || engine_of(&tab.url) == PageEngine::Webkit;
     let Some(wk) = wk else {
         if let Some(restore) = &tab.restore_in_web_kit {
             return if engine_of(&restore.url) == PageEngine::Webkit {
@@ -147,10 +147,10 @@ pub fn decide(tab: &Tab, wk: Option<&WebKitTab>, engine_of: impl Fn(&str) -> Pag
                 Step::Decline(restore.url.clone())
             };
         }
-        return if wanted && tab.crashed != Some(true) { Step::Open(tab.url.clone()) } else { Step::None };
+        return if wanted() && tab.crashed != Some(true) { Step::Open(tab.url.clone()) } else { Step::None };
     };
     let Some(base) = &wk.base else {
-        if !wanted {
+        if !wanted() {
             return Step::Settle(tab.url.clone());
         }
         // A navigation Chromium hasn't committed shows its address too, but
@@ -180,7 +180,7 @@ pub fn decide(tab: &Tab, wk: Option<&WebKitTab>, engine_of: impl Fn(&str) -> Pag
             Step::None
         };
     }
-    if wanted {
+    if wanted() {
         return Step::Follow(tab.url.clone());
     }
     // Merlin started this navigation for the person: it shows, wherever it is.
@@ -249,6 +249,7 @@ pub struct OverlayCache(HashMap<String, Overlaid>);
 /// Chromium's tab and WebKit's page, and the tab they made.
 #[derive(Debug)]
 struct Overlaid {
+    index: usize,
     source: Arc<Tab>,
     page: Arc<WebKitTab>,
     shown: Arc<Tab>,
@@ -261,26 +262,30 @@ pub fn overlay_snapshot(
     pages: &HashMap<String, Arc<WebKitTab>>,
     cache: &mut OverlayCache,
 ) -> Option<Snapshot> {
-    let mut changed = false;
-    let tabs = snapshot
-        .tabs
-        .iter()
-        .map(|tab| {
-            let Some(wk) = pages.get(&tab.id) else { return tab.clone() };
-            changed = true;
-            if let Some(kept) = cache.0.get(&tab.id)
-                && Arc::ptr_eq(&kept.source, tab)
-                && Arc::ptr_eq(&kept.page, wk)
-            {
-                return kept.shown.clone();
-            }
+    if pages.is_empty() {
+        cache.0.clear();
+        return None;
+    }
+    let mut result = None;
+    for (index, tab) in snapshot.tabs.iter().enumerate() {
+        let Some(wk) = pages.get(&tab.id) else { continue };
+        let shown = if let Some(kept) = cache.0.get_mut(&tab.id)
+            && Arc::ptr_eq(&kept.source, tab)
+            && Arc::ptr_eq(&kept.page, wk)
+        {
+            kept.index = index;
+            kept.shown.clone()
+        } else {
             let shown = Arc::new(overlay_tab(tab, wk));
-            cache.0.insert(tab.id.clone(), Overlaid { source: tab.clone(), page: wk.clone(), shown: shown.clone() });
+            cache.0.insert(tab.id.clone(), Overlaid { index, source: tab.clone(), page: wk.clone(), shown: shown.clone() });
             shown
-        })
-        .collect();
-    cache.0.retain(|id, _| pages.contains_key(id));
-    changed.then(|| Snapshot { tabs, ..snapshot.clone() })
+        };
+        result.get_or_insert_with(|| snapshot.clone()).tabs[index] = shown;
+    }
+    // A transferred tab can remain in the shared pages even after this
+    // window no longer shows it.
+    cache.0.retain(|id, entry| pages.contains_key(id) && snapshot.tabs.get(entry.index).is_some_and(|tab| &tab.id == id));
+    result
 }
 
 /// A short, stable key for an icon's data URL.
@@ -317,8 +322,10 @@ pub fn engine_overlay(wk: Option<&WebKitTab>) -> Option<(&str, &str)> {
     if wk.deferred && wk.base.is_none() {
         return None;
     }
-    let lower = wk.url.get(..8).unwrap_or(&wk.url).to_ascii_lowercase();
-    (lower.starts_with("https://") || lower.starts_with("http://")).then_some((wk.url.as_str(), wk.title.as_str()))
+    let url = wk.url.as_str();
+    (url.get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+        || url.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://")))
+    .then_some((url, wk.title.as_str()))
 }
 
 #[cfg(test)]
@@ -487,6 +494,16 @@ mod tests {
         assert!(Arc::ptr_eq(&first.tabs[1], &second.tabs[1]));
         let renamed = HashMap::from([("b".to_owned(), Arc::new(WebKitTab { title: "New".into(), ..wk() }))]);
         assert!(!Arc::ptr_eq(&overlay_snapshot(&snapshot, &renamed, &mut cache).unwrap().tabs[1], &first.tabs[1]));
+        let mut reordered = snapshot.clone();
+        reordered.tabs.reverse();
+        assert!(overlay_snapshot(&reordered, &pages, &mut cache).is_some());
+        assert_eq!(cache.0.len(), 1);
+        reordered.tabs.remove(0);
+        assert!(overlay_snapshot(&reordered, &pages, &mut cache).is_none());
+        assert!(cache.0.is_empty());
+        assert!(overlay_snapshot(&snapshot, &pages, &mut cache).is_some());
+        assert!(overlay_snapshot(&snapshot, &HashMap::new(), &mut cache).is_none());
+        assert!(cache.0.is_empty());
     }
 
     #[test]

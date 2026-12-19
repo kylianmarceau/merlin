@@ -41,7 +41,7 @@ struct WebKit {
     pages: Pages,
     windows: HashMap<String, WeakEntity<WindowModel>>,
     /// What Chromium was last told each WebKit tab shows, and its window.
-    told: HashMap<String, (String, String)>,
+    told: HashMap<String, (String, String, String)>,
     /// Restored tabs whose WebKit page now loads in Chromium.
     declined: HashSet<String>,
     pending_sleep: HashSet<String>,
@@ -53,10 +53,6 @@ struct WebKit {
 }
 
 impl Global for WebKit {}
-
-fn pages(cx: &App) -> HashMap<String, Arc<WebKitTab>> {
-    cx.try_global::<WebKit>().map(|w| w.pages.borrow().clone()).unwrap_or_default()
-}
 
 /// The tab's WebKit record, if it shows WebKit.
 pub fn tab(tab_id: &str, cx: &App) -> Option<Arc<WebKitTab>> {
@@ -120,7 +116,11 @@ fn webkit_data(snapshot: &Snapshot) -> String {
 }
 
 fn set(tab_id: &str, record: WebKitTab, cx: &mut App) {
-    cx.global::<WebKit>().pages.borrow_mut().insert(tab_id.to_owned(), Arc::new(record));
+    let pages = &cx.global::<WebKit>().pages;
+    if pages.borrow().get(tab_id).is_some_and(|old| **old == record) {
+        return;
+    }
+    pages.borrow_mut().insert(tab_id.to_owned(), Arc::new(record));
     changed(cx);
 }
 
@@ -159,9 +159,9 @@ fn changed(cx: &mut App) {
 
 /// WebKit's icons, under the favicon keys its tabs show.
 fn show_icons(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
-    let window_id = model.window_id().to_owned();
-    for wk in pages(cx).values() {
-        if wk.window_id != window_id {
+    let pages = cx.global::<WebKit>().pages.clone();
+    for wk in pages.borrow().values() {
+        if wk.window_id != model.window_id() {
             continue;
         }
         if let (Some(key), Some(icon)) = (&wk.favicon_key, &wk.favicon)
@@ -176,23 +176,24 @@ fn show_icons(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
 /// browserctl and session restore use WebKit's page rather than its own
 /// hidden one; and when a tab shows Chromium's page again.
 fn tell_chromium(cx: &mut App) {
-    let all = pages(cx);
     let mut calls: Vec<(String, String, Option<EngineOverlay>)> = Vec::new();
     {
         let state = cx.global_mut::<WebKit>();
-        for (tab_id, wk) in &all {
+        let all = state.pages.borrow();
+        for (tab_id, wk) in all.iter() {
             let Some((url, title)) = engine_overlay(Some(wk)) else { continue };
-            let key = format!("{url}\n{title}\n{}", wk.window_id);
-            if state.told.get(tab_id).is_some_and(|(told, _)| *told == key) || !state.windows.contains_key(&wk.window_id) {
+            if state.told.get(tab_id).is_some_and(|(u, t, w)| u == url && t == title && *w == wk.window_id)
+                || !state.windows.contains_key(&wk.window_id)
+            {
                 continue;
             }
-            state.told.insert(tab_id.clone(), (key, wk.window_id.clone()));
+            state.told.insert(tab_id.clone(), (url.to_owned(), title.to_owned(), wk.window_id.clone()));
             let overlay = EngineOverlay { engine: "webkit".to_owned(), url: url.to_owned(), title: title.to_owned() };
             calls.push((wk.window_id.clone(), tab_id.clone(), Some(overlay)));
         }
         let gone: Vec<String> = state.told.keys().filter(|id| !all.contains_key(*id)).cloned().collect();
         for tab_id in gone {
-            if let Some((_, window_id)) = state.told.remove(&tab_id) {
+            if let Some((_, _, window_id)) = state.told.remove(&tab_id) {
                 calls.push((window_id, tab_id, None));
             }
         }
@@ -435,30 +436,27 @@ fn recheck_later(cx: &mut App) {
 
 /// Closes the pages of tabs no window has any more.
 fn prune_later(cx: &mut App) {
-    if std::mem::replace(&mut cx.global_mut::<WebKit>().prune_queued, true) {
+    if cx.global::<WebKit>().pages.borrow().is_empty() || std::mem::replace(&mut cx.global_mut::<WebKit>().prune_queued, true) {
         return;
     }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(CLOSED_TAB_GRACE).await;
         cx.update(|cx| {
             cx.global_mut::<WebKit>().prune_queued = false;
-            let windows: Vec<Entity<WindowModel>> =
-                cx.global::<WebKit>().windows.values().filter_map(WeakEntity::upgrade).collect();
-            let open: HashSet<String> = windows
-                .iter()
-                .flat_map(|m| {
-                    m.read(cx)
-                        .state()
-                        .engine_snapshot
-                        .iter()
-                        .flat_map(|s| s.tabs.iter().map(|t| t.id.clone()))
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            for tab_id in pages(cx).keys() {
-                if !open.contains(tab_id) {
-                    remove(tab_id, cx);
+            let state = cx.global::<WebKit>();
+            let mut orphaned: HashSet<String> = state.pages.borrow().keys().cloned().collect();
+            for model in state.windows.values().filter_map(WeakEntity::upgrade) {
+                if orphaned.is_empty() {
+                    break;
                 }
+                if let Some(snapshot) = &model.read(cx).state().engine_snapshot {
+                    for tab in &snapshot.tabs {
+                        orphaned.remove(&tab.id);
+                    }
+                }
+            }
+            for tab_id in orphaned {
+                remove(&tab_id, cx);
             }
         });
     })
