@@ -416,6 +416,9 @@ fn every_call_and_request_in_the_vocabulary_has_a_variant() {
     let mut calls = method::CALLS.to_vec();
     calls.sort_unstable();
     let mut requests = method::REQUESTS.to_vec();
+    // Both the full-list and paged requests use downloads.list. Check the
+    // exact multiplicity so accidental aliases elsewhere still fail.
+    requests.push("downloads.list");
     requests.sort_unstable();
     assert_eq!(section("pub enum Call {", "\n}\n"), calls);
     assert_eq!(section("pub enum Request {", "\n}\n"), requests);
