@@ -84,16 +84,22 @@ Bundle Build(Bundle bundle) {
   if (!LoadSourceTexts(bundle.sources, bundle.lists_path))
     return bundle;
   bundle = IdentifyBundle(std::move(bundle));
-  auto engine = ffi::build_generation(Sources(bundle.sources), bundle.resources,
-                                      Bytes(Identity(bundle.key)));
-  if (engine->valid()) {
-    auto bytes = engine->serialize();
-    bundle.cache.assign(reinterpret_cast<const char*>(bytes.data()),
-                        bytes.size());
-    SaveBundleCache(bundle);
+  // Drop the builder and Rust serialization buffer before allocating the
+  // lists and engine file buffers. Only the serialized copy crosses threads.
+  bool valid;
+  {
+    auto engine = ffi::build_generation(
+        Sources(bundle.sources), bundle.resources, Bytes(Identity(bundle.key)));
+    valid = engine->valid();
+    if (valid) {
+      auto bytes = engine->serialize();
+      bundle.cache.assign(reinterpret_cast<const char*>(bytes.data()),
+                          bytes.size());
+    }
   }
-  // List text is only needed to build. Release it here, along with the live
-  // engine; only the serialized bytes move to the owner sequence.
+  if (valid)
+    SaveBundleCache(bundle);
+  // Release list text before moving the bundle to the owner sequence.
   for (auto* sources : {&bundle.sources, &bundle.bundled_sources}) {
     for (auto& source : *sources) {
       source.text = std::string();

@@ -298,7 +298,11 @@ void Updater::Downloaded(std::optional<std::string> body) {
     Finish(false, "Could not refresh lists; previous rules retained");
     return;
   }
-  Source source = candidate_->sources[index_];
+  // The worker needs the previous list text for validation. Transfer it
+  // instead of copying potentially megabytes on UI. Validated() still needs
+  // the old digest, and replaces the slot before advancing to the next URL.
+  Source source = std::move(candidate_->sources[index_]);
+  candidate_->sources[index_].digest = source.digest;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::TaskPriority::BEST_EFFORT},
       base::BindOnce(&Validate, std::move(source), std::move(*body)),
