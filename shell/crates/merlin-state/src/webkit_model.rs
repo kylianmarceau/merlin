@@ -50,6 +50,12 @@ pub struct WebKitTab {
 /// Both menus and pressure events spare live views and protected tabs. Each
 /// engine checks its own media, forms and capture state again at discard.
 pub fn can_sleep_tab(tab: &Tab, active_id: Option<&str>) -> bool {
+    can_sleep_page(tab, active_id, &tab.url, tab.loading)
+}
+
+/// Check the actual page's navigation state with the owning tab's guards.
+/// Chromium can have a different page behind a live WebKit view.
+pub fn can_sleep_page(tab: &Tab, active_id: Option<&str>, url: &str, loading: bool) -> bool {
     Some(tab.id.as_str()) != active_id
         && tab.shared_from.is_none()
         && tab.split.is_none()
@@ -58,8 +64,8 @@ pub fn can_sleep_tab(tab: &Tab, active_id: Option<&str>) -> bool {
         && tab.discarded != Some(true)
         && !tab.audible
         && !tab.media.as_ref().is_some_and(|media| media.playing)
-        && !tab.loading
-        && site_of(&tab.url).is_some()
+        && !loading
+        && site_of(url).is_some()
 }
 
 /// How long Chromium has to settle on the site before the shell asks again.
@@ -593,6 +599,11 @@ mod tests {
         let live = with("https://example.com/", |t| t.keep_awake = Some(false));
         assert!(can_sleep_tab(&live, Some("other")));
         assert!(!can_sleep_tab(&live, Some(&live.id)));
+        assert!(!can_sleep_page(&live, Some("other"), "about:blank", false));
+        assert!(!can_sleep_page(&live, Some("other"), "https://example.com/", true));
+        let hidden = Tab { url: "about:blank".into(), loading: true, ..live.clone() };
+        assert!(can_sleep_page(&hidden, Some("other"), "https://example.com/", false));
+        assert!(!can_sleep_page(&hidden, Some(&live.id), "https://example.com/", false));
         let changes: [fn(&mut Tab); 10] = [
             |t| t.pinned = true,
             |t| t.split = Some("group".into()),

@@ -18,7 +18,7 @@ use merlin_protocol::{Request, Snapshot};
 use merlin_state::engines::{PageEngine, engine_for_sites, site_of};
 use merlin_state::private_site_prefs::{private_session, site_engines};
 use merlin_state::webkit_model::{
-    LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_tab, decide_visible, engine_overlay,
+    LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_page, decide_visible, engine_overlay,
     icon_key, overlay_snapshot,
 };
 
@@ -463,25 +463,27 @@ fn prune_later(cx: &mut App) {
     .detach();
 }
 
-/// Puts a background WebKit tab's page to sleep, when nothing plays in it.
-fn sleep_tab(tab_id: &str, cx: &mut App, done: impl FnOnce(bool, &mut App) + 'static) {
-    let Some(wk) = tab(tab_id, cx) else { return done(false, cx) };
-    let Some(model) = cx.global::<WebKit>().windows.get(&wk.window_id).and_then(WeakEntity::upgrade) else {
-        return done(false, cx);
-    };
-    let Some(snapshot) = model.read(cx).state().engine_snapshot.clone() else { return done(false, cx) };
-    let Some(chromium) = snapshot.tabs.iter().find(|t| t.id == tab_id) else { return done(false, cx) };
-    let mut shown = (**chromium).clone();
-    shown.url = wk.url.clone();
-    shown.loading = wk.loading;
-    if wk.base.is_none()
-        || wk.deferred
-        || wk.asleep
-        || cx.global::<WebKit>().pending_sleep.contains(tab_id)
-        || !can_sleep_tab(&shown, snapshot.active_tab_id.as_deref())
-    {
-        return done(false, cx);
+/// Recheck guards just before asking WebKit, since another page may have
+/// taken time to answer. Ineligible tabs do not start an asynchronous check.
+fn sleep_target(tab_id: &str, cx: &App) -> Option<(Entity<WindowModel>, Arc<WebKitTab>)> {
+    let wk = tab(tab_id, cx)?;
+    let state = cx.global::<WebKit>();
+    if wk.base.is_none() || wk.deferred || wk.asleep || state.pending_sleep.contains(tab_id) {
+        return None;
     }
+    let model = state.windows.get(&wk.window_id)?.upgrade()?;
+    let snapshot = model.read(cx).state().engine_snapshot.as_ref()?;
+    let chromium = snapshot.tabs.iter().find(|t| t.id == tab_id)?;
+    can_sleep_page(chromium, snapshot.active_tab_id.as_deref(), &wk.url, wk.loading).then_some((model, wk))
+}
+
+/// Puts a background WebKit tab's page to sleep, when nothing plays in it.
+fn sleep_tab(
+    tab_id: &str,
+    (model, wk): (Entity<WindowModel>, Arc<WebKitTab>),
+    cx: &mut App,
+    done: impl FnOnce(bool, &mut App) + 'static,
+) {
     cx.global_mut::<WebKit>().pending_sleep.insert(tab_id.to_owned());
     let id = tab_id.to_owned();
     native::sleep(tab_id, &wk.url, move |slept| {
@@ -507,36 +509,49 @@ fn sleep_tab(tab_id: &str, cx: &mut App, done: impl FnOnce(bool, &mut App) + 'st
 /// Under memory pressure, Memory Saver puts background WebKit pages to
 /// sleep: one, or three when it is critical.
 fn trim(critical: bool, cx: &mut App) {
-    let windows: Vec<Entity<WindowModel>> = cx.global::<WebKit>().windows.values().filter_map(WeakEntity::upgrade).collect();
-    let mut candidates = Vec::new();
-    for model in &windows {
-        let Some(snapshot) = model.read(cx).state().engine_snapshot.clone() else { continue };
-        candidates
-            .extend(snapshot.tabs.iter().filter(|t| t.shared_from.is_none() && tab(&t.id, cx).is_some()).map(|t| t.id.clone()));
-    }
-    let Some(model) = windows.first() else { return };
-    if candidates.is_empty() || std::mem::replace(&mut cx.global_mut::<WebKit>().trimming, true) {
+    let state = cx.global::<WebKit>();
+    if state.trimming || state.pages.borrow().is_empty() {
         return;
     }
+    let mut candidates = Vec::new();
+    let mut first = None;
+    {
+        let pages = state.pages.borrow();
+        for model in state.windows.values().filter_map(WeakEntity::upgrade) {
+            first.get_or_insert_with(|| model.clone());
+            let Some(snapshot) = &model.read(cx).state().engine_snapshot else { continue };
+            candidates.extend(
+                snapshot.tabs.iter().filter(|t| t.shared_from.is_none() && pages.contains_key(&t.id)).map(|t| t.id.clone()),
+            );
+        }
+    }
+    let Some(model) = first else { return };
+    if candidates.is_empty() {
+        return;
+    }
+    cx.global_mut::<WebKit>().trimming = true;
     // Memory Saver is Chromium's setting.
     let answer = model.read(cx).engine().clone().request(&Request::SettingsGet {}, cx);
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok(Answer::Preferences(p)) if p.memory_saver => trim_next(candidates, if critical { 3 } else { 1 }, cx),
+            Ok(Answer::Preferences(p)) if p.memory_saver => trim_next(candidates.into_iter(), if critical { 3 } else { 1 }, cx),
             _ => cx.global_mut::<WebKit>().trimming = false,
         });
     })
     .detach();
 }
 
-fn trim_next(mut candidates: Vec<String>, remaining: usize, cx: &mut App) {
-    if remaining == 0 || candidates.is_empty() {
-        cx.global_mut::<WebKit>().trimming = false;
-        return;
+fn trim_next(mut candidates: std::vec::IntoIter<String>, remaining: usize, cx: &mut App) {
+    if remaining != 0 {
+        while let Some(next) = candidates.next() {
+            let Some(target) = sleep_target(&next, cx) else { continue };
+            return sleep_tab(&next, target, cx, move |slept, cx| {
+                trim_next(candidates, if slept { remaining - 1 } else { remaining }, cx)
+            });
+        }
     }
-    let next = candidates.remove(0);
-    sleep_tab(&next, cx, move |slept, cx| trim_next(candidates, if slept { remaining - 1 } else { remaining }, cx));
+    cx.global_mut::<WebKit>().trimming = false;
 }
 
 /// A WebKit event's body (`pageState`, `openTab` and the rest).
@@ -792,13 +807,17 @@ pub fn sleep_from_menu(tab_id: &str, cx: &mut App) -> bool {
     let tab_id = tab_id.to_owned();
     // After this update: the rules read the window's model.
     cx.defer(move |cx| {
-        sleep_tab(&tab_id, cx, move |slept, cx| {
+        let done = move |slept: bool, cx: &mut App| {
             if !slept {
                 let _ = with_window(&window_id, cx, |model, cx| {
                     model.show_message("This tab is in use or has protected content.", false, cx);
                 });
             }
-        });
+        };
+        match sleep_target(&tab_id, cx) {
+            Some(target) => sleep_tab(&tab_id, target, cx, done),
+            None => done(false, cx),
+        }
     });
     true
 }
