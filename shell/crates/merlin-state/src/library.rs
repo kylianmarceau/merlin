@@ -9,22 +9,11 @@ use merlin_protocol::{BookmarkItem, Download, HistoryItem};
 /// How close two visits must be to read as one: a redirect, or a reload.
 const SAME_VISIT_MS: f64 = 30.0 * 60.0 * 1000.0;
 
-/// History with repeats folded: a visit right after one to the same page
-/// (the same address, or a redirect that kept its title on the same site)
-/// shows once, as its newest visit. Items come newest first; `time` is in
-/// milliseconds.
-pub fn fold_repeats(items: &[HistoryItem]) -> Vec<HistoryItem> {
-    let mut out: Vec<HistoryItem> = Vec::new();
-    for item in items {
-        let same = out.last().is_some_and(|last| {
-            (last.time - item.time).abs() <= SAME_VISIT_MS
-                && (last.url == item.url || (!item.title.is_empty() && last.title == item.title && last.domain == item.domain))
-        });
-        if !same {
-            out.push(item.clone());
-        }
-    }
-    out
+/// A reload or redirect folds into the newest visit that was displayed.
+/// The same rule applies across the boundary between two history pages.
+pub fn repeats_visit(last: &HistoryItem, item: &HistoryItem) -> bool {
+    (last.time - item.time).abs() <= SAME_VISIT_MS
+        && (last.url == item.url || (!item.title.is_empty() && last.title == item.title && last.domain == item.domain))
 }
 
 /// A day's heading: Today, Yesterday, or the long date. `day` and the
@@ -166,7 +155,12 @@ mod tests {
             visit("https://example.com/c", "", 49.0),
             visit("https://example.com/d", "", 48.0),
         ];
-        let folded = fold_repeats(&items);
+        let mut folded: Vec<&HistoryItem> = Vec::new();
+        for item in &items {
+            if !folded.last().is_some_and(|last| repeats_visit(last, item)) {
+                folded.push(item);
+            }
+        }
         let urls: Vec<_> = folded.iter().map(|i| i.url.as_str()).collect();
         assert_eq!(urls, ["https://example.com/b", "https://example.com/b", "https://example.com/c", "https://example.com/d"]);
     }

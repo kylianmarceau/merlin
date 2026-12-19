@@ -13,8 +13,8 @@ use gpui::{
 use merlin_protocol::validate::Answer;
 use merlin_protocol::{BookmarkItem, BookmarkView, HistoryItem, Request};
 use merlin_state::library::{
-    BookmarkAction, DOWNLOAD_PAGE, DownloadPages, bookmark_detail, bookmark_name, bookmark_row_actions, day_label, fold_repeats,
-    move_target, visits,
+    BookmarkAction, DOWNLOAD_PAGE, DownloadPages, bookmark_detail, bookmark_name, bookmark_row_actions, day_label, move_target,
+    repeats_visit, visits,
 };
 use merlin_state::store::Panel;
 use merlin_theme::Role;
@@ -75,6 +75,9 @@ enum Editing {
 pub struct LibraryData {
     history_text: String,
     history: Vec<HistoryItem>,
+    history_rows: Vec<HistoryRow>,
+    history_list: Rows,
+    last_heading: Option<usize>,
     history_done: bool,
     history_loading: bool,
     history_error: Option<String>,
@@ -82,10 +85,11 @@ pub struct LibraryData {
     generation: u64,
 
     folder_id: Option<String>,
-    folder: Option<BookmarkView>,
+    folder: Option<Rc<BookmarkView>>,
+    bookmark_list: Rows,
     folder_error: Option<String>,
     bookmark_text: String,
-    results: Option<BookmarkView>,
+    results: Option<Rc<BookmarkView>>,
     search_error: Option<String>,
     editing: Option<Editing>,
     busy: bool,
@@ -123,6 +127,41 @@ impl std::fmt::Debug for Library {
 
 type Data = Entity<LibraryData>;
 
+enum HistoryRow {
+    Day { key: String, long: String, count: usize },
+    Visit { index: usize, time: String },
+}
+
+impl LibraryData {
+    /// Index only the new visits. Keep the original data so deleting one URL
+    /// can reveal visits previously folded under it as redirects.
+    fn index_history(&mut self, start: usize) {
+        if start == 0 {
+            self.history_rows.clear();
+            self.last_heading = None;
+        }
+        let mut dates = merlin_macos::dates::HistoryDates::default();
+        for (index, item) in self.history.iter().enumerate().skip(start) {
+            if let Some(HistoryRow::Visit { index: last, .. }) = self.history_rows.last()
+                && repeats_visit(&self.history[*last], item)
+            {
+                continue;
+            }
+            let key = dates.day_key(item.time);
+            if let Some(HistoryRow::Day { key: current, count, .. }) =
+                self.last_heading.and_then(|i| self.history_rows.get_mut(i))
+                && *current == key
+            {
+                *count += 1;
+            } else {
+                self.last_heading = Some(self.history_rows.len());
+                self.history_rows.push(HistoryRow::Day { key, long: dates.long_day(item.time), count: 1 });
+            }
+            self.history_rows.push(HistoryRow::Visit { index, time: dates.time_of_day(item.time) });
+        }
+    }
+}
+
 /// Reads a page of history: the newest, or the one older than `before`.
 fn load_history(data: &Data, model: &Entity<WindowModel>, before: Option<f64>, cx: &mut App) {
     let (text, mine) = data.update(cx, |d, cx| {
@@ -145,9 +184,13 @@ fn load_history(data: &Data, model: &Entity<WindowModel>, before: Option<f64>, c
             match answer {
                 Ok(Answer::History(page)) => {
                     if before.is_some() {
+                        let start = d.history.len();
                         d.history.extend(page.items);
+                        d.index_history(start);
                     } else {
                         d.history = page.items;
+                        d.history_list = Rows::default();
+                        d.index_history(0);
                     }
                     d.history_done = page.done;
                     d.history_error = None;
@@ -168,7 +211,10 @@ fn remove_history(data: &Data, model: &Entity<WindowModel>, url: String, cx: &mu
         let answer = answer.await;
         data.update(cx, |d, cx| {
             match answer {
-                Ok(_) => d.history.retain(|i| i.url != url),
+                Ok(_) => {
+                    d.history.retain(|i| i.url != url);
+                    d.index_history(0);
+                }
                 Err(error) => d.history_error = Some(error.0),
             }
             cx.notify();
@@ -190,7 +236,7 @@ fn refresh_bookmarks(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
             }
             match answer {
                 Ok(Answer::Bookmarks(view)) => {
-                    d.folder = Some(view);
+                    d.folder = Some(Rc::new(view));
                     d.folder_error = None;
                 }
                 Ok(other) => d.folder_error = Some(format!("bookmarks.folder answered {other:?}")),
@@ -223,7 +269,7 @@ fn search_bookmarks(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
             }
             match answer {
                 Ok(Answer::Bookmarks(view)) => {
-                    d.results = Some(view);
+                    d.results = Some(Rc::new(view));
                     d.search_error = None;
                 }
                 Ok(other) => d.search_error = Some(format!("bookmarks.search answered {other:?}")),
@@ -485,31 +531,27 @@ impl Library {
     fn history<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
         let theme = theme(cx);
         let data = self.data.clone();
-        let (items, done, loading, error, query) = {
+        let (count, done, loading, error, query, before) = {
             let d = data.read(cx);
-            (fold_repeats(&d.history), d.history_done, d.history_loading, d.history_error.clone(), d.history_text.clone())
+            (
+                d.history_rows.len(),
+                d.history_done,
+                d.history_loading,
+                d.history_error.clone(),
+                d.history_text.clone(),
+                d.history.last().map(|i| i.time),
+            )
         };
-        let mut dates = merlin_macos::dates::HistoryDates::default();
-        let today = dates.day_key(now_ms());
-        let yesterday = dates.day_key(now_ms() - 86_400_000.0);
-        let mut days: Vec<(String, Vec<&HistoryItem>)> = Vec::new();
-        for item in &items {
-            let day = dates.day_key(item.time);
-            match days.last_mut() {
-                Some((key, list)) if *key == day => list.push(item),
-                _ => days.push((day, vec![item])),
-            }
-        }
         let mut list: Vec<AnyElement> = Vec::new();
         if let Some(error) = error.clone() {
-            if items.is_empty() && !loading {
+            if count == 0 && !loading {
                 let (retry, retry_model) = (data.clone(), model.clone());
                 list.push(load_failed("history", error, move |cx| load_history(&retry, &retry_model, None, cx), window, cx));
-            } else if !items.is_empty() {
+            } else if count > 0 {
                 list.push(notice("history-error", NoticeTone::Error, error, window, cx).into_any_element());
             }
         }
-        if !loading && items.is_empty() && error.is_none() {
+        if !loading && count == 0 && error.is_none() {
             let (title, detail) = if query.is_empty() {
                 ("No history yet", "Pages you visit appear here.")
             } else {
@@ -517,70 +559,60 @@ impl Library {
             };
             list.push(empty_state("clock", title, Some(detail.into()), None, window, cx).into_any_element());
         }
-        for (day, visits_of_day) in &days {
-            let long = dates.long_day(visits_of_day[0].time);
-            list.push(
+        let footer = loading || (!done && count > 0);
+        let rows = data.update(cx, |d, _| d.history_list.state(count + usize::from(footer)));
+        let row_model = model.clone();
+        let mut dates = merlin_macos::dates::HistoryDates::default();
+        let scroll = gpui::list(rows, move |index, window, cx| match data.read(cx).history_rows.get(index) {
+            Some(HistoryRow::Day { key, long, count }) => {
+                let today = dates.day_key(now_ms());
+                let yesterday = dates.day_key(now_ms() - 86_400_000.0);
                 div()
                     .flex()
                     .flex_row()
                     .px(pt(space::SM))
                     .pt(pt(space::MD))
                     .pb(pt(space::XS))
-                    .child(div().flex_1().child(text(
-                        day_label(day, &today, &yesterday, &long),
-                        TextVariant::Group,
-                        None,
-                        &theme,
-                    )))
-                    .child(text(visits(visits_of_day.len()), TextVariant::Caption, Some(Role::TextTertiary), &theme))
-                    .into_any_element(),
-            );
-            for item in visits_of_day {
-                list.push(self.history_row(model, item, dates.time_of_day(item.time), window, cx));
+                    .child(div().flex_1().child(text(day_label(key, &today, &yesterday, long), TextVariant::Group, None, &theme)))
+                    .child(text(visits(*count), TextVariant::Caption, Some(Role::TextTertiary), &theme))
+                    .into_any_element()
             }
-            list.push(div().h(pt(space::SM)).into_any_element());
-        }
-        if loading {
-            list.push(div().flex().justify_center().p(pt(space::MD)).child(spinner("history-loading", false)).into_any_element());
-        } else if !done && !items.is_empty() {
-            let before = items.last().map(|i| i.time);
-            let (more, more_model) = (data.clone(), model.clone());
-            list.push(
+            Some(HistoryRow::Visit { index, time }) => {
+                let item = data.read(cx).history[*index].clone();
+                Self::history_row(&data, &row_model, &item, time.clone(), window, cx)
+            }
+            None if loading => {
+                div().flex().justify_center().p(pt(space::MD)).child(spinner("history-loading", false)).into_any_element()
+            }
+            None => {
+                let (more, more_model) = (data.clone(), row_model.clone());
                 Button::new("history-older", "Show Older")
                     .variant(ButtonVariant::Ghost)
                     .on_click(move |_, _, cx| load_history(&more, &more_model, before, cx))
-                    .into_any_element(),
-            );
-        }
+                    .into_any_element()
+            }
+        })
+        .size_full()
+        .px(pt(space::MD))
+        .pb(pt(space::XL));
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(header(&self.history_field, None))
-            .child(
-                div()
-                    .id("library-history")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(pt(space::MD))
-                    .pb(pt(space::XL))
-                    .flex()
-                    .flex_col()
-                    .gap(pt(geometry::HAIRLINE))
-                    .children(list),
-            )
+            .children(list)
+            .child(div().id("library-history").flex_1().min_h_0().child(scroll))
             .into_any_element()
     }
 
     /// A visit: when, what and where, with a remove button on hover.
-    fn history_row<T>(
-        &self,
+    fn history_row(
+        data: &Data,
         model: &Entity<WindowModel>,
         item: &HistoryItem,
         time: String,
         window: &mut Window,
-        cx: &mut Context<T>,
+        cx: &mut App,
     ) -> AnyElement {
         let theme = theme(cx);
         let id = gpui::ElementId::Name(format!("history-{}-{}", item.url, item.time).into());
@@ -588,7 +620,7 @@ impl Library {
         let hovered = interaction.hovered(cx);
         let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
         let (open_model, url) = (model.clone(), item.url.clone());
-        let (data, remove_model, remove_url) = (self.data.clone(), model.clone(), item.url.clone());
+        let (data, remove_model, remove_url) = (data.clone(), model.clone(), item.url.clone());
         let row = div()
             .id(id)
             .flex()
@@ -699,7 +731,10 @@ impl Library {
                         .size(ButtonSize::Small)
                         .disabled(i == last)
                         .on_click(move |_, _, cx| {
-                            go.update(cx, |d, _| d.folder_id = id.clone());
+                            go.update(cx, |d, _| {
+                                d.folder_id = id.clone();
+                                d.bookmark_list = Rows::default();
+                            });
                             refresh_bookmarks(&go, &go_model, cx);
                         }),
                 );
@@ -735,37 +770,24 @@ impl Library {
             ),
             _ => {}
         }
-        if let Some(view) = &view {
+        let scroll = view.map(|view| {
             let count = view.items.len();
-            for (index, item) in view.items.iter().enumerate() {
-                list.push(self.bookmark_row(model, view, item, index, count, searching, window, cx));
-            }
-        }
-        div()
+            let rows = data.update(cx, |d, _| d.bookmark_list.state(count));
+            let row_model = model.clone();
+            let scroll = gpui::list(rows, move |index, window, cx| {
+                Self::bookmark_row(&data, &row_model, &view, &view.items[index], index, count, searching, window, cx)
+            })
             .size_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .children(crumbs)
-            .child(
-                div()
-                    .id("library-bookmarks")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(pt(space::MD))
-                    .pb(pt(space::XL))
-                    .flex()
-                    .flex_col()
-                    .gap(pt(geometry::HAIRLINE))
-                    .children(list),
-            )
-            .into_any_element()
+            .px(pt(space::MD))
+            .pb(pt(space::XL));
+            div().id("library-bookmarks").flex_1().min_h_0().child(scroll)
+        });
+        div().size_full().flex().flex_col().child(header).children(crumbs).children(list).children(scroll).into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn bookmark_row<T>(
-        &self,
+    fn bookmark_row(
+        data: &Data,
         model: &Entity<WindowModel>,
         view: &BookmarkView,
         item: &BookmarkItem,
@@ -773,10 +795,9 @@ impl Library {
         count: usize,
         searching: bool,
         window: &mut Window,
-        cx: &mut Context<T>,
+        cx: &mut App,
     ) -> AnyElement {
         let theme = theme(cx);
-        let data = self.data.clone();
         let run = |action: BookmarkAction| -> RunAction {
             let (data, model, item, parent) = (data.clone(), model.clone(), item.clone(), view.folder_id.clone());
             Rc::new(move |_, cx| match action {
@@ -855,6 +876,7 @@ impl Library {
                 if item_.folder {
                     open.update(cx, |d, _| {
                         d.folder_id = Some(item_.id.clone());
+                        d.bookmark_list = Rows::default();
                         d.bookmark_text.clear();
                     });
                     refresh_bookmarks(&open, &open_model, cx);
@@ -1090,7 +1112,10 @@ impl Library {
                     load_downloads(&data, &model, false, cx);
                 }
                 SearchField::Bookmarks => {
-                    data.update(cx, |d, _| d.bookmark_text = typed);
+                    data.update(cx, |d, _| {
+                        d.bookmark_text = typed;
+                        d.bookmark_list = Rows::default();
+                    });
                     search_bookmarks(&data, &model, cx);
                 }
             });
