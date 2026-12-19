@@ -7,6 +7,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/strings/string_util.h"
 #include "base/supports_user_data.h"
+#include "chrome/browser/ui/modal_browser/merlin_deferred_tab.h"
 #include "components/sessions/content/content_serialized_navigation_driver.h"
 #include "components/sessions/content/extended_info_handler.h"
 #include "content/public/browser/navigation_controller.h"
@@ -43,6 +44,21 @@ content::NavigationEntry* CurrentEntry(content::WebContents* contents) {
   content::NavigationEntry* entry = controller.GetLastCommittedEntry();
   return entry ? entry : controller.GetVisibleEntry();
 }
+
+class DeferredTabSessionHandler : public sessions::ExtendedInfoHandler {
+ public:
+  std::string GetExtendedInfo(content::NavigationEntry* entry) const override {
+    return IsDeferredEntry(entry) ? "1" : "";
+  }
+
+  void RestoreExtendedInfo(const std::string& info,
+                           content::NavigationEntry* entry) override {
+    if (info == "1") {
+      entry->SetUserData(kDeferredTabKey,
+                         std::make_unique<base::SupportsUserData::Data>());
+    }
+  }
+};
 
 class SpaceSessionHandler : public sessions::ExtendedInfoHandler {
  public:
@@ -149,9 +165,11 @@ void RegisterTabSpaceSessionData() {
     return;
   }
   registered = true;
-  sessions::ContentSerializedNavigationDriver::GetInstance()
-      ->RegisterExtendedInfoHandler(kSessionKey,
-                                    std::make_unique<SpaceSessionHandler>());
+  auto* driver = sessions::ContentSerializedNavigationDriver::GetInstance();
+  driver->RegisterExtendedInfoHandler(kSessionKey,
+                                      std::make_unique<SpaceSessionHandler>());
+  driver->RegisterExtendedInfoHandler(
+      kDeferredTabKey, std::make_unique<DeferredTabSessionHandler>());
 }
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(TabSpace);

@@ -144,6 +144,11 @@ source_set("shell_headers") {
   public_deps = [ "//base", "//chrome/browser/ui:browser_window_deleter", "//components/permissions", "//content/public/browser", "//components/tabs:public", "//chrome/browser/ui/browser_window", "//ui/gfx:native_ui_types" ]
 }
 
+source_set("deferred_tab") {
+  sources = [ "merlin_deferred_tab.h" ]
+  public_deps = [ "//content/public/browser" ]
+}
+
 source_set("modal_browser") {
   sources = [
     "browserctl_server.cc",
@@ -224,6 +229,7 @@ source_set("modal_browser") {
     "//ui/views",
   ]
   deps = [
+    ":deferred_tab",
     "//base:i18n",
     "//base/version_info",
     "//components/viz/common",

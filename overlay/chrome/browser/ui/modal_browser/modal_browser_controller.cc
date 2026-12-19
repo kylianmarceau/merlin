@@ -47,6 +47,7 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/modal_browser/browserctl_server.h"
 #include "chrome/browser/ui/modal_browser/external_editor.h"
+#include "chrome/browser/ui/modal_browser/merlin_deferred_tab.h"
 #include "chrome/browser/ui/modal_browser/merlin_downloads.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/ui/modal_browser/merlin_peek.h"
@@ -131,10 +132,6 @@ namespace modal_browser {
 DEFINE_USER_DATA(ModalBrowserController);
 
 namespace {
-
-// Only tabs created below are deferred. Other entries that need a reload
-// (discards or session restores) keep their own engine routing.
-constexpr char kDeferredTabKey[] = "merlin_deferred_tab";
 
 // browserctl shell-call drives the React shell's own API for end-to-end
 // tests (tests/e2e). Only an instance started for testing, with a throwaway
@@ -1832,6 +1829,7 @@ content::WebContents* AddDeferredTab(BrowserWindowInterface* browser,
   if (auto* restored = contents->GetController().GetLastCommittedEntry()) {
     restored->SetUserData(kDeferredTabKey,
                           std::make_unique<base::SupportsUserData::Data>());
+    contents->GetController().NotifyEntryChanged(restored);
   }
   // Give the unloaded tab its icon from the favicon database.
   if (auto* driver = favicon::ContentFaviconDriver::FromWebContents(contents)) {
@@ -1845,8 +1843,7 @@ bool IsDeferredTab(content::WebContents* contents) {
   if (!controller.NeedsReload()) {
     return false;
   }
-  auto* entry = controller.GetVisibleEntry();
-  return entry && entry->GetUserData(kDeferredTabKey);
+  return IsDeferredEntry(controller.GetVisibleEntry());
 }
 
 void ModalBrowserController::RestoreWorkspace(
