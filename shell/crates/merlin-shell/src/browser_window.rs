@@ -170,6 +170,7 @@ impl BrowserWindow {
                 this.palette.on_command_event(&this.model, event, cx)
             }),
             cx.observe_in(&model, window, Self::model_changed),
+            cx.observe_global::<crate::prefs::SidebarPreview>(|_, cx| cx.notify()),
             cx.on_focus_lost(window, Self::restore_focus),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
@@ -1200,8 +1201,9 @@ impl BrowserWindow {
         // While the window isn't in front its tabs fade back and the shell turns opaque, as macOS sidebars do.
         let inactive = use_eased("window-inactive", !window.is_window_active(), theme.reduce_motion, window, cx);
         let tabs_fade = (1.0 - inactive * (1.0 - f64::from(merlin_theme::tokens::INACTIVE_TABS))) as f32;
+        let sidebar_width = crate::prefs::sidebar_width(cx) as f32;
         let sidebar = side.then(|| {
-            sidebar_column(&self.model, prefs.sidebar_width as f32, SidebarTop::Pad(sidebar_header), sidebar_address, window, cx)
+            sidebar_column(&self.model, sidebar_width, SidebarTop::Pad(sidebar_header), sidebar_address, window, cx)
                 .opacity(tabs_fade)
                 .child(crate::resize_edge::resize_edge(sidebar_header, window, cx))
         });
@@ -1232,7 +1234,7 @@ impl BrowserWindow {
                 }
                 .render(&self.model, &self.address, &theme, window, cx)
             });
-            tabs_peek(&self.model, top, prefs.sidebar_width as f32, header, &chrome, address, window, cx)
+            tabs_peek(&self.model, top, sidebar_width, header, &chrome, address, window, cx)
         });
         let shell = tabs_shown;
         let backdrop = shell.then(|| {

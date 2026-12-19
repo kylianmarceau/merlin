@@ -81,7 +81,7 @@ pub fn resize_edge(top: f32, window: &mut Window, cx: &mut App) -> AnyElement {
             state.update(cx, |edge, _| edge.back = None);
             prefs::set(cx, SimpleKey::sidebar_width, |prefs| prefs.sidebar_width = width);
         } else {
-            prefs::preview(cx, |prefs| prefs.sidebar_width = width);
+            prefs::preview_width(cx, width);
             window.request_animation_frame();
         }
     }
@@ -99,8 +99,9 @@ pub fn resize_edge(top: f32, window: &mut Window, cx: &mut App) -> AnyElement {
                 if phase != DispatchPhase::Capture {
                     return;
                 }
-                if let Some(width) = moving.update(cx, |edge, _| edge.follow(f32::from(event.position.x))) {
-                    prefs::preview(cx, |prefs| prefs.sidebar_width = width);
+                if let Some(width) = moving.update(cx, |edge, _| edge.follow(f32::from(event.position.x)))
+                    && prefs::preview_width(cx, width)
+                {
                     window.refresh();
                 }
             });
@@ -143,7 +144,7 @@ pub fn resize_edge(top: f32, window: &mut Window, cx: &mut App) -> AnyElement {
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             // The window's drag region under it must not move the window.
             cx.stop_propagation();
-            let width = prefs::get(cx).sidebar_width;
+            let width = prefs::sidebar_width(cx);
             press.update(cx, |edge, _| {
                 edge.back = None;
                 edge.place = EdgePlace::In;

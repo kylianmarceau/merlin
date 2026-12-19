@@ -769,11 +769,12 @@ pub fn appearance(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElem
         false,
         shell(SimpleKey::hide_toolbar_on_scroll, |p, on| p.hide_toolbar_on_scroll = on),
     ));
-    if !top && prefs.sidebar_width != SIDEBAR_WIDTH.2 {
+    let sidebar_width = crate::prefs::sidebar_width(cx);
+    if !top && sidebar_width != SIDEBAR_WIDTH.2 {
         tabs.push(
             FormRow::new(row_id("Sidebar width"), "Sidebar width")
                 .lit(pane.lit("Sidebar width"))
-                .detail(format!("{} points. Drag the sidebar's edge to change it.", prefs.sidebar_width.round()))
+                .detail(format!("{} points. Drag the sidebar's edge to change it.", sidebar_width.round()))
                 .control(
                     Button::new("settings-sidebar-width", "Reset").size(ButtonSize::Small).on_click(|_, _, cx| {
                         crate::prefs::set(cx, SimpleKey::sidebar_width, |p| p.sidebar_width = SIDEBAR_WIDTH.2)

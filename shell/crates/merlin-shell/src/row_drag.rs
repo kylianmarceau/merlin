@@ -109,7 +109,7 @@ impl WindowModel {
             self.close_hover_card(cx);
         }
         let id = press.tab_id;
-        let out = x > prefs::get(cx).sidebar_width as f32 + geometry::TEAR_OFF;
+        let out = x > prefs::sidebar_width(cx) as f32 + geometry::TEAR_OFF;
         let (x, y) = (f64::from(x), f64::from(y));
         let mut ticks = Vec::new();
         let mut outside = false;
