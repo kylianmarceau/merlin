@@ -156,6 +156,7 @@ mod tests {
             ..ShellPrefs::default()
         };
         assert_eq!(site_prefs(&prefs, Some("Default")).site_engines.get(site), Some(&PageEngine::Webkit));
+        assert!(std::ptr::eq(site_engines(&prefs, Some("Default")), &prefs.site_engines));
         let edited = ShellPrefs {
             private_sessions: change_private_site_prefs(
                 &prefs.private_sessions,
@@ -164,7 +165,6 @@ mod tests {
             ),
             ..prefs
         };
-        assert!(std::ptr::eq(site_engines(&prefs, Some("Default")), &prefs.site_engines));
         assert!(site_engines(&edited, Some("Default")).is_empty());
         assert!(std::ptr::eq(site_engines(&edited, Some("Profile 1")), &edited.site_engines));
         assert_eq!(site_prefs(&edited, Some("Default")).site_engines.get(site), None);
