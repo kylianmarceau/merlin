@@ -294,25 +294,6 @@ pub(crate) fn tab_icon(
     })
 }
 
-#[cfg(test)]
-mod icon_tests {
-    use super::{ICONS_PER_FRAME, VisibleIcons};
-
-    #[test]
-    fn only_a_bounded_batch_of_unique_icons_wakes_the_window_once() {
-        let mut batch = VisibleIcons::default();
-        assert!(batch.request("1", "same"));
-        assert!(!batch.request("2", "same"));
-        for i in 0..500 {
-            assert!(!batch.request("3", &i.to_string()));
-        }
-        assert_eq!(batch.0.len(), ICONS_PER_FRAME);
-        assert_eq!(batch.0[1].1, "0");
-        batch.0.clear();
-        assert!(batch.request("3", "next"));
-    }
-}
-
 impl WindowModel {
     /// Asks Chromium for a tab's icon once, and learns whether it is all
     /// one dark or light colour.
@@ -360,5 +341,24 @@ impl WindowModel {
             return true;
         }
         self.run(Call::NavigationOpen { tab_id, text: home.url }, cx)
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::{ICONS_PER_FRAME, VisibleIcons};
+
+    #[test]
+    fn only_a_bounded_batch_of_unique_icons_wakes_the_window_once() {
+        let mut batch = VisibleIcons::default();
+        assert!(batch.request("1", "same"));
+        assert!(!batch.request("2", "same"));
+        for i in 0..500 {
+            assert!(!batch.request("3", &i.to_string()));
+        }
+        assert_eq!(batch.0.len(), ICONS_PER_FRAME);
+        assert_eq!(batch.0[1].1, "0");
+        batch.0.clear();
+        assert!(batch.request("3", "next"));
     }
 }
