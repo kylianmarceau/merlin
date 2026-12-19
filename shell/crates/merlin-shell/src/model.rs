@@ -34,10 +34,9 @@ pub struct WindowModel {
     pub(crate) card_timer: Option<gpui::Task<()>>,
     /// The peeking tabs sliding away a moment after the pointer left them.
     pub(crate) peek_close: Option<gpui::Task<()>>,
-    /// The sidebar's bookmarks, once read, and the tabs' bookmarked marks
-    /// they were read for, so a star anywhere reads them again.
+    /// The sidebar and bar share the read for each bookmark model revision.
     pub(crate) bar_bookmarks: Option<Rc<[merlin_protocol::BookmarkItem]>>,
-    pub(crate) bar_marks: Option<String>,
+    pub(crate) bar_marks: Option<crate::sidebar_bookmarks::BookmarkVersion>,
     pub(crate) media_player: merlin_state::media_player::Player,
     /// Numbers the address field's queries.
     pub(crate) query_counter: u64,

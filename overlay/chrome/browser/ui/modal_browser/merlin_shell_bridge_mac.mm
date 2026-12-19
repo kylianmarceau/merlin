@@ -421,7 +421,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   // The shell shows a crashed page's own view (no sad tab: BrowserView draws it).
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override { ActiveChanged(); }
   // Bookmarks added, removed or moved anywhere (the Library, another window, sync).
-  void BookmarkModelChanged() override { Changed(); }
+  void BookmarkModelChanged() override { ++bookmark_revision_; Changed(); }
   void BookmarkModelBeingDeleted() override { bookmarks_.Reset(); }
   void DownloadsChanged(download::DownloadItem* updated = nullptr) {
     // Progress, pause and completion do not affect start order. A resumed
@@ -495,6 +495,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
  private:
   raw_ptr<BrowserWindowInterface> browser_;
   int revision_ = 0;
+  int bookmark_revision_ = 0;
   int delivered_revision_ = -1;
   bool all_tabs_dirty_ = true;
   std::set<tabs::TabHandle> dirty_tabs_;
@@ -861,7 +862,21 @@ void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripMod
         [](base::WeakPtr<WindowState> state) {
           if (state) modal_browser::ExpandActiveGroup(state->browser()->GetTabStripModel());
         }, weak_factory_.GetWeakPtr()));
-  SyncSplitVisibility();
+  // Adding background tabs to a normal page cannot affect the visibility
+  // of the existing tabs. Checking the entire strip here makes bulk imports
+  // quadratic. Leave split, activation and occlusion handling unchanged.
+  if (!active_changed && change.type() == TabStripModelChange::kInserted &&
+      model->GetActiveTab() && !model->GetActiveTab()->GetSplit()) {
+    auto* window = browser_->GetWindow();
+    if (window && window->IsVisible() && !window->IsMinimized()) {
+      for (const auto& added : change.GetInsert()->contents) {
+        if (added.contents && added.contents->GetVisibility() == content::Visibility::VISIBLE)
+          added.contents->WasHidden();
+      }
+    }
+  } else {
+    SyncSplitVisibility();
+  }
   // Adding, moving or closing a background tab leaves the page unchanged.
   if (active_changed) SampleEdgeSoon();
   if (change.type() == TabStripModelChange::kSelectionOnly) {
@@ -1075,6 +1090,7 @@ Dict WindowState::Snapshot(const std::vector<int>* changed) {
     .Set("data", browser_->GetProfile()->IsOffTheRecord() ? std::string() : modal_browser::SpaceDataId(browser_->GetProfile()))
     .Set("privateData", browser_->GetProfile()->IsOffTheRecord() ? modal_browser::SpaceDataId(browser_->GetProfile()) : std::string())
     .Set("kind", browser_->GetType() == BrowserWindowInterface::TYPE_POPUP ? "popup" : "normal")
+    .Set("bookmarkRevision", bookmark_revision_)
     .Set("welcome", welcome).Set("welcomeTabId", lesson_tab)
     .Set("toolbarHidden", toolbar_hidden)
     .Set("welcomeProgress", !welcome.empty() ?

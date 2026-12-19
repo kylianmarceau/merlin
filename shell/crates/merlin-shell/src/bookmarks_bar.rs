@@ -53,7 +53,7 @@ pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Wind
         .fill(Role::ToolbarBackground, &theme)
         .on_hover(move |over, _, cx| {
             if *over {
-                reload.update(cx, |model, cx| model.reload_bar_bookmarks(cx));
+                reload.update(cx, |model, cx| model.check_bar_on_hover(cx));
             }
         })
         .child(

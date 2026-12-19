@@ -48,17 +48,31 @@ pub(crate) fn page_icon(model: &Entity<WindowModel>, url: &str, cx: &mut App) ->
     icon.into_any_element()
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) enum BookmarkVersion {
+    Model(u64),
+    Legacy(String),
+}
+
 impl WindowModel {
-    /// Reads the sidebar's bookmarks again when a tab's star changed since
-    /// they were read, or first. Bookmarks added elsewhere come when the
-    /// pointer reaches the section.
+    /// An edit on a different page or in another window also changes the
+    /// version. Older engines only report stars on open tabs.
     pub fn bar_bookmarks_due(&mut self, cx: &mut Context<Self>) {
-        let marks: String = self
-            .snapshot()
-            .map(|s| s.tabs.iter().map(|t| if t.bookmarked == Some(true) { '1' } else { '0' }).collect())
-            .unwrap_or_default();
+        let Some(snapshot) = self.snapshot() else { return };
+        let marks = match snapshot.bookmark_revision {
+            Some(revision) => BookmarkVersion::Model(revision),
+            None => BookmarkVersion::Legacy(
+                snapshot.tabs.iter().map(|t| if t.bookmarked == Some(true) { '1' } else { '0' }).collect(),
+            ),
+        };
         if self.bar_marks.as_ref() != Some(&marks) {
             self.bar_marks = Some(marks);
+            self.reload_bar_bookmarks(cx);
+        }
+    }
+
+    pub fn check_bar_on_hover(&mut self, cx: &mut Context<Self>) {
+        if self.bar_bookmarks.is_none() || matches!(self.bar_marks, Some(BookmarkVersion::Legacy(_))) {
             self.reload_bar_bookmarks(cx);
         }
     }
@@ -66,6 +80,7 @@ impl WindowModel {
     /// Reads the Bookmarks Bar folder and the first other folder with anything in it.
     pub fn reload_bar_bookmarks(&mut self, cx: &mut Context<Self>) {
         let engine = self.engine().clone();
+        let version = self.bar_marks.clone();
         let root = engine.request(&Request::BookmarksFolder { folder_id: None }, cx);
         cx.spawn(async move |this, cx| {
             let Ok(Answer::Bookmarks(root)) = root.await else { return };
@@ -81,6 +96,9 @@ impl WindowModel {
             }
             items.extend(other);
             let _ = this.update(cx, |model, cx| {
+                if model.bar_marks != version {
+                    return;
+                }
                 if model.bar_bookmarks.as_deref() != Some(items.as_slice()) {
                     model.bar_bookmarks = Some(items.into());
                     cx.notify();
@@ -316,7 +334,7 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
             // Bookmarks added elsewhere appear when the pointer comes to the section.
             .on_hover(move |over, _, cx| {
                 if *over {
-                    reload.update(cx, |model, cx| model.reload_bar_bookmarks(cx));
+                    reload.update(cx, |model, cx| model.check_bar_on_hover(cx));
                 }
             })
             .child(heading)

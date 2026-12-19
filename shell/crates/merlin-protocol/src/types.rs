@@ -458,6 +458,8 @@ pub struct Snapshot {
     pub revision: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_update: Option<TabUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmark_revision: Option<u64>,
     pub private: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
