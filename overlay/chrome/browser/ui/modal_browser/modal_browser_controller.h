@@ -239,6 +239,7 @@ class ModalBrowserController : public BrowserOps,
   void OnTabGroupChanged(const TabGroupChange& change) override;
   void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override;
   void OnSplitTabChanged(const SplitTabChange& change) override;
+  void OnTabWillBeRemoved(tabs::TabInterface* tab, int index) override;
   void WillCloseAllTabs(TabStripModel* tab_strip_model) override;
 
   // content::WebContentsObserver:
@@ -334,8 +335,7 @@ class ModalBrowserController : public BrowserOps,
   // and the active space's own); false when no space is showing.
   bool StepWithinSpace(int steps);
   WorkspaceCapture CaptureWorkspace();
-  // Writes a pending autosave now, from the last capture taken before the
-  // window began closing its tabs.
+  // Writes a pending autosave before closing the window or changing spaces.
   void FlushAutosave();
   void ApplyConfigToBrowser();
   void FocusTabNumber(uint32_t number, std::string* error);
@@ -430,9 +430,9 @@ class ModalBrowserController : public BrowserOps,
   // switching back keeps the folder in the file.
   std::map<std::string, std::string> space_projects_;
   base::OneShotTimer autosave_timer_;
-  // The window as the pending autosave will save it, taken at each change
-  // while the window is open. Closing tabs one by one never updates it.
-  std::optional<WorkspaceCapture> autosave_capture_;
+  // A detach can empty the window without WillCloseAllTabs. Keep the
+  // pre-removal state only until the strip tells us what remains.
+  std::optional<WorkspaceCapture> before_removal_;
   base::CancelableTaskTracker history_tracker_;
   // Registers this object on the window so From() can find it. Declared
   // after everything it may call into, so it unregisters first.

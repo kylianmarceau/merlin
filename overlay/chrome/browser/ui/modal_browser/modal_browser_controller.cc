@@ -1656,7 +1656,7 @@ void ModalBrowserController::ReleaseWorkspaceInOtherWindows() {
   }
   while (ModalBrowserController* other = WindowWithWorkspace(name)) {
     other->autosave_timer_.Stop();
-    other->autosave_capture_.reset();
+    other->before_removal_.reset();
     other->router_.SetWorkspace("", "");
   }
 }
@@ -3035,6 +3035,9 @@ void ModalBrowserController::OnTabStripModelChanged(
     OnActiveTabChanged();
   }
   router_.RefreshTabs(*this);
+  if (change.type() == TabStripModelChange::kRemoved && !WindowClosing()) {
+    before_removal_.reset();
+  }
   if (change.type() != TabStripModelChange::kSelectionOnly) {
     ScheduleAutosave();
   }
@@ -3074,6 +3077,13 @@ void ModalBrowserController::OnWindowBoundsChanged() {
   ScheduleAutosave();
 }
 
+void ModalBrowserController::OnTabWillBeRemoved(tabs::TabInterface*, int) {
+  // Moving a whole group or split may remove several tabs in one change.
+  if (autosave_timer_.IsRunning() && !before_removal_) {
+    before_removal_ = CaptureWorkspace();
+  }
+}
+
 void ModalBrowserController::WillCloseAllTabs(TabStripModel* tab_strip_model) {
   // The window is going: a change made within the autosave delay is still
   // written, from before its tabs began closing.
@@ -3094,13 +3104,13 @@ void ModalBrowserController::ScheduleAutosave() {
     FlushAutosave();
     return;
   }
-  autosave_capture_ = CaptureWorkspace();
-  // Restarting the timer batches a burst of changes into one write.
+  // The running timer is the dirty flag. Capture once at expiry, including
+  // the latest titles and geometry from a load or live resize.
   autosave_timer_.Start(
       FROM_HERE, kAutosaveDelay,
       base::BindOnce(
           [](ModalBrowserController* self) {
-            self->autosave_capture_.reset();
+            self->before_removal_.reset();
             const std::string name = self->router_.autosave_workspace();
             if (!name.empty() && !self->WindowClosing()) {
               self->SnapshotWorkspace(name, /*quiet=*/true);
@@ -3114,10 +3124,16 @@ void ModalBrowserController::FlushAutosave() {
     return;
   }
   autosave_timer_.Stop();
-  std::optional<WorkspaceCapture> capture = std::move(autosave_capture_);
-  autosave_capture_.reset();
+  std::optional<WorkspaceCapture> capture = std::move(before_removal_);
+  before_removal_.reset();
   const std::string name = router_.autosave_workspace();
-  if (!capture || name.empty() || capture->tabs.empty()) {
+  if (name.empty()) {
+    return;
+  }
+  if (!capture && browser_->GetTabStripModel()) {
+    capture = CaptureWorkspace();
+  }
+  if (!capture || capture->tabs.empty()) {
     return;
   }
   // The write runs on the workspace store's BLOCK_SHUTDOWN sequence, so it
