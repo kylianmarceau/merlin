@@ -123,7 +123,7 @@ pub struct Generation {
     popup_engine: Engine,
     popunder_engine: Engine,
     identity: [u8; 32],
-    resource_world: Rc<Cell<u8>>,
+    resource_world: Rc<WorldSelection>,
     pub audit: ListAudit,
 }
 
@@ -215,26 +215,22 @@ pub fn identity(lists: &[List], resources: &str) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-fn validated_resources(json: &str) -> Result<Vec<Resource>, String> {
+fn validated_resources(json: &str) -> Result<WorldResources, String> {
     if json.len() > MAX_RESOURCE_BYTES {
         return Err("resource bundle exceeds size limit".into());
     }
     let resources: Vec<Resource> =
         serde_json::from_str(json).map_err(|_| "invalid resource bundle".to_string())?;
     let mut names = HashSet::new();
-    let mut storage = InMemoryResourceStorage::default();
     for r in &resources {
         if r.name.is_empty() || r.name.len() > 256 || r.permission.to_bits() & !3 != 0 {
             return Err("invalid resource metadata".into());
         }
         for name in std::iter::once(&r.name).chain(r.aliases.iter()) {
-            if !names.insert(name.clone()) {
+            if !names.insert(name) {
                 return Err("duplicate resource or alias".into());
             }
         }
-        storage
-            .add_resource(r.clone())
-            .map_err(|_| "invalid resource content".to_string())?;
     }
     // Reject missing dependencies and cycles before handing the bundle to Brave.
     fn visit<'a>(
@@ -264,28 +260,13 @@ fn validated_resources(json: &str) -> Result<Vec<Resource>, String> {
     for r in &resources {
         visit(&r.name, &resources, &mut HashSet::new(), &mut done)?;
     }
-    Ok(resources)
-}
-
-struct WorldResources {
-    storage: InMemoryResourceStorage,
-    worlds: HashMap<String, u8>,
-    current: Rc<Cell<u8>>,
-}
-impl ResourceStorageBackend for WorldResources {
-    fn get_resource(&self, name: &str) -> Option<ResourceImpl> {
-        let world = self.worlds.get(name).copied().unwrap_or(0);
-        if self.current.get() != 0 && world != 0 && world != self.current.get() {
-            return None;
-        }
-        self.storage.get_resource(name)
+    let mut storage = InMemoryResourceStorage::default();
+    for resource in resources {
+        storage
+            .add_resource(resource)
+            .map_err(|_| "invalid resource content".to_string())?;
     }
-}
-fn install_resources(
-    engine: &mut Engine,
-    resources: Vec<Resource>,
-    json: &str,
-) -> Result<Rc<Cell<u8>>, String> {
+
     let metadata: serde_json::Value =
         serde_json::from_str(json).map_err(|_| "invalid resource metadata")?;
     let mut worlds = HashMap::new();
@@ -309,13 +290,48 @@ fn install_resources(
             }
         }
     }
-    let current = Rc::new(Cell::new(0));
-    engine.use_resource_storage(WorldResources {
-        storage: InMemoryResourceStorage::from_resources(resources),
+    Ok(WorldResources {
+        storage,
         worlds,
-        current: current.clone(),
-    });
-    Ok(current)
+        selection: Rc::default(),
+    })
+}
+
+#[derive(Default)]
+struct WorldSelection {
+    active: Cell<u8>,
+    needs_isolated: Cell<bool>,
+}
+
+struct WorldResources {
+    storage: InMemoryResourceStorage,
+    worlds: HashMap<String, u8>,
+    selection: Rc<WorldSelection>,
+}
+
+impl WorldResources {
+    fn install(self, engine: &mut Engine) -> Rc<WorldSelection> {
+        let selection = self.selection.clone();
+        engine.use_resource_storage(self);
+        selection
+    }
+}
+
+impl ResourceStorageBackend for WorldResources {
+    fn get_resource(&self, name: &str) -> Option<ResourceImpl> {
+        let world = self.worlds.get(name).copied().unwrap_or(0);
+        let active = self.selection.active.get();
+        // Brave resolves every selected scriptlet through this backend, including
+        // aliases. Remember a request denied to MAIN, without exposing its body.
+        // Shared .fn dependencies alone do not require a separate injection.
+        if active == 1 && (world == 2 || (world == 0 && name.ends_with(".js"))) {
+            self.selection.needs_isolated.set(true);
+        }
+        if active != 0 && world != 0 && world != active {
+            return None;
+        }
+        self.storage.get_resource(name)
+    }
 }
 
 // Evaluate list conditionals for this native Chromium embedder. Unknown
@@ -397,12 +413,6 @@ impl Generation {
             return Err("invalid list set size".into());
         }
         let resources = validated_resources(resources_json)?;
-        let resource_names: HashSet<_> = resources
-            .iter()
-            .flat_map(|r| {
-                std::iter::once(r.name.as_str()).chain(r.aliases.iter().map(String::as_str))
-            })
-            .collect();
         let mut set = FilterSet::new(false);
         let mut popup_set = FilterSet::new(false);
         let mut popunder_set = FilterSet::new(false);
@@ -458,7 +468,7 @@ impl Generation {
                                     .filter(|(_, priority)| priority.parse::<i32>().is_ok())
                                     .map(|(name, _)| name)
                                     .unwrap_or(name);
-                                if name != "none" && !resource_names.contains(name) {
+                                if name != "none" && !resources.worlds.contains_key(name) {
                                     return Err(
                                         "list references an unavailable replacement resource"
                                             .into(),
@@ -484,7 +494,7 @@ impl Generation {
                                     } else {
                                         format!("{name}.js")
                                     };
-                                    if !resource_names.contains(name.as_str()) {
+                                    if !resources.worlds.contains_key(name.as_str()) {
                                         return Err(
                                             "list references an unavailable scriptlet resource"
                                                 .into(),
@@ -522,7 +532,7 @@ impl Generation {
             return Err("no supported rules in generation".into());
         }
         let mut engine = Engine::new_with_filter_set(set);
-        let resource_world = install_resources(&mut engine, resources, resources_json)?;
+        let resource_world = resources.install(&mut engine);
         Ok(Self {
             engine,
             popup_engine: Engine::new_with_filter_set(popup_set),
@@ -561,7 +571,7 @@ impl Generation {
         }
         let request = Request::new(url, source, kind.engine_name(), method)
             .map_err(|_| "invalid request URL or source".to_string())?;
-        self.resource_world.set(0);
+        self.resource_world.active.set(0);
         if matches!(kind, ResourceType::Popup | ResourceType::Popunder) {
             let engine = if kind == ResourceType::Popup {
                 &self.popup_engine
@@ -632,11 +642,18 @@ impl Generation {
         {
             return CosmeticData::default();
         }
-        self.resource_world.set(1);
+        self.resource_world.needs_isolated.set(false);
+        self.resource_world.active.set(1);
         let data = self.engine.url_cosmetic_resources(url);
-        self.resource_world.set(2);
-        let isolated_script = self.engine.url_cosmetic_resources(url).injected_script;
-        self.resource_world.set(0);
+        // Most documents have no isolated-world script. Avoid enumerating
+        // the entire selector set twice for them.
+        let isolated_script = if self.resource_world.needs_isolated.get() {
+            self.resource_world.active.set(2);
+            self.engine.url_cosmetic_resources(url).injected_script
+        } else {
+            String::new()
+        };
+        self.resource_world.active.set(0);
         let mut hide_selectors: Vec<_> = data.hide_selectors.into_iter().collect();
         hide_selectors.sort();
         let mut procedural_actions: Vec<_> = data.procedural_actions.into_iter().collect();
@@ -678,17 +695,21 @@ impl Generation {
         let network = self.engine.serialize();
         let popup = self.popup_engine.serialize();
         let popunder = self.popunder_engine.serialize();
-        let mut payload = Vec::with_capacity(16 + network.len() + popup.len() + popunder.len());
-        payload.extend_from_slice(&(network.len() as u64).to_le_bytes());
-        payload.extend_from_slice(&(popup.len() as u64).to_le_bytes());
-        payload.extend(network);
-        payload.extend(popup);
-        payload.extend(popunder);
-        let mut data = Vec::with_capacity(CACHE_MAGIC.len() + 64 + payload.len());
+        let mut data = Vec::with_capacity(
+            CACHE_MAGIC.len() + 64 + 16 + network.len() + popup.len() + popunder.len(),
+        );
         data.extend_from_slice(CACHE_MAGIC);
         data.extend_from_slice(&self.identity);
-        data.extend_from_slice(&checksum(&payload));
-        data.extend(payload);
+        let digest_at = data.len();
+        data.extend_from_slice(&[0; 32]);
+        let payload_at = data.len();
+        data.extend_from_slice(&(network.len() as u64).to_le_bytes());
+        data.extend_from_slice(&(popup.len() as u64).to_le_bytes());
+        data.extend(network);
+        data.extend(popup);
+        data.extend(popunder);
+        let digest = checksum(&data[payload_at..]);
+        data[digest_at..payload_at].copy_from_slice(&digest);
         data
     }
 
@@ -740,7 +761,7 @@ impl Generation {
         popunder_engine
             .deserialize(&payload[end..])
             .map_err(|_| "invalid serialized popunder engine")?;
-        let resource_world = install_resources(&mut engine, approved, resources)?;
+        let resource_world = approved.install(&mut engine);
         Ok(Self {
             engine,
             popup_engine,
