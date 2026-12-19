@@ -12,6 +12,7 @@ use merlin_protocol::Tab;
 use merlin_state::format::is_start_url;
 use merlin_state::prefs::NewTabDesign;
 use merlin_state::store::AnchorName;
+use merlin_theme::Mode;
 use merlin_theme::motion::new_tab as motion;
 use merlin_theme::tokens::{font, keycap as key, merlin98 as retro, new_tab as design, space};
 use merlin_ui::field::{FieldEvent, FieldInk};
@@ -22,12 +23,12 @@ use crate::address_field::OnEdit;
 use crate::model::WindowModel;
 use crate::search_field::{SearchField, SearchOutcome};
 
-pub(crate) fn palette(design: NewTabDesign) -> design::Palette {
+pub(crate) fn palette(design: NewTabDesign, mode: Mode) -> design::Palette {
     match design {
-        NewTabDesign::Echo => design::ECHO,
-        NewTabDesign::Keycap => design::KEYCAP,
-        NewTabDesign::Merlin98 => design::MERLIN98,
-        NewTabDesign::Signal => design::SIGNAL,
+        NewTabDesign::Echo => design::echo::colors(mode).page,
+        NewTabDesign::Keycap => design::keycap::colors(mode).page,
+        NewTabDesign::Merlin98 => design::retro(mode),
+        NewTabDesign::Signal => design::signal::colors(mode).page,
     }
 }
 
@@ -94,7 +95,7 @@ impl StartPage {
         let prefs = crate::prefs::get(cx);
         let theme = theme(cx);
         let style = prefs.new_tab_design;
-        let ink = palette(style);
+        let ink = palette(style, theme.mode);
         let still = theme.reduce_motion || prefs.quiet_new_tab || !ambient;
         let ready = self.search.typing();
         let field = &self.search.field;
@@ -220,7 +221,7 @@ impl StartPage {
     }
 }
 
-fn submit(symbol: &'static str, ink: u32, on_go: OnEdit) -> Stateful<Div> {
+fn submit(symbol: &'static str, ink: u32, mode: Mode, on_go: OnEdit) -> Stateful<Div> {
     div()
         .id("start-go")
         .role(gpui::Role::Button)
@@ -232,7 +233,7 @@ fn submit(symbol: &'static str, ink: u32, on_go: OnEdit) -> Stateful<Div> {
         .flex()
         .items_center()
         .justify_center()
-        .hover(|btn| btn.bg(rgba(design::GO_HOVER)))
+        .hover(move |btn| btn.bg(rgba(design::go_hover(mode))))
         .text_color(rgb(ink))
         .text_size(pt(font::size::HEADLINE))
         .child(symbol)

@@ -1,14 +1,15 @@
-//! Two porcelain keys. Their rims stay put while the faces travel, so
+//! Two sculpted keys. Their rims stay put while the faces travel, so
 //! typing never shifts the surrounding page or the hit target.
 
 use gpui::{
     AnyElement, App, CursorStyle, Entity, Focusable, ImageSource, Img, MouseButton, ObjectFit, Window, div, img, prelude::*,
 };
+use merlin_theme::Mode;
 use merlin_theme::tokens::{font, keycap as key};
 use merlin_ui::artwork::picture;
 use merlin_ui::field::TextField;
 use merlin_ui::press::Interaction;
-use merlin_ui::style::{Tokens, Weight, pt};
+use merlin_ui::style::{Tokens, Weight, pt, theme};
 
 use crate::address_field::OnEdit;
 
@@ -17,10 +18,13 @@ use crate::address_field::OnEdit;
 type Art = (&'static str, &'static [u8]);
 const SPACE_BASE: Art = ("keycap-space-base", include_bytes!("art/keycap/space-base.png"));
 const SPACE_FACE: Art = ("keycap-space-face", include_bytes!("art/keycap/space-face.png"));
+const LOUPE: Art = ("keycap-loupe", include_bytes!("art/keycap/loupe.png"));
+const DARK_BASE: Art = ("keycap-space-base-dark", include_bytes!("art/keycap/space-base-dark.png"));
+const DARK_FACE: Art = ("keycap-space-face-dark", include_bytes!("art/keycap/space-face-dark.png"));
+const DARK_LOUPE: Art = ("keycap-loupe-dark", include_bytes!("art/keycap/loupe-dark.png"));
 const GO_BASE: Art = ("keycap-go-base", include_bytes!("art/keycap/go-base.png"));
 const FALCON: Art = ("keycap-falcon", include_bytes!("art/keycap/go-falcon.png"));
 const RETURN: Art = ("keycap-return", include_bytes!("art/keycap/go-return.png"));
-const LOUPE: Art = ("keycap-loupe", include_bytes!("art/keycap/loupe.png"));
 
 pub(super) fn height(width: f32) -> f32 {
     (width * key::HEIGHT / key::WIDTH).round().clamp(key::MIN_HEIGHT, key::HEIGHT)
@@ -53,6 +57,10 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let (rim, surface, loupe) = match theme(cx).mode {
+        Mode::Light => (SPACE_BASE, SPACE_FACE, LOUPE),
+        Mode::Dark => (DARK_BASE, DARK_FACE, DARK_LOUPE),
+    };
     let h = height(width);
     let scale = h / key::HEIGHT;
     let go_width = (key::GO_WIDTH * scale).round();
@@ -71,7 +79,7 @@ pub(super) fn render(
         .h(pt(h))
         .cursor(CursorStyle::IBeam)
         .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&search_focus, cx))
-        .children(base(SPACE_BASE, space_width, key::SPACE_WIDTH, scale, cx))
+        .children(base(rim, space_width, key::SPACE_WIDTH, scale, cx))
         .child(
             div()
                 .id("keycap-surface")
@@ -86,9 +94,9 @@ pub(super) fn render(
                 .px(pt(inset))
                 .pb(pt(key::FACE_BOTTOM * scale))
                 .gap(pt(key::LOUPE_GAP * scale))
-                .children(layer(SPACE_FACE, cx).map(|image| image.absolute().inset_0().size_full()))
+                .children(layer(surface, cx).map(|image| image.absolute().inset_0().size_full()))
                 .when(!compact, |face| {
-                    face.children(layer(LOUPE, cx).map(|image| image.flex_none().size(pt(key::LOUPE * scale))))
+                    face.children(layer(loupe, cx).map(|image| image.flex_none().size(pt(key::LOUPE * scale))))
                 })
                 .child(
                     div()

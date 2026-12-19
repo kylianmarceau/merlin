@@ -28,7 +28,7 @@ pub fn site_chrome_for(tab: Option<&Tab>, prefs: &ShellPrefs, theme: &Theme) -> 
         return site_chrome(theme.mode, Some(&workspace), ToolbarColor::Soft, false, None);
     }
     if prefs.toolbar_color == Style::Match && tab.is_some_and(crate::start_page::on_start_page) {
-        let surface = crate::start_page::palette(prefs.new_tab_design).surface;
+        let surface = crate::start_page::palette(prefs.new_tab_design, theme.mode).surface;
         return site_chrome(theme.mode, None, ToolbarColor::Match, prefs.shell_follows_site, Some(surface));
     }
     let page = tab.filter(|t| t.crashed != Some(true) && t.start != Some(true) && !is_start_url(Some(&t.url)));

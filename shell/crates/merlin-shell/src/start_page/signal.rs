@@ -5,12 +5,12 @@ use gpui::{AnyElement, App, Bounds, Entity, Focusable, Pixels, Window, canvas, d
 use merlin_theme::motion::new_tab as motion;
 use merlin_theme::tokens::{
     font,
-    new_tab::{COMPACT_WIDTH, SIGNAL, signal as token},
+    new_tab::{COMPACT_WIDTH, signal as token},
     space,
 };
 use merlin_ui::field::TextField;
 use merlin_ui::motion::use_tween;
-use merlin_ui::style::pt;
+use merlin_ui::style::{pt, theme};
 
 use crate::address_field::OnEdit;
 
@@ -49,7 +49,7 @@ pub(super) fn baseline(width: f32) -> f32 {
     display_width(width) * token::ROWS / token::COLUMNS + space::LG + token::HEIGHT / 2.
 }
 
-fn display(width: f32, progress: f32, tail: Vec<char>) -> impl IntoElement {
+fn display(width: f32, progress: f32, tail: Vec<char>, accent: u32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, _| {
@@ -60,7 +60,7 @@ fn display(width: f32, progress: f32, tail: Vec<char>) -> impl IntoElement {
                 bounds.center() - point(pt(token::COLUMNS * unit / 2.), pt(token::ROWS * unit / 2. - token::LIFT * progress));
             let mut dot = |x: usize, y: usize, alpha: f32| {
                 let at = origin + point(pt((x as f32 + inset) * unit), pt((y as f32 + inset) * unit));
-                let mut ink: gpui::Hsla = rgb(SIGNAL.caret).into();
+                let mut ink: gpui::Hsla = rgb(accent).into();
                 ink.a = alpha;
                 window.paint_quad(fill(Bounds::new(at, size(d, d)), ink).corner_radii(d / 2.));
             };
@@ -108,6 +108,8 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let mode = theme(cx).mode;
+    let accent = token::colors(mode).page.caret;
     let tail = field.read(cx).text().chars().rev().take(48).collect();
     let progress = use_tween("signal-query", if ready { 1. } else { 0. }, motion::SIGNAL, motion::GLIDE, still, window, cx);
     let focus = field.focus_handle(cx);
@@ -124,7 +126,7 @@ pub(super) fn render(
         .w_full()
         .flex_none()
         .on_click(move |_, window, cx| window.focus(&focus, cx))
-        .child(display(display_width(width), progress as f32, tail))
+        .child(display(display_width(width), progress as f32, tail, accent))
         .child(
             div()
                 .relative()
@@ -147,7 +149,7 @@ pub(super) fn render(
                         .line_height(pt(font::line::HEADLINE))
                         .child(field.clone()),
                 )
-                .when(ready, |row| row.child(super::submit("→", SIGNAL.caret, on_go).absolute().right_0())),
+                .when(ready, |row| row.child(super::submit("→", accent, mode, on_go).absolute().right_0())),
         )
         .into_any_element()
 }

@@ -16,7 +16,7 @@ use merlin_ui::artwork::{picture, picture_element};
 use merlin_ui::dismiss;
 use merlin_ui::field::{FieldEvent, TextField};
 use merlin_ui::press::Interaction;
-use merlin_ui::style::{color, pt};
+use merlin_ui::style::{color, pt, theme};
 
 use crate::address_field::OnEdit;
 
@@ -48,10 +48,16 @@ pub(super) fn bevel([outer, shadow, inner, edge]: [Rgba; 4], face: Rgba) -> Div 
         .child(layer(space::XS, space::XS, face))
 }
 
-fn button(id: &'static str, label: &'static str, enabled: bool, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+fn button(
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    paint: Colors,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let interaction = Interaction::of(&id.into(), window, cx);
     let pressed = interaction.pressed(cx);
-    let edges = if pressed { [DARK, GRAY, GRAY, GRAY] } else { [WHITE, DARK, LIGHT, GRAY] };
     let button = div()
         .id(id)
         .role(Role::Button)
@@ -62,18 +68,18 @@ fn button(id: &'static str, label: &'static str, enabled: bool, window: &mut Win
         .flex()
         .items_center()
         .justify_center()
-        .child(bevel(edges, FACE))
+        .child(bevel(paint.button(pressed), paint.face))
         .when(enabled, |b| b.cursor_pointer())
         .when(pressed, |b| b.pt(pt(space::XS)).pl(pt(space::XS)));
     interaction.wire(button, enabled)
 }
 
-fn icon(name: &'static str, bytes: &'static [u8], width: f32, height: f32, cx: &mut App) -> Div {
+fn icon(name: &'static str, bytes: &'static [u8], width: f32, height: f32, tint: Option<Rgba>, cx: &mut App) -> Div {
     div()
         .flex_none()
         .w(pt(width))
         .h(pt(height))
-        .children(picture(name, bytes, None, cx).map(|image| picture_element(image).size_full()))
+        .children(picture(name, bytes, tint, cx).map(|image| picture_element(image).size_full()))
 }
 
 // The three 16-pixel glyphs from the prototype, rendered at 2× their
@@ -92,7 +98,7 @@ impl RenderOnce for SuggestionIcon {
             SuggestionKind::Tab => ("merlin98-tab", include_bytes!("art/merlin98/suggest-tab.png")),
         };
         let side = if self.compact { GLYPH } else { space::XL };
-        icon(name, bytes, side, side, cx)
+        icon(name, bytes, side, side, None, cx)
     }
 }
 
@@ -106,7 +112,7 @@ fn globe(step: usize, scale: f32, cx: &mut App) -> Div {
     const FRAMES: usize = 23;
     let (w, h) = (GLOBE.0 * scale, GLOBE.1 * scale);
     div().relative().flex_none().overflow_hidden().w(pt(w)).h(pt(h)).child(
-        icon("merlin98-globe", include_bytes!("art/merlin98/globe.png"), w * FRAMES as f32, h, cx)
+        icon("merlin98-globe", include_bytes!("art/merlin98/globe.png"), w * FRAMES as f32, h, None, cx)
             .absolute()
             .left(pt(-((step % FRAMES) as f32) * w))
             .top_0(),
@@ -120,15 +126,21 @@ enum Mode {
     Shortcut,
 }
 
-fn title_bar(field: &Entity<TextField>, state: &Entity<Mode>, window: &mut Window, cx: &mut App) -> impl IntoElement {
+fn title_bar(
+    field: &Entity<TextField>,
+    state: &Entity<Mode>,
+    paint: Colors,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let focus = field.focus_handle(cx);
     let help = state.clone();
     let help_open = *state.read(cx) == Mode::Help;
-    let help_button = button("merlin98-help", "Help", true, window, cx)
+    let help_button = button("merlin98-help", "Help", true, paint, window, cx)
         .aria_expanded(help_open)
         .w(pt(BUTTON_WIDTH))
         .h(pt(BUTTON_HEIGHT))
-        .child(icon("merlin98-help", include_bytes!("art/merlin98/help.png"), GLYPH, GLYPH, cx))
+        .child(icon("merlin98-help", include_bytes!("art/merlin98/help.png"), GLYPH, GLYPH, Some(paint.ink), cx))
         .when(help_open, |button| {
             let outside = state.clone();
             button.on_mouse_down_out(move |_, _, cx| outside.write(cx, Mode::Open))
@@ -140,11 +152,11 @@ fn title_bar(field: &Entity<TextField>, state: &Entity<Mode>, window: &mut Windo
     let focus = field.focus_handle(cx);
     let close = state.clone();
     let input = field.clone();
-    let close_button = button("merlin98-close", "Close search", true, window, cx)
+    let close_button = button("merlin98-close", "Close search", true, paint, window, cx)
         .w(pt(BUTTON_WIDTH))
         .h(pt(BUTTON_HEIGHT))
         .ml(pt(space::XS))
-        .child(icon("merlin98-close", include_bytes!("art/merlin98/close.png"), GLYPH, GLYPH, cx))
+        .child(icon("merlin98-close", include_bytes!("art/merlin98/close.png"), GLYPH, GLYPH, Some(paint.ink), cx))
         .on_click(move |_, window, cx| {
             input.update(cx, |input, cx| {
                 input.reset(window, cx);
@@ -161,7 +173,7 @@ fn title_bar(field: &Entity<TextField>, state: &Entity<Mode>, window: &mut Windo
         .flex_none()
         .pl(pt(FRAME))
         .pr(pt(space::XS))
-        .bg(linear_gradient(90., linear_color_stop(color(NAVY), 0.), linear_color_stop(color(BLUE), 1.)))
+        .bg(linear_gradient(90., linear_color_stop(color(paint.title_start), 0.), linear_color_stop(color(paint.title_end), 1.)))
         .child(
             div()
                 .id("merlin98-caption")
@@ -171,7 +183,7 @@ fn title_bar(field: &Entity<TextField>, state: &Entity<Mode>, window: &mut Windo
                 .flex()
                 .items_center()
                 .gap(pt(space::SM))
-                .child(icon("merlin98-falcon", include_bytes!("art/merlin98/falcon.png"), LOGO.0, LOGO.1, cx))
+                .child(icon("merlin98-falcon", include_bytes!("art/merlin98/falcon.png"), LOGO.0, LOGO.1, None, cx))
                 .child(
                     div()
                         .text_color(color(WHITE))
@@ -197,6 +209,8 @@ pub(super) fn render(
     cx: &mut App,
 ) -> AnyElement {
     load_fonts(cx);
+    let appearance = theme(cx).mode;
+    let paint = colors(appearance);
     let state = window.use_keyed_state("merlin98-dialog", cx, |_, _| Mode::Open);
     let mode = *state.read(cx);
     let focus = field.focus_handle(cx);
@@ -257,11 +271,11 @@ pub(super) fn render(
         .items_center()
         .px(pt(if small { space::SM } else { space::MD }))
         .text_size(pt(layout.font_size))
-        .child(bevel([GRAY, WHITE, DARK, LIGHT], WHITE))
+        .child(bevel(paint.inset(), paint.field))
         .child(div().w_full().overflow_hidden().child(field.clone()))
         .on_click(move |_, window, cx| window.focus(&focus, cx));
 
-    let go = button("start-go", "Go", ready, window, cx)
+    let go = button("start-go", "Go", ready, paint, window, cx)
         .size_full()
         .gap(pt(if wide { space::SM } else { space::XS }))
         .when(!small, |b| {
@@ -270,9 +284,10 @@ pub(super) fn render(
             } else {
                 ("merlin98-disabled", include_bytes!("art/merlin98/disabled.png").as_slice())
             };
-            b.child(icon(arrow.0, arrow.1, if wide { ARROW.0 } else { GLYPH }, ARROW.1, cx))
+            let tint = (!ready && appearance.is_dark()).then_some(paint.ink);
+            b.child(icon(arrow.0, arrow.1, if wide { ARROW.0 } else { GLYPH }, ARROW.1, tint, cx))
         })
-        .text_color(color(if ready { BLACK } else { GRAY }))
+        .text_color(color(if ready { paint.ink } else { paint.disabled }))
         .child("Go")
         .when(ready, |b| b.on_click(move |_, window, cx| on_go(window, cx)));
 
@@ -299,14 +314,14 @@ pub(super) fn render(
                 .w(pt(layout.go_width))
                 .h(pt(ENTRY))
                 .relative()
-                .child(div().absolute().inset(pt(-space::HAIR)).bg(color(BLACK)))
+                .child(div().absolute().inset(pt(-space::HAIR)).bg(color(paint.outline)))
                 .child(go),
         );
 
     panel
         .p(pt(FRAME))
-        .child(bevel([LIGHT, DARK, WHITE, GRAY], FACE))
-        .child(title_bar(field, &state, window, cx))
+        .child(bevel(paint.frame(), paint.face))
+        .child(title_bar(field, &state, paint, window, cx))
         .child(row)
         .when_some(suggestions, |panel, results| {
             let bottom = if wide { space::LG + geometry::HAIRLINE } else { space::MD };
@@ -324,9 +339,9 @@ pub(super) fn render(
                     .right(pt(space::MD))
                     .p(pt(space::SM))
                     .border(pt(space::HAIR))
-                    .border_color(color(BLACK))
-                    .bg(color(TIP))
-                    .text_color(color(BLACK))
+                    .border_color(color(paint.outline))
+                    .bg(color(paint.tip))
+                    .text_color(color(paint.ink))
                     .text_size(pt(layout.font_size))
                     .line_height(pt(if small { font::line::TITLE } else { font::line::HEADLINE }))
                     .child("Enter opens a search or web address. Esc clears the field."),
