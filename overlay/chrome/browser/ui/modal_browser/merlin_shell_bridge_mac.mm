@@ -336,6 +336,21 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
     // changes colour as the page scrolls is read once the scroll ends.
     scrolls_.Watch(web_contents());
     theme_.Observe(ui::NativeTheme::GetInstanceForNativeUi());
+    matches_page_ = MatchesPage();
+    base::WeakPtr<WindowState> weak = weak_factory_.GetWeakPtr();
+    defaults_observer_ = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSUserDefaultsDidChangeNotification object:NSUserDefaults.standardUserDefaults
+                     queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+      if (!weak) return;
+      const bool match = MatchesPage();
+      if (std::exchange(weak->matches_page_, match) == match) return;
+      if (match) {
+        weak->SampleEdgeSoon();
+      } else {
+        weak->edge_after_scroll_.Stop();
+        weak->edge_soon_.Stop();
+      }
+    }];
     // A page's zoom, however it changed (the menu, a pinch, Command-plus, a
     // site's own zoom carried to another tab), for the shell's zoom HUD.
     zoom_changes_ = content::HostZoomMap::GetDefaultForBrowserContext(browser_->GetProfile())
@@ -349,6 +364,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
       tidy_timer_.Start(FROM_HERE, base::Minutes(10), this, &WindowState::TidyOldTabs);
   }
   ~WindowState() override {
+    [NSNotificationCenter.defaultCenter removeObserver:defaults_observer_];
     browser_->GetTabStripModel()->RemoveObserver(this);
     // Resolve abandoned requests asynchronously, outside collection teardown.
     for (auto& prompt : prompts) {
@@ -404,7 +420,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   }
   void RenderViewReady() override { scrolls_.Watch(web_contents()); }
   // Modal scrolling (j, k, gg, G) runs in the page; its scroll ends later.
-  void PageScrolled() { edge_after_scroll_.Start(FROM_HERE, base::Milliseconds(600),
+  void PageScrolled() { if (matches_page_) edge_after_scroll_.Start(FROM_HERE, base::Milliseconds(600),
       base::BindOnce(&WindowState::SampleEdge, base::Unretained(this))); }
   // The system appearance changed: pages that follow it restyle.
   void OnNativeThemeUpdated(ui::NativeTheme*) override { SampleEdgeSoon(); }
@@ -505,6 +521,14 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   void StopHoldingStartPage();
   // The active page's top edge colour (see PageEdgeColor): read now, and again
   // shortly after, once the page has styled itself.
+  static bool MatchesPage() {
+    NSString* style = [NSUserDefaults.standardUserDefaults stringForKey:@"MerlinShell.toolbarColor"];
+    // Absent or unrecognised values default to Match in the shell.
+    return ![style isEqualToString:@"soft"] && ![style isEqualToString:@"vivid"] &&
+           ![style isEqualToString:@"workspace"] && ![style isEqualToString:@"white"];
+  }
+  id __strong defaults_observer_ = nil;
+  bool matches_page_ = true;
   void SampleEdge();
   void SampleEdgeSoon();
   void SampleEdgeAfterLayout();
@@ -726,14 +750,19 @@ void WindowState::DidStartNavigation(content::NavigationHandle* navigation) {
   navigation_from_start_ = CommittedStartPage(web_contents()) ? navigation->GetNavigationId() : 0;
 }
 void WindowState::SampleEdge() {
+  if (!matches_page_ || !web_contents() || CommittedStartPage(web_contents())) return;
   modal_browser::PageEdgeColor::Sample(web_contents(),
-      base::BindRepeating(&WindowState::Changed, weak_factory_.GetWeakPtr()));
+      base::BindRepeating(&WindowState::ActiveChanged, weak_factory_.GetWeakPtr()));
 }
 void WindowState::SampleEdgeSoon() {
-  SampleEdge();
+  if (!matches_page_ || !web_contents() || CommittedStartPage(web_contents())) return;
+  // Visibility, first paint and load completion often arrive in a burst.
+  // Read once now and once after layout; reset the burst on a new document.
+  if (!edge_soon_.IsRunning()) SampleEdge();
   SampleEdgeAfterLayout();
 }
 void WindowState::SampleEdgeAfterLayout() {
+  if (!matches_page_) return;
   edge_soon_.Start(FROM_HERE, base::Milliseconds(250),
       base::BindOnce(&WindowState::SampleEdge, base::Unretained(this)));
 }
@@ -746,8 +775,11 @@ void WindowState::DidFinishNavigation(content::NavigationHandle* navigation) {
       Changed();
     }
   }
-  if (navigation->IsInPrimaryMainFrame() && !navigation->IsSameDocument() && navigation->HasCommitted())
+  if (navigation->IsInPrimaryMainFrame() && !navigation->IsSameDocument() && navigation->HasCommitted()) {
+    edge_soon_.Stop();
+    edge_after_scroll_.Stop();
     modal_browser::PageEdgeColor::PageChanged(web_contents());
+  }
   if (!navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument() ||
       navigation->GetNavigationId() != navigation_from_start_)
     return;
@@ -878,7 +910,11 @@ void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripMod
     SyncSplitVisibility();
   }
   // Adding, moving or closing a background tab leaves the page unchanged.
-  if (active_changed) SampleEdgeSoon();
+  if (active_changed) {
+    edge_soon_.Stop();
+    edge_after_scroll_.Stop();
+    SampleEdgeSoon();
+  }
   if (change.type() == TabStripModelChange::kSelectionOnly) {
     if (selection.old_tab) TabChanged(selection.old_tab.get());
     ActiveChanged();
