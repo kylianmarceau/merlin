@@ -216,7 +216,7 @@ fn host_title(url: &str) -> String {
 pub fn overlay_tab(tab: &Tab, wk: &WebKitTab) -> Tab {
     if wk.deferred && wk.base.is_none() {
         // The saved title, icon and address all describe this same page.
-        return Tab { engine: Some(TabEngine::Webkit), discarded: Some(true), ..tab.clone() };
+        return Tab { engine: Some(TabEngine::Webkit), ..tab.clone() };
     }
     let url = if wk.url.is_empty() { tab.url.clone() } else { wk.url.clone() };
     Tab {
@@ -398,6 +398,7 @@ mod tests {
         let shown = overlay_tab(&entry, &page);
         assert_eq!(shown.title, entry.title);
         assert_eq!(shown.favicon, entry.favicon);
+        assert_eq!(shown.discarded, entry.discarded);
         assert_eq!(decide_visible(&entry, Some(&page), false, engine_of, 5000.0), Step::None);
         assert_eq!(decide_visible(&entry, Some(&page), true, engine_of, 5000.0), open(url));
         assert_eq!(decide_visible(&entry, Some(&page), false, chromium, 5000.0), Step::Close);
