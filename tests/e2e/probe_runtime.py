@@ -19,7 +19,18 @@ from pathlib import Path
 
 from merlin_e2e import ROOT, Merlin, PageServer, wait_until
 from probe_efficiency import report, timings
-from probe_site_performance import PAGE
+
+PAGE = """<!doctype html><meta charset="utf-8"><title>Field notes</title>
+<style>
+  body { margin: 3em; font: 16px system-ui; }
+  main { display: grid; grid-template-columns: repeat(8,1fr); gap:8px; }
+  article { padding: 1em; background: #e2edf9; border-radius: 12px; }
+</style>
+<h1>Field notes</h1>
+<main>CARDS</main>
+""".replace("CARDS", "".join(
+    f"<article>Note {i}<p>One entry from the summer field journal.</p></article>" for i in range(64)
+)).encode()
 
 
 def now():
@@ -47,7 +58,7 @@ class Journal(PageServer):
               for (const e of list.getEntries()) if (e.name === 'first-contentful-paint') send('fcp', e.startTime);
             }).observe({type:'paint',buffered:true});
             </script>""".replace(b'KEY', str(index).encode())
-            return 200, "text/html", PAGE.split(b"<script>")[0] + script, {"Cache-Control": "no-store"}
+            return 200, "text/html", PAGE + script, {"Cache-Control": "no-store"}
         if path.startswith("/evt/"):
             _, _, index, kind, stamp = path.split("/")
             self.events[int(index), kind] = float(stamp)
@@ -251,3 +262,32 @@ class Runtime(unittest.TestCase):
                 self.assertEqual(len(samples), 28)
                 report(stage="presentation", n=count, successes=successes, saved=hits,
                        ms=timings(samples), samples=samples)
+
+    def test_enter(self):
+        # The direct navigation probe bypasses the suggestion pipeline. Exercise
+        # the ordinary shell query and Enter path separately, after warming up.
+        with self.launch():
+            self.load(0, False)
+            time.sleep(2)
+            creates, paints, early = [], [], 0
+            for i in range(1, 13):
+                begin = now()
+                self.ok(self.m.shell_call("tabs.create", {}))
+                wait_until(lambda: len(self.m.tabs()) == i + 1, interval=.002)
+                creates.append(round(now() - begin, 2))
+                time.sleep(.2)
+                query = f"local{i}"
+                text = self.server.url(f"/paper/{i}", f"typed{i}.test")
+                self.ok(self.m.shell_call("omnibox.query", {"queryId": query, "text": text, "preventInline": True}))
+                time.sleep(.4)
+                start = now()
+                self.ok(self.m.shell_call("omnibox.enter", {"queryId": query, "text": text, "newTab": False}))
+                wait_until(lambda: (i, "fcp") in self.server.events, interval=.003, message="typed page paint")
+                elapsed = self.server.events[i, "fcp"] - start
+                if elapsed < 0:
+                    early += 1
+                else:
+                    paints.append(round(elapsed, 2))
+                self.assertEqual(self.m.active_tab()["url"], text)
+                time.sleep(.2)
+            report(stage="enter", create=timings(creates), early=early, samples=paints, fcp=timings(paints) if paints else None)
