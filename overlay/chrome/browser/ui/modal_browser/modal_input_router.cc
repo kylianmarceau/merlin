@@ -106,7 +106,7 @@ void ModalInputRouter::OnPaletteRowClicked(int index, BrowserOps& ops) {
   if (index < 0) {
     return;
   }
-  const bool list = session_->palette_state().kind != ffi::PaletteKind::CommandLine;
+  const bool list = session_->palette_is_list();
   Apply(session_->palette_select(static_cast<uint32_t>(index)), ops);
   if (list) {
     OnPaletteKey(ffi::PaletteKey::Accept, ops);
@@ -224,7 +224,7 @@ bool ModalInputRouter::browserctl_enabled() const {
 }
 
 void ModalInputRouter::RefreshTabs(BrowserOps& ops) {
-  if (!session_->palette_state().visible) {
+  if (!session_->palette_visible()) {
     return;
   }
   PushTabs(ops);
@@ -251,7 +251,7 @@ void ModalInputRouter::OnConfigRead(bool found,
                                     std::string_view path,
                                     bool announce,
                                     BrowserOps& ops) {
-  const bool palette_was_open = session_->palette_state().visible;
+  const bool palette_was_open = session_->palette_visible();
   // A missing file means defaults; loading "" resets to them.
   ffi::ConfigResult result = session_->load_config(ToStr(found ? text : ""));
   if (!result.errors.empty()) {
