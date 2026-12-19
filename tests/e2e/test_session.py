@@ -14,6 +14,46 @@ import unittest
 from merlin_e2e import MerlinTestCase
 
 
+class SessionWarmupCase(MerlinTestCase):
+    def restart_visited_tabs(self) -> list[str]:
+        paths = [f"/page?warm={i}" for i in range(8)]
+        urls = [self.server.url(path, "restore.test") for path in paths]
+        self.browser.open(paths[0], "restore.test")
+        for url in urls[1:]:
+            self.browser.browserctl("open", url=url, where="tab")
+        self.wait(lambda: self.requested_pages() == set(paths), "all eight pages to load")
+        self.wait(lambda: [t["url"] for t in self.browser.tabs()] == urls, "all pages to commit")
+        self.assertEqual(self.browser.active_tab()["url"], urls[-1])
+        self.browser.restart(after_quit=self.server.clear)
+        self.wait(lambda: [t["url"] for t in self.browser.tabs()] == urls, "all eight entries restored")
+        self.wait(lambda: paths[-1] in self.requested_pages(), "the active page to load")
+        return paths
+
+    def requested_pages(self) -> set[str]:
+        return {r.path for r in self.server.requests_to("/page?warm=", "restore.test")}
+
+
+class SessionWarmupTest(SessionWarmupCase):
+    def test_restore_defers_cold_tabs_until_activation(self) -> None:
+        paths = self.restart_visited_tabs()
+        # The upstream loader runs in successive waves after the first page.
+        time.sleep(7)
+        loaded = self.requested_pages()
+        self.assertLessEqual(len(loaded), 3, loaded)
+        cold = next(path for path in paths if path not in loaded)
+        self.browser.browserctl("focus", tab=paths.index(cold) + 1)
+        self.wait(lambda: cold in self.requested_pages(), "the selected deferred page to load")
+        self.assertEqual(self.browser.active_tab()["url"], self.server.url(cold, "restore.test"))
+
+
+class MemorySaverOffTest(SessionWarmupCase):
+    local_state = {"performance_tuning": {"high_efficiency_mode": {"state": 0}}}
+
+    def test_restore_respects_memory_saver_opt_out(self) -> None:
+        self.restart_visited_tabs()
+        self.wait(lambda: len(self.requested_pages()) >= 4, "upstream session warmup", timeout=20)
+
+
 class SessionRestoreTest(MerlinTestCase):
     def open_tabs(self) -> list[str]:
         """Three tabs, the first pinned, and a private window that must not come back."""

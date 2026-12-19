@@ -1,0 +1,99 @@
+diff --git a/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc b/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
+--- a/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
++++ b/chrome/browser/performance_manager/policies/background_tab_loading_policy.cc
+@@ -11,8 +11,10 @@
+
+ #include "base/check.h"
++#include "base/command_line.h"
+ #include "base/functional/callback.h"
+ #include "base/memory_coordinator/utils.h"
+ #include "base/metrics/field_trial_params.h"
+ #include "base/numerics/safe_conversions.h"
++#include "base/power_monitor/power_monitor.h"
+ #include "base/system/sys_info.h"
+ #include "base/time/time.h"
+@@ -42,4 +44,14 @@
+ #include "url/gurl.h"
+
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
++#include "chrome/browser/performance_manager/policies/memory_saver_mode_policy.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/sessions/exit_type_service.h"
++#include "components/performance_manager/public/decorators/page_live_state_decorator.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/navigation_entry.h"
++#endif
++
+ namespace performance_manager {
+
+@@ -47,4 +59,20 @@
+
+ namespace {
++
++#if BUILDFLAG(IS_MAC)
++// Leave explicit recovery after a crash and Chromium's disabled Memory Saver
++// path alone. All of these checks run on the Performance Manager UI sequence.
++bool LimitSessionWarmup(const PageNode* page) {
++  auto* saver = MemorySaverModePolicy::GetInstance();
++  auto contents = page->GetWebContents();
++  if (!saver || !saver->IsMemorySaverDiscardingEnabled() || !contents ||
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "modal-browser-upstream-defaults")) {
++    return false;
++  }
++  auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
++  return ExitTypeService::GetLastSessionExitType(profile) == ExitType::kClean;
++}
++#endif
+
+ const char kDescriberName[] = "BackgroundTabLoadingPolicy";
+@@ -418,4 +446,34 @@
+ bool BackgroundTabLoadingPolicy::ShouldLoad(
+     const PageNodeToLoadData& page_node_data) {
++#if BUILDFLAG(IS_MAC)
++  const PageNode* page = page_node_data.page_node;
++  if (LimitSessionWarmup(page) && !page->IsVisible()) {
++    auto contents = page->GetWebContents();
++    auto* entry = contents->GetController().GetLastCommittedEntry();
++    if (entry && entry->GetHasPostData()) {
++      return false;
++    }
++    auto* tab = tabs::TabInterface::MaybeGetFromContents(contents.get());
++    auto* policy = DiscardEligibilityPolicy::GetFromGraph();
++    if (tab && !tab->IsActivated() && !tab->IsVisible() && !tab->IsSplit() &&
++        !tab->IsPinned() && page->GetMainFrameUrl().SchemeIsHTTPOrHTTPS() &&
++        page->GetNotificationPermissionStatus() !=
++            blink::mojom::PermissionStatus::GRANTED &&
++        PageLiveStateDecorator::IsAutoDiscardable(contents.get()) && policy &&
++        !policy->IsPageOptedOutOfDiscarding(page->GetBrowserContextID(),
++                                            page->GetMainFrameUrl())) {
++      // The queue is already ranked by importance and recency. Reserve
++      // speculative loads for the first two recent tabs, on AC power with
++      // headroom. Leaving the controller pending preserves history and icons.
++      auto* power = base::PowerMonitor::GetInstance();
++      if (tab_loads_started_ >= 2 ||
++          base::Time::Now() - contents->GetLastActiveTime() > base::Hours(24) ||
++          (power->IsInitialized() && power->IsOnBatteryPower()) ||
++          GetFreePhysicalMemoryMib() < 1024) {
++        return false;
++      }
++    }
++  }
++#endif
+   if (tab_loads_started_ < min_tabs_to_load_) {
+     return true;
+@@ -637,4 +695,13 @@
+       page_nodes_load_initiated_.size() + page_nodes_loading_.size();
+
++#if BUILDFLAG(IS_MAC)
++  // Wait for the foreground navigation to settle before warming a page, then
++  // start at most one at a time. Any new navigation takes priority again.
++  if (loading_tab_count && !page_nodes_to_load_.empty() &&
++      LimitSessionWarmup(page_nodes_to_load_.front().page_node)) {
++    return 0U;
++  }
++#endif
++
+   // Determine the number of free loading slots available.
+   size_t page_nodes_to_load = 0;
