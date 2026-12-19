@@ -286,48 +286,57 @@ fn is_blank(url: &str) -> bool {
 /// Each pinned tab's page when first seen pinned; unpinned and closed tabs
 /// are forgotten. `None` when nothing changed.
 pub fn remember_pinned_homes(homes: &BTreeMap<String, PinnedHome>, tabs: &[Arc<Tab>]) -> Option<BTreeMap<String, PinnedHome>> {
+    let mut known = 0;
+    let mut added = false;
+    for tab in tabs.iter().filter(|t| t.pinned) {
+        if homes.contains_key(&tab.id) {
+            known += 1;
+        } else if !tab.url.is_empty() && !is_blank(&tab.url) {
+            added = true;
+            break;
+        }
+    }
+    if !added && known == homes.len() {
+        return None;
+    }
     let mut next = BTreeMap::new();
-    let mut changed = false;
     for tab in tabs.iter().filter(|t| t.pinned) {
         let home = match homes.get(&tab.id) {
             Some(home) => home.clone(),
-            None if !tab.url.is_empty() && !is_blank(&tab.url) => {
-                changed = true;
-                PinnedHome { url: tab.url.clone(), title: tab.title.clone() }
-            }
+            None if !tab.url.is_empty() && !is_blank(&tab.url) => PinnedHome { url: tab.url.clone(), title: tab.title.clone() },
             None => continue,
         };
         next.insert(tab.id.clone(), home);
     }
-    (changed || next.len() != homes.len()).then_some(next)
+    Some(next)
 }
 
 /// Keeps the previous `Arc`s for tabs and downloads that did not change, so
 /// their rows skip drawing: a snapshot arrives whenever any tab loads, but
 /// usually only one row changed.
-pub fn share_unchanged(previous: &Snapshot, next: Snapshot) -> Snapshot {
-    fn reuse<T: PartialEq + HasId>(old: &[Arc<T>], fresh: Vec<Arc<T>>) -> Vec<Arc<T>> {
-        let by_id: HashMap<&str, &Arc<T>> = old.iter().map(|item| (item.id(), item)).collect();
-        let mut same = old.len() == fresh.len();
-        let merged: Vec<Arc<T>> = fresh
-            .into_iter()
-            .enumerate()
-            .map(|(i, item)| {
-                let kept = match by_id.get(item.id()) {
-                    Some(before) if ***before == *item => (*before).clone(),
-                    _ => item,
-                };
-                if old.get(i).is_none_or(|o| !Arc::ptr_eq(o, &kept)) {
-                    same = false;
+pub fn share_unchanged(previous: &Snapshot, mut next: Snapshot) -> Snapshot {
+    fn reuse<T: PartialEq + HasId>(old: &[Arc<T>], fresh: &mut [Arc<T>]) {
+        // Most snapshots have the same ordering, even during heavy loads.
+        // Allocate an index only on the first insert, removal or move.
+        let mut by_id = None;
+        for (i, item) in fresh.iter_mut().enumerate() {
+            let before = match old.get(i) {
+                Some(before) if before.id() == item.id() => before,
+                None if i == old.len() && by_id.is_none() => break,
+                _ => {
+                    let index = by_id.get_or_insert_with(|| old.iter().map(|t| (t.id(), t)).collect::<HashMap<_, _>>());
+                    let Some(before) = index.get(item.id()) else { continue };
+                    *before
                 }
-                kept
-            })
-            .collect();
-        if same { old.to_vec() } else { merged }
+            };
+            if !Arc::ptr_eq(before, item) && **before == **item {
+                *item = before.clone();
+            }
+        }
     }
-    let Snapshot { tabs, downloads, .. } = &next;
-    let (tabs, downloads) = (tabs.clone(), downloads.clone());
-    Snapshot { tabs: reuse(&previous.tabs, tabs), downloads: reuse(&previous.downloads, downloads), ..next }
+    reuse(&previous.tabs, &mut next.tabs);
+    reuse(&previous.downloads, &mut next.downloads);
+    next
 }
 
 /// Items kept by ID between snapshots.
@@ -797,6 +806,21 @@ mod tests {
         let moved = store.state.snapshot.clone().unwrap();
         assert!(Arc::ptr_eq(&moved.tabs[0], &after.tabs[1]));
         assert!(moved.downloads.is_empty());
+    }
+
+    #[test]
+    fn snapshot_merge_reuses_the_incoming_vector_even_when_tabs_move() {
+        let old = with_tabs(1, vec![tab("a", "A"), tab("b", "B")], None);
+        let fresh = with_tabs(2, vec![tab("c", "C"), tab("b", "B"), tab("a", "A")], None);
+        let storage = fresh.tabs.as_ptr();
+        let merged = share_unchanged(&old, fresh);
+        assert_eq!(storage, merged.tabs.as_ptr());
+        assert_eq!(merged.tabs[0].id, "c");
+        assert!(Arc::ptr_eq(&old.tabs[0], &merged.tabs[2]));
+        assert!(Arc::ptr_eq(&old.tabs[1], &merged.tabs[1]));
+        let same = with_tabs(3, vec![tab("a", "A"), tab("b", "B")], None);
+        let storage = same.tabs.as_ptr();
+        assert_eq!(storage, share_unchanged(&old, same).tabs.as_ptr());
     }
 
     #[test]
