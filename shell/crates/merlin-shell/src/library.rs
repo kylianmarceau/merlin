@@ -794,8 +794,20 @@ impl Library {
             let count = view.items.len();
             let rows = data.update(cx, |d, _| d.bookmark_list.state(count));
             let row_model = model.clone();
+            let search = self.bookmarks_field.clone();
             let scroll = gpui::list(rows, move |index, window, cx| {
-                Self::bookmark_row(&data, &row_model, &view, &view.items[index], index, count, searching, window, cx)
+                Self::bookmark_row(
+                    &data,
+                    &row_model,
+                    search.clone(),
+                    &view,
+                    &view.items[index],
+                    index,
+                    count,
+                    searching,
+                    window,
+                    cx,
+                )
             })
             .size_full()
             .px(pt(space::MD))
@@ -809,6 +821,7 @@ impl Library {
     fn bookmark_row(
         data: &Data,
         model: &Entity<WindowModel>,
+        search: Entity<TextField>,
         view: &BookmarkView,
         item: &BookmarkItem,
         index: usize,
@@ -888,7 +901,6 @@ impl Library {
                 .child(button("delete", format!("Delete {name}"), "trash", false, BookmarkAction::Delete))
         });
         let (open, open_model, item_) = (data.clone(), model.clone(), item.clone());
-        let search = self.bookmarks_field.clone();
         let mut row = ListRow::new(key("row"), bookmark_name(item))
             .detail(bookmark_detail(item))
             .leading(leading)
