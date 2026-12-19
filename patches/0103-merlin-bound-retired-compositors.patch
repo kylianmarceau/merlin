@@ -2,11 +2,11 @@ diff --git a/content/browser/renderer_host/browser_compositor_view_mac.mm b/cont
 --- a/content/browser/renderer_host/browser_compositor_view_mac.mm
 +++ b/content/browser/renderer_host/browser_compositor_view_mac.mm
 @@ -9,11 +9,11 @@
- 
+
  #include <memory>
  #include <utility>
 -#include <vector>
- 
+
  #include "base/command_line.h"
  #include "base/containers/circular_deque.h"
  #include "base/functional/bind.h"
@@ -17,7 +17,7 @@ diff --git a/content/browser/renderer_host/browser_compositor_view_mac.mm b/cont
 @@ -61,18 +61,63 @@
    return *instance.get();
  }
- 
+
 -std::vector<std::unique_ptr<ui::RecyclableCompositorMac>>&
 -RetiredCompositors() {
 -  static base::NoDestructor<
@@ -76,7 +76,7 @@ diff --git a/content/browser/renderer_host/browser_compositor_view_mac.mm b/cont
 +  static base::NoDestructor<CompositorRetirement> instance;
 +  return *instance;
  }
- 
+
  void CompositorUpkeep() {
 -  RetiredCompositors().clear();
 -  if (g_compositor_recycling_disabled || SpareCompositor() ||
@@ -88,7 +88,7 @@ diff --git a/content/browser/renderer_host/browser_compositor_view_mac.mm b/cont
    }
    SpareCompositor() =
 @@ -81,9 +126,21 @@
- 
+
  void ScheduleCompositorUpkeep() {
    static bool scheduled = false;
 -  if (scheduled || g_compositor_recycling_disabled) {
@@ -111,13 +111,13 @@ diff --git a/content/browser/renderer_host/browser_compositor_view_mac.mm b/cont
    GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
        ->PostDelayedTask(FROM_HERE, base::BindOnce([] {
 @@ -95,7 +152,7 @@
- 
+
  void DropSpareCompositors() {
    SpareCompositor().reset();
 -  RetiredCompositors().clear();
 +  Retirement().Drain();
  }
- 
+
  }  // namespace
 @@ -314,7 +371,7 @@
      if (g_compositor_recycling_disabled) {

@@ -1,0 +1,109 @@
+diff --git a/chrome/browser/ui/thumbnails/thumbnail_tab_helper.cc b/chrome/browser/ui/thumbnails/thumbnail_tab_helper.cc
+--- a/chrome/browser/ui/thumbnails/thumbnail_tab_helper.cc
++++ b/chrome/browser/ui/thumbnails/thumbnail_tab_helper.cc
+@@ -13,6 +13,7 @@
+ #include "base/functional/bind.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/no_destructor.h"
++#include "base/trace_event/trace_event.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ #include "chrome/browser/ui/thumbnails/thumbnail_scheduler.h"
+ #include "chrome/browser/ui/thumbnails/thumbnail_scheduler_impl.h"
+@@ -119,8 +120,19 @@
+
+   const base::TimeTicks time_of_call = base::TimeTicks::Now();
+
+-  // Ignore previous requests to capture a thumbnail on tab switch.
+-  weak_factory_for_thumbnail_on_tab_hidden_.InvalidateWeakPtrs();
++  // A second hide during the same outstanding readback can otherwise
++  // cancel the only useful preview and queue another GPU copy. Reuse it
++  // only for a quick pass through a settled page without new user input.
++  // Never defer the first capture: the surface can disappear on hide.
++  if (weak_factory_for_thumbnail_on_tab_hidden_.HasWeakPtrs() &&
++      page_readiness_ == CaptureReadiness::kReadyForFinalCapture) {
++    const base::TimeTicks shown = web_contents()->GetLastActiveTimeTicks();
++    if (time_of_call - shown < base::Milliseconds(150) &&
++        web_contents()->GetLastInteractionTimeTicks() < shown) {
++      TRACE_EVENT0("ui", "Tab.Preview.CoalescedReadback");
++      return;
++    }
++  }
+
+   // Get the WebContents' main view. Note that during shutdown there may not be
+   // a view to capture, and views are sometimes not available for capture even
+@@ -139,6 +151,10 @@
+   const float scale_factor = source_view->GetDeviceScaleFactor();
+   ThumbnailCaptureInfo copy_info = GetInitialCaptureInfo(
+       source_size, scale_factor, /* include_scrollbars_in_capture */ false);
++
++  // Only supersede a pending request once we have a valid replacement.
++  weak_factory_for_thumbnail_on_tab_hidden_.InvalidateWeakPtrs();
++  TRACE_EVENT0("ui", "Tab.Preview.RequestReadback");
+
+   // Use CopyFromSurfaceSecure() because tab thumbnail previews are a trusted
+   // internal browser UI feature.
+@@ -242,9 +258,11 @@
+   // Readiness will be reset to kNotReady when a tab is discarded. In this
+   // specific case we do not clear thumbnail data to ensure the existing
+   // preview remains available while discarded tabs are hovered.
+-  if (readiness == CaptureReadiness::kNotReady &&
+-      !web_contents()->WasDiscarded()) {
+-    ClearData();
++  if (readiness == CaptureReadiness::kNotReady) {
++    weak_factory_for_thumbnail_on_tab_hidden_.InvalidateWeakPtrs();
++    if (!web_contents()->WasDiscarded()) {
++      ClearData();
++    }
+   }
+   page_readiness_ = readiness;
+   capture_driver_.UpdatePageReadiness(readiness);
+diff --git a/chrome/browser/ui/thumbnails/thumbnail_image.cc b/chrome/browser/ui/thumbnails/thumbnail_image.cc
+--- a/chrome/browser/ui/thumbnails/thumbnail_image.cc
++++ b/chrome/browser/ui/thumbnails/thumbnail_image.cc
+@@ -164,7 +164,11 @@
+ bool ThumbnailImage::ConvertJPEGDataToImageSkiaAndNotifyObservers() {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+
+-  if (!data_) {
++  // Merlin reads the JPEG directly and decodes previews as needed.
++  // Avoid a second decode of every capture with no bitmap consumer.
++  if (!data_ || std::ranges::none_of(subscribers_, [](const auto& subscriber) {
++        return !subscriber->uncompressed_image_callback_.is_null();
++      })) {
+     if (async_operation_finished_callback_) {
+       async_operation_finished_callback_.Run();
+     }
+diff --git a/chrome/browser/ui/thumbnails/thumbnail_image_unittest.cc b/chrome/browser/ui/thumbnails/thumbnail_image_unittest.cc
+--- a/chrome/browser/ui/thumbnails/thumbnail_image_unittest.cc
++++ b/chrome/browser/ui/thumbnails/thumbnail_image_unittest.cc
+@@ -245,5 +245,30 @@
+   EXPECT_TRUE(waiter2.called());
+ }
+
++TEST_F(ThumbnailImageTest, CompressedOnlyUntilFirstBitmapRequest) {
++  auto image = base::MakeRefCounted<ThumbnailImage>(this);
++  auto subscription = image->Subscribe();
++  CallbackWaiter compressed;
++  subscription->SetCompressedImageCallback(
++      base::IgnoreArgs<ThumbnailImage::CompressedThumbnailData>(
++          compressed.callback()));
++  CallbackWaiter finished;
++  image->set_async_operation_finished_callback_for_testing(finished.callback());
++
++  image->AssignSkBitmap(
++      gfx::test::CreateBitmap(kTestBitmapWidth, kTestBitmapHeight));
++  compressed.Wait();
++  // No decode task outstanding when the compression reply returns.
++  EXPECT_TRUE(finished.called());
++  ASSERT_GT(image->GetCompressedDataSizeInBytes(), 0u);
++
++  CallbackWaiter bitmap;
++  subscription->SetUncompressedImageCallback(
++      base::IgnoreArgs<gfx::ImageSkia>(bitmap.callback()));
++  image->RequestThumbnailImage();
++  bitmap.Wait();
++  EXPECT_TRUE(bitmap.called());
++}
++
+ TEST_F(ThumbnailImageTest, RequestThumbnailImage) {
+   auto image = base::MakeRefCounted<ThumbnailImage>(this);
