@@ -8,13 +8,27 @@
 #include "chrome/browser/ui/modal_browser/modal_browser_controller.h"
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
+#include "base/memory_coordinator/memory_consumer.h"
+#include "base/system/sys_info.h"
+#include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
+#include "chrome/browser/performance_manager/policies/memory_saver_mode_policy.h"
+#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_services.h"
+#include "components/performance_manager/public/decorators/page_live_state_decorator.h"
+#include "components/performance_manager/public/decorators/tab_page_decorator.h"
+#include "components/performance_manager/public/performance_manager.h"
+#include "components/performance_manager/public/user_tuning/tab_revisit_tracker.h"
+#include "content/public/browser/download_manager.h"
+#include "content/public/browser/media_session.h"
+#include "content/public/browser/site_instance.h"
+#include "net/base/network_change_notifier.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
 #endif
 
 #include <algorithm>
 #include <array>
-
+#include <functional>
 #include <set>
 
 #include "base/command_line.h"
@@ -182,6 +196,303 @@ void SetMemorySaverDefault(PrefService* local_state) {
   }
 }
 
+#if BUILDFLAG(IS_MAC)
+// A soft budget, never a renderer limit. A count fallback keeps large
+// sessions bounded even before frame memory estimates arrive. Start at
+// one eighth of RAM, continue a batch only while above the low watermark.
+constexpr size_t kKeepRecent = 6;
+constexpr bool AboveLiveTabBudget(size_t live,
+                                  uint64_t footprint_mib,
+                                  uint64_t ram_mib,
+                                  bool pressure,
+                                  bool continuing) {
+  const auto budget = std::clamp<uint64_t>(ram_mib / 8, 768, 3072);
+  const auto count = std::max<uint64_t>(24, budget / 48);
+  const int percent = continuing ? 90 : 100;
+  return live > kKeepRecent &&
+         (pressure || footprint_mib > budget * percent / 100 ||
+          live > count * percent / 100);
+}
+
+static_assert(!AboveLiveTabBudget(6, 4096, 8192, true, true));
+static_assert(AboveLiveTabBudget(7, 0, 16384, true, false));
+static_assert(AboveLiveTabBudget(25, 0, 8192, false, false));
+static_assert(!AboveLiveTabBudget(24, 0, 8192, false, false));
+static_assert(!AboveLiveTabBudget(20, 2000, 16384, false, false));
+static_assert(AboveLiveTabBudget(20, 2000, 16384, false, true));
+static_assert(!AboveLiveTabBudget(20, 1800, 16384, false, true));
+
+// One budget for the browser, including its other windows and Spaces. This is
+// an earlier, more conservative pass than Chromium's time-based Memory Saver.
+// Leave urgent discards to Chromium. Never walk the strip during a switch.
+class LiveTabBudget final : public base::MemoryConsumer {
+ public:
+  static LiveTabBudget& Get() {
+    static base::NoDestructor<LiveTabBudget> budget;
+    return *budget;
+  }
+
+  void AddWindow() {
+    if (++windows_ == 1) {
+      using Traits = base::MemoryConsumerTraits;
+      registration_.emplace(
+          "MerlinLiveTabs",
+          Traits(Traits::EstimatedMemoryUsage::kLarge,
+                 Traits::ReleaseMemoryDataAccess::kNone,
+                 Traits::InformationRetention::kLossy,
+                 Traits::ExecutionType::kAsynchronous, Traits::IsStateful::kNo),
+          this);
+    }
+  }
+
+  void RemoveWindow() {
+    if (--windows_ == 0) {
+      timer_.Stop();
+      registration_.reset();
+      slept_.clear();
+      resume_at_ = {};
+    }
+  }
+
+  void TabsChanged(TabStripModel* strip) {
+    auto* active = strip->GetActiveTab();
+    if (active && !slept_.empty() && base::TimeTicks::Now() < watch_until_ &&
+        std::ranges::contains(slept_, active->GetHandle())) {
+      // The estimate was wrong. Stop the rest of the batch and avoid
+      // turning switches into repeated reloads.
+      slept_.clear();
+      timer_.Stop();
+      resume_at_ = base::TimeTicks::Now() + base::Minutes(30);
+    }
+    if (!timer_.IsRunning() && strip->count() > static_cast<int>(kKeepRecent) &&
+        base::TimeTicks::Now() >= resume_at_) {
+      Schedule(base::Minutes(2), kBatch);
+    }
+  }
+
+ private:
+  using PM = performance_manager::PerformanceManager;
+  using Policy = performance_manager::policies::DiscardEligibilityPolicy;
+  using Page = performance_manager::PageNode;
+  using Unit = resource_coordinator::TabLifecycleUnitExternal;
+
+  static constexpr int kBatch = 3;
+  static constexpr auto kReason = mojom::LifecycleUnitDiscardReason::PROACTIVE;
+
+  void OnUpdateMemoryLimit() override {}
+  void OnReleaseMemory() override {
+    if (base::TimeTicks::Now() >= resume_at_ &&
+        memory_limit() <= base::MemoryLimit::ModeratePressureThreshold() &&
+        (!timer_.IsRunning() ||
+         timer_.desired_run_time() >
+             base::TimeTicks::Now() + base::Minutes(1))) {
+      // Give Chromium's own reclamation a chance to work first.
+      Schedule(base::Seconds(5), kBatch);
+    }
+  }
+
+  void Schedule(base::TimeDelta delay, int remaining) {
+    timer_.Start(FROM_HERE, delay,
+                 base::BindOnce(&LiveTabBudget::Check, base::Unretained(this),
+                                remaining));
+  }
+
+  static bool Eligible(tabs::TabInterface* tab, Page* page, Policy* policy) {
+    auto* contents = tab->GetContents();
+    auto* unit = Unit::FromWebContents(contents);
+    auto* entry = contents->GetController().GetLastCommittedEntry();
+    if (!unit || !unit->IsAutoDiscardable() || tab->IsVisible() ||
+        tab->IsPinned() || tab->GetSplit() || !entry ||
+        entry->GetHasPostData() || contents->IsLoading() ||
+        contents->IsBeingCaptured() || contents->HasOpener() ||
+        contents->GetPrimaryMainFrame()
+                ->GetSiteInstance()
+                ->GetRelatedActiveContentsCount() > 1 ||
+        contents->IsCurrentlyAudible() ||
+        contents->GetCurrentlyPlayingVideoCount() ||
+        contents->NeedToFireBeforeUnloadOrUnloadEvents() ||
+        page->GetLoadingState() != Page::LoadingState::kLoadedIdle ||
+        page->UsesWebRTC() || page->IsHoldingWebLock() ||
+        page->IsHoldingBlockingIndexedDBLock() ||
+        page->HasFreezingOriginTrialOptOut()) {
+      return false;
+    }
+    // Match the native Medium and Aggressive revisit cutoff on this pin.
+    auto* history =
+        PM::GetGraph()
+            ->GetRegisteredObjectAs<performance_manager::TabRevisitTracker>();
+    auto* handle = performance_manager::TabPageDecorator::FromPageNode(page);
+    if (!history || !handle ||
+        history->GetStateForTabHandle(handle).num_revisits > 15) {
+      return false;
+    }
+    const auto* state =
+        performance_manager::PageLiveStateDecorator::Data::FromPageNode(page);
+    if (!state || state->IsDevToolsOpen() || state->IsConnectedToHidDevice() ||
+        state->IsConnectedToSerialPort()) {
+      return false;
+    }
+    if (auto* session = content::MediaSession::GetIfExists(contents)) {
+      auto info = session->GetMediaSessionInfoSync();
+      if (info && info->playback_state ==
+                      media_session::mojom::MediaPlaybackState::kPlaying) {
+        return false;
+      }
+    }
+    // Preserve Chromium's full visibility grace, forms, capture, site
+    // exceptions, extension and other protections, even under pressure.
+    return policy->CanDiscard(page, kReason) ==
+           performance_manager::policies::CanDiscardResult::kEligible;
+  }
+
+  void Check(int remaining) {
+    namespace tuning = performance_manager::user_tuning::prefs;
+    using Network = net::NetworkChangeNotifier;
+    const auto now = base::TimeTicks::Now();
+    if (!g_browser_process || g_browser_process->IsShuttingDown() ||
+        !PM::IsAvailable() || now < resume_at_) {
+      return;
+    }
+    auto* prefs = g_browser_process->local_state();
+    auto* policy = Policy::GetFromGraph(PM::GetGraph());
+    auto* saver =
+        performance_manager::policies::MemorySaverModePolicy::GetInstance();
+    if (!saver || !saver->IsMemorySaverDiscardingEnabled() || !policy ||
+        !prefs ||
+        tuning::GetCurrentMemorySaverModeState(prefs) !=
+            tuning::MemorySaverModeState::kEnabled ||
+        tuning::GetCurrentMemorySaverMode(prefs) ==
+            tuning::MemorySaverModeAggressiveness::kConservative ||
+        prefs->HasPrefPath(
+            tuning::kMemorySaverModeTimeBeforeDiscardInMinutes) ||
+        Network::IsOffline() ||
+        Network::IsConnectionCellular(Network::GetConnectionType()) ||
+        Network::GetConnectionCost() == Network::CONNECTION_COST_METERED) {
+      return;
+    }
+
+    struct LiveTab {
+      tabs::TabHandle handle;
+      base::TimeTicks last_used;
+      base::ByteSize footprint;
+    };
+    std::vector<LiveTab> live;
+    base::ByteSize total;
+    GlobalBrowserCollection::GetInstance()->ForEach(
+        [&](BrowserWindowInterface* browser) {
+          auto* strip = browser->GetTabStripModel();
+          if (!ModalBrowserController::From(browser) || !strip ||
+              strip->closing_all()) {
+            return true;
+          }
+          for (int i = 0; i < strip->count(); ++i) {
+            auto* contents = strip->GetWebContentsAt(i);
+            if (!contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+                contents->GetController().NeedsReload() ||
+                !contents->GetPrimaryMainFrame()->IsRenderFrameLive() ||
+                ShowsWebKit(contents)) {
+              continue;
+            }
+            auto page = PM::GetPrimaryPageNodeForWebContents(contents);
+            if (!page) {
+              continue;
+            }
+            // Frame estimates apportion a shared renderer across pages.
+            const auto size = page->EstimatePrivateFootprintSize();
+            total += size;
+            live.push_back({strip->GetTabAtIndex(i)->GetHandle(),
+                            std::max({contents->GetLastActiveTimeTicks(),
+                                      contents->GetLastInteractionTimeTicks(),
+                                      page->GetLastVisibilityChangeTime()}),
+                            size});
+          }
+          return true;
+        });
+
+    const bool pressure =
+        memory_limit() <= base::MemoryLimit::ModeratePressureThreshold();
+    if (!AboveLiveTabBudget(
+            live.size(), total.InMiB(),
+            base::SysInfo::AmountOfTotalPhysicalMemory().InMiB(), pressure,
+            remaining != kBatch)) {
+      return;
+    }
+
+    std::ranges::nth_element(live, live.begin() + kKeepRecent, std::greater<>(),
+                             &LiveTab::last_used);
+    const auto grace = pressure ? base::Minutes(10) : base::Minutes(20);
+    const LiveTab* best = nullptr;
+    double best_score = 0;
+    base::TimeDelta next = base::TimeDelta::Max();
+    for (size_t i = kKeepRecent; i < live.size(); ++i) {
+      const auto& item = live[i];
+      auto* tab = item.handle.Get();
+      if (!tab || tab->IsActivated() || tab->IsSelected()) {
+        continue;
+      }
+      const auto age = now - item.last_used;
+      if (age < grace) {
+        next = std::min(next, grace - age);
+        continue;
+      }
+      auto* contents = tab->GetContents();
+      // Prefer older, larger pages. A history chain is more expensive
+      // to revisit than a single page opened in the background.
+      const double score =
+          std::min(age, base::Hours(4)).InMinutes() *
+          std::clamp<uint64_t>(item.footprint.InMiB(), 8, 512) /
+          (contents->GetController().GetEntryCount() > 1 ? 2.0 : 1.0);
+      if (score <= best_score) {
+        continue;
+      }
+      auto page = PM::GetPrimaryPageNodeForWebContents(contents);
+      if (page && page->GetTimeSinceLastNavigation() >= grace &&
+          Eligible(tab, page.get(), policy)) {
+        best = &item;
+        best_score = score;
+      }
+    }
+    if (!best) {
+      if (!next.is_max()) {
+        Schedule(std::max(next, base::Minutes(1)), remaining);
+      }
+      return;
+    }
+    auto* candidate = best->handle.Get();
+    if (!candidate) {
+      return;
+    }
+    auto* contents = candidate->GetContents();
+    // A profile may have a download even after closing the originating tab.
+    if (contents->GetBrowserContext()
+            ->GetDownloadManager()
+            ->InProgressCount()) {
+      return;
+    }
+    auto* unit = Unit::FromWebContents(contents);
+    if (unit && unit->DiscardTab(kReason, best->footprint.InKiB())) {
+      if (slept_.size() == kBatch) {
+        slept_.erase(slept_.begin());
+      }
+      slept_.push_back(best->handle);
+      watch_until_ = now + base::Minutes(15);
+      if (remaining > 1) {
+        Schedule(base::Seconds(20), remaining - 1);
+      } else {
+        resume_at_ = now + base::Minutes(5);
+      }
+    }
+  }
+
+  int windows_ = 0;
+  base::OneShotTimer timer_;
+  base::TimeTicks resume_at_;
+  base::TimeTicks watch_until_;
+  std::vector<tabs::TabHandle> slept_;
+  std::optional<base::MemoryConsumerRegistration> registration_;
+};
+#endif  // BUILDFLAG(IS_MAC)
+
 // Defaults only; a policy still wins. No on-device AI model download
 // (several GB, for the AI features Merlin turns off in
 // merlin_process_policy.h), and no running on after the last window
@@ -323,6 +634,9 @@ ModalBrowserController::ModalBrowserController(BrowserWindowInterface* browser)
   // Before any of this window's tabs are restored from the session.
   RegisterWebKitSessionData();
   RegisterTabSpaceSessionData();
+#if BUILDFLAG(IS_MAC)
+  LiveTabBudget::Get().AddWindow();
+#endif
   browser_->GetTabStripModel()->AddObserver(this);
   ObserveActiveContents();
   router_.SetWindow(browser_->GetProfile()->IsOffTheRecord());
@@ -365,6 +679,9 @@ ModalBrowserController::~ModalBrowserController() {
   KeepEditedFileOnClose();
   BrowserctlService::Get().Update(this, false);
   browser_->GetTabStripModel()->RemoveObserver(this);
+#if BUILDFLAG(IS_MAC)
+  LiveTabBudget::Get().RemoveWindow();
+#endif
   Observe(nullptr);
 }
 
@@ -3007,6 +3324,12 @@ void ModalBrowserController::OnTabStripModelChanged(
     TabStripModel* tab_strip_model,
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
+#if BUILDFLAG(IS_MAC)
+  if (selection.active_tab_changed() ||
+      change.type() == TabStripModelChange::kInserted) {
+    LiveTabBudget::Get().TabsChanged(tab_strip_model);
+  }
+#endif
   // A new tab joins the space of the tab that opened it, else the space
   // showing, as in Zen. Tabs restored with the session keep their own.
   if (change.type() == TabStripModelChange::kInserted &&
