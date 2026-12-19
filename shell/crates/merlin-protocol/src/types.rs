@@ -45,6 +45,9 @@ pub struct Tab {
     pub bookmarked: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discarded: Option<bool>,
+    /// An unopened workspace or imported page. Absent from older engines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_load: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_awake: Option<bool>,
     /// Changes when the page's icon does; empty when it has none.

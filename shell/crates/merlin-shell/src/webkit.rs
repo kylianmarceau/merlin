@@ -18,8 +18,8 @@ use merlin_protocol::{Request, Snapshot};
 use merlin_state::engines::{EnginePrefs, PageEngine, engine_for, site_of};
 use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::webkit_model::{
-    LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_tab, decide, engine_overlay, icon_key,
-    overlay_snapshot,
+    LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_tab, decide_visible, engine_overlay,
+    icon_key, overlay_snapshot,
 };
 
 use merlin_ui::menu::{MenuItem, show_menu};
@@ -291,14 +291,28 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
             }
             continue;
         }
-        let step = decide(tab, wk.as_deref(), |url| engine_of(&snapshot, url, cx), now);
+        let step = decide_visible(tab, wk.as_deref(), visible, |url| engine_of(&snapshot, url, cx), now);
         match step {
             Step::None => {}
+            Step::Defer => {
+                set(
+                    &tab.id,
+                    WebKitTab {
+                        url: tab.url.clone(),
+                        title: tab.title.clone(),
+                        deferred: true,
+                        window_id: window_id.clone(),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
             Step::Open(url) => {
                 set(
                     &tab.id,
                     WebKitTab {
                         url: url.clone(),
+                        title: wk.as_ref().filter(|w| w.deferred).map(|w| w.title.clone()).unwrap_or_default(),
                         loading: true,
                         window_id: window_id.clone(),
                         leaving_since: now,

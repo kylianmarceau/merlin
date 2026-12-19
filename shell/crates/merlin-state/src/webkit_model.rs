@@ -35,8 +35,8 @@ pub struct WebKitTab {
     pub window_id: String,
     /// The pinned page was closed and will load again when selected.
     pub asleep: bool,
-    /// The session supplied this tab's metadata; its WebKit view awaits
-    /// first selection.
+    /// Its WebKit view awaits selection. A restored overlay already has a
+    /// base. An unopened workspace or import entry still has its own URL.
     pub deferred: bool,
     /// What Chromium's own tab shows behind the WebKit page once it has left
     /// the site: the page before it, or the start page. `None` until it has.
@@ -80,6 +80,8 @@ pub enum Leave {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     None,
+    /// Preserve the entry Chromium has prepared until it is visible.
+    Defer,
     /// Show the tab in WebKit at the address, then move Chromium's tab off it.
     Open(String),
     /// Chromium has left the site; this is where it is now.
@@ -108,6 +110,29 @@ pub enum Step {
     /// browserctl), and for a WebKit page whose site the preferences now
     /// open in Chromium.
     Migrate(String),
+}
+
+/// A pending workspace entry still belongs to Chromium. Evaluate its
+/// current address and preferences again at selection, including selection
+/// in the other pane of a split. A normal background link opens immediately.
+pub fn decide_visible(
+    tab: &Tab,
+    wk: Option<&WebKitTab>,
+    visible: bool,
+    engine_of: impl Fn(&str) -> PageEngine,
+    now: f64,
+) -> Step {
+    let pending = wk.filter(|wk| wk.deferred && wk.base.is_none());
+    if pending.is_none() && (wk.is_some() || visible || tab.deferred_load != Some(true)) {
+        return decide(tab, wk, engine_of, now);
+    }
+    match decide(tab, None, engine_of, now) {
+        Step::Open(url) if !visible && tab.deferred_load == Some(true) => {
+            if pending.is_some_and(|wk| wk.url == url && wk.title == tab.title) { Step::None } else { Step::Defer }
+        }
+        Step::None if pending.is_some() => Step::Close,
+        step => step,
+    }
 }
 
 /// What to do about one of Chromium's tabs, given the shell's WebKit page
@@ -183,6 +208,10 @@ fn host_title(url: &str) -> String {
 
 /// One of Chromium's tabs as its WebKit page shows it.
 pub fn overlay_tab(tab: &Tab, wk: &WebKitTab) -> Tab {
+    if wk.deferred && wk.base.is_none() {
+        // The saved title, icon and address all describe this same page.
+        return Tab { engine: Some(TabEngine::Webkit), discarded: Some(true), ..tab.clone() };
+    }
     let url = if wk.url.is_empty() { tab.url.clone() } else { wk.url.clone() };
     Tab {
         title: if wk.title.is_empty() { host_title(&url) } else { wk.title.clone() },
@@ -283,6 +312,11 @@ fn base36(mut value: u32) -> String {
 /// its address and title, or `None` when it shows no web page yet.
 pub fn engine_overlay(wk: Option<&WebKitTab>) -> Option<(&str, &str)> {
     let wk = wk?;
+    // Chromium already knows the saved URL. An overlay here would turn
+    // the unopened entry into its own Back destination on a restart.
+    if wk.deferred && wk.base.is_none() {
+        return None;
+    }
     let lower = wk.url.get(..8).unwrap_or(&wk.url).to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://")).then_some((wk.url.as_str(), wk.title.as_str()))
 }
@@ -332,6 +366,30 @@ mod tests {
         assert_eq!(decide(&tab("https://www.netflix.com/"), None, engine_of, 0.0), open("https://www.netflix.com/"));
         assert_eq!(decide(&tab("https://example.com/"), None, engine_of, 0.0), Step::None);
         assert_eq!(decide(&with("https://www.netflix.com/", |t| t.crashed = Some(true)), None, engine_of, 0.0), Step::None);
+    }
+
+    #[test]
+    fn only_unopened_background_entries_wait_for_selection_and_recheck_routing() {
+        let url = "https://www.netflix.com/";
+        let mut entry = tab(url);
+        let mut wire = serde_json::to_value(&entry).unwrap();
+        assert!(wire.get("deferredLoad").is_none());
+        assert_eq!(decide_visible(&entry, None, false, engine_of, 0.0), open(url));
+        wire["deferredLoad"] = true.into();
+        entry = serde_json::from_value(wire).unwrap();
+        entry.favicon = Some("saved".into());
+        assert_eq!(decide_visible(&entry, None, false, engine_of, 0.0), Step::Defer);
+        assert_eq!(decide_visible(&entry, None, true, engine_of, 0.0), open(url));
+        let page = WebKitTab { deferred: true, url: entry.url.clone(), title: entry.title.clone(), ..Default::default() };
+        assert_eq!(engine_overlay(Some(&page)), None);
+        let shown = overlay_tab(&entry, &page);
+        assert_eq!(shown.title, entry.title);
+        assert_eq!(shown.favicon, entry.favicon);
+        assert_eq!(decide_visible(&entry, Some(&page), false, engine_of, 5000.0), Step::None);
+        assert_eq!(decide_visible(&entry, Some(&page), true, engine_of, 5000.0), open(url));
+        assert_eq!(decide_visible(&entry, Some(&page), false, chromium, 5000.0), Step::Close);
+        entry.deferred_load = None;
+        assert_eq!(decide_visible(&entry, Some(&page), false, engine_of, 5000.0), open(url));
     }
 
     #[test]
