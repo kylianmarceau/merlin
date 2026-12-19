@@ -11,7 +11,7 @@ use gpui::{AnyElement, App, Entity, InteractiveElement, SharedString, Window, di
 use merlin_protocol::vocabulary::MediaAction;
 use merlin_protocol::{Call, Tab};
 use merlin_state::format::{display_host, tab_title};
-use merlin_state::media_player::{keep_dismissed, media_playing, player_tab};
+use merlin_state::media_player::media_playing;
 use merlin_theme::Role;
 use merlin_theme::chrome::GlassState;
 use merlin_theme::motion::presence;
@@ -27,21 +27,7 @@ use crate::model::WindowModel;
 
 /// The player, when a tab you have left has media or sound.
 pub fn media_player(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    // Media plays on in other spaces' tabs, so the player looks at every tab, not just the space's.
-    let tab = model.update(cx, |model, _| {
-        let state = model.state();
-        let tabs: Vec<Arc<Tab>> = if state.all_tabs.is_empty() {
-            model.snapshot().map(|s| s.tabs.clone()).unwrap_or_default()
-        } else {
-            state.all_tabs.clone()
-        };
-        let next = keep_dismissed(&model.media_dismissed, &tabs, &model.media_was);
-        model.media_dismissed = next;
-        model.media_was = tabs.iter().map(|t| (t.id.clone(), media_playing(t))).collect();
-        let active = model.snapshot().and_then(|s| s.active_tab_id.clone());
-        let recent = model.state().recent_tabs.clone();
-        player_tab(&tabs, active.as_deref(), &recent, &model.media_dismissed).cloned()
-    });
+    let tab = model.update(cx, |model, _| model.player_tab());
     let reduce = theme(cx).reduce_motion;
     let progress = use_presence("media-player", tab.is_some(), presence::MEDIA_PLAYER, reduce, window, cx)?;
     // The tab stays on the card while it goes.
@@ -197,7 +183,7 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
         close.child(IconButton::new("media-hide", "Hide player", "xmark").size(IconButtonSize::Small).tip(None).on_click(
             move |_, _, cx| {
                 dismiss.update(cx, |model, cx| {
-                    model.media_dismissed.insert(dismissed.clone());
+                    model.media_player.dismiss(dismissed.clone());
                     cx.notify();
                 });
             },

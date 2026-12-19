@@ -36,10 +36,7 @@ pub struct WindowModel {
     /// they were read for, so a star anywhere reads them again.
     pub(crate) bar_bookmarks: Option<Rc<[merlin_protocol::BookmarkItem]>>,
     pub(crate) bar_marks: Option<String>,
-    /// Tabs whose player was put away, and whether each tab played when
-    /// last looked at, so a dismissal ends when that tab plays again.
-    pub(crate) media_dismissed: std::collections::BTreeSet<String>,
-    pub(crate) media_was: std::collections::BTreeMap<String, bool>,
+    pub(crate) media_player: merlin_state::media_player::Player,
     /// Numbers the address field's queries.
     pub(crate) query_counter: u64,
     /// Which space shows, and the tabs that join it.
@@ -83,8 +80,7 @@ impl WindowModel {
                 peek_close: None,
                 bar_bookmarks: None,
                 bar_marks: None,
-                media_dismissed: std::collections::BTreeSet::new(),
-                media_was: std::collections::BTreeMap::new(),
+                media_player: Default::default(),
                 query_counter: 0,
                 spaces: SpaceManager::default(),
                 row_drags: crate::row_drag::RowDrags::default(),
@@ -120,6 +116,10 @@ impl WindowModel {
     /// What the window shows.
     pub fn snapshot(&self) -> Option<&Arc<Snapshot>> {
         self.store.state.snapshot.as_ref()
+    }
+
+    pub(crate) fn player_tab(&mut self) -> Option<Arc<Tab>> {
+        self.media_player.tab(&self.store.state)
     }
 
     pub fn active_tab(&self) -> Option<&Arc<Tab>> {
