@@ -165,7 +165,9 @@ constexpr char kCollect[] = R"JS(
     els.push(el);
     taken.add(el);
   }
-  window.__modalBrowserHints = els;
+  // The host can hide labels before requesting activation. Weak handles
+  // still find attached elements, without rooting a removed SPA subtree.
+  window.__modalBrowserHints = els.map(el => new WeakRef(el));
   return {t: out, v: __mbViewport(), f: __mbFrameOffset()};
 })
 )JS";
@@ -173,7 +175,7 @@ constexpr char kCollect[] = R"JS(
 // op: 0 nothing, 1 focus it, 2 select its contents, 3 return its text.
 constexpr char kActivationTemplate[] = R"JS(
 ((index, op) => {
-  const el = (window.__modalBrowserHints || [])[index];
+  const el = window.__modalBrowserHints?.[index]?.deref();
   if (!el || !el.isConnected) return null;
   if (op === 1) el.focus({preventScroll: false});
   if (op === 2) {
@@ -228,7 +230,7 @@ constexpr char kDocument[] = R"JS(
   const hidden = (el) => el.checkVisibility &&
       !el.checkVisibility({visibilityProperty: true});
   const full = () => blocks.length >= MAX_BLOCKS || total >= MAX_TEXT;
-  const remember = (el) => { els.push(el); return els.length - 1; };
+  const remember = (el) => { els.push(new WeakRef(el)); return els.length - 1; };
   const push = (kind, level, flags, lang, text, element, spans) => {
     if (full()) return;
     total += text.length;
@@ -375,7 +377,7 @@ constexpr char kDocument[] = R"JS(
 
 constexpr char kRevealTemplate[] = R"JS(
 ((index) => {
-  const el = (window.__modalBrowserBlocks || [])[index];
+  const el = window.__modalBrowserBlocks?.[index]?.deref();
   if (!el || !el.isConnected) return false;
   el.scrollIntoView({block: 'start', behavior: 'smooth'});
   __mbFlash(el);
@@ -396,7 +398,7 @@ constexpr char kJumpTemplate[] = R"JS(
   // its target rather than from where the page happens to be.
   const last = window.__modalBrowserJump;
   const anchor = last && last.kind === kind && Date.now() - last.time < 1000
-      ? all.indexOf(last.el) : -1;
+      ? all.indexOf(last.el.deref()) : -1;
   if (anchor >= 0) {
     candidates = forward ? all.slice(anchor + 1)
                          : all.slice(0, anchor).reverse();
@@ -409,7 +411,7 @@ constexpr char kJumpTemplate[] = R"JS(
   }
   const el = candidates[Math.min(count, candidates.length) - 1];
   if (!el) return false;
-  window.__modalBrowserJump = {kind, el, time: Date.now()};
+  window.__modalBrowserJump = {kind, el: new WeakRef(el), time: Date.now()};
   el.scrollIntoView({block: 'start', behavior: 'smooth'});
   __mbFlash(el);
   if (kind === 'link') el.focus({preventScroll: true});

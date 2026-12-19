@@ -115,6 +115,54 @@ assert.equal(write('old', 'stale save'), false);
 assert.equal(active.value, 'draft');
 """
 
+# A collection outlives its invocation. A pending activation must find the
+# original element while attached, and tolerate removal or collection.
+page_handles = r"""
+const assert = require('node:assert/strict');
+global.window = global;
+global.location = {href: 'https://example.test/'};
+global.document = {querySelector: () => document.body};
+let jumps = 0;
+const heading = {
+  nodeType: 1, tagName: 'H1', isConnected: true,
+  childNodes: [{nodeType: 3, nodeValue: 'Heading'}],
+  getAttribute() { return null; }, matches() { return false; },
+  getBoundingClientRect() { return {top: 100}; },
+  scrollIntoView() { ++jumps; }
+};
+document.body = {childNodes: [heading]};
+const __mbKids = el => el.childNodes;
+const __mbDeepAll = () => [heading];
+const __mbVisibleRect = el => ({left: 0, top: 0, width: 20, height: 10});
+const __mbReachable = () => true;
+const __mbEditable = () => false;
+const __mbViewport = () => {}, __mbFrameOffset = () => {}, __mbFlash = () => {};
+"""
+for name, template in [('hints', 'kCollect'), ('activate', 'kActivationTemplate'),
+                       ('outline', 'kDocument'), ('show', 'kRevealTemplate'),
+                       ('move', 'kJumpTemplate')]:
+    page_handles += "const " + name + " = " + raw(template) + ";\n"
+page_handles += r"""
+assert.equal(hints(0).t.length, 1);
+assert.equal(outline().b.length, 1);
+assert.ok(window.__modalBrowserHints[0] instanceof WeakRef);
+assert.ok(window.__modalBrowserBlocks[0] instanceof WeakRef);
+assert.equal(activate(0, 0).x, 10);
+assert.equal(show(0), true);
+assert.equal(move('heading', true, 1), true);
+assert.equal(move('heading', true, 1), false);
+assert.equal(jumps, 2);
+heading.isConnected = false;
+assert.equal(activate(0, 0), null);
+assert.equal(show(0), false);
+// Simulate a cleared weak handle without depending on GC scheduling.
+window.__modalBrowserHints[0] = window.__modalBrowserBlocks[0] = {deref() {}};
+assert.equal(activate(0, 0), null);
+assert.equal(show(0), false);
+assert.equal(activate(1, 0), null);
+assert.equal(show(1), false);
+"""
+
 # The ad blocker's cosmetic script is delivered by the native isolated-world agent.
 cosmetics = SRC.parents[3] / "renderer/merlin_adblock/cosmetics.js"
 cases["native cosmetics"] = cosmetics.read_text().replace("MERLIN_PROCEDURAL_RULES", "[]").replace("MERLIN_COLLECT_IDENTIFIERS", "true")
@@ -136,10 +184,11 @@ with tempfile.TemporaryDirectory() as d:
             print(f"{name}: syntax error\n{r.stderr}")
         else:
             print(f"{name}: ok")
-r = subprocess.run(["node", "-e", field_safety], capture_output=True, text=True)
-if r.returncode:
-    failed = True
-    print("field safety: FAILED\n" + r.stderr)
-else:
-    print("field safety: ok")
+for name, js in [("field safety", field_safety), ("page handles", page_handles)]:
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+    if r.returncode:
+        failed = True
+        print(f"{name}: FAILED\n" + r.stderr)
+    else:
+        print(f"{name}: ok")
 sys.exit(1 if failed else 0)
