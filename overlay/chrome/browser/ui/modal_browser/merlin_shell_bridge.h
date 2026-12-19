@@ -26,6 +26,8 @@ bool ReactShellEnabled();
 // the start page (`start_page`) are left to React.
 void RevealActivePage(BrowserWindowInterface* browser, bool start_page);
 void NotifyShellWindow(BrowserWindowInterface* browser);
+// Local modal UI is not part of a tab shared with other windows.
+void NotifyShellModal(BrowserWindowInterface* browser);
 // A modal scroll (j, k, gg, G...) ran in `browser`'s active page: its edge
 // colour is read once the scroll has settled.
 void ShellPageScrolled(BrowserWindowInterface* browser);

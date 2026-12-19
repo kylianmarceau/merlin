@@ -428,6 +428,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   }
   void Changed();
   void ScheduleSnapshot();
+  int revision() const { return revision_; }
   bool SharesTabs();
   bool IsSharedTab(int index);
   Dict DescribeTab(TabStripModel* strip, int index);
@@ -1472,7 +1473,7 @@ char* Call(const char* window, const char* method, const char* json) {
       const auto revision = args->FindInt("revision");
       const auto* rows = palette->FindList("rows");
       if (!index || *index < 0 || !rows || static_cast<size_t>(*index) >= rows->size() ||
-          !revision || state->Snapshot().FindInt("revision") != revision)
+          !revision || state->revision() != *revision)
         return Error("The command results changed; choose the item again");
       controller->OnPaletteRowClicked(*index);
     } else if (name == shell::method::kModalPaletteKey) {
@@ -2150,9 +2151,13 @@ void NotifyShellWindow(BrowserWindowInterface* browser) {
   if (!Enabled() || !browser) return;
   if (auto* state = FindWindow(WindowId(browser).c_str())) state->Changed();
 }
+void NotifyShellModal(BrowserWindowInterface* browser) {
+  if (!Enabled() || !browser) return;
+  if (auto* state = FindWindow(WindowId(browser).c_str())) state->ScheduleSnapshot();
+}
 void SetShellFindState(BrowserWindowInterface* browser, Dict find) {
   if (!Enabled() || !browser) return;
-  if (auto* state = FindWindow(WindowId(browser).c_str())) { state->find = std::move(find); state->Changed(); }
+  if (auto* state = FindWindow(WindowId(browser).c_str())) { state->find = std::move(find); state->ScheduleSnapshot(); }
 }
 bool ShellFindHasFocus(BrowserWindowInterface* browser) {
   auto* state = FindWindow(WindowId(browser).c_str());

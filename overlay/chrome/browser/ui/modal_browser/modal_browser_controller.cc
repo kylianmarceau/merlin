@@ -1329,7 +1329,7 @@ void ModalBrowserController::ClearStatusMessage() {
 
 void ModalBrowserController::NotifyShell() {
 #if BUILDFLAG(IS_MAC)
-  NotifyShellWindow(browser_);
+  NotifyShellModal(browser_);
 #endif
 }
 
@@ -1338,15 +1338,24 @@ void ModalBrowserController::UpdateStatus(
     std::string_view indicator,
     std::string_view pending,
     const std::vector<KeyHintView>& which_key) {
-  const std::u16string pending16 = ToU16(pending);
-  const bool prefix_changed = pending16 != status_.pending;
-  status_.mode = mode;
-  status_.indicator = ToU16(indicator);
-  status_.pending = pending16;
-  status_.which_key.clear();
+  std::u16string pending16 = ToU16(pending);
+  std::u16string indicator16 = ToU16(indicator);
+  decltype(status_.which_key) continuations;
+  continuations.reserve(which_key.size());
   for (const KeyHintView& h : which_key) {
-    status_.which_key.emplace_back(ToU16(h.keys), ToU16(h.desc));
+    continuations.emplace_back(ToU16(h.keys), ToU16(h.desc));
   }
+  const bool prefix_changed = pending16 != status_.pending;
+  // The router publishes after every key, including text sent to a page.
+  // Leave the which-key timer alone when its prefix and hints are unchanged.
+  if (!prefix_changed && status_.mode == mode &&
+      status_.indicator == indicator16 && status_.which_key == continuations) {
+    return;
+  }
+  status_.mode = mode;
+  status_.indicator = std::move(indicator16);
+  status_.pending = std::move(pending16);
+  status_.which_key = std::move(continuations);
   if (status_.which_key.empty()) {
     which_key_timer_.Stop();
     status_.show_which_key = false;
