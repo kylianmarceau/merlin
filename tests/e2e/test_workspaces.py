@@ -143,6 +143,36 @@ class WorkspacesTest(MerlinTestCase):
         self.assertIn("no workspace has a project folder", json.dumps(elsewhere))
 
 
+class SpaceSelectionTest(MerlinTestCase):
+    def test_early_flush_keeps_the_outgoing_spaces_selected_tab(self) -> None:
+        m = self.browser
+        first = self.server.url("/page")
+        second = self.server.url("/doc?second")
+        other = self.server.url("/page?other")
+        m.browserctl("open", url=second, where="tab")
+        self.wait(lambda: m.active_tab()["url"] == second, "second tab")
+        m.command("space save origin")
+        origin = m.workspace_dir / "origin.json"
+        self.wait(origin.exists, "origin saved")
+        (m.workspace_dir / "other.json").write_text(json.dumps({
+            "format": "modal_browser.workspace", "version": 1, "name": "other", "tabs": [{"url": other}],
+        }))
+        m.command("space open other")
+        self.wait(lambda: m.active_tab()["url"] == other, "second space")
+        m.command("space open origin")
+        self.wait(lambda: m.active_tab()["url"] in (first, second), "outgoing space")
+        tab_id = next(t["id"] for t in m.snapshot()["tabs"] if t["url"] == second)
+        self.assertTrue(m.shell_call("tabs.activate", {"tabId": tab_id})["ok"])
+        self.wait(lambda: m.active_tab()["url"] == second, "the second tab selected")
+        # Switch before the autosave timer fires. The destination tab can
+        # become active before the engine receives the new space ID.
+        m.command("group Outgoing")
+        m.command("space open other")
+        self.wait(lambda: m.active_tab()["url"] == other, "the space switch")
+        saved = self.wait(lambda: (w := json.loads(origin.read_text())) and w.get("groups") and w, "group persisted")
+        self.assertEqual(saved["tabs"][saved["active"]]["url"], second)
+
+
 class WorkspaceAutosaveTest(MerlinTestCase):
     """A window holding a saved space saves each change the space records."""
 

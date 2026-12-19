@@ -117,6 +117,37 @@ class TabsTest(MerlinTestCase):
         self.assertTrue(self.browser.shell_call("tabs.activate", {"tabId": tab_id})["ok"])
         self.assertEqual(self.browser.eval("document.getElementById('t').value"), "note")
 
+    def test_ending_a_split_resamples_the_active_page_edge(self) -> None:
+        m = self.browser
+        url = self.server.url("/doc?edge")
+        m.command(f"vsplit {url}")
+        self.wait(lambda: m.active_tab()["url"] == url and m.snapshot().get("split"), "a split")
+        self.wait(lambda: m.eval("document.readyState") == "complete", "the second document")
+        tab_id = m.snapshot()["activeTabId"]
+        session = m.active_session()
+
+        def edge_is_red(red):
+            color = next(t.get("surface") for t in m.snapshot()["tabs"] if t["id"] == tab_id)
+            if not color:
+                return False
+            difference = int(color[1:3], 16) - int(color[5:7], 16)
+            return difference > 30 if red else difference < -30
+
+        m.eval("""document.body.innerHTML = '';
+                  document.documentElement.style.background = '#152344';
+                  document.body.style.cssText = 'background:#152344; margin:0; height:4000px'; true""", session)
+        self.press("j")
+        self.wait(lambda: edge_is_red(False), "blue edge before ending the split")
+        # A page may repaint after its split changes with no navigation.
+        # Keep the active tab the same to exercise the layout-only update.
+        m.eval("""setTimeout(() => {
+                    document.body.style.background = document.documentElement.style.background = '#CF3420';
+                  }, 40); true""", session)
+        m.command("only")
+        self.wait(lambda: not m.snapshot().get("split"), "the split to close")
+        self.assertEqual(m.snapshot()["activeTabId"], tab_id)
+        self.wait(lambda: edge_is_red(True), "the red edge after ending the split")
+
     def test_vsplit_shows_two_pages(self) -> None:
         page = self.server.url("/page")
         doc = self.server.url("/doc")
