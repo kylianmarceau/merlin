@@ -4,8 +4,9 @@ MERLIN_E2E_DOMAIN_SUFFIX=downloads scripts/run_e2e_tests.sh probe_download_snaps
 
 Set MERLIN_APP to compare builds. The runner prints the bundle's commit and
 binary UUIDs. The probe measures the browser's user + system CPU time and
-round-trip latency over the local shell bridge, then verifies cache invalidation
-and times pause/resume updates of a live download against that same history.
+round-trip latency over the local shell bridge for both the Library's first
+page and recent snapshots, then verifies cache invalidation and times
+pause/resume updates of a live download against that same history.
 """
 from __future__ import annotations
 
@@ -64,6 +65,27 @@ class DownloadSnapshots(MerlinTestCase):
         def cpu():
             result = m.cdp.call("SystemInfo.getProcessInfo")
             return next(p["cpuTime"] for p in result["processInfo"] if p["type"] == "browser")
+
+        # 100 visible records and one lookahead. Older builds ignore pageSize
+        # and send the entire history. Keep that cost visible for comparisons.
+        page = {"pageSize": 101, "query": ""}
+        first = m.shell_call("downloads.list", page)["result"]
+        rows = len(first)
+        self.assertIn(rows, (min(101, count), count))
+        self.assertEqual([r["id"] for r in first[:10]], [r["id"] for r in recent])
+        payload = len(json.dumps(first, ensure_ascii=False, separators=(",", ":")).encode())
+        page_times = []
+        before = cpu()
+        for _ in range(min(20, samples)):
+            start = time.perf_counter_ns()
+            result = m.shell_call("downloads.list", page)["result"]
+            page_times.append((time.perf_counter_ns() - start) / 1e6)
+            self.assertEqual(len(result), rows)
+        browser_ms = (cpu() - before) * 1000 / len(page_times)
+        print(json.dumps({"library": "downloads.list", "total": count, "returned": rows,
+                          "compact_json_bytes": payload, "samples_ms": page_times,
+                          "median_ms": round(statistics.median(page_times), 3),
+                          "browser_cpu_ms_per_request": round(browser_ms, 3)}), flush=True)
 
         latencies = []
         before = cpu()
