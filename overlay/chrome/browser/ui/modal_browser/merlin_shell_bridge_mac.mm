@@ -2429,9 +2429,16 @@ bool AddShellStartTab(BrowserWindowInterface* browser) {
   params.desired_renderer_state = content::WebContents::CreateParams::kNoRendererProcess;
   auto contents = content::WebContents::Create(params);
   contents->GetController().GetLastCommittedEntry()->SetVirtualURL(GURL("about:blank"));
+  auto start = contents->GetWeakPtr();
   auto* strip = browser->GetTabStripModel();
   strip->AddWebContents(std::move(contents), TabStripModel::kNoTab, ui::PAGE_TRANSITION_TYPED,
                         AddTabTypes::ADD_ACTIVE, strip->GetFocusedGroup());
+  // There's no navigation commit for SessionTabHelper to observe.
+  if (start) {
+    auto& controller = start->GetController();
+    if (auto* entry = controller.GetLastCommittedEntry(); entry && entry->IsInitialEntry())
+      controller.NotifyEntryChanged(entry);
+  }
   return true;
 }
 
