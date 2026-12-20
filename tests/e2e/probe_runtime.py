@@ -143,8 +143,10 @@ class Runtime(Measurements):
             with contextlib.closing(Merlin(self.server, extra_env=env, implicit_start=True)) as self.m:
                 report(stage="implicit-start", **self.memory(4))
                 load, fcp = self.load(0, False)
-                report(stage="implicit-navigation", load=load, fcp=fcp, trace=self.trace.read_text())
-                self.assertFalse(self.m.snapshot()["tabs"][0]["canGoBack"])
+                # Older releases committed a Start navigation. Record that
+                # difference here. EmptyLaunchTest guards the current behavior.
+                report(stage="implicit-navigation", load=load, fcp=fcp, trace=self.trace.read_text(),
+                       can_go_back=self.m.snapshot()["tabs"][0]["canGoBack"])
 
     def test_first_enter(self):
         # The very first draft on a cold Start page has no previous page
@@ -160,9 +162,9 @@ class Runtime(Measurements):
                 self.ok(self.m.shell_call("omnibox.enter", {"queryId": "first", "text": text, "newTab": False}))
                 load = self.server.event(0, "load", start)
                 fcp = self.server.event(0, "fcp", start)
-                report(stage="first-enter", load=load, fcp=fcp)
+                report(stage="first-enter", load=load, fcp=fcp,
+                       can_go_back=self.m.snapshot()["tabs"][0]["canGoBack"])
                 self.assertEqual(self.m.active_tab()["url"], text)
-                self.assertFalse(self.m.snapshot()["tabs"][0]["canGoBack"])
 
     def test_blank(self):
         with self.launch():

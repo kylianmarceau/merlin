@@ -15,6 +15,25 @@ from merlin_e2e import Merlin, MerlinTestCase, PageServer, wait_until
 
 
 class EmptyLaunchTest(unittest.TestCase):
+    def test_submitting_the_first_url_replaces_start(self) -> None:
+        server = PageServer()
+        self.addCleanup(server.close)
+        browser = Merlin(server, implicit_start=True)
+        self.addCleanup(browser.close)
+        initial = wait_until(lambda: browser.snapshot()["tabs"], message="Start tab")
+        url = server.url("/doc?submitted", "submitted.test")
+        query = {"queryId": "edit", "text": url}
+        reply = browser.shell_call("omnibox.query", {**query, "preventInline": True})
+        self.assertTrue(reply["ok"], reply)
+        time.sleep(.4)
+        self.assertFalse(server.requested("/doc?submitted"))
+        reply = browser.shell_call("omnibox.enter", {**query, "newTab": False})
+        self.assertTrue(reply["ok"], reply)
+        wait_until(lambda: not browser.snapshot()["tabs"][0]["start"], message="first Enter to paint")
+        tab, = browser.snapshot()["tabs"]
+        self.assertEqual((tab["id"], tab["url"]), (initial[0]["id"], url))
+        self.assertFalse(tab["canGoBack"])
+
     def test_first_cancelled_url_expires_without_a_navigation(self) -> None:
         server = PageServer()
         self.addCleanup(server.close)
