@@ -126,8 +126,8 @@ export MERLIN_APP="$PWD/shell/target/assembled/Merlin.app"
 export CHROMIUM_SRC="$HOME/chromium/src"
 scripts/run_e2e_tests.sh probe_runtime probe_workloads probe_previews
 scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames probe_strip
-scripts/run_e2e_tests.sh probe_navigation probe_overlays
-scripts/run_e2e_tests.sh probe_sources
+scripts/run_e2e_tests.sh probe_navigation probe_overlays probe_history
+scripts/run_e2e_tests.sh probe_sources probe_sites
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
 ```
@@ -146,13 +146,24 @@ load and paint. The overlay probe samples a static page and five drawn
 windows after idle, then checks the first window can paint a new colour
 by reading its screenshot. The preview probe traces 32 switches across
 four static pages and checks that a changed page updates its JPEG.
+The history probe visits six sites in each of seven tabs. It records
+the number of restored documents at each step back and forward using
+`pageshow.persisted`. A reload from the HTTP cache counts as a miss.
+The reported latency ends at `pageshow`, and `shown` waits another
+two animation frames.
 
 The last three commands need the pinned Chromium source tree. The sources
 probe loads four bundles into each of ten separate sites and leaves their
 functions uncalled. It measures footprint and CPU over 38 seconds of idle
 time, then checks the byte length of each restored function. Its switch
 time measures page visibility. Its read time includes converting all four
-functions back to UTF-8. This is a local Merlin workload.
+functions back to UTF-8.
+
+The sites probe opens ten web apps, each on a separate hostname. It
+changes sections on two news pages, exercises the charts and editors
+and loads four TodoMVC apps. It samples memory for a minute and verifies
+that each tab can still display its page when revisited. Both this and
+the sources probe use Speedometer fixtures in custom Merlin workloads.
 
 BrowserBench runs the checkout's Speedometer, JetStream and MotionMark
 suites locally.
