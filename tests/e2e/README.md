@@ -114,6 +114,53 @@ fixture page (`MerlinTestCase.reset`).
   does something else meanwhile (switch tabs through browserctl) on another
   thread, while the key press waits on the busy page.
 
+## Browser speed and memory
+
+Set `MERLIN_APP` to an assembled app and run one command at a time on an
+idle Mac. To compare an older build, pass `--allow-other-build` and use the
+same checkout of the probes. Alternate the order of the apps and compare
+several runs. The runner prints build revisions and binary UUIDs.
+
+```bash
+export MERLIN_APP="$PWD/shell/target/assembled/Merlin.app"
+export CHROMIUM_SRC="$HOME/chromium/src"
+scripts/run_e2e_tests.sh probe_runtime probe_workloads
+scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames
+scripts/run_e2e_tests.sh probe_browserbench
+scripts/run_e2e_tests.sh probe_desktop_memory
+```
+
+The runtime probes cover launch, opening windows and tabs, navigation,
+address drafts, session restore and switching. The workload probes add
+dynamic tables, multiple sites, hidden windows, stylesheets, scripts,
+image galleries and child frames. They sum the physical footprint of
+the app's processes on macOS. Timings reported as pairs are the median
+and 95th percentile in milliseconds. Tab presentation comes from
+Chromium feedback. The page visibility measurement waits for two
+animation frames in the document.
+
+The last two commands need the pinned Chromium source tree. BrowserBench
+runs the checkout's Speedometer, JetStream and MotionMark suites locally.
+Compare scores only at the same viewport, device scale and display refresh
+rate. The accompanying memory samples are spaced six seconds apart and
+can miss short peaks.
+
+With depot_tools on `PATH`, the desktop memory probe runs Chromium's
+`memory.desktop` benchmark through Telemetry. It uses six local rendering
+stories and one that creates 1,000 Web Workers in sequence. The test
+launcher keeps Merlin in the background with the same disposable app
+preferences and test library as the other probes. Telemetry requests
+garbage collection before measuring all-process private footprint.
+Keep these readings separate from the normal browsing measurements.
+
+To include the fullscreen video and GIF stories, download the Chromium
+fixtures once. The probe checks both against the pinned source tree.
+
+```bash
+download_from_google_storage -b chromium-telemetry -d "$CHROMIUM_SRC/tools/perf/page_sets/trivial_sites"
+MERLIN_TELEMETRY_MEDIA=1 scripts/run_e2e_tests.sh probe_desktop_memory
+```
+
 ## Bookmark idle, typing and imports
 
 Run these probes separately from builds and other benchmarks. The runner
