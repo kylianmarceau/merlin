@@ -3,7 +3,10 @@
 #include <deque>
 #include <memory>
 #include <set>
+#include <string>
 #include <string_view>
+
+#include "base/containers/span.h"
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
 #include "components/merlin_adblock/common/adblock.mojom.h"
@@ -13,6 +16,9 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 
+namespace blink {
+class WebString;
+}
 namespace mojo {
 class BinderMap;
 }
@@ -44,7 +50,10 @@ class Agent : public content::RenderFrameObserver,
  private:
   void Bind(mojo::PendingAssociatedReceiver<mojom::AdblockAgent> receiver);
   void FlushGeneric();
-  void EnsureCosmeticHelper();
+  void EnsureCosmeticHelper(bool generic_only);
+  void CollectIdentifiers(const std::string& token,
+                          base::span<const blink::WebString> classes,
+                          base::span<const blink::WebString> ids);
   void EnsureHost();
   void InheritInitialConfiguration();
   void SetCachePartition();

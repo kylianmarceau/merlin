@@ -23,6 +23,8 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MemorySaverMemoryCoordinatorPolicy",
     // Wait until Viz actually needs a composited primary plane on macOS.
     "MerlinLazyVizBuffers",
+    // Observe generic cosmetic selectors without a JavaScript world.
+    "MerlinNativeIdentifiers",
 };
 
 base::flat_set<std::string> FeatureNames(std::string_view entries) {

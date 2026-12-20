@@ -581,6 +581,81 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
   EXPECT_EQ(true, insert_and_wait("fresh-ad"));
 }
 
+class MerlinAdblockNativeIdentifiersBrowserTest
+    : public MerlinAdblockBrowserTest {
+ public:
+  MerlinAdblockNativeIdentifiersBrowserTest() {
+    native_.InitFromCommandLine("MerlinNativeIdentifiers", "");
+  }
+
+ private:
+  base::test::ScopedFeatureList native_;
+};
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockNativeIdentifiersBrowserTest,
+                       GenericRulesFollowInsertedAndRenamedElements) {
+  Rules(
+      "##.sponsor\n##.after-insertion\n###renamed-ad\n##.moved-ad\n##.live-ad\n"
+      "##.second-token\n##.ignored-ad\nnews.test#@#.ignored-ad");
+  ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early")));
+  // Let the initial scan finish first. A mutation during the initial scan
+  // alone would not demonstrate that later changes are observed.
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return content::EvalJs(contents(),
+                           "getComputedStyle(document.querySelector('.sponsor')"
+                           ").display") == "none";
+  }));
+  EXPECT_EQ("undefined",
+            content::EvalJs(contents(), "typeof globalThis.__merlinAdblockTick",
+                            content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
+                            ISOLATED_WORLD_ID_MERLIN_ADBLOCK));
+  ASSERT_TRUE(content::ExecJs(contents(), R"JS(
+    history.pushState({}, "", "/other");
+    const group = document.createElement("section");
+    group.innerHTML =
+        '<div></div><div></div><div class="ordinary second-token"></div>';
+    document.body.append(group);
+    group.children[0].classList.add("after-insertion");
+    group.children[1].setAttribute("id", "renamed-ad");
+    const foreign = document.implementation.createHTMLDocument();
+    foreign.body.innerHTML = '<div class="moved-ad"></div>';
+    group.append(foreign.body.firstElementChild);
+    const invalid = document.createElement("div");
+    invalid.id = "\ud800";
+    invalid.className = "x".repeat(300);
+    document.body.append(invalid);
+    // More than one delivery and more than a full renderer IPC queue.
+    const burst = document.createDocumentFragment();
+    for (let i = 0; i < 4200; ++i) {
+      const row = document.createElement("span");
+      row.className = "news-item-" + i;
+      burst.append(row);
+    }
+    document.body.append(burst);
+    const live = document.createElement("div");
+    live.className = "live-ad";
+    group.append(live);
+    const kept = document.createElement("div");
+    kept.className = "ignored-ad";
+    document.body.append(kept);
+    const host = document.createElement("div");
+    document.body.append(host);
+    host.attachShadow({mode: "open"}).innerHTML = '<div class="live-ad"></div>';
+    host.id = "host";
+  )JS"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return content::EvalJs(contents(), R"JS(
+      [...document.querySelectorAll("section > div")].filter(
+          node => getComputedStyle(node).display === "none").length
+    )JS") == 5;
+  }));
+  EXPECT_EQ(true, content::EvalJs(contents(), R"JS(
+    [document.querySelector(".ignored-ad"),
+     document.getElementById("host").shadowRoot.firstElementChild]
+        .every(node => getComputedStyle(node).display !== "none")
+  )JS"));
+}
+
 IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                        GenericHideExceptionKeepsSpecificRules) {
   Rules("##.generic-ad\nnews.test##.sponsor\n@@||news.test^$generichide");

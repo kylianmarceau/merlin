@@ -1,0 +1,298 @@
+diff --git a/third_party/blink/public/BUILD.gn b/third_party/blink/public/BUILD.gn
+--- a/third_party/blink/public/BUILD.gn
++++ b/third_party/blink/public/BUILD.gn
+@@ -293,6 +293,7 @@
+     "web/web_console_message.h",
+     "web/web_content_capture_client.h",
+     "web/web_content_holder.h",
++    "web/web_content_identifiers.h",
+     "web/web_crypto_histograms.h",
+     "web/web_crypto_normalize.h",
+     "web/web_css_origin.h",
+diff --git a/third_party/blink/renderer/core/dom/build.gni b/third_party/blink/renderer/core/dom/build.gni
+--- a/third_party/blink/renderer/core/dom/build.gni
++++ b/third_party/blink/renderer/core/dom/build.gni
+@@ -46,6 +46,8 @@
+   "beforeunload_event_listener.h",
+   "cdata_section.cc",
+   "cdata_section.h",
++  "browser_content_identifiers.cc",
++  "browser_content_identifiers.h",
+   "character_data.cc",
+   "character_data.h",
+   "child_frame_disconnector.cc",
+diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
+--- a/third_party/blink/renderer/core/dom/element.cc
++++ b/third_party/blink/renderer/core/dom/element.cc
+@@ -117,6 +117,7 @@
+ #include "third_party/blink/renderer/core/display_lock/display_lock_document_state.h"
+ #include "third_party/blink/renderer/core/display_lock/display_lock_utilities.h"
+ #include "third_party/blink/renderer/core/dom/attr.h"
++#include "third_party/blink/renderer/core/dom/browser_content_identifiers.h"
+ #include "third_party/blink/renderer/core/dom/column_pseudo_element.h"
+ #include "third_party/blink/renderer/core/dom/container_node.h"
+ #include "third_party/blink/renderer/core/dom/css_pseudo_element.h"
+@@ -3860,6 +3861,9 @@
+       }
+     }
+
++    if (isConnected() && HasID() && params.old_value != params.new_value) {
++      CollectBrowserContentIdentifiers(*this);
++    }
+     ProcessElementRenderBlocking(new_id);
+
+     if (GetDocument().HasPendingExpectLinkElements() &&
+@@ -3878,6 +3882,9 @@
+     }
+     ClassAttributeChanged(params.new_value);
+     UpdateClassList(params.old_value, params.new_value);
++    if (isConnected() && HasClass()) {
++      CollectBrowserContentIdentifiers(*this);
++    }
+     SoftNavigationHeuristics::ModifiedAttribute(this, name);
+   } else if (name == html_names::kNameAttr) {
+     SetHasName(!params.new_value.IsNull());
+@@ -4355,6 +4362,9 @@
+   }
+
+   if (isConnected()) {
++    if (HasClass() || HasID()) {
++      CollectBrowserContentIdentifiers(*this);
++    }
+     if (NodeRareData* rare_data = RareData()) {
+       if (ElementIntersectionObserverData* observer_data =
+               rare_data->IntersectionObserverData()) {
+diff --git a/third_party/blink/public/web/web_content_identifiers.h b/third_party/blink/public/web/web_content_identifiers.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/public/web/web_content_identifiers.h
+@@ -0,0 +1,30 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_PUBLIC_WEB_WEB_CONTENT_IDENTIFIERS_H_
++#define THIRD_PARTY_BLINK_PUBLIC_WEB_WEB_CONTENT_IDENTIFIERS_H_
++
++#include "base/containers/span.h"
++#include "base/functional/callback.h"
++#include "third_party/blink/public/platform/web_common.h"
++#include "third_party/blink/public/platform/web_string.h"
++
++namespace blink {
++
++class WebDocument;
++
++// Only class and ID tokens in the document's light DOM. Spans are valid
++// for the duration of a call. A document owns its observer.
++using WebContentIdentifiersCallback =
++    base::RepeatingCallback<void(base::span<const WebString> classes,
++                                 base::span<const WebString> ids)>;
++
++// Returns false if the caller should fall back to its script implementation.
++BLINK_EXPORT bool ObserveContentIdentifiers(
++    const WebDocument& document,
++    WebContentIdentifiersCallback callback);
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_PUBLIC_WEB_WEB_CONTENT_IDENTIFIERS_H_
+diff --git a/third_party/blink/renderer/core/dom/browser_content_identifiers.h b/third_party/blink/renderer/core/dom/browser_content_identifiers.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/core/dom/browser_content_identifiers.h
+@@ -0,0 +1,16 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_DOM_BROWSER_CONTENT_IDENTIFIERS_H_
++#define THIRD_PARTY_BLINK_RENDERER_CORE_DOM_BROWSER_CONTENT_IDENTIFIERS_H_
++
++namespace blink {
++class Element;
++
++// Called during insertion and attribute changes. Does not execute script
++// or notify the embedder synchronously.
++void CollectBrowserContentIdentifiers(const Element& element);
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_DOM_BROWSER_CONTENT_IDENTIFIERS_H_
+diff --git a/third_party/blink/renderer/core/dom/browser_content_identifiers.cc b/third_party/blink/renderer/core/dom/browser_content_identifiers.cc
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/core/dom/browser_content_identifiers.cc
+@@ -0,0 +1,173 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "third_party/blink/renderer/core/dom/browser_content_identifiers.h"
++
++#include <utility>
++
++#include "base/location.h"
++#include "base/time/time.h"
++#include "third_party/blink/public/platform/task_type.h"
++#include "third_party/blink/public/web/web_content_identifiers.h"
++#include "third_party/blink/public/web/web_document.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_node_filter.h"
++#include "third_party/blink/renderer/core/dom/document.h"
++#include "third_party/blink/renderer/core/dom/element.h"
++#include "third_party/blink/renderer/core/dom/node_iterator.h"
++#include "third_party/blink/renderer/core/dom/space_split_string.h"
++#include "third_party/blink/renderer/platform/bindings/exception_state.h"
++#include "third_party/blink/renderer/platform/heap/garbage_collected.h"
++#include "third_party/blink/renderer/platform/supplementable.h"
++#include "third_party/blink/renderer/platform/timer.h"
++#include "third_party/blink/renderer/platform/wtf/deque.h"
++#include "third_party/blink/renderer/platform/wtf/hash_set.h"
++#include "third_party/blink/renderer/platform/wtf/vector.h"
++
++namespace blink {
++namespace {
++
++// Bound document-lifetime storage and each delivery separately. An already
++// seen class on a newly inserted row usually costs a single atom lookup.
++struct Tokens {
++  void Add(const AtomicString& token) {
++    if (!token.empty() && token.length() <= 256 && seen.size() < 8192 &&
++        seen.insert(token).is_new_entry) {
++      pending.emplace_back(token);
++    }
++  }
++
++  void TakeBatch(Vector<WebString>& out) {
++    // The browser accepts at most 128 of each token per IPC. Allow a few
++    // IPCs per tick and drain even a large synchronous DOM insertion.
++    while (!pending.empty() && out.size() < 512) {
++      out.push_back(pending.TakeFirst());
++    }
++  }
++
++  HashSet<AtomicString> seen;
++  Deque<WebString> pending;
++};
++
++class IdentifierObserver final : public GarbageCollected<IdentifierObserver>,
++                                 public Supplement<Document> {
++ public:
++  static constexpr char kSupplementName[] = "BrowserContentIdentifiers";
++
++  IdentifierObserver(Document& document, WebContentIdentifiersCallback callback)
++      : Supplement<Document>(document),
++        callback_(std::move(callback)),
++        scan_(MakeGarbageCollected<NodeIterator>(&document,
++                                                 V8NodeFilter::SHOW_ELEMENT,
++                                                 nullptr)),
++        timer_(document.GetTaskRunner(TaskType::kInternalContentCapture),
++               this,
++               &IdentifierObserver::Deliver) {}
++
++  void Trace(Visitor* visitor) const override {
++    visitor->Trace(scan_);
++    visitor->Trace(timer_);
++    Supplement<Document>::Trace(visitor);
++  }
++
++  void Changed(const Element& element) {
++    Collect(element);
++    if (!timer_.IsActive() &&
++        (!classes_.pending.empty() || !ids_.pending.empty())) {
++      Schedule();
++    }
++  }
++
++  void Schedule() { timer_.StartOneShot(base::Milliseconds(16), FROM_HERE); }
++
++ private:
++  void Collect(const Element& element) {
++    if (element.HasID()) {
++      ids_.Add(element.GetIdAttribute());
++    }
++    if (!element.HasClass()) {
++      return;
++    }
++    // Quirks mode folds CSS class names. Keep the author's spelling, as
++    // classList does. In standards mode the tokenization already exists.
++    if (element.GetDocument().InQuirksMode() && !element.IsSVGElement()) {
++      for (const auto& token : SpaceSplitString(element.GetClassAttribute())) {
++        classes_.Add(token);
++      }
++    } else {
++      for (const auto& token : element.ClassNames()) {
++        classes_.Add(token);
++      }
++    }
++  }
++
++  void Deliver(TimerBase*) {
++    Document& document = *GetSupplementable();
++    if (!document.GetFrame() || !document.IsActive() ||
++        document.IsPrerendering()) {
++      return;
++    }
++    // A native NodeIterator repairs its position if the page removes the
++    // cursor between slices. Later additions are collected at insertion,
++    // including behind that cursor. No mutation records or V8 DOM wrappers.
++    if (scan_) {
++      const auto deadline = base::TimeTicks::Now() + base::Milliseconds(2);
++      for (unsigned i = 0; i < 2048; ++i) {
++        Node* node = scan_->nextNode(ASSERT_NO_EXCEPTION);
++        if (!node) {
++          document.DetachNodeIterator(scan_.Get());
++          scan_.Clear();
++          break;
++        }
++        Collect(To<Element>(*node));
++        if ((i % 64) == 63 && base::TimeTicks::Now() >= deadline) {
++          break;
++        }
++      }
++    }
++    if (!classes_.pending.empty() || !ids_.pending.empty()) {
++      Vector<WebString> classes;
++      Vector<WebString> ids;
++      classes_.TakeBatch(classes);
++      ids_.TakeBatch(ids);
++      callback_.Run(classes, ids);
++    }
++    if (scan_ || !classes_.pending.empty() || !ids_.pending.empty()) {
++      Schedule();
++    }
++  }
++
++  WebContentIdentifiersCallback callback_;
++  Member<NodeIterator> scan_;
++  HeapTaskRunnerTimer<IdentifierObserver> timer_;
++  Tokens classes_;
++  Tokens ids_;
++};
++}  // namespace
++
++bool ObserveContentIdentifiers(const WebDocument& web_document,
++                               WebContentIdentifiersCallback callback) {
++  Document* document = web_document;
++  if (!document || !document->GetFrame() || !document->IsActive() ||
++      document->IsPrerendering() || !callback ||
++      Supplement<Document>::From<IdentifierObserver>(*document)) {
++    return false;
++  }
++  auto* observer =
++      MakeGarbageCollected<IdentifierObserver>(*document, std::move(callback));
++  Supplement<Document>::ProvideTo(*document, observer);
++  observer->Schedule();
++  return true;
++}
++
++void CollectBrowserContentIdentifiers(const Element& element) {
++  if (element.IsInShadowTree() || element.IsPseudoElement()) {
++    return;
++  }
++  if (auto* observer = Supplement<Document>::From<IdentifierObserver>(
++          element.GetDocument())) {
++    observer->Changed(element);
++  }
++}
++
++}  // namespace blink

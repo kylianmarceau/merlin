@@ -26,6 +26,7 @@
 #include "third_party/blink/public/platform/web_cache.h"
 #include "third_party/blink/public/platform/web_security_origin.h"
 #include "third_party/blink/public/platform/web_string.h"
+#include "third_party/blink/public/web/web_content_identifiers.h"
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_local_frame_client.h"
@@ -36,6 +37,8 @@
 
 namespace merlin_adblock {
 namespace {
+BASE_FEATURE(kMerlinNativeIdentifiers, base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Colons/commas in quoted attribute values (for example an https: URL) are
 // not pseudo-selectors or selector lists. Keep those selectors in the batch
 // too, while preserving independent rules for actual pseudos and lists.
@@ -289,6 +292,9 @@ void Agent::DidCreateScriptContext(v8::Local<v8::Context> context, int world) {
       (void)ignored;
     }
   }
+  const bool generic_only = current_->isolated_script.empty() &&
+                            current_->procedural.empty() &&
+                            !current_->generichide;
   if (!current_->isolated_script.empty()) {
     std::string isolated = "(()=>{const scriptletGlobals={};\n" +
                            std::move(current_->isolated_script) + "\n})()";
@@ -302,15 +308,31 @@ void Agent::DidCreateScriptContext(v8::Local<v8::Context> context, int world) {
   // With generic hiding off and no procedural rules there is nothing to scan.
   if (current_->generichide && current_->procedural.empty())
     return;
-  helper_timer_.Start(
-      FROM_HERE, base::Milliseconds(250),
-      base::BindOnce(&Agent::EnsureCosmeticHelper, weak_factory_.GetWeakPtr()));
+  helper_timer_.Start(FROM_HERE, base::Milliseconds(250),
+                      base::BindOnce(&Agent::EnsureCosmeticHelper,
+                                     weak_factory_.GetWeakPtr(), generic_only));
 }
-void Agent::EnsureCosmeticHelper() {
+void Agent::EnsureCosmeticHelper(bool generic_only) {
   if (helper_installed_ || !current_ || !current_->enabled)
     return;
   if (GURL(render_frame()->GetWebFrame()->GetDocument().Url()) != current_->url)
     return;
+  // Generic CSS needs only new class and ID tokens. Keep procedural rules
+  // and isolated scriptlets on their existing script path. No new isolated
+  // world, JS mutation records, DOM wrappers or JSON on the common path.
+  auto* frame = render_frame()->GetWebFrame();
+  if (!blink::IsScriptExecutionAllowed(*frame)) {
+    return;
+  }
+  if (generic_only && base::FeatureList::IsEnabled(kMerlinNativeIdentifiers) &&
+      blink::ObserveContentIdentifiers(
+          frame->GetDocument(),
+          base::BindRepeating(&Agent::CollectIdentifiers,
+                              weak_factory_.GetWeakPtr(), current_->token))) {
+    // Same-document updates are captured even during the initial scan.
+    // Leave helper_installed_ false so navigation won't execute a JS rescan.
+    return;
+  }
   helper_installed_ = true;
   // Helpers first run at the initial scan tick. Actual scriptlets still execute
   // before the page's first script; clean pages avoid creating an empty MAIN
@@ -401,6 +423,32 @@ void Agent::InsertSelectors(const std::vector<std::string>& selectors) {
   if (!css.empty())
     render_frame()->GetWebFrame()->GetDocument().InsertStyleSheet(
         blink::WebString::FromUtf8(css));
+}
+void Agent::CollectIdentifiers(const std::string& token,
+                               base::span<const blink::WebString> classes,
+                               base::span<const blink::WebString> ids) {
+  if (!current_ || current_->token != token || !current_->enabled ||
+      current_->generichide || !current_->scripts_allowed ||
+      GURL(render_frame()->GetWebFrame()->GetDocument().Url()) !=
+          current_->url) {
+    return;
+  }
+  auto collect = [](base::span<const blink::WebString> values,
+                    std::deque<std::string>& queue) {
+    for (const auto& value : values) {
+      // Match the native per-document cap even when the browser is busy.
+      if (queue.size() >= 8192) {
+        break;
+      }
+      auto utf8 = value.Utf8(blink::WebString::Utf8ConversionMode::kStrict);
+      if (!utf8.empty() && utf8.size() <= 256) {
+        queue.push_back(std::move(utf8));
+      }
+    }
+  };
+  collect(classes, queued_classes_);
+  collect(ids, queued_ids_);
+  FlushGeneric();
 }
 void Agent::ReceiveIdentifiers(std::string_view json) {
   if (!current_ || !current_->enabled || current_->generichide)

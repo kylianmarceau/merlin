@@ -22,6 +22,7 @@ from merlin_e2e import MerlinTestCase
 ENABLED_FEATURES = {
     "MemorySaverMemoryCoordinatorPolicy",
     "MerlinLazyVizBuffers",
+    "MerlinNativeIdentifiers",
 }
 
 # Features Merlin turns off at run time (merlin_process_policy.h).
