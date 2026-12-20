@@ -147,7 +147,7 @@ impl WindowModel {
     /// Asks Chromium for the window's snapshot now (at start, and after a
     /// rebuild). True when one was accepted.
     pub fn read_snapshot(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.engine.call(&Call::WindowSnapshot { tab_updates: true }) {
+        match self.engine.call(&Call::WindowSnapshot { tab_updates: true, tab_splices: true }) {
             Ok(Answer::Snapshot(snapshot)) => {
                 let accepted = self.store.accept_snapshot(*snapshot, &prefs::get(cx));
                 cx.notify();
@@ -188,7 +188,7 @@ impl WindowModel {
             if previous.is_some_and(|old| old.session == snapshot.session && old.revision >= snapshot.revision) {
                 return;
             }
-            window_only = snapshot.tab_update.is_some()
+            window_only = snapshot.tab_update.as_ref().is_some_and(|update| update.splice.is_none())
                 && snapshot.tabs.is_empty()
                 && previous.is_some_and(|old| old.active_tab_id == snapshot.active_tab_id);
             if !merlin_state::store::expand_tabs(previous, snapshot) {

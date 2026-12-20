@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use merlin_protocol::vocabulary::{PaletteKey, Panel as NativePanel};
-use merlin_protocol::{Call, Download, EngineEvent, Snapshot, Tab};
+use merlin_protocol::{Call, Download, EngineEvent, Snapshot, Tab, TabSplice, TabUpdate};
 
 use crate::favourite_grid::GridZone;
 use crate::geometry::{Panes, Rect};
@@ -311,6 +311,35 @@ pub fn remember_pinned_homes(homes: &BTreeMap<String, PinnedHome>, tabs: &[Arc<T
     Some(next)
 }
 
+/// Copy the two unchanged runs of tabs into their final positions. Never
+/// splice a shared strip, which has its own ordering across windows.
+fn splice_tabs(last: &Snapshot, next: &Snapshot, update: &TabUpdate, edit: &TabSplice) -> Option<Vec<Arc<Tab>>> {
+    if edit.id.is_empty() || last.tabs.iter().any(|tab| tab.shared_from.is_some()) {
+        return None;
+    }
+    let (left, right) = last.tabs.split_at_checked(edit.index)?;
+    let mut tabs = Vec::with_capacity(last.tabs.len() + 1);
+    tabs.extend_from_slice(left);
+    if update.count == last.tabs.len() + 1 {
+        let row = update.indices.iter().position(|&i| i == edit.index)?;
+        let inserted = next.tabs.get(row)?;
+        if inserted.id != edit.id || inserted.shared_from.is_some() || last.tabs.iter().any(|tab| tab.id == edit.id) {
+            return None;
+        }
+        tabs.push(Arc::clone(inserted));
+        tabs.extend_from_slice(right);
+    } else if update.count.checked_add(1) == Some(last.tabs.len()) {
+        let (removed, rest) = right.split_first()?;
+        if removed.id != edit.id || next.active_tab_id.as_ref() == Some(&edit.id) {
+            return None;
+        }
+        tabs.extend_from_slice(rest);
+    } else {
+        return None;
+    }
+    Some(tabs)
+}
+
 /// Expand a sparse tab update against the raw engine state, never the
 /// filtered or WebKit-overlaid view. On a missed event, move or ID mismatch,
 /// leave the current state intact and request a full read from Chromium.
@@ -322,20 +351,26 @@ pub fn expand_tabs(previous: Option<&Snapshot>, next: &mut Snapshot) -> bool {
         || last.private != next.private
         || update.base_revision != last.revision
         || next.revision <= last.revision
-        || update.count != last.tabs.len()
         || update.indices.len() != next.tabs.len()
         || (next.active_tab_id != last.active_tab_id
             && next.active_tab_id.as_ref().is_some_and(|id| !next.tabs.iter().any(|tab| &tab.id == id)))
     {
         return false;
     }
+    let mut tabs = match &update.splice {
+        Some(edit) => {
+            let Some(tabs) = splice_tabs(last, next, update, edit) else { return false };
+            tabs
+        }
+        None if update.count == last.tabs.len() => last.tabs.clone(),
+        None => return false,
+    };
     for (n, (&index, tab)) in update.indices.iter().zip(&next.tabs).enumerate() {
-        let Some(old) = last.tabs.get(index) else { return false };
+        let Some(old) = tabs.get(index) else { return false };
         if tab.id != old.id || tab.shared_from != old.shared_from || update.indices[..n].contains(&index) {
             return false;
         }
     }
-    let mut tabs = last.tabs.clone();
     for (&index, tab) in update.indices.iter().zip(std::mem::take(&mut next.tabs)) {
         tabs[index] = tab;
     }
@@ -685,13 +720,13 @@ mod tests {
     fn tab_updates_share_untouched_rows_and_preserve_window_updates() {
         let last = with_tabs(1, vec![tab("a", "Page"), tab("b", "Old")], Some("a"));
         let mut next = with_tabs(6, vec![tab("b", "Reloaded")], Some("b"));
-        next.tab_update = Some(merlin_protocol::TabUpdate { base_revision: 1.0, count: 2, indices: vec![1] });
+        next.tab_update = Some(TabUpdate { base_revision: 1.0, count: 2, indices: vec![1], splice: None });
         assert!(expand_tabs(Some(&last), &mut next));
         assert!(Arc::ptr_eq(&next.tabs[0], &last.tabs[0]));
         assert_eq!(next.tabs[1].title, "Reloaded");
         assert!(next.tab_update.is_none());
         let mut progress = with_tabs(7, vec![], Some("b"));
-        progress.tab_update = Some(merlin_protocol::TabUpdate { base_revision: 6.0, count: 2, indices: vec![] });
+        progress.tab_update = Some(TabUpdate { base_revision: 6.0, count: 2, indices: vec![], splice: None });
         progress.toolbar_hidden = Some(true);
         assert!(expand_tabs(Some(&next), &mut progress));
         assert_eq!(progress.toolbar_hidden, Some(true));
@@ -699,10 +734,77 @@ mod tests {
     }
 
     #[test]
+    fn tab_splices_apply_changes_in_the_final_order_and_keep_untouched_rows() {
+        let last = with_tabs(1, vec![tab("a", "Page"), tab("b", "Old")], Some("b"));
+        let mut next = with_tabs(2, vec![tab("b", "Loaded"), tab("c", "New")], Some("c"));
+        let edit = TabSplice { index: 1, id: "c".into() };
+        next.tab_update = Some(TabUpdate { base_revision: 1.0, count: 3, indices: vec![2, 1], splice: Some(edit.clone()) });
+        assert!(expand_tabs(Some(&last), &mut next));
+        assert!(Arc::ptr_eq(&last.tabs[0], &next.tabs[0]));
+        assert_eq!(next.tabs[1].id, "c");
+        assert_eq!(next.tabs[2].title, "Loaded");
+        assert!(next.tab_update.is_none());
+
+        let mut closed = with_tabs(3, vec![tab("b", "Active")], Some("b"));
+        closed.tab_update = Some(TabUpdate { base_revision: 2.0, count: 2, indices: vec![1], splice: Some(edit) });
+        assert!(expand_tabs(Some(&next), &mut closed));
+        assert!(Arc::ptr_eq(&last.tabs[0], &closed.tabs[0]));
+        assert_eq!(closed.tabs[1].title, "Active");
+
+        // Closing an inactive row can be the only change in the frame.
+        let mut background = with_tabs(4, vec![], Some("b"));
+        background.tab_update = Some(TabUpdate {
+            base_revision: 3.0,
+            count: 1,
+            indices: vec![],
+            splice: Some(TabSplice { index: 0, id: "a".into() }),
+        });
+        assert!(expand_tabs(Some(&closed), &mut background));
+        assert_eq!(background.tabs.len(), 1);
+        assert!(Arc::ptr_eq(&closed.tabs[1], &background.tabs[0]));
+    }
+
+    #[test]
+    fn tab_splices_reject_wrong_ids_positions_counts_and_shared_strips_without_mutation() {
+        let last = with_tabs(2, vec![tab("a", "Page"), tab("b", "Other")], Some("a"));
+        let shared = Tab { shared_from: Some("peer".into()), ..tab("c", "Shared") };
+        for (index, id, count, rows, indices) in [
+            (1, "b", 3, vec![tab("b", "Duplicate")], vec![1]),
+            (1, "c", 3, vec![shared.clone()], vec![1]),
+            (1, "c", 3, vec![tab("d", "Wrong")], vec![1]),
+            (1, "c", 3, vec![tab("c", "Missing")], vec![2]),
+            (1, "c", 3, vec![tab("c", "New"), tab("c", "Twice")], vec![1, 1]),
+            (3, "c", 3, vec![tab("c", "Past end")], vec![3]),
+            (1, "c", 3, vec![], vec![]),
+            (1, "c", 4, vec![tab("c", "Gap")], vec![1]),
+            (1, "b", 2, vec![], vec![]),
+            (0, "a", 1, vec![], vec![]),
+            (0, "b", 1, vec![], vec![]),
+            (2, "c", 1, vec![], vec![]),
+        ] {
+            let mut next = with_tabs(3, rows, Some("a"));
+            let splice = Some(TabSplice { index, id: id.into() });
+            next.tab_update = Some(TabUpdate { base_revision: 2.0, count, indices, splice });
+            let unchanged = next.clone();
+            assert!(!expand_tabs(Some(&last), &mut next));
+            assert_eq!(next, unchanged);
+        }
+        let peer = with_tabs(2, vec![tab("a", "Page"), shared], Some("a"));
+        let mut next = with_tabs(3, vec![], Some("a"));
+        next.tab_update = Some(TabUpdate {
+            base_revision: 2.0,
+            count: 1,
+            indices: vec![],
+            splice: Some(TabSplice { index: 1, id: "c".into() }),
+        });
+        assert!(!expand_tabs(Some(&peer), &mut next));
+    }
+
+    #[test]
     fn sparse_updates_require_the_exact_strip_and_delivery() {
         let last = with_tabs(2, vec![tab("a", "Page"), tab("b", "Second")], Some("a"));
         let mut next = with_tabs(3, vec![tab("a", "Changed")], Some("a"));
-        next.tab_update = Some(merlin_protocol::TabUpdate { base_revision: 2.0, count: 2, indices: vec![0] });
+        next.tab_update = Some(TabUpdate { base_revision: 2.0, count: 2, indices: vec![0], splice: None });
         assert!(!expand_tabs(None, &mut next));
         for other in [
             Snapshot { private: true, ..last.clone() },

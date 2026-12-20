@@ -114,7 +114,7 @@ std::string GroupTitle(TabStripModel* strip, int index) {
 
 base::ListValue GroupsSnapshot(TabStripModel* strip) {
   base::ListValue groups;
-  if (!strip->SupportsTabGroups()) {
+  if (!strip->SupportsTabGroups() || strip->group_model()->ListTabGroups().empty()) {
     return groups;
   }
   std::set<std::string> seen;

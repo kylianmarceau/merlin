@@ -408,6 +408,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   void TabChanged(tabs::TabInterface* tab);
   void ActiveChanged() { TabChanged(browser_->GetTabStripModel()->GetActiveTab()); }
   bool tab_updates = false;
+  bool tab_splices = false;
   // Only defer updates from other windows. This window's own navigation
   // events still drive WebKit routing, crash handling and session state.
   bool peer_refresh_pending = false;
@@ -470,6 +471,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   int delivered_revision_ = -1;
   bool all_tabs_dirty_ = true;
   std::set<tabs::TabHandle> dirty_tabs_;
+  std::optional<Dict> pending_splice_;
   bool delivery_pending_ = false;
   bool propagate_shared_ = false;
   base::TimeTicks last_delivery_;
@@ -675,13 +677,16 @@ void WindowState::Deliver() {
     }
   }
   dirty_tabs_.clear();
+  auto splice = std::exchange(pending_splice_, std::nullopt);
   all_tabs_dirty_ = false;
   auto snapshot = Snapshot(incremental ? &changed : nullptr);
   if (incremental) {
     List indices;
     for (int i : changed) indices.Append(i);
-    snapshot.Set("tabUpdate", Dict().Set("baseRevision", delivered_revision_)
-        .Set("count", strip->count()).Set("indices", std::move(indices)));
+    auto update = Dict().Set("baseRevision", delivered_revision_)
+        .Set("count", strip->count()).Set("indices", std::move(indices));
+    if (splice) update.Set("splice", std::move(*splice));
+    snapshot.Set("tabUpdate", std::move(update));
   }
   delivered_revision_ = shared ? -1 : revision_;
   GetRegistry().Emit(Dict().Set("type", "snapshot").Set("snapshot", std::move(snapshot)));
@@ -891,9 +896,30 @@ void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripMod
   if (change.type() == TabStripModelChange::kSelectionOnly) {
     if (selection.old_tab) TabChanged(selection.old_tab.get());
     ActiveChanged();
-  } else {
-    Changed();
+    return;
   }
+  // Keep the tab handle and its position, never a pointer into a changing
+  // strip. Deliver resolves dirty rows in final order. A second edit in the
+  // same frame, a move or a group change falls back to one full snapshot.
+  if (tab_splices && !all_tabs_dirty_ && !pending_splice_) {
+    if (change.type() == TabStripModelChange::kInserted &&
+        change.GetInsert()->contents.size() == 1) {
+      const auto& row = change.GetInsert()->contents.front();
+      pending_splice_ = Dict().Set("index", row.index).Set("id", TabId(row.tab.get()));
+      TabChanged(row.tab.get());
+      if (active_changed && selection.old_tab) TabChanged(selection.old_tab.get());
+      return;
+    }
+    if (change.type() == TabStripModelChange::kRemoved &&
+        change.GetRemove()->contents.size() == 1) {
+      const auto& row = change.GetRemove()->contents.front();
+      pending_splice_ = Dict().Set("index", row.index).Set("id", TabId(row.tab.get()));
+      dirty_tabs_.erase(row.tab->GetHandle());
+      TabChanged(active_changed ? model->GetActiveTab() : nullptr);
+      return;
+    }
+  }
+  Changed();
 }
 // Both halves of a split are on screen. The window only hears about the
 // active tab changing, and `:vsplit` makes the split after its new tab is
@@ -1254,7 +1280,10 @@ char* Call(const char* window, const char* method, const char* json) {
   auto* browser = state->browser();
   auto* strip = browser->GetTabStripModel();
   if (name == shell::method::kWindowSnapshot) {
-    if (args->FindBool("tabUpdates").value_or(false)) state->tab_updates = true;
+    if (args->FindBool("tabUpdates").value_or(false)) {
+      state->tab_updates = true;
+      state->tab_splices = args->FindBool("tabSplices").value_or(false);
+    }
     return Ok(base::Value(state->Snapshot()));
   }
   if (name == shell::method::kSetupFinish) {

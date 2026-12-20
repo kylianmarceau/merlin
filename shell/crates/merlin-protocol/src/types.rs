@@ -408,15 +408,26 @@ pub struct Modal {
     pub hint_prefix: Option<String>,
 }
 
+/// A single insertion or removal. The new count determines the direction.
+/// The index belongs to the longer of the two strips.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TabSplice {
+    pub index: usize,
+    pub id: String,
+}
+
 /// A sparse snapshot has the complete window state but only changed tab
 /// rows, in the same order as `indices`. The base revision is the previous
-/// delivery, since several engine revisions can coalesce in a frame.
+/// delivery, since several engine revisions can coalesce in a frame. Row
+/// indices always describe the final order, after the optional splice.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabUpdate {
     pub base_revision: f64,
     pub count: usize,
     pub indices: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub splice: Option<TabSplice>,
 }
 
 /// `Snapshot`: a window's whole state.
