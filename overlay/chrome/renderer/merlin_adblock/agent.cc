@@ -1,6 +1,8 @@
 #include "chrome/renderer/merlin_adblock/agent.h"
 
+#include <algorithm>
 #include <string_view>
+#include <utility>
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -178,6 +180,25 @@ void ReportIdentifiers(const v8::FunctionCallbackInfo<v8::Value>& info) {
     agent->ReceiveIdentifiers(std::string_view(*value, value.length()));
 }
 }  // namespace
+// Move the selected resources out of the per-document metadata. A document
+// and its same-origin initial child documents can now use one immutable set,
+// while their URLs, tokens and permissions remain independent.
+struct Agent::CosmeticRules {
+  explicit CosmeticRules(mojom::DocumentConfig& config)
+      : selectors(std::exchange(config.selectors, {})),
+        procedural(std::exchange(config.procedural, {})),
+        main_script(std::exchange(config.main_script, {})),
+        isolated_script(std::exchange(config.isolated_script, {})) {
+    // Generation::cosmetics sorts the hide-selector set before sending it.
+    DCHECK(std::ranges::is_sorted(selectors));
+  }
+
+  std::vector<std::string> selectors;
+  std::vector<std::string> procedural;
+  std::string main_script;
+  std::string isolated_script;
+};
+
 void RegisterProcessBinders(mojo::BinderMap* binders) {
   if (base::FeatureList::IsEnabled(kMerlinAdblock)) {
     content::SetServiceWorkerControllerObserver(&ControllerChanged);
@@ -224,13 +245,13 @@ void Agent::DidCreateNewDocument() {
   generic_pending_ = false;
   queued_classes_.clear();
   queued_ids_.clear();
-  inserted_.clear();
+  initial_selector_count_ = 0;
+  additional_selectors_.clear();
   css_bytes_ = 0;
   current_ = std::move(pending_);
-  initial_template_.reset();
-  if (current_ && current_->enabled)
-    initial_template_ =
-        std::make_shared<const mojom::DocumentConfigPtr>(current_->Clone());
+  rules_ = current_ && current_->enabled
+               ? std::make_shared<const CosmeticRules>(*current_)
+               : nullptr;
   injected_ = false;
   helper_installed_ = false;
   SetCachePartition();
@@ -262,59 +283,73 @@ void Agent::DidCreateScriptContext(v8::Local<v8::Context> context, int world) {
   if (world != 0 || injected_)
     return;
   InheritInitialConfiguration();
-  if (!current_ || !current_->enabled || !current_->scripts_allowed)
+  if (!rules_ || !current_->scripts_allowed) {
     return;
+  }
   TRACE_EVENT("loading", "MerlinAdblock.DocumentScripts");
   if (!blink::IsScriptExecutionAllowed(*render_frame()->GetWebFrame()))
     return;
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
   if (url != current_->url) {
+    rules_.reset();
     current_.reset();
     return;
   }
   injected_ = true;
+  const auto rules = rules_;
   // Run in the page's actual main context before its first script. No CSP or
   // sandbox policy is changed, and no script element/remote URL is introduced.
-  if (!current_->main_script.empty()) {
+  if (!rules->main_script.empty()) {
     auto* isolate = v8::Isolate::GetCurrent();
     v8::HandleScope handles(isolate);
     v8::Context::Scope scope(context);
     v8::TryCatch errors(isolate);
-    std::string script = "(()=>{const scriptletGlobals={};\n" +
-                         std::move(current_->main_script) + "\n})()";
+    std::string script =
+        "(()=>{const scriptletGlobals={};\n" + rules->main_script + "\n})()";
     v8::Local<v8::String> source;
     v8::Local<v8::Script> compiled;
     if (v8::String::NewFromUtf8(isolate, script.data(),
                                 v8::NewStringType::kNormal, script.size())
             .ToLocal(&source) &&
         v8::Script::Compile(context, source).ToLocal(&compiled)) {
+      // A script may replace the document with another one that inherits
+      // exactly the same rules. Only continue in the original document.
+      auto weak = weak_factory_.GetWeakPtr();
+      const auto token = current_->token;
       auto ignored = compiled->Run(context);
       (void)ignored;
+      if (!weak || !current_ || current_->token != token) {
+        return;
+      }
     }
   }
-  const bool generic_only = current_->isolated_script.empty() &&
-                            current_->procedural.empty() &&
-                            !current_->generichide;
-  if (!current_->isolated_script.empty()) {
+  const bool generic_only = rules->isolated_script.empty() &&
+                            rules->procedural.empty() && !current_->generichide;
+  if (!rules->isolated_script.empty()) {
     std::string isolated = "(()=>{const scriptletGlobals={};\n" +
-                           std::move(current_->isolated_script) + "\n})()";
+                           rules->isolated_script + "\n})()";
+    auto weak = weak_factory_.GetWeakPtr();
+    const auto token = current_->token;
     render_frame()->GetWebFrame()->ExecuteScriptInIsolatedWorld(
         ISOLATED_WORLD_ID_MERLIN_ADBLOCK,
         blink::WebScriptSource(blink::WebString::FromUtf8(isolated)),
         blink::BackForwardCacheAware::kAllow);
+    if (!weak || !current_ || current_->token != token) {
+      return;
+    }
   }
-  current_->main_script.clear();
-  current_->isolated_script.clear();
   // With generic hiding off and no procedural rules there is nothing to scan.
-  if (current_->generichide && current_->procedural.empty())
+  if (current_->generichide && rules->procedural.empty()) {
     return;
+  }
   helper_timer_.Start(FROM_HERE, base::Milliseconds(250),
                       base::BindOnce(&Agent::EnsureCosmeticHelper,
                                      weak_factory_.GetWeakPtr(), generic_only));
 }
 void Agent::EnsureCosmeticHelper(bool generic_only) {
-  if (helper_installed_ || !current_ || !current_->enabled)
+  if (helper_installed_ || !rules_) {
     return;
+  }
   if (GURL(render_frame()->GetWebFrame()->GetDocument().Url()) != current_->url)
     return;
   // Generic CSS needs only new class and ID tokens. Keep procedural rules
@@ -339,7 +374,7 @@ void Agent::EnsureCosmeticHelper(bool generic_only) {
   // wrapper or an isolated world on their initial rendering path.
   base::ListValue rules;
   size_t bytes = 0;
-  for (const auto& rule : current_->procedural) {
+  for (const auto& rule : rules_->procedural) {
     if (rules.size() >= 256 || (bytes += rule.size()) > 256 * 1024)
       break;
     auto value = base::JSONReader::Read(rule, base::JSON_PARSE_RFC);
@@ -354,7 +389,6 @@ void Agent::EnsureCosmeticHelper(bool generic_only) {
   helper.replace(helper.find("MERLIN_COLLECT_IDENTIFIERS"),
                  sizeof("MERLIN_COLLECT_IDENTIFIERS") - 1,
                  current_->generichide ? "false" : "true");
-  current_->procedural.clear();
   render_frame()->GetWebFrame()->ExecuteScriptInIsolatedWorld(
       ISOLATED_WORLD_ID_MERLIN_ADBLOCK,
       blink::WebScriptSource(blink::WebString::FromUtf8(helper)),
@@ -362,11 +396,12 @@ void Agent::EnsureCosmeticHelper(bool generic_only) {
 }
 void Agent::DidCreateDocumentElement() {
   InheritInitialConfiguration();
-  if (!current_ || !current_->enabled)
+  if (!rules_) {
     return;
+  }
   if (GURL(render_frame()->GetWebFrame()->GetDocument().Url()) != current_->url)
     return;
-  InsertSelectors(current_->selectors);
+  InsertInitialSelectors();
 }
 void Agent::InheritInitialConfiguration() {
   if (current_)
@@ -384,26 +419,39 @@ void Agent::InheritInitialConfiguration() {
   auto* parent_frame =
       content::RenderFrame::FromWebFrame(parent->ToWebLocalFrame());
   auto* parent_agent = parent_frame ? Agent::Get(parent_frame) : nullptr;
-  if (!parent_agent || !parent_agent->initial_template_)
+  if (!parent_agent || !parent_agent->rules_) {
     return;
-  // One immutable selected-resource template is shared by inherited frames;
-  // they receive neither engine rule copies nor access to another origin.
-  initial_template_ = parent_agent->initial_template_;
-  current_ = (*initial_template_)->Clone();
+  }
+  rules_ = parent_agent->rules_;
+  current_ = parent_agent->current_->Clone();
   current_->url = url;
   current_->token = base::UnguessableToken::Create().ToString();
   current_->scripts_allowed &= blink::IsScriptExecutionAllowed(*frame);
   SetCachePartition();
-  InsertSelectors(current_->selectors);
+  InsertInitialSelectors();
 }
-void Agent::InsertSelectors(const std::vector<std::string>& selectors) {
+void Agent::InsertInitialSelectors() {
+  if (!initial_selector_count_ && !rules_->selectors.empty()) {
+    InsertSelectors(rules_->selectors, /*initial=*/true);
+  }
+}
+void Agent::InsertSelectors(const std::vector<std::string>& selectors,
+                            bool initial) {
   TRACE_EVENT("loading", "MerlinAdblock.InsertSelectors");
   std::string css, grouped;
+  const auto existing =
+      base::span(rules_->selectors).first(initial_selector_count_);
   for (const auto& selector : selectors) {
-    if (inserted_.size() >= 8192 || css_bytes_ + selector.size() > 1024 * 1024)
+    if (initial_selector_count_ + additional_selectors_.size() >= 8192 ||
+        css_bytes_ + selector.size() > 1024 * 1024) {
       break;
-    if (!inserted_.insert(selector).second)
+    }
+    if (initial) {
+      ++initial_selector_count_;
+    } else if (std::ranges::binary_search(existing, selector) ||
+               !additional_selectors_.insert(selector).second) {
       continue;
+    }
     css_bytes_ += selector.size();
     if (CanBatchSelector(selector)) {
       if (!grouped.empty())
@@ -412,14 +460,17 @@ void Agent::InsertSelectors(const std::vector<std::string>& selectors) {
       // normal list. A single-argument :is() preserves specificity and
       // forgiving isolation for everything outside the recognized subset.
       // Keep pseudo-elements and existing selector lists outside :is().
-      grouped += IsSimpleAttributeSelector(selector) ? selector
-                                                     : ":is(" + selector + ")";
+      if (IsSimpleAttributeSelector(selector)) {
+        grouped += selector;
+      } else {
+        grouped.append(":is(").append(selector).append(")");
+      }
     } else {
-      css += selector + "{display:none!important;}\n";
+      css.append(selector).append("{display:none!important;}\n");
     }
   }
   if (!grouped.empty())
-    css += grouped + "{display:none!important;}\n";
+    css.append(grouped).append("{display:none!important;}\n");
   if (!css.empty())
     render_frame()->GetWebFrame()->GetDocument().InsertStyleSheet(
         blink::WebString::FromUtf8(css));
@@ -520,7 +571,9 @@ void Agent::GenericReceived(std::string token,
   if (!current_ || current_->token != token)
     return;
   generic_pending_ = false;
-  InsertSelectors(selectors);
+  if (rules_) {
+    InsertSelectors(selectors, /*initial=*/false);
+  }
   FlushGeneric();
 }
 void Agent::DidFinishSameDocumentNavigation() {

@@ -57,17 +57,21 @@ class Agent : public content::RenderFrameObserver,
   void EnsureHost();
   void InheritInitialConfiguration();
   void SetCachePartition();
-  void InsertSelectors(const std::vector<std::string>& selectors);
+  void InsertInitialSelectors();
+  void InsertSelectors(const std::vector<std::string>& selectors, bool initial);
   void GenericReceived(std::string token,
                        const std::vector<std::string>& selectors);
   mojom::DocumentConfigPtr pending_;
   mojom::DocumentConfigPtr current_;
-  std::shared_ptr<const mojom::DocumentConfigPtr> initial_template_;
+  struct CosmeticRules;
+  std::shared_ptr<const CosmeticRules> rules_;
   mojo::AssociatedReceiverSet<mojom::AdblockAgent> receivers_;
   bool injected_ = false;
   bool helper_installed_ = false;
   bool generic_pending_ = false;
-  std::set<std::string> inserted_;
+  // Initial selectors are already unique and sorted in CosmeticRules.
+  size_t initial_selector_count_ = 0;
+  std::set<std::string> additional_selectors_;
   size_t css_bytes_ = 0;
   const blink::LocalFrameToken token_;
   std::deque<std::string> queued_classes_;
