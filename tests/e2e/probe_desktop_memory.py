@@ -26,6 +26,7 @@ import unittest
 STORIES = ["Trivial" + page + "PageSharedPageState" for page in (
     "Scrolling", "BlinkingCursor", "Canvas", "WebGL", "BlurAnimation", "Animation"
 )] + ["WebWorker"]
+CANVASES = {f"Trivial{page}PageSharedPageState": page for page in ("WebGL", "Canvas", "BlurAnimation")}
 MEDIA = {"FullscreenVideo": "road_trip_640_480.mp4", "Gif": "bunny.gif"}
 
 
@@ -37,6 +38,7 @@ def run_telemetry():
     sys.path.insert(0, str(perf))
     from chrome_telemetry_build import chromium_config
     from core import benchmark_runner
+    from telemetry.internal.actions.action_runner import ActionRunner
     from telemetry.internal.backends.chrome import desktop_browser_backend
 
     sys.argv[0] = str(perf / "run_benchmark")
@@ -44,32 +46,51 @@ def run_telemetry():
     app = Path(config["app"])
     binary = str(app / "Contents/MacOS/Merlin")
 
-    if "media" in config:
-        from telemetry.internal.actions.action_runner import ActionRunner
-        measure = ActionRunner.MeasureMemory
+    measure = ActionRunner.MeasureMemory
 
-        def verify_media(self, *args, **kwargs):
-            # Inspect the page after the unmodified measurement. A working
-            # video can still fail to enter fullscreen in a hidden window.
-            result = measure(self, *args, **kwargs)
-            state = self.EvaluateJavaScript("""(() => {
-                if (location.pathname.endsWith('/trivial_fullscreen_video.html')) {
-                    const v = document.querySelector('video');
-                    return {page: 'FullscreenVideo', fullscreen: !!v && document.fullscreenElement === v,
-                            playing: !!v && !v.paused && !v.error && v.currentTime > 0 && v.readyState >= 2};
-                }
-                if (location.pathname.endsWith('/trivial_gif.html')) {
-                    const img = document.querySelector('img');
-                    return {page: 'Gif', decoded: !!img && img.complete && img.naturalWidth > 0};
-                }
-                return null;
-            })()""")
-            if state:
-                with open(config["media"], "a") as stream:
-                    print(json.dumps(state), file=stream)
-            return result
+    def verify_page(self, *args, **kwargs):
+        # Inspect the page after the unmodified measurement. A working
+        # video can still fail to enter fullscreen in a hidden window.
+        result = measure(self, *args, **kwargs)
+        state = self.EvaluateJavaScript("""(() => {
+            const page = {
+              'trivial_webgl.html': 'WebGL',
+              'trivial_canvas.html': 'Canvas',
+              'trivial_blur_animation.html': 'BlurAnimation'
+            }[location.pathname.split('/').pop()];
+            if (page) {
+                const c = document.querySelector('canvas'), gl = window.gl;
+                const pixels = page === 'WebGL'
+                    ? gl && !gl.isContextLost() && [gl.drawingBufferWidth, gl.drawingBufferHeight]
+                    : c && window.ctx && [c.width, c.height];
+                return {page, pixels: pixels || null, viewport: [innerWidth, innerHeight, devicePixelRatio],
+                        visible: !document.hidden, frame: window.rColor,
+                        animated: c && c.getAnimations().some(a => a.playState === 'running')};
+            }
+            if (location.pathname.endsWith('/trivial_fullscreen_video.html')) {
+                const v = document.querySelector('video');
+                return {page: 'FullscreenVideo', fullscreen: !!v && document.fullscreenElement === v,
+                        playing: !!v && !v.paused && !v.error && v.currentTime > 0 && v.readyState >= 2};
+            }
+            if (location.pathname.endsWith('/trivial_gif.html')) {
+                const img = document.querySelector('img');
+                return {page: 'Gif', decoded: !!img && img.complete && img.naturalWidth > 0};
+            }
+            return null;
+        })()""")
+        if state:
+            frame = state.pop("frame", None)
+            if frame is not None:
+                for _ in range(10):
+                    self.Wait(.05)
+                    if self.EvaluateJavaScript("window.rColor") != frame:
+                        state["animated"] = True
+                        break
+            with open(config["checks"], "a") as stream:
+                print(json.dumps(state), file=stream)
+        return result
 
-        ActionRunner.MeasureMemory = verify_media
+    ActionRunner.MeasureMemory = verify_page
 
     class BackgroundLaunch:
         def __getattr__(self, name):
@@ -101,14 +122,14 @@ def run_telemetry():
 
 class MemoryDesktop(unittest.TestCase):
     def test_local_stories(self):
-        from merlin_e2e import app_path, background_library, E2E_BUNDLE_ID
+        from merlin_e2e import app_path
         from probe_efficiency import report
 
         src = Path(os.environ.get("CHROMIUM_SRC", "~/chromium/src")).expanduser().resolve()
         stories = STORIES.copy()
         media = os.environ.get("MERLIN_TELEMETRY_MEDIA", "0")
         self.assertIn(media, ("0", "gif", "1"))
-        selected = {}
+        selected = CANVASES.copy()
         if media != "0":
             folder = src / "tools/perf/page_sets/trivial_sites"
             for page, file in MEDIA.items():
@@ -122,6 +143,36 @@ class MemoryDesktop(unittest.TestCase):
                 stories.append(story)
                 selected[story] = page
         app = app_path()
+        # The pinned pages size their canvas once. Older builds can commit
+        # while the initial view is still 100x100. Only retry size mismatches,
+        # in a fresh profile, without consulting the memory reading.
+        for attempt in range(1, 6):
+            results, breakdown, states = self.measure(src, app, stories)
+            retry = []
+            for story in stories:
+                self.assertGreater(results[story], 0)
+                state = states.get(selected.get(story), {})
+                if story in selected:
+                    self.assertTrue(state, story)
+                if story in CANVASES:
+                    self.assertTrue(state["visible"] and state["animated"] and state["pixels"], state)
+                    if state["pixels"] != state["viewport"][:2] or min(state["pixels"]) <= 100:
+                        report(stage="memory.desktop-size-mismatch", story=story, attempt=attempt, **state)
+                        retry.append(story)
+                        continue
+                elif state and not all(state.values()):
+                    report(stage="memory.desktop-excluded", story=story, **state)
+                    continue
+                report(stage="memory.desktop", story=story, private_bytes=results[story],
+                       private_mib=round(results[story] / 2**20, 2), processes=breakdown.get(story), **state)
+            if not retry:
+                return
+            stories = retry
+        self.fail(f"Canvas never matched the final viewport for {stories}")
+
+    def measure(self, src, app, stories):
+        from merlin_e2e import background_library, E2E_BUNDLE_ID
+
         binary = app / "Contents/MacOS/Merlin"
         with tempfile.TemporaryDirectory(prefix="merlin-tm-", dir="/tmp") as directory:
             root = Path(directory).resolve()
@@ -131,8 +182,7 @@ class MemoryDesktop(unittest.TestCase):
                 "MERLIN_WEBKIT_TEST_FOLDER": str(root / "webkit"),
                 "DYLD_INSERT_LIBRARIES": str(background_library(root)),
             }}
-            if selected:
-                config["media"] = str(root / "media.jsonl")
+            config["checks"] = str(root / "checks.jsonl")
             env = dict(os.environ, MERLIN_TELEMETRY_LAUNCH=json.dumps(config))
             env.pop("PYTHONPATH", None)
             self.addCleanup(subprocess.run, ["defaults", "delete", E2E_BUNDLE_ID], capture_output=True)
@@ -154,9 +204,14 @@ class MemoryDesktop(unittest.TestCase):
             ]
             subprocess.run(command, cwd=src, env=env, check=True, timeout=1600)
 
-            results = {}
+            results, breakdown = {}, {}
             with (root / "out/results.csv").open(newline="") as stream:
                 for row in csv.DictReader(stream):
+                    name = row["name"].split(":")
+                    if (len(name) == 5 and name[:2] == ["memory", "chrome"] and
+                            name[3:] == ["reported_by_os", "private_footprint_size"] and name[2] != "all_processes"):
+                        self.assertEqual((row["count"], row["unit"]), ("1", "B"))
+                        breakdown.setdefault(row["stories"], {})[name[2]] = round(float(row["avg"]) / 2**20, 2)
                     if row["name"] != "memory:chrome:all_processes:reported_by_os:private_footprint_size":
                         continue
                     self.assertEqual((row["count"], row["unit"]), ("1", "B"))
@@ -164,19 +219,12 @@ class MemoryDesktop(unittest.TestCase):
                     results[row["stories"]] = int(float(row["avg"]))
             self.assertCountEqual(results.keys(), stories)
             states = {}
-            if selected:
-                for line in Path(config["media"]).read_text().splitlines():
-                    state = json.loads(line)
-                    states[state.pop("page")] = state
-                self.assertCountEqual(states.keys(), selected.values())
-            for story in stories:
-                self.assertGreater(results[story], 0)
-                state = states.get(selected.get(story), {})
-                if state and not all(state.values()):
-                    report(stage="memory.desktop-excluded", story=story, **state)
-                    continue
-                report(stage="memory.desktop", story=story, private_bytes=results[story],
-                       private_mib=round(results[story] / 2**20, 2), **state)
+            for line in Path(config["checks"]).read_text().splitlines():
+                state = json.loads(line)
+                page = state.pop("page")
+                self.assertNotIn(page, states)
+                states[page] = state
+            return results, breakdown, states
 
 
 if __name__ == "__main__":

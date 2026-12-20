@@ -230,6 +230,12 @@ launcher keeps Merlin in the background with the same disposable app
 preferences and test library as the other probes. Telemetry requests
 garbage collection before measuring all-process private footprint.
 Keep these readings separate from the normal browsing measurements.
+After measurement the probe checks that the WebGL, canvas and blur
+animations ran with a drawing buffer as large as the viewport. An old
+build can size the canvas before layout finishes. The probe logs each
+size mismatch and retries only those stories in fresh profiles, up to
+five attempts. A mismatched canvas never contributes a memory score.
+Each result includes the available process breakdown in MiB.
 
 To include the GIF story, download the Chromium fixtures once. The
 probe checks the file against the pinned source tree and verifies that

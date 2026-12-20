@@ -237,13 +237,30 @@ class PairedBenchmarksTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sampling interval"):
             self.bench.measurements(self.path, "web", settings)
 
-    def test_resume_keeps_the_requested_memory_stories(self):
-        rows = [json.dumps({"stage": "memory.desktop", "story": key, "private_bytes": 2**20})
-                for key in self.bench.STORIES]
+    def write_memory_stories(self, **webgl):
+        rows = []
+        for key in self.bench.STORIES:
+            row = {"stage": "memory.desktop", "story": key, "private_bytes": 2**20}
+            if key in self.bench.CANVASES:
+                row.update(viewport=[1080, 844, 2], pixels=[1080, 844], visible=True, animated=True)
+            if "WebGL" in key:
+                row.update(webgl)
+            rows.append(json.dumps(row))
         self.path.write_text(self.header + "\n".join(rows) + "\nOK\n")
+
+    def test_resume_keeps_the_requested_memory_stories(self):
+        self.write_memory_stories()
         self.assertTrue(self.bench.measurements(self.path, "tm", {}))
         with self.assertRaises(ValueError):
             self.bench.measurements(self.path, "tm", {"stories": self.bench.WITH_GIF})
+
+    def test_cannot_compare_partial_or_inactive_canvases(self):
+        for change in (dict(pixels=[100, 100]), dict(viewport=[1080, 844, 1]), dict(visible=False),
+                       dict(animated=False), dict(pixels=None), dict(viewport=None),
+                       dict(viewport=[1080, 844, 0]), dict(viewport=[None, 844, 2])):
+            self.write_memory_stories(**change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "canvas"):
+                self.bench.measurements(self.path, "tm", {})
 
 
 if __name__ == "__main__":
