@@ -1130,6 +1130,15 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                         .AppendASCII("MerlinAdblock")
                         .AppendASCII("current");
   base::ScopedAllowBlockingForTesting allow;
+#if defined(MERLIN_EMBED_ADBLOCK)
+  // The packaged default starts without writing a redundant profile copy.
+  // Publish it explicitly before testing recovery of an interrupted write.
+  EXPECT_FALSE(base::PathExists(path));
+  auto packaged = LoadBundle({}, path, service()->Groups());
+  TryPackagedEngine(&packaged);
+  ASSERT_FALSE(packaged.embedded_cache.empty());
+  ASSERT_TRUE(SaveBundleCache(packaged));
+#endif
   ASSERT_TRUE(base::PathExists(path));
   auto cached = LoadBundle(path, path, service()->Groups());
   ASSERT_TRUE(cached.from_cache);
