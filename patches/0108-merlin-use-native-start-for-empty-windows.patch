@@ -1,0 +1,42 @@
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -978,6 +978,9 @@
+       "//ui/gfx",
+       "//ui/gfx/geometry",
+     ]
++    if (is_mac) {
++      deps += [ "//chrome/browser/ui/modal_browser:shell_headers" ]
++    }
+     if (is_win || is_mac || is_linux) {
+       deps += [ "//chrome/browser/ui/views/scheduled_restart" ]
+     }
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -260,6 +260,7 @@
+ #endif
+
+ #if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
+ #include "chrome/browser/web_applications/extensions/launch.h"
+ #endif
+
+@@ -982,7 +983,16 @@
+   // Startup tabs could be created during browser creation. Add an empty tab
+   // only if no tabs are created.
+   if (browser->GetTabStripModel()->empty()) {
+-    AddTabAt(browser, GURL(), -1, true);
++    // Match Merlin's New Tab command for an implicit empty window. An
++    // explicit URL, a restored session or a custom new tab page still
++    // follows the usual Chromium path.
++    bool added_start = false;
++#if BUILDFLAG(IS_MAC)
++    added_start = modal_browser::AddShellStartTab(browser);
++#endif
++    if (!added_start) {
++      AddTabAt(browser, GURL(), -1, true);
++    }
+   }
+
+   browser->GetWindow()->Show();

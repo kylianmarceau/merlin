@@ -204,16 +204,22 @@ class Runtime(unittest.TestCase):
             self.cpu("finished", 4)
 
     def test_windows(self):
+        self.open_windows("windows", lambda: self.m.browserctl("open", url="about:blank", where="window"))
+
+    def test_start_windows(self):
+        self.open_windows("start-windows", lambda: self.m.command("window"))
+
+    def open_windows(self, stage, create):
         with self.launch(trace=True):
-            report(stage="windows", n=1, **self.memory())
+            report(stage=stage, n=1, **self.memory())
             samples = []
             for n in range(2, 7):
                 start = now()
-                self.ok(self.m.browserctl("open", url="about:blank", where="window"))
+                self.ok(create())
                 wait_until(lambda: len({t["window"] for t in self.m.tabs()}) >= n, interval=.003)
                 samples.append(round(now() - start, 2))
                 time.sleep(.5)
-            report(stage="windows", n=6, create=timings(samples), samples=samples,
+            report(stage=stage, n=6, create=timings(samples), samples=samples,
                    trace=self.trace.read_text(), **self.memory(4))
 
     def test_presentation(self):
