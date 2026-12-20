@@ -1,0 +1,251 @@
+diff --git a/third_party/blink/renderer/platform/loader/fetch/memory_cache.h b/third_party/blink/renderer/platform/loader/fetch/memory_cache.h
+--- a/third_party/blink/renderer/platform/loader/fetch/memory_cache.h
++++ b/third_party/blink/renderer/platform/loader/fetch/memory_cache.h
+@@ -203,6 +203,8 @@
+   void PruneTieredStrongReferences();
+
+   void PruneStrongReferences();
++  void RemoveFromLRU(Resource* resource);
++  void UpdateCacheSize(Resource* resource, size_t old_size, size_t new_size);
+   void AddOrTouchDataURIStrongReference(Resource*);
+   void PruneDataURIStrongReferences();
+   void RemoveDataURIStrongReference(Resource*);
+@@ -231,6 +233,9 @@
+   // of the list. This list is pruned from the front based on size and
+   // age.
+   HeapLinkedHashSet<Member<Resource>> strong_references_;
++  // This is the size of the LRU alone. The tiered and data-URI caches
++  // have separate accounting. A resource need not be in resource_maps_.
++  size_t strong_references_total_bytes_ = 0;
+
+   HeapVector<Member<Resource>> tiered_strong_references_;
+
+@@ -249,6 +254,7 @@
+   friend class MemoryCacheTest;
+   FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest, ResourceTimeout);
+   FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest, LRU);
++  FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest, LRUAccounting);
+   FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest,
+                            ClearStrongReferences);
+   FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest,
+diff --git a/third_party/blink/renderer/platform/loader/fetch/memory_cache.cc b/third_party/blink/renderer/platform/loader/fetch/memory_cache.cc
+--- a/third_party/blink/renderer/platform/loader/fetch/memory_cache.cc
++++ b/third_party/blink/renderer/platform/loader/fetch/memory_cache.cc
+@@ -278,11 +278,11 @@
+     Resource* old_resource = it->value->GetResource();
+     CHECK_NE(old_resource, resource);
+     RemoveDataURIStrongReference(old_resource);
+-    Update(old_resource, old_resource->size(), 0);
+-    strong_references_.erase(old_resource);
++    UpdateCacheSize(old_resource, old_resource->size(), 0);
++    RemoveFromLRU(old_resource);
+   }
+   resource_map->Set(url, entry);
+-  Update(resource, 0, resource->size());
++  UpdateCacheSize(resource, 0, resource->size());
+   AddOrTouchDataURIStrongReference(resource);
+ }
+
+@@ -322,7 +322,7 @@
+   DCHECK(resource);
+
+   RemoveDataURIStrongReference(resource);
+-  Update(resource, resource->size(), 0);
++  UpdateCacheSize(resource, resource->size(), 0);
+   resource_map->erase(it);
+   if (base::FeatureList::IsEnabled(features::kMemoryCacheIntelligentPruning)) {
+     // If intelligent pruning is on, the resource can only be in the new
+@@ -334,7 +334,7 @@
+   } else {
+     // Otherwise, the resource can only be in the original strong references
+     // set.
+-    strong_references_.erase(resource);
++    RemoveFromLRU(resource);
+   }
+ }
+
+@@ -407,13 +407,24 @@
+ }
+
+ void MemoryCache::Update(Resource* resource, size_t old_size, size_t new_size) {
++  UpdateCacheSize(resource, old_size, new_size);
++  // Only a resource resize changes the size of an existing LRU entry.
++  // Adding a resource to a URL map must not charge it a second time.
++  if (strong_references_.Contains(resource)) {
++    CHECK_GE(strong_references_total_bytes_, old_size);
++    strong_references_total_bytes_ -= old_size;
++    strong_references_total_bytes_ += new_size;
++    PruneStrongReferences();
++  }
++}
++
++void MemoryCache::UpdateCacheSize(Resource* resource,
++                                  size_t old_size,
++                                  size_t new_size) {
+   ptrdiff_t delta = new_size - old_size;
+   if (Contains(resource)) {
+     DCHECK(delta >= 0 || size_ >= static_cast<size_t>(-delta));
+     size_ += delta;
+-  }
+-  if (strong_references_.Contains(resource)) {
+-    PruneStrongReferences();
+   }
+   if (data_uri_strong_references_.Contains(resource)) {
+     if (new_size > old_size) {
+@@ -613,12 +624,9 @@
+         total_size += resource->size();
+       }
+     }
+-  } else {
+-    for (const Resource* resource : strong_references_) {
+-      total_size += resource->size();
+-    }
+-  }
+-  return total_size;
++    return total_size;
++  }
++  return strong_references_total_bytes_;
+ }
+
+ bool MemoryCache::HasStrongReferenceForTesting(Resource* resource) const {
+@@ -643,7 +651,9 @@
+     SaveTieredStrongReference(resource);
+   } else {
+     CHECK(tiered_strong_references_.empty());
+-    strong_references_.AppendOrMoveToLast(resource);
++    if (strong_references_.AppendOrMoveToLast(resource).is_new_entry) {
++      strong_references_total_bytes_ += resource->size();
++    }
+   }
+   PruneStrongReferences();
+ }
+@@ -703,6 +713,16 @@
+   }
+ }
+
++void MemoryCache::RemoveFromLRU(Resource* resource) {
++  auto it = strong_references_.find(resource);
++  if (it == strong_references_.end()) {
++    return;
++  }
++  CHECK_GE(strong_references_total_bytes_, resource->size());
++  strong_references_total_bytes_ -= resource->size();
++  strong_references_.erase(it);
++}
++
+ void MemoryCache::PruneStrongReferences() {
+   if (base::FeatureList::IsEnabled(features::kMemoryCacheIntelligentPruning)) {
+     PruneTieredStrongReferences();
+@@ -714,22 +734,23 @@
+   DCHECK(base::FeatureList::IsEnabled(features::kMemoryCacheStrongReference));
+   const size_t max_threshold = strong_references_max_size_;
+
++  // Pruning runs on every insertion, touch and resize. Keep the full
++  // consistency walk in debug builds so loading N resources takes O(N)
++  // total accounting work in release builds.
++#if DCHECK_IS_ON()
+   base::TimeTicks last_ticks;
+-  size_t strong_reference_total_size = 0;
++  size_t total_size = 0;
+   for (Resource* resource : strong_references_) {
+-    // Sanity check on data structure.
+-    CHECK(resource->MemoryCacheLastAccessed() >= last_ticks);
++    DCHECK_GE(resource->MemoryCacheLastAccessed(), last_ticks);
+     last_ticks = resource->MemoryCacheLastAccessed();
+-    strong_reference_total_size += resource->size();
+-  }
+-
+-  while (strong_reference_total_size > max_threshold) {
++    total_size += resource->size();
++  }
++  DCHECK_EQ(total_size, strong_references_total_bytes_);
++#endif
++
++  while (strong_references_total_bytes_ > max_threshold) {
+     CHECK(!strong_references_.empty());
+-    Resource* front_resource = strong_references_.front();
+-    strong_references_.erase(strong_references_.begin());
+-    size_t resource_size = front_resource->size();
+-    CHECK_GE(strong_reference_total_size, resource_size);
+-    strong_reference_total_size -= resource_size;
++    RemoveFromLRU(strong_references_.front());
+   }
+
+   base::TimeTicks now = base::TimeTicks::Now();
+@@ -749,7 +770,7 @@
+       }
+       break;
+     }
+-    strong_references_.erase(strong_references_.begin());
++    RemoveFromLRU(front_resource);
+   }
+ }
+
+@@ -821,6 +842,7 @@
+
+ void MemoryCache::ClearStrongReferences() {
+   strong_references_.clear();
++  strong_references_total_bytes_ = 0;
+   tiered_strong_references_.clear();
+   // Data URI strong references are intentionally NOT cleared here. They have
+   // their own size budget and are designed to survive memory pressure to
+diff --git a/third_party/blink/renderer/platform/loader/fetch/memory_cache_test.cc b/third_party/blink/renderer/platform/loader/fetch/memory_cache_test.cc
+--- a/third_party/blink/renderer/platform/loader/fetch/memory_cache_test.cc
++++ b/third_party/blink/renderer/platform/loader/fetch/memory_cache_test.cc
+@@ -366,11 +366,14 @@
+   MemoryCache::Get()->strong_references_prune_duration_ = base::Milliseconds(1);
+   MemoryCache::Get()->SaveStrongReference(resource);
+   ASSERT_EQ(MemoryCache::Get()->strong_references_.size(), 1u);
++  EXPECT_EQ(MemoryCache::Get()->GetStrongReferencesTotalSize(),
++            resource->size());
+
+   (*MemoryCache::Get()->strong_references_.begin())
+       ->memory_cache_last_accessed_ = base::TimeTicks();
+   task_environment_.FastForwardBy(base::Minutes(5) + base::Seconds(1));
+   ASSERT_EQ(MemoryCache::Get()->strong_references_.size(), 0u);
++  EXPECT_EQ(MemoryCache::Get()->GetStrongReferencesTotalSize(), 0u);
+ }
+
+ TEST_F(MemoryCacheStrongReferenceTest, LRU) {
+@@ -387,6 +390,41 @@
+   ASSERT_EQ(*MemoryCache::Get()->strong_references_.begin(), resource2.Get());
+ }
+
++TEST_F(MemoryCacheStrongReferenceTest, LRUAccounting) {
++  MemoryCache* cache = MemoryCache::Get();
++  auto* a = MakeGarbageCollected<FakeResource>("http://test/a",
++                                               ResourceType::kScript);
++  auto* b = MakeGarbageCollected<FakeResource>("http://test/b",
++                                               ResourceType::kCSSStyleSheet);
++  auto* replacement = MakeGarbageCollected<FakeResource>("http://test/a",
++                                                         ResourceType::kScript);
++  cache->SaveStrongReference(a);
++  cache->Add(a);
++  cache->Add(b);
++  cache->SaveStrongReference(b);
++  cache->SaveStrongReference(a);
++  EXPECT_EQ(cache->GetStrongReferencesTotalSize(), a->size() + b->size());
++
++  a->FakeDecodedSize(3);
++  EXPECT_EQ(cache->GetStrongReferencesTotalSize(), a->size() + b->size());
++  cache->strong_references_max_size_ = a->size() + b->size();
++  a->FakeDecodedSize(4);
++  EXPECT_FALSE(cache->strong_references_.Contains(b));
++  EXPECT_TRUE(cache->Contains(b));
++  EXPECT_EQ(cache->GetStrongReferencesTotalSize(), a->size());
++
++  cache->Add(replacement);
++  EXPECT_EQ(cache->GetStrongReferencesTotalSize(), 0u);
++  cache->SaveStrongReference(replacement);
++  cache->Remove(b);
++  EXPECT_EQ(cache->GetStrongReferencesTotalSize(), replacement->size());
++  cache->Remove(replacement);
++  EXPECT_EQ(cache->GetStrongReferencesTotalSize(), 0u);
++  cache->SaveStrongReference(b);
++  cache->ClearStrongReferences();
++  EXPECT_EQ(cache->GetStrongReferencesTotalSize(), 0u);
++}
++
+ TEST_F(MemoryCacheStrongReferenceTest, ClearStrongReferences) {
+   const KURL kURL("http://test/resource1");
+   Member<FakeResource> resource =
