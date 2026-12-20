@@ -42,10 +42,13 @@ base::OnceCallback<void(T)> Traced(perfetto::StaticString name,
       },
       std::make_unique<PendingTrace>(name), std::move(done));
 }
+// Borrow UTF-8 views only for the synchronous build below. The bundle stays
+// alive and unchanged through that call, and Rust returns an owned engine.
 rust::Vec<ffi::ListSource> Sources(const std::vector<Source>& sources) {
   rust::Vec<ffi::ListSource> result;
+  result.reserve(sources.size());
   for (const auto& source : sources) {
-    result.push_back({rust::String(source.id), rust::String(source.text),
+    result.push_back({rust::Str(source.id), rust::Str(source.text),
                       source.permissions});
   }
   return result;

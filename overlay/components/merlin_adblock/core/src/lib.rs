@@ -155,10 +155,23 @@ impl std::fmt::Debug for Generation {
 
 /// A source's permissions come from Merlin's fixed source catalog, never its text.
 #[derive(Debug, Clone)]
-pub struct List {
-    pub id: String,
-    pub text: String,
+pub struct List<T = String> {
+    pub id: T,
+    pub text: T,
     pub permissions: u8,
+}
+
+/// The synchronous compiler never retains references to the input lists.
+pub type ListRef<'a> = List<&'a str>;
+
+impl<'a> From<&'a List> for ListRef<'a> {
+    fn from(list: &'a List) -> Self {
+        Self {
+            id: &list.id,
+            text: &list.text,
+            permissions: list.permissions,
+        }
+    }
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -353,7 +366,12 @@ impl ResourceStorageBackend for WorldResources {
 
 // Evaluate list conditionals for this native Chromium embedder. Unknown
 // capabilities reject an update rather than enabling both branches silently.
-fn preprocess(text: &str, lists: &[List], permissions: u8, depth: usize) -> Result<String, String> {
+fn preprocess(
+    text: &str,
+    lists: &[ListRef<'_>],
+    permissions: u8,
+    depth: usize,
+) -> Result<String, String> {
     if depth > 16 {
         return Err("cyclic or deeply nested list includes".into());
     }
@@ -395,7 +413,7 @@ fn preprocess(text: &str, lists: &[List], permissions: u8, depth: usize) -> Resu
                 if included.permissions != permissions {
                     return Err("include crosses list trust boundary".into());
                 }
-                result.push_str(&preprocess(&included.text, lists, permissions, depth + 1)?);
+                result.push_str(&preprocess(included.text, lists, permissions, depth + 1)?);
                 if result.len() > MAX_LIST_BYTES {
                     return Err("expanded list exceeds size limit".into());
                 }
@@ -423,6 +441,20 @@ impl Generation {
         resources_json: &str,
         identity: [u8; 32],
     ) -> Result<Self, String> {
+        if lists.len() > 64 {
+            return Err("invalid list set size".into());
+        }
+        let views: Vec<_> = lists.iter().map(ListRef::from).collect();
+        Self::build_from_views(&views, resources_json, identity)
+    }
+
+    /// Builds an owned generation from a caller's immutable source buffers.
+    /// `identity` has the same requirements as in `build_with_identity`.
+    pub fn build_from_views(
+        lists: &[ListRef<'_>],
+        resources_json: &str,
+        identity: [u8; 32],
+    ) -> Result<Self, String> {
         if lists.is_empty()
             || lists.len() > 64
             || lists.iter().map(|l| l.text.len()).sum::<usize>() > MAX_GENERATION_BYTES
@@ -443,7 +475,7 @@ impl Generation {
         for list in lists {
             if list.text.len() > MAX_LIST_BYTES
                 || list.permissions & !3 != 0
-                || !ids.insert(&list.id)
+                || !ids.insert(list.id)
             {
                 return Err("invalid source size, permissions or identity".into());
             }
@@ -454,7 +486,7 @@ impl Generation {
                 permissions: PermissionMask::from_bits(list.permissions),
                 ..ParseOptions::default()
             };
-            let text = preprocess(&list.text, lists, list.permissions, 0)?;
+            let text = preprocess(list.text, lists, list.permissions, 0)?;
             let mut network_rules = String::new();
             let mut popup_rules = String::new();
             let mut popunder_rules = String::new();
@@ -748,7 +780,12 @@ impl Generation {
             if let Some(snapshot) = packaged_generation().get(4 + 32 + 32..)
                 && (std::ptr::eq(snapshot, data) || snapshot == data)
             {
-                return Self::load_tables(identity, resources, snapshot, Engine::deserialize_static);
+                return Self::load_tables(
+                    identity,
+                    resources,
+                    snapshot,
+                    Engine::deserialize_static,
+                );
             }
         }
         Self::load_tables(identity, resources, data, Engine::deserialize)

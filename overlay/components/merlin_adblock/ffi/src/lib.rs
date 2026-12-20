@@ -9,9 +9,9 @@ use merlin_adblock_core as core;
 #[cxx::bridge(namespace = "merlin_adblock::ffi")]
 mod ffi {
     #[derive(Debug)]
-    struct ListSource {
-        id: String,
-        text: String,
+    struct ListSource<'a> {
+        id: &'a str,
+        text: &'a str,
         permissions: u8,
     }
     #[derive(Debug)]
@@ -41,7 +41,7 @@ mod ffi {
     extern "Rust" {
         type Generation;
         fn build_generation(
-            lists: Vec<ListSource>,
+            lists: Vec<ListSource<'_>>,
             resources: &str,
             identity: &[u8],
         ) -> Box<Generation>;
@@ -70,7 +70,7 @@ pub struct Generation {
     error: String,
 }
 
-fn sources(lists: Vec<ffi::ListSource>) -> Vec<core::List> {
+fn sources(lists: Vec<ffi::ListSource<'_>>) -> Vec<core::ListRef<'_>> {
     lists
         .into_iter()
         .map(|l| core::List {
@@ -95,12 +95,12 @@ fn identity(bytes: &[u8]) -> Result<[u8; 32], String> {
         .map_err(|_| "invalid generation identity".to_string())
 }
 fn build_generation(
-    lists: Vec<ffi::ListSource>,
+    lists: Vec<ffi::ListSource<'_>>,
     resources: &str,
     identity_bytes: &[u8],
 ) -> Box<Generation> {
     wrap(identity(identity_bytes).and_then(|identity| {
-        core::Generation::build_with_identity(&sources(lists), resources, identity)
+        core::Generation::build_from_views(&sources(lists), resources, identity)
     }))
 }
 fn packaged_generation() -> &'static [u8] {

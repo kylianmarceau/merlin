@@ -1,4 +1,29 @@
-use merlin_adblock_core::{Decision, Generation, List, ResourceType as Type};
+use merlin_adblock_core::{Decision, Generation, List, ListRef, ResourceType as Type};
+
+#[test]
+fn compiled_rules_outlive_their_borrowed_sources() {
+    let generation = {
+        let owned = lists("||ads.test^$script\nnews.test##.ad-unit", 0);
+        let views = [ListRef::from(&owned[0])];
+        Generation::build_from_views(&views, "[]", [5; 32]).unwrap()
+    };
+    assert_eq!(generation.audit.rules, 2);
+    assert_eq!(
+        check(
+            &generation,
+            "https://ads.test/ad.js",
+            "https://news.test",
+            Type::Script
+        ),
+        Decision::Block
+    );
+    assert!(
+        generation
+            .cosmetics("https://news.test")
+            .hide_selectors
+            .contains(&".ad-unit".into())
+    );
+}
 
 fn lists(text: &str, permissions: u8) -> Vec<List> {
     vec![List {
