@@ -2,8 +2,10 @@
 
 Use scripts/run_e2e_tests.sh probe_browserbench or select a single method.
 The default directory is the pinned Chromium src/third_party checkout.
-These are paired development measurements in the background E2E window,
-not comparable to official full-screen scores. Wait for compilers to stop.
+These are paired development measurements in the background E2E window.
+Keep them separate from official full-screen scores. Stop compilers first.
+The blocker runs with its packaged rules. Disable background update jobs
+in both profiles to keep list downloads out of the timed workload.
 The memory figures are separate macOS process-tree readings taken alongside
 the suites. A sampled high is a lower bound on peak footprint.
 """
@@ -65,8 +67,13 @@ class BrowserBench(Measurements):
             # A Start-only bookmarks bar would resize the viewport on first
             # paint, after suites have already started measuring.
             browser = cleanup.enter_context(contextlib.closing(
-                Merlin(fixtures, shell_preferences={"showBookmarks": "off"})))
+                Merlin(fixtures, shell_preferences={"showBookmarks": "off"},
+                       preferences={"merlin": {"adblock": {"updates": False}}},
+                       extra_args=["--disable-background-networking", "--disable-component-update"])))
             self.m = browser
+            settings = browser.shell_call("settings.get")["result"]["adblock"]
+            self.assertTrue(settings["enabled"])
+            self.assertFalse(settings["automatic"])
             # Settle the initial window and real web viewport before a suite
             # with automatic start gets a chance to measure the empty view.
             browser.open("/doc")
