@@ -98,14 +98,26 @@ class BrowserBench(Measurements):
             report(suite=suite, environment=settings)
             self.assertEqual(settings[-1], "visible")
             browser.cdp.call("Log.enable", session=session)
+            processes = browser.cdp.call("SystemInfo.getProcessInfo")["processInfo"]
+            root_pid = next(p["id"] for p in processes if p["type"] == "browser")
             if manual:
                 wait_until(lambda: evaluate("window.benchmarkController && !document.querySelector('#start-button').disabled"),
                            message="MotionMark ready")
                 evaluate("benchmarkController.startBenchmark(); true")
             start = time.monotonic()
             footprints = []
+            # A six-second interval yielded only two samples on Speedometer.
+            # Read the kernel ledgers between polls without waking page JS.
+            # Keep only intervals for which the score was still pending.
+            period = 1 if suite.startswith("Speedometer ") else 6
             while time.monotonic() - start < 1800:
-                time.sleep(6)
+                interval = time.monotonic()
+                batch = []
+                for elapsed in range(period, 7, period):
+                    time.sleep(max(0, interval + elapsed - time.monotonic()))
+                    sample = self.sample(root_pid)["processes"]
+                    self.assertTrue(any(p["pid"] == root_pid for p in sample))
+                    batch.append(round(sum(p["footprint"] for p in sample) / 2**20, 2))
                 score = evaluate(f"document.querySelector('{selector}')?.textContent.trim() || ''")
                 failures = [event["params"]["entry"]["text"] for event in browser.cdp.events
                             if event.get("method") == "Log.entryAdded" and event.get("sessionId") == session
@@ -120,12 +132,11 @@ class BrowserBench(Measurements):
                     self.assertEqual(evaluate("[innerWidth,innerHeight,devicePixelRatio,document.visibilityState]"),
                                      settings[1:], "viewport changed during measurement")
                     report(suite=suite, score=value, detail=detail, cadence=cadence or None, environment=settings,
-                           sampled_mib=footprints, median_mib=statistics.median(footprints) if footprints else None,
+                           sample_seconds=period, sampled_mib=footprints,
+                           median_mib=statistics.median(footprints) if footprints else None,
                            high_mib=max(footprints, default=None), after_mib=self.memory(2))
                     return
-                # Sample during the existing score poll, outside page JS.
-                processes = self.sample()["processes"]
-                footprints.append(round(sum(p["footprint"] for p in processes) / 2**20, 2))
+                footprints.extend(batch)
                 error = evaluate("document.querySelector('#status.error')?.textContent")
                 self.assertFalse(error, error)
             self.fail(f"{suite} did not finish")

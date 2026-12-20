@@ -197,8 +197,10 @@ the sources probe use Speedometer fixtures in custom Merlin workloads.
 BrowserBench runs the checkout's Speedometer, JetStream and MotionMark
 suites locally.
 Compare scores only at the same viewport, device scale and display refresh
-rate. The accompanying memory samples are spaced six seconds apart and
-can miss short peaks.
+rate. The accompanying process-tree samples are spaced one second apart
+for Speedometer and six seconds apart for JetStream and MotionMark.
+They exclude the last interval when the suite may already have finished
+and can miss short peaks. Only the six-second score poll runs page JS.
 
 With depot_tools on `PATH`, the desktop memory probe runs Chromium's
 `memory.desktop` benchmark through Telemetry. It uses six local rendering

@@ -200,6 +200,15 @@ class PairedBenchmarksTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.bench.measurements(self.path, "web", settings)
 
+    def test_cannot_mix_browserbench_sampling_intervals(self):
+        self.path.write_text(self.header + "\n".join(self.rows) + "\nOK\n")
+        settings = {}
+        self.bench.measurements(self.path, "web", settings)
+        changed = [dict(json.loads(row), sample_seconds=1) for row in self.rows]
+        self.path.write_text(self.header + "\n".join(map(json.dumps, changed)) + "\nOK\n")
+        with self.assertRaisesRegex(ValueError, "sampling interval"):
+            self.bench.measurements(self.path, "web", settings)
+
     def test_resume_keeps_the_requested_memory_stories(self):
         rows = [json.dumps({"stage": "memory.desktop", "story": key, "private_bytes": 2**20})
                 for key in self.bench.STORIES]

@@ -57,9 +57,9 @@ def measurements(path, group, settings):
             continue
         if group == "web" and "score" in row:
             key, value = row["suite"], row["score"]
-            window = (row["environment"][1:], row["cadence"])
+            window = (row["environment"][1:], row["cadence"], row.get("sample_seconds", 6))
             if window[0][-1] != "visible" or settings.setdefault(key, window) != window:
-                raise ValueError(f"{path} changed {key} viewport, visibility or cadence")
+                raise ValueError(f"{path} changed {key} viewport, visibility, cadence or sampling interval")
         elif group == "tm" and row.get("stage") == "memory.desktop":
             key, value = row["story"], row["private_bytes"] / 2**20
         else:
