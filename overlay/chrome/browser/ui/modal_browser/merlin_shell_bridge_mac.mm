@@ -141,6 +141,7 @@
 
 namespace {
 BASE_FEATURE(kMerlinWarmAddressSpare, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMerlinWarmLaunchSpare, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMerlinEarlyAddressIntent, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMerlinPrepareFirstWebPreferences, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -152,6 +153,28 @@ bool IsUncommittedStart(content::WebContents* contents) {
   auto* entry = contents->GetController().GetLastCommittedEntry();
   return entry && entry->IsInitialEntry() &&
          entry->GetVirtualURL() == GURL("about:blank");
+}
+
+void MaybeWarmStart(content::WebContents* contents, base::TimeDelta lifetime) {
+  auto& manager = content::SpareRenderProcessHostManager::Get();
+  if (!IsUncommittedStart(contents) || !manager.GetSpares().empty()) return;
+  auto start = contents->GetWeakPtr();
+  content::SpareRenderProcessHostManager::MaybeWarmupTemporarySpare(
+      contents->GetBrowserContext(), lifetime);
+  if (base::FeatureList::IsEnabled(kMerlinPrepareFirstWebPreferences) &&
+      !manager.GetSpares().empty()) {
+    // The first view consults the hardware and profile synchronously. Use
+    // this page's cache and invalidations once, never on every keystroke.
+    content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
+        ->PostTask(FROM_HERE, base::BindOnce(
+            [](base::WeakPtr<content::WebContents> page) {
+              if (IsUncommittedStart(page.get())) {
+                TRACE_EVENT("browser", "Merlin.PrepareFirstWebPreferences");
+                page->GetOrCreateWebPreferences();
+              }
+            },
+            std::move(start)));
+  }
 }
 
 using Dict = base::DictValue;
@@ -338,6 +361,24 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   }
   std::deque<ShellPrompt> prompts;
   bool onboarding = false;
+  base::WeakPtr<content::WebContents> launch_start;
+  void MaybeWarmLaunch() {
+    if (!launch_start || !shell_ready) return;
+    // The first snapshot has been drawn. Yield to input, then make sure
+    // it's still the only tab and the user hasn't already navigated.
+    content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
+        ->PostTask(FROM_HERE, base::BindOnce(
+            [](base::WeakPtr<WindowState> state,
+               base::WeakPtr<content::WebContents> page) {
+              if (!state || !page || state->onboarding) return;
+              auto* strip = state->browser()->GetTabStripModel();
+              if (strip->count() == 1 && strip->GetActiveWebContents() == page.get()) {
+                TRACE_EVENT("browser", "Merlin.WarmLaunchSpare");
+                MaybeWarmStart(page.get(), base::Seconds(8));
+              }
+            },
+            weak_factory_.GetWeakPtr(), std::move(launch_start)));
+  }
   // What this window's interface last said about itself (shell.report): how
   // many times a root has shown its first snapshot, how many times its error
   // boundary caught a failure, and the last one. For the log and the tests.
@@ -1173,26 +1214,8 @@ void WindowState::Suggest(const std::string& query, const std::string& text, boo
       (text.find_first_of("./") != std::string::npos ||
        (base::FeatureList::IsEnabled(kMerlinEarlyAddressIntent) &&
         text.find_first_not_of(" \t\r\n") != std::string::npos)) &&
-      base::FeatureList::IsEnabled(kMerlinWarmAddressSpare) &&
-      IsUncommittedStart(contents) &&
-      content::SpareRenderProcessHostManager::Get().GetSpares().empty()) {
-    content::SpareRenderProcessHostManager::MaybeWarmupTemporarySpare(
-        browser_->GetProfile(), base::Seconds(10));
-    if (base::FeatureList::IsEnabled(kMerlinPrepareFirstWebPreferences) &&
-        !content::SpareRenderProcessHostManager::Get().GetSpares().empty()) {
-      // The first render view synchronously consults the hardware and
-      // profile preferences. Use the tab's own cache and invalidations.
-      // Schedule only on creation of a spare, never on every keystroke.
-      content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
-          ->PostTask(FROM_HERE, base::BindOnce(
-              [](base::WeakPtr<content::WebContents> page) {
-                if (IsUncommittedStart(page.get())) {
-                  TRACE_EVENT("browser", "Merlin.PrepareFirstWebPreferences");
-                  page->GetOrCreateWebPreferences();
-                }
-              },
-              contents->GetWeakPtr()));
-    }
+      base::FeatureList::IsEnabled(kMerlinWarmAddressSpare)) {
+    MaybeWarmStart(contents, base::Seconds(10));
   }
   suggestions->SetTarget(contents);
   suggest_query = query;
@@ -1425,6 +1448,7 @@ char* Call(const char* window, const char* method, const char* json) {
       return Error("Invalid interface report");
     if (*report == shell::shell_report::kReady) {
       ++state->shell_ready;
+      state->MaybeWarmLaunch();
     } else if (*report == shell::shell_report::kFailed) {
       ++state->shell_failures;
       state->shell_last_error = message ? *message : std::string();
@@ -2442,11 +2466,15 @@ void KeepSharedTabsOnWindowClose(BrowserWindowInterface* browser) {
   }
 }
 
-bool AddShellStartTab(BrowserWindowInterface* browser) {
+bool AddShellStartTab(BrowserWindowInterface* browser, bool launch) {
   if (!Enabled() || !browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
-      !FindWindow(WindowId(browser).c_str()) ||
       browser->GetProfile()->GetPrefs()->GetString(prefs::kNewTabPageLocationOverride) != "about:blank")
     return false;
+  const std::string id = WindowId(browser);
+  if (!FindWindow(id.c_str())) return false;
+  const bool warm = launch && base::FeatureList::IsEnabled(kMerlinWarmLaunchSpare) &&
+                    browser->GetProfile()->IsRegularProfile() &&
+                    !browser->GetProfile()->IsOffTheRecord();
 
   // The shell paints and handles input on this surface. Keep a real tab and
   // the initial empty document, so first navigation replaces it and no
@@ -2465,6 +2493,12 @@ bool AddShellStartTab(BrowserWindowInterface* browser) {
     auto& controller = start->GetController();
     if (auto* entry = controller.GetLastCommittedEntry(); entry && entry->IsInitialEntry())
       controller.NotifyEntryChanged(entry);
+    if (warm && start) {
+      if (auto* state = FindWindow(id.c_str()); state && !state->onboarding) {
+        state->launch_start = start;
+        state->MaybeWarmLaunch();
+      }
+    }
   }
   return true;
 }

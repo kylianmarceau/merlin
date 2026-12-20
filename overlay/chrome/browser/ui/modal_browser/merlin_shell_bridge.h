@@ -60,7 +60,8 @@ bool OpenShellPanel(BrowserWindowInterface* browser, const char* panel);
 // the caller then opens a tab as usual.
 bool OpenNewTabPopup(BrowserWindowInterface* browser);
 // A new tab requested by the shell, without a destination or web opener.
-bool AddShellStartTab(BrowserWindowInterface* browser);
+// Only the default blank tab created at process startup is a launch tab.
+bool AddShellStartTab(BrowserWindowInterface* browser, bool launch = false);
 bool ReopenTabWithUndo(BrowserWindowInterface* browser);
 bool PeekShellOptionDownload(BrowserWindowInterface* browser,
                              content::WebContents* source, const GURL& url);

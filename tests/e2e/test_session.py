@@ -24,7 +24,8 @@ class EmptyLaunchTest(unittest.TestCase):
     def submit_first_url(self, delay: float) -> None:
         server = PageServer()
         self.addCleanup(server.close)
-        browser = Merlin(server, implicit_start=True)
+        # Exercise the cold path even when a launch spare is available.
+        browser = Merlin(server, implicit_start=True, extra_args=["--disable-features=MerlinWarmLaunchSpare"])
         self.addCleanup(browser.close)
         initial = wait_until(lambda: browser.snapshot()["tabs"], message="Start tab")
         url = server.url("/doc?submitted", "submitted.test")
@@ -50,7 +51,9 @@ class EmptyLaunchTest(unittest.TestCase):
     def cancel_first_draft(self, letters: bool) -> None:
         server = PageServer()
         self.addCleanup(server.close)
-        flags = ["--enable-features=MerlinEarlyAddressIntent,MerlinPrepareFirstWebPreferences"] if letters else []
+        flags = ["--disable-features=MerlinWarmLaunchSpare"]
+        if letters:
+            flags.append("--enable-features=MerlinEarlyAddressIntent,MerlinPrepareFirstWebPreferences")
         browser = Merlin(server, implicit_start=True, extra_args=flags)
         self.addCleanup(browser.close)
         start = wait_until(lambda: browser.snapshot()["tabs"], message="Start tab")
@@ -73,6 +76,28 @@ class EmptyLaunchTest(unittest.TestCase):
         self.assertFalse(server.requested("/doc?abandoned"))
         tab = browser.snapshot()["tabs"][0]
         self.assertEqual((tab["id"], tab["url"]), (start[0]["id"], "about:blank"))
+        self.assertTrue(tab["start"])
+        self.assertFalse(tab["canGoBack"])
+
+    def test_unused_launch_spare_expires_on_the_same_start_tab(self) -> None:
+        server = PageServer()
+        self.addCleanup(server.close)
+        browser = Merlin(server, implicit_start=True, extra_args=[
+            "--enable-features=MerlinWarmLaunchSpare,MerlinPrepareFirstWebPreferences",
+        ])
+        self.addCleanup(browser.close)
+        start, = wait_until(lambda: browser.snapshot()["tabs"], message="Start tab")
+
+        def renderers():
+            return [p for p in browser.cdp.call("SystemInfo.getProcessInfo")["processInfo"]
+                    if p["type"] == "renderer"]
+
+        # A device under pressure can reject the launch spare altogether.
+        time.sleep(1)
+        self.assertLessEqual(len(renderers()), 1)
+        wait_until(lambda: not renderers(), timeout=12, interval=.25, message="unused launch spare to exit")
+        tab, = browser.snapshot()["tabs"]
+        self.assertEqual((tab["id"], tab["url"]), (start["id"], "about:blank"))
         self.assertTrue(tab["start"])
         self.assertFalse(tab["canGoBack"])
 

@@ -9,7 +9,7 @@ diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/
  #endif  // BUILDFLAG(IS_MAC)
 
  #if BUILDFLAG(ENABLE_RLZ)
-@@ -435,6 +436,20 @@
+@@ -435,6 +436,21 @@
        continue;
      }
 
@@ -21,7 +21,8 @@ diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/
 +        !tab.is_untrusted_launch && tab.type == StartupTab::Type::kNormal &&
 +        tab.url == chrome::ChromeUINewTabURLAsGURL() &&
 +        browser->GetTabStripModel()->empty() &&
-+        modal_browser::AddShellStartTab(browser)) {
++        modal_browser::AddShellStartTab(
++            browser, process_startup == chrome::startup::IsProcessStartup::kYes)) {
 +      first_tab = false;
 +      continue;
 +    }
