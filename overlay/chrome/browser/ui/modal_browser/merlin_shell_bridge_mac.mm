@@ -737,7 +737,9 @@ void WindowState::DidFinishNavigation(content::NavigationHandle* navigation) {
     paint_timeout_.Start(FROM_HERE, base::Seconds(3),
         base::BindOnce(&WindowState::StopHoldingStartPage, base::Unretained(this)));
   }
-  Changed();
+  // Only the observed tab can be leaving Start. Keep both the commit and
+  // first-paint snapshots incremental even with a long tab strip.
+  ActiveChanged();
 }
 void WindowState::DidFirstVisuallyNonEmptyPaint() {
   SampleEdgeSoon();
@@ -746,8 +748,14 @@ void WindowState::DidFirstVisuallyNonEmptyPaint() {
 void WindowState::StopHoldingStartPage() {
   paint_timeout_.Stop();
   if (!painting_) return;
+  const bool active = painting_.get() == web_contents();
   painting_.reset();
-  Changed();
+  if (active) {
+    ActiveChanged();
+  } else {
+    // A selection change can end the hold on the previously active tab.
+    Changed();
+  }
 }
 void WindowState::TidyOldTabs() {
   NSString* value = [NSUserDefaults.standardUserDefaults stringForKey:@"MerlinShell.tabTidyHours"];
