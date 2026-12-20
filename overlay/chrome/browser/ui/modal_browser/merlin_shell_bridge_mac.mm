@@ -169,6 +169,8 @@ bool ShellWindowType(BrowserWindowInterface* b) {
 constexpr std::string_view kExtensionPopupView = "extension-popup";
 // And this one the window's peek (merlin_peek.h).
 constexpr std::string_view kPeekView = "peek";
+// Register the empty GPUI holder before it displays its first document.
+constexpr std::string_view kPageHolder = "page-holder";
 // Changes whenever the page's icon does. Hashed: a data: icon URL can be long.
 std::string FaviconKey(content::WebContents* contents) {
   auto* entry = contents->GetController().GetLastCommittedEntry();
@@ -707,6 +709,19 @@ bool WindowState::ShowsStartPage(content::WebContents* contents) const {
 void WindowState::DidStartNavigation(content::NavigationHandle* navigation) {
   if (!navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument()) return;
   navigation_from_start_ = CommittedStartPage(web_contents()) ? navigation->GetNavigationId() : 0;
+  if (!navigation_from_start_) return;
+  // A fast local response can commit before the shell's next frame. The
+  // new renderer takes its initial size from this NSView, even before it
+  // enters the window. Size it now without changing focus or visibility.
+  NSView* holder = page_container;
+  auto* strip = browser_->GetTabStripModel();
+  const int index = strip->active_index();
+  if (holder.window && !NSIsEmptyRect(holder.bounds) && index >= 0 &&
+      strip->GetActiveWebContents() == web_contents() && !strip->GetSplitForTab(index) &&
+      browser_->GetWindow() && holder.window == browser_->GetWindow()->GetNativeWindow().GetNativeNSWindow()) {
+    NSView* page = web_contents()->GetNativeView().GetNativeNSView();
+    if (!page.superview) page.frame = holder.bounds;
+  }
 }
 void WindowState::SampleEdge() {
   if (!matches_page_ || !web_contents() || CommittedStartPage(web_contents())) return;
@@ -1990,6 +2005,10 @@ void* AttachPage(const char* window, const char* tab, void* parent) {
   auto* owner = state->browser()->GetWindow();
   NSView* container = (__bridge NSView*)parent;
   if (!owner || !container.window || container.window != owner->GetNativeWindow().GetNativeNSWindow()) return nullptr;
+  if (tab == kPageHolder) {
+    state->page_container = container;
+    return parent;
+  }
   if (tab == kExtensionPopupView) {
     auto* contents = modal_browser::ShellExtensionPopupContents(state->browser());
     NSView* popup = contents ? contents->GetNativeView().GetNativeNSView() : nil;

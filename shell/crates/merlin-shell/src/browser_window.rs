@@ -952,7 +952,17 @@ impl BrowserWindow {
         }
         self.reported_ready = true;
         let engine = self.model.read(cx).engine().clone();
+        let holder = self.holder.clone();
+        let window_id = self.window_id.clone();
         window.on_next_frame(move |_, _| {
+            // Even a fresh window showing only Start has a final viewport.
+            // Register it once so an immediate navigation can use its size
+            // before a snapshot asks us to attach the new page.
+            if holder.in_window()
+                && let Some(host) = merlin_abi::engine()
+            {
+                let _ = host.attach_page(&window_id, "page-holder", holder.raw());
+            }
             let ready = Call::ShellReport { state: ShellReport::Ready, message: None, stack: None };
             if let Err(error) = engine.call(&ready) {
                 log::warn!("shell.report: {error}");

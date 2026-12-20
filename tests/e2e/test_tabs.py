@@ -63,17 +63,19 @@ class TabsTest(MerlinTestCase):
     def test_first_page_in_start_tab_loads_at_final_size(self) -> None:
         self.browser.open("/doc")
         self.wait(lambda: not self.browser.snapshot()["tabs"][0]["start"], "first document paint")
-        self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
-        self.wait(lambda: len(self.browser.tabs()) == 2 and self.browser.tabs()[1]["active"], "new Start tab")
-        self.assertTrue(self.browser.snapshot()["tabs"][1]["start"])
-        self.browser.open("/viewport", "viewport.test")
-        self.wait(lambda: not self.browser.snapshot()["tabs"][1]["start"], "Start overlay to lift")
-        observed, settled = self.browser.eval("""new Promise(resolve =>
-            requestAnimationFrame(() => requestAnimationFrame(() =>
-                resolve([window.sizes, [innerWidth, innerHeight]]))))""")
-        self.assertGreater(min(settled), 100)
-        self.assertTrue(observed)
-        self.assertEqual(observed, [settled] * len(observed))
+        # Don't wait for Start to draw. A fast local page can load before
+        # the next GPUI snapshot, especially with a ready spare renderer.
+        for i in range(5):
+            self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
+            url = self.browser.open(f"/viewport?rapid={i}", f"screen{i}.test")
+            self.wait(lambda: self.browser.active_tab()["url"] == url and
+                      not self.browser.snapshot()["tabs"][-1]["start"], "Start overlay to lift")
+            observed, settled = self.browser.eval("""new Promise(resolve =>
+                requestAnimationFrame(() => requestAnimationFrame(() =>
+                    resolve([window.sizes, [innerWidth, innerHeight]]))))""")
+            self.assertGreater(min(settled), 100)
+            self.assertTrue(observed)
+            self.assertEqual(observed, [settled] * len(observed), f"load {i}")
 
     def test_address_draft_on_start_does_not_commit_a_navigation(self) -> None:
         self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
