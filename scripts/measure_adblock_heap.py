@@ -123,6 +123,9 @@ def main():
             'serde_json="=1.0.149"\n'
         )
         (work / "Cargo.toml").write_text(manifest)
+        # Reuse the versions tested by the workspace when offline. Cargo
+        # updates just this temporary lockfile for the standalone probe.
+        (work / "Cargo.lock").write_bytes((ROOT / "Cargo.lock").read_bytes())
         (work / "src").mkdir()
         (work / "src/main.rs").write_text(SOURCE)
         result = subprocess.run(
