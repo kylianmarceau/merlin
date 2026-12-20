@@ -92,6 +92,27 @@ test("merlin_tab_collection_unittests") {
   ]
 }
 
+# Exercise Chromium's normal and compact certificate revocation storage
+# using the upstream tests and fixtures, independently of the browser link.
+test("merlin_crl_storage_unittests") {
+  sources = [
+    "//net/cert/crl_set_unittest.cc",
+    "//net/test/run_all_unittests.cc",
+  ]
+  deps = [
+    "//base",
+    "//base:build_time",
+    "//base/test:test_support",
+    "//crypto",
+    "//net",
+    "//net:test_support",
+    "//testing/gtest",
+    "//third_party/fuzztest",
+    "//url",
+    "//url:buildflags",
+  ]
+}
+
 source_set("design_tokens") {
   sources = [ "merlin_design_tokens.h" ]
   public_deps = [ "//skia" ]
