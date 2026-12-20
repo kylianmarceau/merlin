@@ -1,0 +1,47 @@
+diff --git a/content/browser/renderer_host/render_frame_host_manager.cc b/content/browser/renderer_host/render_frame_host_manager.cc
+--- a/content/browser/renderer_host/render_frame_host_manager.cc
++++ b/content/browser/renderer_host/render_frame_host_manager.cc
+@@ -110,6 +110,10 @@
+
+ namespace {
+
++#if BUILDFLAG(IS_MAC)
++BASE_FEATURE(kMerlinStartRendererFirst, base::FEATURE_DISABLED_BY_DEFAULT);
++#endif
++
+ // Enables swapping BrowsingInstances when a navigation requires different
+ // process-level flags (e.g., V8 optimizers, jitless) than the current process.
+ BASE_FEATURE(kSwapBrowsingInstancesForDifferentProcessFlags,
+@@ -3240,10 +3244,28 @@
+         !SpareRenderProcessHostManagerImpl::Get().HasSpareRenderer()) {
+       renderer_initialization_delayed = true;
+     }
+-    // If we're navigating to the same site instance, we won't need to use the
+-    // current spare RenderProcessHost.
+-    RenderProcessHostImpl::NotifySpareManagerAboutRecentlyUsedSiteInstance(
+-        new_instance.get());
++    // On Merlin's rendererless Start page this notification can launch a
++    // spare *before* the process that will show the requested page. In this
++    // case let NavigationRequest notify the manager when sending the commit.
++    bool wait_for_commit = false;
++#if BUILDFLAG(IS_MAC)
++    wait_for_commit =
++        renderer_initialization_delayed &&
++        !current_instance->CanAssociateWithSpareProcess() &&
++        frame_tree_node_->IsOutermostMainFrame() &&
++        !frame_tree_node_->opener() && !source_instance &&
++        dest_url_info.url.SchemeIsHTTPOrHTTPS() &&
++        !render_frame_host_->has_committed_any_navigation() &&
++        render_frame_host_->is_initial_empty_document() &&
++        !render_frame_host_->IsRenderFrameLive() &&
++        base::FeatureList::IsEnabled(kMerlinStartRendererFirst);
++#endif
++    if (wait_for_commit) {
++      renderer_initialization_delayed = false;
++    } else {
++      RenderProcessHostImpl::NotifySpareManagerAboutRecentlyUsedSiteInstance(
++          new_instance.get());
++    }
+   }
+   base::UmaHistogramBoolean(
+       "Navigation.DelayedCurrentProcessInitByLaunchingSpareFirst",

@@ -154,9 +154,13 @@ class Runtime(Measurements):
             with contextlib.closing(Merlin(self.server, extra_env=env, implicit_start=True)) as self.m:
                 report(stage="implicit-start", **self.memory(4))
                 load, fcp = self.load(0, False)
+                spare_first = self.m.cdp.call("Browser.getHistograms", {
+                    "query": "Navigation.DelayedCurrentProcessInitByLaunchingSpareFirst",
+                })["histograms"]
                 # Older releases committed a Start navigation. Record that
                 # difference here. EmptyLaunchTest guards the current behavior.
                 report(stage="implicit-navigation", load=load, fcp=fcp, trace=self.trace.read_text(),
+                       spare_first=sum(h["sum"] for h in spare_first),
                        can_go_back=self.m.snapshot()["tabs"][0]["canGoBack"])
 
     def test_first_enter(self):
