@@ -97,8 +97,13 @@ std::optional<tab_groups::TabGroupId> FindGroupByTitle(TabStripModel* strip,
     return std::nullopt;
   }
   const std::u16string wanted = base::i18n::ToLower(base::UTF8ToUTF16(title));
-  for (int i = 0; i < strip->count(); ++i) {
-    const auto id = strip->GetTabGroupForTab(i);
+  std::optional<tab_groups::TabGroupId> previous;
+  for (auto* tab : *strip) {
+    const auto id = tab->GetGroup();
+    if (id == previous) {
+      continue;
+    }
+    previous = id;
     const TabGroup* group = id ? Group(strip, *id) : nullptr;
     if (group && base::i18n::ToLower(group->visual_data()->title()) == wanted) {
       return id;

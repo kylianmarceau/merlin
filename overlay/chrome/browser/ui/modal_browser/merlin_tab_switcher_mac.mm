@@ -97,26 +97,28 @@ std::vector<tabs::TabHandle> TabSwitcher::OrderedTabs() const {
   if (active < 0) {
     return tabs;
   }
+  tabs.reserve(strip->count());
   if (recent_) {
-    std::vector<std::pair<base::TimeTicks, int>> by_time;
-    for (int i = 0; i < strip->count(); ++i) {
+    std::vector<std::pair<base::TimeTicks, tabs::TabHandle>> by_time;
+    by_time.reserve(strip->count());
+    const auto* selected = strip->GetActiveTab();
+    for (auto* tab : *strip) {
       // The active tab first, then the others from the most recently shown.
-      by_time.emplace_back(i == active ? base::TimeTicks::Max()
-                                       : strip->GetWebContentsAt(i)
-                                             ->GetLastActiveTimeTicks(),
-                           i);
+      by_time.emplace_back(tab == selected ? base::TimeTicks::Max()
+                                           : tab->GetContents()->GetLastActiveTimeTicks(),
+                           tab->GetHandle());
     }
     std::stable_sort(by_time.begin(), by_time.end(),
                      [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (const auto& [time, index] : by_time) {
-      tabs.push_back(strip->GetTabAtIndex(index)->GetHandle());
+    for (const auto& [time, handle] : by_time) {
+      tabs.push_back(handle);
     }
   } else {
     // Tab strip order, starting at the active tab.
-    for (int i = 0; i < strip->count(); ++i) {
-      tabs.push_back(
-          strip->GetTabAtIndex((active + i) % strip->count())->GetHandle());
+    for (auto* tab : *strip) {
+      tabs.push_back(tab->GetHandle());
     }
+    std::rotate(tabs.begin(), tabs.begin() + active, tabs.end());
   }
   return tabs;
 }
@@ -258,6 +260,7 @@ base::Value TabSwitcher::State() const {
     return base::Value();
   }
   base::ListValue ids;
+  ids.reserve(order_.size());
   for (tabs::TabHandle handle : order_) {
     if (handle.Get()) {
       ids.Append(base::NumberToString(handle.raw_value()));

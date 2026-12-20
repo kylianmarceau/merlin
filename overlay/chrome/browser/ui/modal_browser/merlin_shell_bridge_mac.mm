@@ -1382,8 +1382,7 @@ char* Call(const char* window, const char* method, const char* json) {
     // Pinning a tab changes indices. Handles stay valid across reordering.
     std::map<GURL, tabs::TabHandle> open_tabs;
     if (*category == "tabs") {
-      for (int i = 0; i < strip->count(); ++i) {
-        auto* tab = strip->GetTabAtIndex(i);
+      for (auto* tab : *strip) {
         open_tabs.try_emplace(tab->GetContents()->GetVisibleURL(), tab->GetHandle());
       }
     }
@@ -2448,8 +2447,8 @@ void KeepSharedTabsOnWindowClose(BrowserWindowInterface* browser) {
   }
   if (!target) return;
   std::vector<std::string> candidates;
-  for (int i = 0; i < source->count(); ++i) {
-    if (state->IsSharedTab(i)) candidates.push_back(TabId(source->GetTabAtIndex(i)));
+  for (auto* tab : *source) {
+    if (WindowState::CanShare(tab)) candidates.push_back(TabId(tab));
   }
   for (const auto& id : candidates) {
     const int index = FindTab(source, &id);
@@ -2458,9 +2457,9 @@ void KeepSharedTabsOnWindowClose(BrowserWindowInterface* browser) {
     if (group) {
       bool all_shared = true;
       int members = 0;
-      for (int i = 0; i < source->count(); ++i) {
-        if (source->GetTabGroupForTab(i) != group) continue;
-        all_shared &= state->IsSharedTab(i);
+      for (auto* tab : *source) {
+        if (tab->GetGroup() != group) continue;
+        all_shared &= WindowState::CanShare(tab);
         ++members;
       }
       if (all_shared) {

@@ -426,8 +426,8 @@ class LiveTabBudget final : public base::MemoryConsumer {
               strip->closing_all()) {
             return true;
           }
-          for (int i = 0; i < strip->count(); ++i) {
-            auto* contents = strip->GetWebContentsAt(i);
+          for (auto* tab : *strip) {
+            auto* contents = tab->GetContents();
             if (!contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
                 contents->GetController().NeedsReload() ||
                 !contents->GetPrimaryMainFrame()->IsRenderFrameLive() ||
@@ -441,7 +441,7 @@ class LiveTabBudget final : public base::MemoryConsumer {
             // Frame estimates apportion a shared renderer across pages.
             const auto size = page->EstimatePrivateFootprintSize();
             total += size;
-            live.push_back({strip->GetTabAtIndex(i)->GetHandle(),
+            live.push_back({tab->GetHandle(),
                             std::max({contents->GetLastActiveTimeTicks(),
                                       contents->GetLastInteractionTimeTicks(),
                                       page->GetLastVisibilityChangeTime()}),
@@ -888,15 +888,17 @@ bool ModalBrowserController::StepWithinSpace(int steps) {
   }
   TabStripModel* strip = browser_->GetTabStripModel();
   std::vector<int> shown;
+  shown.reserve(strip->count());
   int here = -1;
-  for (int i = 0; i < strip->count(); ++i) {
-    tabs::TabInterface* tab = strip->GetTabAtIndex(i);
-    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  int index = 0;
+  for (auto* tab : *strip) {
+    const int i = index++;
+    content::WebContents* contents = tab->GetContents();
     if (!contents) {
       continue;
     }
     const std::string space = GetTabSpace(contents);
-    if (strip->IsTabPinned(i) || space.empty() || space == active_space_) {
+    if (tab->IsPinned() || space.empty() || space == active_space_) {
       if (i == strip->active_index()) {
         here = static_cast<int>(shown.size());
       }
@@ -957,10 +959,10 @@ void ModalBrowserController::ActivateTab(int32_t id) {
 std::vector<TabEntry> ModalBrowserController::GetTabs() {
   std::vector<TabEntry> out;
   TabStripModel* strip = browser_->GetTabStripModel();
-  const int active = strip->active_index();
-  for (int i = 0; i < strip->count(); ++i) {
-    tabs::TabInterface* tab = strip->GetTabAtIndex(i);
-    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  out.reserve(strip->count());
+  const auto* active = strip->GetActiveTab();
+  for (auto* tab : *strip) {
+    content::WebContents* contents = tab->GetContents();
     if (!contents) {
       continue;
     }
@@ -968,7 +970,7 @@ std::vector<TabEntry> ModalBrowserController::GetTabs() {
     out.push_back({tab->GetHandle().raw_value(),
                    Bounded(base::UTF16ToUTF8(page.title), kMaxTabTextBytes),
                    Bounded(MerlinDisplayUrl(page.url), kMaxTabTextBytes),
-                   i == active});
+                   tab == active});
   }
   return out;
 }
@@ -1869,11 +1871,13 @@ ModalBrowserController::CaptureWorkspace(tabs::TabInterface* selected) {
     selected = strip->GetActiveTab();
   }
   ::rust::Vec<ffi::WindowTab> tabs;
+  if (active_space_.empty()) {
+    tabs.reserve(strip->count());
+  }
   std::map<split_tabs::SplitTabId, int32_t> split_numbers;
   std::map<tab_groups::TabGroupId, int32_t> group_numbers;
-  for (int i = 0; i < strip->count(); ++i) {
-    tabs::TabInterface* tab = strip->GetTabAtIndex(i);
-    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  for (auto* tab : *strip) {
+    content::WebContents* contents = tab->GetContents();
     if (!contents) {
       continue;
     }
@@ -1882,14 +1886,14 @@ ModalBrowserController::CaptureWorkspace(tabs::TabInterface* selected) {
     // the one showing.
     if (!active_space_.empty()) {
       const std::string space = GetTabSpace(contents);
-      if (strip->IsTabPinned(i) || (!space.empty() && space != active_space_)) {
+      if (tab->IsPinned() || (!space.empty() && space != active_space_)) {
         continue;
       }
     }
     int32_t split = -1;
     ffi::SplitLayout layout = ffi::SplitLayout::SideBySide;
     double split_ratio = 0;
-    if (std::optional<split_tabs::SplitTabId> id = strip->GetSplitForTab(i)) {
+    if (std::optional<split_tabs::SplitTabId> id = tab->GetSplit()) {
       auto [it, inserted] = split_numbers.try_emplace(
           *id, static_cast<int32_t>(split_numbers.size()));
       split = it->second;
@@ -1904,7 +1908,7 @@ ModalBrowserController::CaptureWorkspace(tabs::TabInterface* selected) {
     std::string group_title;
     std::string_view group_color;
     bool group_collapsed = false;
-    if (std::optional<tab_groups::TabGroupId> id = strip->GetTabGroupForTab(i);
+    if (std::optional<tab_groups::TabGroupId> id = tab->GetGroup();
         id && strip->SupportsTabGroups()) {
       auto [it, inserted] = group_numbers.try_emplace(
           *id, static_cast<int32_t>(group_numbers.size()));
@@ -1923,7 +1927,7 @@ ModalBrowserController::CaptureWorkspace(tabs::TabInterface* selected) {
         ::rust::String::lossy(Bounded(page.url.spec(), 8 * 1024)),
         ::rust::String::lossy(
             Bounded(base::UTF16ToUTF8(page.title), kMaxTabTextBytes)),
-        strip->IsTabPinned(i), tab == selected, split, layout,
+        tab->IsPinned(), tab == selected, split, layout,
         split_ratio, group, ::rust::String::lossy(group_title),
         ::rust::String(group_color.data(), group_color.size()),
         group_collapsed, page.webkit});
@@ -2035,9 +2039,8 @@ void ModalBrowserController::ReadWorkspace(std::string_view name) {
   if (auto it = saved_spaces_.find(std::string(name));
       it != saved_spaces_.end()) {
     TabStripModel* strip = browser_->GetTabStripModel();
-    for (int i = 0; i < strip->count(); ++i) {
-      if (!strip->IsTabPinned(i) &&
-          GetTabSpace(strip->GetWebContentsAt(i)) == it->second) {
+    for (auto* tab : *strip) {
+      if (!tab->IsPinned() && GetTabSpace(tab->GetContents()) == it->second) {
         SendShellSpaceEvent(browser_, "switch", name, it->second);
         PageWorkDone();
         return;
