@@ -25,6 +25,7 @@ ENABLED_FEATURES = {
     "MerlinInactiveResourceBudget",
     "MerlinLazyVizBuffers",
     "MerlinNativeIdentifiers",
+    "MerlinReuseSelectorSheets",
     "MerlinSavedFramePolicy",
 }
 

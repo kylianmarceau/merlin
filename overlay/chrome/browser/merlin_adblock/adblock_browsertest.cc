@@ -585,12 +585,46 @@ class MerlinAdblockNativeIdentifiersBrowserTest
     : public MerlinAdblockBrowserTest {
  public:
   MerlinAdblockNativeIdentifiersBrowserTest() {
-    native_.InitFromCommandLine("MerlinNativeIdentifiers", "");
+    native_.InitFromCommandLine(
+        "MerlinNativeIdentifiers,MerlinReuseSelectorSheets", "");
   }
 
  private:
   base::test::ScopedFeatureList native_;
 };
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockNativeIdentifiersBrowserTest,
+                       InheritedSelectorsKeepDocumentStylesIndependent) {
+  Rules("news.test##.sponsor\nnews.test##.banner");
+  ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early")));
+  EXPECT_EQ(true, content::EvalJs(contents(), R"JS(
+    (async () => {
+      const create = () => document.body.appendChild(document.createElement('iframe'));
+      const show = (frame, name) => {
+        const doc = frame.contentDocument;
+        const el = doc.body.appendChild(doc.createElement('div'));
+        el.className = name;
+        return frame.contentWindow.getComputedStyle(el).display;
+      };
+      const first = create(), second = create(), third = create();
+      if (show(first, 'sponsor') !== 'none' || show(second, 'banner') !== 'none' ||
+          show(third, 'article') !== 'block') return false;
+      first.contentDocument.body.firstChild.style.setProperty('display', 'block', 'important');
+      first.remove();
+      if (show(second, 'sponsor') !== 'none' || show(third, 'banner') !== 'none') return false;
+      // Reusing a parsed selector from a standards document in a quirks
+      // document would change the matching of uppercase class names.
+      for (const standards of [true, false, true]) {
+        const loaded = new Promise(resolve => third.onload = resolve);
+        third.srcdoc = (standards ? '<!doctype html>' : '') + '<body>Article';
+        await loaded;
+        if (show(third, 'sponsor') !== 'none' || show(third, 'article') !== 'block' ||
+            show(third, 'SPONSOR') !== (third.contentDocument.compatMode === 'CSS1Compat' ? 'block' : 'none')) return false;
+      }
+      return getComputedStyle(document.querySelector('.sponsor')).display === 'none';
+    })()
+  )JS"));
+}
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockNativeIdentifiersBrowserTest,
                        GenericRulesFollowInsertedAndRenamedElements) {

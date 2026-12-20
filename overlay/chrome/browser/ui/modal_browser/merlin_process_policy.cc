@@ -31,6 +31,8 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MerlinCoalesceBackgroundReclaim",
     // Observe generic cosmetic selectors without a JavaScript world.
     "MerlinNativeIdentifiers",
+    // Reuse a parsed selector sheet in compatible same-origin child frames.
+    "MerlinReuseSelectorSheets",
 };
 
 base::flat_set<std::string> FeatureNames(std::string_view entries) {

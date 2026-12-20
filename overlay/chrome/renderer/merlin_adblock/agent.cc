@@ -29,6 +29,7 @@
 #include "third_party/blink/public/platform/web_security_origin.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_content_identifiers.h"
+#include "third_party/blink/public/web/web_content_style_sheet.h"
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_local_frame_client.h"
@@ -40,6 +41,7 @@
 namespace merlin_adblock {
 namespace {
 BASE_FEATURE(kMerlinNativeIdentifiers, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMerlinReuseSelectorSheets, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Colons/commas in quoted attribute values (for example an https: URL) are
 // not pseudo-selectors or selector lists. Keep those selectors in the batch
@@ -193,7 +195,17 @@ struct Agent::CosmeticRules {
     DCHECK(std::ranges::is_sorted(selectors));
   }
 
+  struct ParsedSelectors {
+    blink::WebContentStyleSheet sheet;
+    size_t count = 0;
+    size_t bytes = 0;
+  };
   std::vector<std::string> selectors;
+  const std::unique_ptr<ParsedSelectors> parsed =
+      !selectors.empty() &&
+              base::FeatureList::IsEnabled(kMerlinReuseSelectorSheets)
+          ? std::make_unique<ParsedSelectors>()
+          : nullptr;
   std::vector<std::string> procedural;
   std::string main_script;
   std::string isolated_script;
@@ -438,6 +450,14 @@ void Agent::InsertInitialSelectors() {
 void Agent::InsertSelectors(const std::vector<std::string>& selectors,
                             bool initial) {
   TRACE_EVENT("loading", "MerlinAdblock.InsertSelectors");
+  auto document = render_frame()->GetWebFrame()->GetDocument();
+  auto* cached =
+      initial && additional_selectors_.empty() ? rules_->parsed.get() : nullptr;
+  if (cached && cached->sheet.TryInsertInto(document)) {
+    initial_selector_count_ = cached->count;
+    css_bytes_ = cached->bytes;
+    return;
+  }
   std::string css, grouped;
   const auto existing =
       base::span(rules_->selectors).first(initial_selector_count_);
@@ -471,9 +491,16 @@ void Agent::InsertSelectors(const std::vector<std::string>& selectors,
   }
   if (!grouped.empty())
     css.append(grouped).append("{display:none!important;}\n");
-  if (!css.empty())
-    render_frame()->GetWebFrame()->GetDocument().InsertStyleSheet(
-        blink::WebString::FromUtf8(css));
+  if (css.empty()) {
+    return;
+  }
+  if (cached) {
+    cached->count = initial_selector_count_;
+    cached->bytes = css_bytes_;
+    cached->sheet.ParseAndInsertInto(document, blink::WebString::FromUtf8(css));
+  } else {
+    document.InsertStyleSheet(blink::WebString::FromUtf8(css));
+  }
 }
 void Agent::CollectIdentifiers(const std::string& token,
                                base::span<const blink::WebString> classes,

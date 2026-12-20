@@ -1,0 +1,119 @@
+diff --git a/third_party/blink/public/web/web_content_style_sheet.h b/third_party/blink/public/web/web_content_style_sheet.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/public/web/web_content_style_sheet.h
+@@ -0,0 +1,36 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_PUBLIC_WEB_WEB_CONTENT_STYLE_SHEET_H_
++#define THIRD_PARTY_BLINK_PUBLIC_WEB_WEB_CONTENT_STYLE_SHEET_H_
++
++#include "third_party/blink/public/platform/web_common.h"
++#include "third_party/blink/public/platform/web_private_ptr.h"
++#include "third_party/blink/public/platform/web_security_origin.h"
++#include "third_party/blink/public/platform/web_string.h"
++
++namespace blink {
++
++class StyleSheetContents;
++class WebDocument;
++
++// A reusable author sheet for one immutable set of browser-supplied hiding
++// selectors. Documents always get their own CSSStyleSheet wrapper. Keeping
++// this handle does not keep a document or its parsed sheet alive.
++class BLINK_EXPORT WebContentStyleSheet final {
++ public:
++  bool TryInsertInto(const WebDocument&) const;
++  void ParseAndInsertInto(const WebDocument&, const WebString&);
++
++ private:
++  WebPrivatePtrForGC<StyleSheetContents,
++                     WebPrivatePtrDestruction::kSameThread,
++                     WebPrivatePtrStrength::kWeak>
++      contents_;
++  WebSecurityOrigin origin_;
++};
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_PUBLIC_WEB_WEB_CONTENT_STYLE_SHEET_H_
+diff --git a/third_party/blink/renderer/core/exported/web_document.cc b/third_party/blink/renderer/core/exported/web_document.cc
+--- a/third_party/blink/renderer/core/exported/web_document.cc
++++ b/third_party/blink/renderer/core/exported/web_document.cc
+@@ -32,6 +32,7 @@
+
+ #include "base/containers/to_vector.h"
+ #include "base/memory/scoped_refptr.h"
++#include "base/trace_event/trace_event.h"
+ #include "base/unguessable_token.h"
+ #include "net/storage_access_api/status.h"
+ #include "services/network/public/mojom/referrer_policy.mojom-blink.h"
+@@ -39,6 +40,7 @@
+ #include "third_party/blink/public/mojom/content_extraction/script_tools.mojom-blink.h"
+ #include "third_party/blink/public/platform/web_distillability.h"
+ #include "third_party/blink/public/platform/web_url.h"
++#include "third_party/blink/public/web/web_content_style_sheet.h"
+ #include "third_party/blink/public/web/web_dom_event.h"
+ #include "third_party/blink/public/web/web_element.h"
+ #include "third_party/blink/public/web/web_element_collection.h"
+@@ -279,6 +281,47 @@
+   return WebElement(ConstUnwrap<Document>()->FocusedElement());
+ }
+
++bool WebContentStyleSheet::TryInsertInto(const WebDocument& target) const {
++  auto* contents = contents_.Get();
++  if (!contents || !contents->IsCacheableForStyleElement()) {
++    return false;
++  }
++  auto origin = target.GetSecurityOrigin();
++  if (origin.IsNull() || !origin_.IsSameOriginWith(origin)) {
++    return false;
++  }
++  Document* document = target;
++  // Match StyleEngine's inline cache, including quirks mode, base URL,
++  // referrer, scripting world and secure context. Never share by URL alone.
++  auto* context = MakeGarbageCollected<CSSParserContext>(*document);
++  if (*contents->ParserContext() != *context) {
++    return false;
++  }
++  TRACE_EVENT_INSTANT("loading", "MerlinAdblock.ReuseSelectors");
++  contents->SetIsUsedFromTextCache();
++  document->GetStyleEngine().InjectSheet(GenerateStyleSheetKey(), contents,
++                                         WebCssOrigin::kAuthor);
++  return true;
++}
++
++void WebContentStyleSheet::ParseAndInsertInto(const WebDocument& target,
++                                              const WebString& source) {
++  Document* document = target;
++  auto* contents = MakeGarbageCollected<StyleSheetContents>(
++      MakeGarbageCollected<CSSParserContext>(*document));
++  contents->ParseString(source);
++  auto origin = target.GetSecurityOrigin();
++  if (!origin.IsNull() && !origin.IsOpaque() &&
++      contents->IsCacheableForStyleElement()) {
++    origin_ = origin;
++    contents_ = contents;
++  } else {
++    contents_.Reset();
++  }
++  document->GetStyleEngine().InjectSheet(GenerateStyleSheetKey(), contents,
++                                         WebCssOrigin::kAuthor);
++}
++
+ WebStyleSheetKey WebDocument::InsertStyleSheet(
+     const WebString& source_code,
+     const WebStyleSheetKey* key,
+diff --git a/third_party/blink/public/BUILD.gn b/third_party/blink/public/BUILD.gn
+--- a/third_party/blink/public/BUILD.gn
++++ b/third_party/blink/public/BUILD.gn
+@@ -294,6 +294,7 @@
+     "web/web_content_capture_client.h",
+     "web/web_content_holder.h",
+     "web/web_content_identifiers.h",
++    "web/web_content_style_sheet.h",
+     "web/web_crypto_histograms.h",
+     "web/web_crypto_normalize.h",
+     "web/web_css_origin.h",
