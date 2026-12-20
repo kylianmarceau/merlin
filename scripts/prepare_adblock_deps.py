@@ -15,6 +15,38 @@ import subprocess
 import tempfile
 
 
+def ensure_adblock_patch(src, release):
+    """Upgrade an already-vendored crate without replacing local edits."""
+    # gnrt vendor skips patches when the crate version hasn't changed.
+    # A fresh checkout already has this patch. On an existing checkout,
+    # only touch the audited, pristine sources of the pinned crate.
+    entries = json.loads((release / 'crates.json').read_text())
+    entry = next(item for item in entries if item['name'] == 'adblock')
+    root = src / 'third_party/rust/chromium_crates_io'
+    crate = 'adblock-v0_13'
+    vendor = root / 'vendor' / crate
+    patched = entry['gnrt_patched_sources']
+    if not all((vendor / file).is_file() for file in patched):
+        raise SystemExit('Missing vendored adblock crate. Run scripts/prepare_adblock_deps.py first.')
+
+    def digests():
+        return {file: hashlib.sha256((vendor / file).read_bytes()).hexdigest()
+                for file in patched}
+
+    current = digests()
+    if current == patched:
+        return
+    if current != {file: entry['rust_sources'][file] for file in patched}:
+        raise SystemExit('Unexpected adblock source edits. Review the vendored crate before upgrading.')
+    patch = root / 'patches' / crate / '0001-borrow-verified-static-tables.patch'
+    if not patch.is_file():
+        raise SystemExit('Missing adblock patch. Run scripts/apply_overlay.sh first.')
+    paths = [f'--include={(vendor / file).relative_to(src)}' for file in patched]
+    subprocess.run(['git', 'apply', *paths, str(patch)], cwd=src, check=True)
+    if digests() != patched:
+        raise SystemExit('Patched adblock sources differ from the audited version')
+
+
 def verify_crates(src, release):
     entries = json.loads((release / 'crates.json').read_text())
     caches = list((src / 'out/gnrt/target/cargo_home/registry/cache').glob('*'))
@@ -48,7 +80,10 @@ def verify_crates(src, release):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--src', type=Path, default=Path(os.environ.get('CHROMIUM_DIR', Path.home() / 'chromium')) / 'src')
-    parser.add_argument('--verify-only', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--verify-only', action='store_true')
+    mode.add_argument('--patch-existing', action='store_true',
+                      help='Apply any missing adblock patch to a prepared checkout without fetching')
     args = parser.parse_args()
     src = args.src.resolve()
     root = src / 'third_party/rust/chromium_crates_io'
@@ -56,6 +91,9 @@ def main():
     metadata = json.loads((release / 'dependencies.json').read_text())
     if args.verify_only:
         verify_crates(src, release)
+        return
+    if args.patch_existing:
+        ensure_adblock_patch(src, release)
         return
     pin = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=src, text=True).strip()
     if pin != metadata['chromium_commit']:
@@ -156,8 +194,10 @@ def main():
     config.write_text(text)
     env = dict(os.environ)
     env['PATH'] = str(Path.home() / 'depot_tools') + os.pathsep + str(Path.home() / '.cargo/bin') + os.pathsep + env['PATH']
-    for command in ['vendor', 'gen']:
-        subprocess.run(['python3', 'tools/crates/run_gnrt.py', command], cwd=src, env=env, check=True)
+    gnrt = ['python3', 'tools/crates/run_gnrt.py']
+    subprocess.run([*gnrt, 'vendor'], cwd=src, env=env, check=True)
+    ensure_adblock_patch(src, release)
+    subprocess.run([*gnrt, 'gen'], cwd=src, env=env, check=True)
     # GN's Rust environment escaping splits non-ASCII author names into byte
     # escapes, which Siso's protobuf spawn helper rejects as invalid UTF-8.
     # Escape that *build environment metadata* as ASCII character references;

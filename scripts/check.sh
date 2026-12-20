@@ -69,6 +69,7 @@ echo "==> visual identity boundaries and generated tokens"
 python3 scripts/check_visual_identity.py
 
 echo "==> bundled ad blocker integrity and provenance"
+python3 -m unittest discover -s scripts -p 'test_adblock_deps.py'
 python3 scripts/prepare_adblock_resources.py
 
 echo "==> patches apply to pinned upstream files (needs network)"

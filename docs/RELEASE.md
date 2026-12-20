@@ -85,8 +85,14 @@ that Mac, or the next release changes the certificate again.
 
    ```bash
    scripts/apply_overlay.sh
+   ~/chromium/src/third_party/cpython3/host/bin/python3 scripts/prepare_adblock_deps.py --src ~/chromium/src
+   python3 scripts/prepare_adblock_resources.py
    scripts/build_release.sh
    ```
+
+   The release build embeds the compiled default rules in the framework.
+   When upgrading a prepared checkout, it can also apply the missing
+   adblock patch offline if the affected sources still match the pinned crate.
 
    This writes `out/Release/args.gn` from
    [`build/args.release.gn`](../build/args.release.gn): optimized,

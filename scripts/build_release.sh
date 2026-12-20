@@ -60,6 +60,7 @@ python3 scripts/stamp_build.py snapshot engine "$snapshot"
 # Embed the default rules as immutable program data. Generate into the same
 # directory as the final input, then publish atomically. Keep an unchanged
 # input's mtime so that an incremental build needn't relink the framework.
+python3 scripts/prepare_adblock_deps.py --src "$SRC" --patch-existing
 rules="$ROOT/overlay/components/merlin_adblock/core/MerlinAdblock.bin"
 rules_tmp="$(mktemp "$rules.XXXXXX")"
 trap 'rm -f "$snapshot" "$rules_tmp"' EXIT
