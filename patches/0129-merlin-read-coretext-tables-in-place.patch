@@ -1,0 +1,77 @@
+diff --git a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc
+--- a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc
++++ b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc
+@@ -39,8 +39,11 @@
+ #include <memory>
+
+ #include "base/containers/span.h"
++#include "base/feature_list.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/numerics/safe_conversions.h"
++#include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
+ #include "third_party/blink/renderer/platform/fonts/font_global_context.h"
+@@ -62,6 +65,7 @@
+ #include "third_party/blink/renderer/platform/wtf/text/character_names.h"
+ #include "third_party/blink/renderer/platform/wtf/thread_specific.h"
+ #include "third_party/blink/renderer/platform/wtf/wtf.h"
++#include "third_party/skia/include/core/SkData.h"
+ #include "third_party/skia/include/core/SkPaint.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkPoint.h"
+@@ -587,6 +591,33 @@
+ #endif
+ };
+
++#if BUILDFLAG(IS_MAC)
++namespace {
++
++BASE_FEATURE(kMerlinReadOnlyFontTables, base::FEATURE_DISABLED_BY_DEFAULT);
++
++// SkTypeface_Mac::onCopyTableData retains the CFData backing just this
++// table. Keep that owner with the blob, including when a client keeps the
++// blob after dropping the face. HarfBuzz can make a private copy if it
++// needs to modify a table. Never synthesize a whole Core Text font stream.
++hb_blob_t* CoreTextTable(hb_face_t*, hb_tag_t tag, void* user_data) {
++  auto* typeface = static_cast<SkTypeface*>(user_data);
++  sk_sp<SkData> data = typeface->copyTableData(tag);
++  if (!data || data->isEmpty()) {
++    return nullptr;
++  }
++  const auto* bytes = static_cast<const char*>(data->data());
++  const auto size = base::checked_cast<unsigned int>(data->size());
++  TRACE_EVENT_INSTANT("fonts", "Merlin.CoreTextTable", "bytes", size, "tag",
++                      tag);
++  return hb_blob_create(
++      bytes, size, HB_MEMORY_MODE_READONLY, data.release(),
++      [](void* owner) { static_cast<SkData*>(owner)->unref(); });
++}
++
++}  // namespace
++#endif
++
+ static hb_blob_t* HarfBuzzSkiaGetTable(hb_face_t* face,
+                                        hb_tag_t tag,
+                                        void* user_data) {
+@@ -623,10 +654,16 @@
+   face = HbFaceFromSkTypeface(typeface);
+ #endif
+
+-  // Fallback to table copies if there is no in-memory access.
+   if (!face) {
+-    face = hb::unique_ptr<hb_face_t>(hb_face_create_for_tables(
+-        HarfBuzzSkiaGetTable, typeface.get(), nullptr));
++    auto get_table = HarfBuzzSkiaGetTable;
++#if BUILDFLAG(IS_MAC)
++    if (base::FeatureList::IsEnabled(kMerlinReadOnlyFontTables) &&
++        platform_data->CtFont()) {
++      get_table = CoreTextTable;
++    }
++#endif
++    face = hb::unique_ptr<hb_face_t>(
++        hb_face_create_for_tables(get_table, typeface.get(), nullptr));
+   }
+
+   DCHECK(face);
