@@ -127,6 +127,7 @@ export CHROMIUM_SRC="$HOME/chromium/src"
 scripts/run_e2e_tests.sh probe_runtime probe_workloads probe_previews
 scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames probe_strip
 scripts/run_e2e_tests.sh probe_navigation probe_overlays
+scripts/run_e2e_tests.sh probe_sources
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
 ```
@@ -146,8 +147,15 @@ windows after idle, then checks the first window can paint a new colour
 by reading its screenshot. The preview probe traces 32 switches across
 four static pages and checks that a changed page updates its JPEG.
 
-The last two commands need the pinned Chromium source tree. BrowserBench
-runs the checkout's Speedometer, JetStream and MotionMark suites locally.
+The last three commands need the pinned Chromium source tree. The sources
+probe loads four bundles into each of ten separate sites and leaves their
+functions uncalled. It measures footprint and CPU over 38 seconds of idle
+time, then checks the byte length of each restored function. Its switch
+time measures page visibility. Its read time includes converting all four
+functions back to UTF-8. This is a local Merlin workload.
+
+BrowserBench runs the checkout's Speedometer, JetStream and MotionMark
+suites locally.
 Compare scores only at the same viewport, device scale and display refresh
 rate. The accompanying memory samples are spaced six seconds apart and
 can miss short peaks.
