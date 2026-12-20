@@ -98,13 +98,20 @@ pub struct SpaceManager {
     /// Tabs Chromium is being told to put in a space, and which: until a
     /// snapshot shows them there, their old space doesn't count.
     placing: HashMap<String, String>,
-    /// The tabs of the last snapshot, to tell new ones.
-    seen: Option<HashSet<String>>,
+    /// Previous strip order. No need to rebuild a set on every page update.
+    seen: Option<Vec<String>>,
     /// Spaces a saved space is opening into, until the window shows them
     /// (by when to give up).
     incoming: HashMap<String, u64>,
     /// What Chromium was last told.
-    told: String,
+    told: Option<Activation>,
+}
+
+#[derive(Clone, Debug)]
+struct Activation {
+    id: String,
+    saved: String,
+    others: BTreeMap<String, String>,
 }
 
 /// An icon no other space uses yet, so new spaces are told apart.
@@ -127,19 +134,18 @@ impl SpaceManager {
     /// Chromium is told which space shows, for `:space save` and open,
     /// autosave, gt and new tabs; only when something changed.
     fn tell(&mut self, facts: &SpaceFacts<'_>, id: &str, out: &mut Vec<SpaceEffect>) {
-        let saved = facts.spaces.iter().find(|s| s.id == id).and_then(|s| s.saved.clone()).unwrap_or_default();
+        let saved = facts.spaces.iter().find(|s| s.id == id).and_then(|s| s.saved.as_deref()).unwrap_or_default();
         let others = saved_spaces(facts.spaces);
-        let key = format!("{id}\u{0}{saved}\u{0}{others:?}");
-        if key == self.told {
+        if self.told.as_ref().is_some_and(|last| last.id == id && last.saved == saved && last.others == others) {
             return;
         }
-        self.told = key;
-        out.push(SpaceEffect::Call(Call::SpacesActivate { space_id: id.to_owned(), saved, saved_spaces: others }));
+        self.told = Some(Activation { id: id.into(), saved: saved.into(), others: others.clone() });
+        out.push(SpaceEffect::Call(Call::SpacesActivate { space_id: id.into(), saved: saved.into(), saved_spaces: others }));
     }
 
     /// Chromium refused what it was told: tell it again next time.
     pub fn forget_told(&mut self) {
-        self.told.clear();
+        self.told = None;
     }
 
     fn place(&mut self, tab_id: &str, space: &str, out: &mut Vec<SpaceEffect>) {
@@ -150,20 +156,51 @@ impl SpaceManager {
         out.push(SpaceEffect::Call(Call::TabsSetSpace { tab_id: tab_id.to_owned(), space: space.to_owned() }));
     }
 
+    /// Keep IDs for the common ends of the strip. Only the changed range
+    /// can contain a newly opened, reordered or closed tab.
+    fn new_tabs<'a>(&mut self, snapshot: &'a Snapshot) -> Vec<&'a merlin_protocol::Tab> {
+        let tabs = &snapshot.tabs;
+        let Some(seen) = &mut self.seen else {
+            self.seen = Some(tabs.iter().map(|tab| tab.id.clone()).collect());
+            return Vec::new();
+        };
+        let prefix = seen.iter().zip(tabs).take_while(|(id, tab)| **id == tab.id).count();
+        if prefix == seen.len() && prefix == tabs.len() {
+            return Vec::new();
+        }
+        let suffix = seen[prefix..].iter().rev().zip(tabs[prefix..].iter().rev()).take_while(|(id, tab)| **id == tab.id).count();
+        let mut removed: HashSet<_> = seen.drain(prefix..seen.len() - suffix).collect();
+        let mut fresh = Vec::new();
+        seen.splice(
+            prefix..prefix,
+            tabs[prefix..tabs.len() - suffix].iter().map(|tab| {
+                removed.take(&tab.id).unwrap_or_else(|| {
+                    fresh.push(tab.as_ref());
+                    tab.id.clone()
+                })
+            }),
+        );
+        for id in removed {
+            self.placing.remove(&id);
+        }
+        fresh
+    }
+
     /// Brings the window in line with Chromium's tabs and the spaces: run on
     /// every snapshot and change of spaces.
     pub fn sync(&mut self, facts: &SpaceFacts<'_>) -> Vec<SpaceEffect> {
         let mut out = Vec::new();
         let Some(snapshot) = facts.snapshot else { return out };
-        let fresh: Vec<_> = match &self.seen {
-            Some(seen) => snapshot.tabs.iter().filter(|t| !seen.contains(&t.id)).cloned().collect(),
-            None => Vec::new(),
-        };
-        let seen: HashSet<String> = snapshot.tabs.iter().map(|t| t.id.clone()).collect();
-        self.placing.retain(|id, space| {
-            seen.contains(id) && !snapshot.tabs.iter().any(|t| &t.id == id && t.space.as_ref() == Some(space))
-        });
-        self.seen = Some(seen);
+        let fresh = self.new_tabs(snapshot);
+        if !self.placing.is_empty() {
+            for tab in &snapshot.tabs {
+                if let Some(space) = &tab.space
+                    && self.placing.get(&tab.id) == Some(space)
+                {
+                    self.placing.remove(&tab.id);
+                }
+            }
+        }
         if !facts.loaded {
             return out;
         }
@@ -202,40 +239,42 @@ impl SpaceManager {
             return out;
         }
         let active_tab = snapshot.active_tab_id.as_deref().and_then(|id| snapshot.tabs.iter().find(|t| t.id == id));
+        let initial;
         let active = match facts.active.filter(|a| all.iter().any(|s| s.id == *a)) {
-            Some(active) => active.to_owned(),
+            Some(active) => active,
             None => {
                 let Some(start) = starting_space(&all, active_tab.map(|t| &**t), None) else { return out };
                 out.push(SpaceEffect::SetActive(Some(start.clone())));
-                start
+                initial = start;
+                initial.as_str()
             }
         };
         // A new tab joins the space showing (or being arrived in), as a new
         // tab does in Zen. Chromium files it with the tab that opened it,
         // which for New Tab is whichever tab was active.
-        let target = self.arriving.as_ref().map_or(active.clone(), |(space, _)| space.clone());
-        for tab in &fresh {
-            let Some(space) = &tab.space else { continue };
-            if tab.pinned || *space == target || self.incoming.contains_key(space) || !all.iter().any(|s| &s.id == space) {
-                continue;
+        if !fresh.is_empty() {
+            let target = self.arriving.as_ref().map_or_else(|| active.to_owned(), |(space, _)| space.clone());
+            for tab in fresh {
+                let Some(space) = &tab.space else { continue };
+                if tab.pinned || *space == target || self.incoming.contains_key(space) || !all.iter().any(|s| &s.id == space) {
+                    continue;
+                }
+                self.place(&tab.id, &target, &mut out);
             }
-            self.place(&tab.id, &target, &mut out);
         }
-        let placed =
-            |manager: &Self, tab: &merlin_protocol::Tab| manager.placing.get(&tab.id).cloned().or_else(|| tab.space.clone());
+        let active_space = active_tab.and_then(|t| self.placing.get(&t.id).or(t.space.as_ref()));
         if let Some((space, until)) = &self.arriving
-            && (now > *until || active_tab.is_none_or(|t| t.pinned || placed(self, t).as_ref() == Some(space)))
+            && (now > *until || active_tab.is_none_or(|t| t.pinned || active_space == Some(space)))
         {
             self.arriving = None;
         }
         // A tab chosen in another space (gt, Ctrl-Tab, a link, the palette)
         // shows that space, as in Zen.
-        let active_space = active_tab.and_then(|t| placed(self, t));
         if self.arriving.is_none()
             && let Some(tab) = active_tab
             && !tab.pinned
-            && let Some(space) = &active_space
-            && *space != active
+            && let Some(space) = active_space
+            && space != active
             && all.iter().any(|s| &s.id == space)
         {
             out.push(SpaceEffect::Show { id: space.clone(), direction: None });
@@ -243,15 +282,15 @@ impl SpaceManager {
         }
         if let Some(tab) = active_tab
             && !tab.pinned
-            && active_space.as_deref().unwrap_or(&active) == active
-            && facts.last_selected.get(&active) != Some(&tab.id)
+            && active_space.is_none_or(|space| space == active)
+            && facts.last_selected.get(active) != Some(&tab.id)
         {
-            out.push(SpaceEffect::Remember { space: active.clone(), tab: tab.id.clone() });
+            out.push(SpaceEffect::Remember { space: active.to_owned(), tab: tab.id.clone() });
         }
         // Not while a saved space is opening: Chromium has already switched
         // to it, and the space showing here is about to change too.
         if self.incoming.is_empty() {
-            self.tell(facts, &active, &mut out);
+            self.tell(facts, active, &mut out);
         }
         // Tabs with no space yet, or whose space is gone, join the one
         // showing; not those of a saved space being opened.
@@ -263,7 +302,7 @@ impl SpaceManager {
             if self.placing.contains_key(&tab.id) || waiting {
                 continue;
             }
-            self.place(&tab.id, &active, &mut out);
+            self.place(&tab.id, active, &mut out);
         }
         out
     }
@@ -625,6 +664,48 @@ mod tests {
         pinned.pinned = true;
         let next = snapshot(vec![tab("1", Some("work")), tab("2", Some("home")), Arc::new(pinned)], "1");
         assert_eq!(calls(&manager.sync(&facts(&next, &all, Some("work"), &last))), ["place 2 work"]);
+    }
+
+    #[test]
+    fn new_tabs_matches_set_membership_through_reorders_deletions_and_inserts() {
+        let rows = |order: &str| snapshot(order.chars().map(|id| tab(&id.to_string(), None)).collect(), "");
+        let orders = ["", "a", "ab", "abc", "cab", "ac", "bc", "bca", "adbc", "acdb", "dabce", "dcba"];
+        for before in orders {
+            for after in orders {
+                let mut manager = SpaceManager::default();
+                assert!(manager.new_tabs(&rows(before)).is_empty());
+                manager.placing = before.chars().map(|id| (id.to_string(), "work".into())).collect();
+                let next = rows(after);
+                let fresh = manager.new_tabs(&next).into_iter().map(|t| t.id.as_str()).collect::<String>();
+                let expected = after.chars().filter(|id| !before.contains(*id)).collect::<String>();
+                assert_eq!(fresh, expected, "{before} to {after}");
+                assert_eq!(manager.seen.as_ref().unwrap().concat(), after);
+                for id in before.chars() {
+                    assert_eq!(manager.placing.contains_key(&id.to_string()), after.contains(id));
+                }
+                assert!(manager.new_tabs(&next).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_reordered_tab_keeps_its_pending_space_until_acknowledged_or_closed() {
+        let (all, last) = (spaces(), BTreeMap::new());
+        let mut manager = SpaceManager::default();
+        let sync =
+            |manager: &mut SpaceManager, tabs| calls(&manager.sync(&facts(&snapshot(tabs, "a"), &all, Some("home"), &last)));
+        let a = tab("a", Some("home"));
+        let b = tab("b", Some("work"));
+        sync(&mut manager, vec![a.clone()]);
+        assert_eq!(sync(&mut manager, vec![a.clone(), b.clone()]), ["place b home"]);
+        assert!(sync(&mut manager, vec![b.clone(), a.clone()]).is_empty());
+        assert!(manager.placing.contains_key("b"));
+        sync(&mut manager, vec![tab("b", Some("home")), a.clone()]);
+        assert!(manager.placing.is_empty());
+        sync(&mut manager, vec![a.clone()]);
+        assert_eq!(sync(&mut manager, vec![a.clone(), b]), ["place b home"]);
+        sync(&mut manager, vec![a]);
+        assert!(manager.placing.is_empty());
     }
 
     #[test]

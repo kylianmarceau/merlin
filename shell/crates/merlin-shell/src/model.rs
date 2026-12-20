@@ -303,18 +303,16 @@ impl WindowModel {
         step: &mut dyn FnMut(&mut SpaceManager, &SpaceFacts<'_>) -> Vec<SpaceEffect>,
     ) {
         let prefs = prefs::get(cx);
-        let snapshot = self.store.state.engine_snapshot.clone();
-        let active = self.store.state.active_space.clone();
-        let last = self.store.state.last_selected.clone();
-        let deleting = cx.try_global::<crate::spaces::DeletingData>().map(|d| d.0.clone()).unwrap_or_default();
+        let state = &self.store.state;
+        let empty = std::collections::HashSet::new();
         let facts = SpaceFacts {
-            snapshot: snapshot.as_deref(),
+            snapshot: state.engine_snapshot.as_deref(),
             spaces: &prefs.spaces,
             closed: &prefs.closed_spaces,
             loaded: prefs.spaces_loaded,
-            active: active.as_deref(),
-            last_selected: &last,
-            deleting_data: &deleting,
+            active: state.active_space.as_deref(),
+            last_selected: &state.last_selected,
+            deleting_data: cx.try_global::<crate::spaces::DeletingData>().map_or(&empty, |d| &d.0),
             now: crate::recovery::now_ms(),
         };
         let effects = step(&mut self.spaces, &facts);
