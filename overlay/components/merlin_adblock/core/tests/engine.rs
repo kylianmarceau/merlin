@@ -326,6 +326,31 @@ fn packaged_function_scriptlets_keep_their_execution_world() {
 }
 
 #[test]
+fn small_incompatible_list_is_rejected_before_expanding_a_large_one() {
+    let mut rules = lists(
+        &format!(
+            "{}\n!#if unknown_capability\n!#endif",
+            "||test.test^\n".repeat(100)
+        ),
+        0,
+    );
+    rules.push(List {
+        id: "compatibility".into(),
+        text: "||tracker.test^$script,redirect=missing.js".into(),
+        permissions: 1,
+    });
+    assert_eq!(
+        Generation::build(&rules, "[]").unwrap_err(),
+        "list references an unavailable replacement resource"
+    );
+    rules[1].text = "||tracker.test^$script".into();
+    assert_eq!(
+        Generation::build(&rules, "[]").unwrap_err(),
+        "unknown list conditional"
+    );
+}
+
+#[test]
 fn borrowed_and_expanded_lists_keep_their_line_boundaries() {
     let rules = [
         List {

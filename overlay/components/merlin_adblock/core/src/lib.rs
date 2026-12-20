@@ -468,9 +468,6 @@ impl Generation {
             return Err("invalid list set size".into());
         }
         let resources = validated_resources(resources_json)?;
-        let mut set = FilterSet::new(false);
-        let mut popup_set = FilterSet::new(false);
-        let mut popunder_set = FilterSet::new(false);
         let mut audit = ListAudit::default();
         let mut ids = HashSet::new();
         let included: HashSet<_> = lists
@@ -479,16 +476,24 @@ impl Generation {
             .flat_map(|l| l.text.lines())
             .filter_map(|line| line.trim().strip_prefix("!#include "))
             .collect();
-        for list in lists {
+        let mut roots = Vec::new();
+        for (index, list) in lists.iter().enumerate() {
             if list.text.len() > MAX_LIST_BYTES
                 || list.permissions & !3 != 0
                 || !ids.insert(list.id)
             {
                 return Err("invalid source size, permissions or identity".into());
             }
-            if included.contains(list.id.rsplit('/').next().unwrap_or_default()) {
-                continue;
+            if !included.contains(list.id.rsplit('/').next().unwrap_or_default()) {
+                roots.push((index, list));
             }
+        }
+        // Check the cheap lists first. A small compatibility list can rule
+        // out a generation before we parse several megabytes of base rules.
+        // Restore the original order before passing any sources to Brave.
+        roots.sort_unstable_by_key(|(index, list)| (list.text.len(), *index));
+        let mut checked = Vec::with_capacity(roots.len());
+        for (index, list) in roots {
             let options = ParseOptions {
                 permissions: PermissionMask::from_bits(list.permissions),
                 ..ParseOptions::default()
@@ -580,12 +585,19 @@ impl Generation {
                     audit.popup += 1;
                 }
             }
-            set.add_filter_list(network_rules, options);
-            popup_set.add_filter_list(popup_rules, options);
-            popunder_set.add_filter_list(popunder_rules, options);
+            checked.push((index, options, network_rules, popup_rules, popunder_rules));
         }
         if audit.rules == 0 {
             return Err("no supported rules in generation".into());
+        }
+        checked.sort_unstable_by_key(|entry| entry.0);
+        let mut set = FilterSet::new(false);
+        let mut popup_set = FilterSet::new(false);
+        let mut popunder_set = FilterSet::new(false);
+        for (_, options, network, popup, popunder) in checked {
+            set.add_filter_list(network, options);
+            popup_set.add_filter_list(popup, options);
+            popunder_set.add_filter_list(popunder, options);
         }
         let mut engine = Engine::new_with_filter_set(set);
         let resource_world = resources.install(&mut engine);
