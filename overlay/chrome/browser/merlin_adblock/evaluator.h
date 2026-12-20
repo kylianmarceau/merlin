@@ -61,6 +61,8 @@ struct Bundle {
   // Identity recorded with the cached engine.
   std::string cache_key;
   bool from_cache = false;
+  // An expiry check needs only the catalog's verified resource digest.
+  bool deferred_resources = false;
   base::RepeatingCallback<bool()> still_requested;
 };
 

@@ -1021,6 +1021,12 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
   EXPECT_EQ(123456, metadata.sources.front().retrieved_at);
   EXPECT_FALSE(metadata.sources.front().text_loaded);
   EXPECT_FALSE(metadata.sources.front().bundled_rule_count.has_value());
+  EXPECT_TRUE(metadata.resources.empty());
+  EXPECT_TRUE(metadata.deferred_resources);
+  metadata = IdentifyBundle(std::move(metadata));
+  EXPECT_FALSE(metadata.deferred_resources);
+  EXPECT_EQ(bundle.resources, metadata.resources);
+  EXPECT_EQ(bundle.key, metadata.key);
 
   // An equal-size metadata edit must invalidate even an otherwise matching
   // fingerprint. Restore the mtime to exercise the header digest check.

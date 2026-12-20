@@ -8,8 +8,9 @@ namespace merlin_adblock {
 void TryPackagedEngine(Bundle* bundle);
 // Validates the envelope before returning a view into the caller's bytes.
 std::string_view PackagedPayload(std::string_view bytes, std::string_view key);
-// Reads catalog metadata and, when `with_engine`, the serialized engine. List
-// text is not read; LoadSourceTexts() supplies it when a build needs it.
+// Reads catalog metadata and, when `with_engine`, the resources and serialized
+// engine. Metadata-only updates load resources in IdentifyBundle() on change.
+// LoadSourceTexts() supplies filter list text when a build needs it.
 Bundle LoadBundle(base::FilePath read_cache,
                   base::FilePath write_cache,
                   std::vector<std::string> groups,

@@ -316,19 +316,30 @@ unsigned SourceExpiryHours(std::string_view text, unsigned fallback) {
   return std::clamp(fallback, 1u, 168u);
 }
 
-Bundle IdentifyBundle(Bundle bundle) {
-  // Metadata only: each source contributes its id, text digest and trust mask,
-  // so startup can identify a cached engine without reading any list text.
+namespace {
+std::string BundleKey(const std::vector<Source>& sources,
+                      std::string_view resource_digest) {
   std::string identity = kCacheVersion;
-  for (auto& source : bundle.sources) {
-    if (source.digest.empty() && source.text_loaded)
-      source.digest = TextDigest(source.text);
+  for (const auto& source : sources) {
     identity += base::NumberToString(source.id.size()) + ":" + source.id;
     identity += source.digest;
     identity += static_cast<char>(source.permissions);
   }
-  identity += TextDigest(bundle.resources);
-  bundle.key = TextDigest(identity);
+  identity += resource_digest;
+  return TextDigest(identity);
+}
+}  // namespace
+
+Bundle IdentifyBundle(Bundle bundle) {
+  for (auto& source : bundle.sources) {
+    if (source.digest.empty() && source.text_loaded)
+      source.digest = TextDigest(source.text);
+  }
+  if (bundle.deferred_resources) {
+    bundle.resources = ReadBundledAsset("resources.json");
+    bundle.deferred_resources = false;
+  }
+  bundle.key = BundleKey(bundle.sources, TextDigest(bundle.resources));
   return bundle;
 }
 
@@ -426,12 +437,23 @@ Bundle LoadBundle(base::FilePath read_cache,
     source.retrieved_at = data.FindDouble("retrieved_at").value_or(0);
     bundle.sources.push_back(std::move(source));
   }
-  bundle.resources = ReadBundledAsset("resources.json");
   bundle.bundled_sources = bundle.sources;
   // Reading the previous complete snapshot handles an interrupted publication.
   if (!ReadCache(read_cache, &bundle, with_engine) && !read_cache.empty())
     ReadCache(read_cache.AddExtensionASCII("previous"), &bundle, with_engine);
-  bundle = IdentifyBundle(std::move(bundle));
+  if (with_engine) {
+    bundle.resources = ReadBundledAsset("resources.json");
+    bundle = IdentifyBundle(std::move(bundle));
+  } else {
+    // embed.py verifies the catalog against the actual resource bytes before
+    // embedding them. A refresh with changed rules rechecks the full contents
+    // on the install worker, before a replacement generation can be built.
+    const auto* digest = manifest->FindStringByDottedPath("resources.sha256");
+    if (!digest || !IsDigest(*digest))
+      return {};
+    bundle.key = BundleKey(bundle.sources, *digest);
+    bundle.deferred_resources = true;
+  }
   // An app update that changes resources or the engine configuration makes the
   // serialized engine unusable even though its metadata parsed.
   if (bundle.from_cache && bundle.cache_key != bundle.key)
