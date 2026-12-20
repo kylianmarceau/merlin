@@ -244,7 +244,7 @@ fn tab_switcher_shows_the_highlight_and_clicks_use_absolute_indices(cx: &mut Tes
         let tabs: Vec<_> = (0..20).map(|i| i.to_string()).collect();
         // The switcher can reach tabs in another space, outside the visible sidebar.
         for id in &tabs {
-            state.all_tabs.push(Arc::new(Tab {
+            state.tabs_before_space_filter.push(Arc::new(Tab {
                 id: id.clone(),
                 title: format!("Page {id}"),
                 url: format!("https://{id}.test/"),

@@ -8,6 +8,7 @@
 //! each window shows its own tabs in them. A space can keep its own data
 //! (cookies, history, …), as Arc's spaces have profiles.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -67,11 +68,12 @@ pub fn data_of(space: &Space) -> &str {
 }
 
 /// The spaces whose tabs a window holding `data` keeps; all without data.
-pub fn own_spaces(spaces: &[Space], data: Option<&str>) -> Vec<Space> {
-    match data.filter(|d| !d.is_empty()) {
-        None => spaces.to_vec(),
-        Some(data) => spaces.iter().filter(|s| data_of(s) == data).cloned().collect(),
+pub fn own_spaces<'a>(spaces: &'a [Space], data: Option<&str>) -> Cow<'a, [Space]> {
+    let Some(data) = data.filter(|d| !d.is_empty()) else { return Cow::Borrowed(spaces) };
+    if spaces.iter().all(|s| data_of(s) == data) {
+        return Cow::Borrowed(spaces);
     }
+    Cow::Owned(spaces.iter().filter(|s| data_of(s) == data).cloned().collect())
 }
 
 /// Whether deleting space `id` leaves its data unused; never Home's.
@@ -439,28 +441,25 @@ pub fn space_view(snapshot: &Arc<Snapshot>, spaces: &[Space], active: Option<&st
     if spaces.is_empty() {
         return snapshot.clone();
     }
-    let current = snapshot.active_tab();
-    let split = current.and_then(|t| t.split.clone());
+    let split = snapshot.active_tab().and_then(|t| t.split.as_deref());
     let active_id = snapshot.active_tab_id.as_deref();
-    let tabs: Vec<Arc<Tab>> = snapshot
-        .tabs
-        .iter()
-        .filter(|t| {
-            t.pinned
-                || Some(t.id.as_str()) == active_id
-                || (split.is_some() && t.split == split)
-                || space_of(t, spaces, active) == Some(active)
-        })
-        .cloned()
-        .collect();
-    if tabs.len() == snapshot.tabs.len() {
+    let visible = |t: &Arc<Tab>| {
+        t.pinned
+            || Some(t.id.as_str()) == active_id
+            || (split.is_some() && t.split.as_deref() == split)
+            || space_of(t, spaces, active) == Some(active)
+    };
+    if snapshot.tabs.iter().all(visible) {
         return snapshot.clone();
     }
-    let used: HashSet<&str> = tabs.iter().filter_map(|t| t.group.as_deref()).collect();
-    let groups = snapshot.groups.as_ref().map(|groups| groups.iter().filter(|g| used.contains(g.id.as_str())).cloned().collect());
     let mut view = (**snapshot).clone();
-    view.groups = groups;
-    view.tabs = tabs;
+    view.tabs.retain(visible);
+    if let Some(groups) = &mut view.groups
+        && !groups.is_empty()
+    {
+        let used: HashSet<&str> = view.tabs.iter().filter_map(|t| t.group.as_deref()).collect();
+        groups.retain(|group| used.contains(group.id.as_str()));
+    }
     Arc::new(view)
 }
 
@@ -643,10 +642,12 @@ mod tests {
     #[test]
     fn a_window_places_tabs_only_in_the_spaces_with_its_data() {
         let all = vec![sp("home"), with_data("work", "Profile 1"), sp("study"), with_data("side", "Profile 1")];
-        let names = |s: Vec<Space>| s.into_iter().map(|s| s.id).collect::<Vec<_>>();
+        let names = |s: Cow<'_, [Space]>| s.into_owned().into_iter().map(|s| s.id).collect::<Vec<_>>();
         assert_eq!(names(own_spaces(&all, Some("Default"))), ["home", "study"]);
         assert_eq!(names(own_spaces(&all, Some("Profile 1"))), ["work", "side"]);
         assert_eq!(own_spaces(&all, None).len(), 4);
+        assert!(matches!(own_spaces(&all, None), Cow::Borrowed(_)));
+        assert!(matches!(own_spaces(&all[..1], Some("Default")), Cow::Borrowed(_)));
         assert_eq!(data_of(&all[0]), "Default");
         let tabs: Vec<Arc<Tab>> = [in_space("w1", "work"), in_space("h1", "home")].into_iter().map(Arc::new).collect();
         assert_eq!(ids(&strays(&tabs, &own_spaces(&all, Some("Default")))), ["w1"]);

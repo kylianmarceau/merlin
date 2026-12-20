@@ -13,7 +13,7 @@ use crate::model::WindowModel;
 
 impl WindowModel {
     fn thumbnail(&self, id: &str) -> Option<String> {
-        let tab = self.state().all_tabs.iter().find(|t| t.id == id)?;
+        let tab = self.state().all_tabs().iter().find(|t| t.id == id)?;
         if tab.engine == Some(TabEngine::Webkit) || tab.start == Some(true) {
             return None;
         }

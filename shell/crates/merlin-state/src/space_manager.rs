@@ -61,7 +61,7 @@ impl SpaceFacts<'_> {
     }
 
     /// The spaces this window has tabs in: those with its data.
-    fn mine(&self) -> Vec<Space> {
+    fn mine(&self) -> std::borrow::Cow<'_, [Space]> {
         own_spaces(self.spaces, self.data())
     }
 }

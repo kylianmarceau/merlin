@@ -193,8 +193,9 @@ pub struct BrowserState {
     pub active_space: Option<String>,
     /// The tab last selected in each space.
     pub last_selected: BTreeMap<String, String>,
-    /// Every tab as `snapshot` would show them without spaces.
-    pub all_tabs: Vec<Arc<Tab>>,
+    /// Full rows only when filtering by space hides some in `snapshot`.
+    /// Read them through [`Self::all_tabs`].
+    pub tabs_before_space_filter: Vec<Arc<Tab>>,
     pub space_move: Option<SpaceMove>,
     /// Tests only: the window's interface fails as it next draws.
     pub fail_in_render: bool,
@@ -240,9 +241,20 @@ impl Default for BrowserState {
             pinned_homes: BTreeMap::new(),
             active_space: None,
             last_selected: BTreeMap::new(),
-            all_tabs: Vec::new(),
+            tabs_before_space_filter: Vec::new(),
             space_move: None,
             fail_in_render: false,
+        }
+    }
+}
+
+impl BrowserState {
+    /// All window tabs with their display names and engine overlays.
+    pub fn all_tabs(&self) -> &[Arc<Tab>] {
+        if self.tabs_before_space_filter.is_empty() {
+            self.snapshot.as_ref().map_or(&[], |view| view.tabs.as_slice())
+        } else {
+            &self.tabs_before_space_filter
         }
     }
 }
@@ -468,9 +480,14 @@ impl BrowserStore {
     fn present(&self, engine: &Arc<Snapshot>, prefs: &ShellPrefs) -> (Arc<Snapshot>, Vec<Arc<Tab>>) {
         let overlaid = self.overlay.as_ref().map_or_else(|| engine.clone(), |overlay| overlay(engine));
         let dressed = dress_snapshot(&overlaid, &self.state.tab_looks);
+        let Some(active) = self.state.active_space.as_deref() else { return (dressed, Vec::new()) };
         let mine = own_spaces(&prefs.spaces, engine.data.as_deref());
-        let view = space_view(&dressed, &mine, self.state.active_space.as_deref());
-        (view, dressed.tabs.clone())
+        let view = space_view(&dressed, &mine, Some(active));
+        if Arc::ptr_eq(&view, &dressed) {
+            return (view, Vec::new());
+        }
+        let rows = Arc::try_unwrap(dressed).map_or_else(|shared| shared.tabs.clone(), |owned| owned.tabs);
+        (view, rows)
     }
 
     /// Applies a validated snapshot unless an equal or newer one from this
@@ -535,7 +552,7 @@ impl BrowserStore {
         }
         self.state.engine_snapshot = Some(engine);
         self.state.snapshot = Some(snapshot);
-        self.state.all_tabs = all_tabs;
+        self.state.tabs_before_space_filter = all_tabs;
         self.state.connection_error = None;
         true
     }
@@ -545,7 +562,7 @@ impl BrowserStore {
         let Some(engine) = self.state.engine_snapshot.clone() else { return };
         let (snapshot, all_tabs) = self.present(&engine, prefs);
         self.state.snapshot = Some(snapshot);
-        self.state.all_tabs = all_tabs;
+        self.state.tabs_before_space_filter = all_tabs;
     }
 
     /// Shows a notice; returns its serial for [`Self::dismiss_status_message`].
@@ -738,6 +755,39 @@ mod tests {
 
     fn tab(id: &str, title: &str) -> Tab {
         Tab { id: id.into(), title: title.into(), url: "https://a.test/".into(), ..Tab::default() }
+    }
+
+    #[test]
+    fn all_tabs_borrows_the_visible_list_unless_a_space_hides_rows() {
+        use crate::spaces::Space;
+        use crate::tab_looks::TabLook;
+
+        let prefs = ShellPrefs {
+            spaces: vec![Space::new("desk", "Desk", "house"), Space::new("read", "Read", "book")],
+            ..ShellPrefs::default()
+        };
+        let mut store = BrowserStore::new("w");
+        assert!(store.state.all_tabs().is_empty());
+        let other = Tab { space: Some("read".into()), ..tab("b", "Page") };
+        store.accept_snapshot(with_tabs(1, vec![tab("a", "Here"), other], Some("a")), &prefs);
+        let visible = |state: &BrowserState| state.snapshot.as_ref().unwrap().tabs.as_ptr();
+        assert_eq!(store.state.all_tabs().as_ptr(), visible(&store.state));
+
+        store.state.active_space = Some("desk".into());
+        store.state.tab_looks.insert("b".into(), TabLook { name: Some("Notes".into()), symbol: None });
+        store.refresh_overlay(&prefs);
+        assert_eq!(store.state.snapshot.as_ref().unwrap().tabs.len(), 1);
+        assert_eq!(store.state.all_tabs().len(), 2);
+        assert_eq!(store.state.all_tabs()[1].name.as_deref(), Some("Notes"));
+        assert_eq!(store.state.engine_snapshot.as_ref().unwrap().tabs[1].name, None);
+
+        store.state.active_space = Some("read".into());
+        store.refresh_overlay(&prefs);
+        assert!(store.state.tabs_before_space_filter.is_empty());
+        assert_eq!(store.state.all_tabs().len(), 2);
+        assert_eq!(store.state.all_tabs().as_ptr(), visible(&store.state));
+        store.accept_snapshot(with_tabs(2, vec![tab("a", "Here")], Some("a")), &prefs);
+        assert_eq!(store.state.all_tabs().len(), 1);
     }
 
     #[test]

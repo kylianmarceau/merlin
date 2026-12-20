@@ -97,7 +97,7 @@ pub fn overlay(
         let mut line = div().flex().flex_row().gap_t(Space::Sm);
         for (col, id) in ids.iter().enumerate() {
             // A switch can cross spaces, including tabs outside the current sidebar.
-            let Some(tab) = state.all_tabs.iter().find(|t| t.id == *id) else { continue };
+            let Some(tab) = state.all_tabs().iter().find(|t| t.id == *id) else { continue };
             let index = grid.shown.start + row * grid.columns + col;
             let selected = switcher.selected as usize == index;
             let icon = || favicon(tab);

@@ -27,7 +27,7 @@ impl Player {
         let active = snapshot.active_tab_id.as_deref();
         if self.snapshot.as_ptr() != Arc::as_ptr(snapshot) {
             self.snapshot = Arc::downgrade(snapshot);
-            let tabs = if state.all_tabs.is_empty() { &snapshot.tabs } else { &state.all_tabs };
+            let tabs = state.all_tabs();
             self.dismissed = keep_dismissed(&self.dismissed, tabs, &self.was_playing);
             self.was_playing.clear();
             self.candidates.clear();
@@ -127,7 +127,7 @@ mod tests {
             active_tab_id: Some(active.id.clone()),
             ..crate::testing::snapshot_value()
         }));
-        state.all_tabs = vec![
+        state.tabs_before_space_filter = vec![
             active,
             with("split", |t| {
                 t.split = Some("s".into());
@@ -145,11 +145,11 @@ mod tests {
         player.dismiss("b".into());
         assert_eq!(id(player.tab(&state).as_ref()), Some("a"));
         for (audible, expected) in [(true, "a"), (false, "a"), (true, "b")] {
-            state.all_tabs[4] = with("b", |t| t.audible = audible);
+            state.tabs_before_space_filter[4] = with("b", |t| t.audible = audible);
             state.snapshot = state.snapshot.as_deref().cloned().map(Arc::new);
             assert_eq!(id(player.tab(&state).as_ref()), Some(expected));
         }
-        state.all_tabs.clear();
+        state.tabs_before_space_filter.clear();
         state.snapshot = Some(crate::testing::snapshot_with(vec![Tab { audible: true, ..tab("c") }], None));
         assert_eq!(id(player.tab(&state).as_ref()), Some("c"));
     }

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use merlin_protocol::{Snapshot, Tab};
+use merlin_protocol::Snapshot;
 
 /// `TabLook`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,25 +24,17 @@ pub fn dress_snapshot(snapshot: &Arc<Snapshot>, looks: &TabLooks) -> Arc<Snapsho
     if looks.is_empty() {
         return snapshot.clone();
     }
-    let mut changed = false;
-    let tabs: Vec<Arc<Tab>> = snapshot
-        .tabs
-        .iter()
-        .map(|tab| match looks.get(&tab.id) {
-            Some(look) => {
-                changed = true;
-                if tab.name == look.name && tab.symbol == look.symbol {
-                    return tab.clone();
-                }
-                Arc::new(Tab { name: look.name.clone(), symbol: look.symbol.clone(), ..(**tab).clone() })
-            }
-            None => tab.clone(),
-        })
-        .collect();
-    if !changed {
-        return snapshot.clone();
+    let mut view = snapshot.clone();
+    for (index, tab) in snapshot.tabs.iter().enumerate() {
+        let Some(look) = looks.get(&tab.id) else { continue };
+        if tab.name == look.name && tab.symbol == look.symbol {
+            continue;
+        }
+        let row = Arc::make_mut(&mut Arc::make_mut(&mut view).tabs[index]);
+        row.name.clone_from(&look.name);
+        row.symbol.clone_from(&look.symbol);
     }
-    Arc::new(Snapshot { tabs, ..(**snapshot).clone() })
+    view
 }
 
 /// `looks` with one tab's look changed; an empty look goes, and closed tabs
@@ -68,6 +60,7 @@ pub fn with_look(looks: &TabLooks, tab_id: &str, change: TabLook, open: &[&str])
 mod tests {
     use super::*;
     use crate::testing::snapshot_with;
+    use merlin_protocol::Tab;
 
     fn snapshot() -> Arc<Snapshot> {
         let tab =
@@ -90,6 +83,7 @@ mod tests {
         assert!(Arc::ptr_eq(&out.tabs[1], &s.tabs[1]));
         // Dressing the dressed snapshot again changes nothing.
         let again = dress_snapshot(&out, &looks);
+        assert!(Arc::ptr_eq(&again, &out));
         assert!(Arc::ptr_eq(&again.tabs[0], &out.tabs[0]));
     }
 
