@@ -204,6 +204,20 @@ download_from_google_storage -b chromium-telemetry -d "$CHROMIUM_SRC/tools/perf/
 MERLIN_TELEMETRY_MEDIA=gif scripts/run_e2e_tests.sh probe_desktop_memory
 ```
 
+For a paired comparison, supply two assembled apps and a new output
+directory. The driver alternates which build runs first in each round,
+checks executable UUIDs, story coverage and display settings, then saves
+the raw logs and a `paired.csv`. It reports each build's median and how
+many same-round pairs improved. A higher suite score or a lower memory
+reading counts as an improvement. Use `--only web` or `--only tm` to
+run just BrowserBench or Telemetry.
+
+```bash
+MERLIN_TELEMETRY_MEDIA=gif python3 tests/e2e/compare_standard.py \
+  /path/to/baseline/Merlin.app /path/to/candidate/Merlin.app \
+  target/browser-comparison --rounds 4
+```
+
 ## Bookmark idle, typing and imports
 
 Run these probes separately from builds and other benchmarks. The runner
