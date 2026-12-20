@@ -2337,7 +2337,7 @@ void RunShellCallForTesting(BrowserWindowInterface* browser, const std::string& 
 }
 bool ReactShellEnabled() { return Enabled(); }
 bool IsShellStartUrl(const GURL& url) {
-  if (url.is_empty() || url == GURL(url::kAboutBlankURL)) return true;
+  if (url.is_empty() || url == url::kAboutBlankURL) return true;
   if (!url.SchemeIs("chrome")) return false;
   const std::string_view host = url.host();
   return (url.path() == "/" || url.path().empty()) &&

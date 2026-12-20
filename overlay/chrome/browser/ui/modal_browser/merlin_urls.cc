@@ -25,7 +25,7 @@
 namespace modal_browser {
 
 ShellDisplayUrl FormatShellDisplayUrl(const GURL& url) {
-  if (url.is_empty() || url == GURL(url::kAboutBlankURL)) {
+  if (url.is_empty() || url == url::kAboutBlankURL) {
     return {};
   }
   if (url.SchemeIs(content::kChromeUIScheme)) {
@@ -36,13 +36,22 @@ ShellDisplayUrl FormatShellDisplayUrl(const GURL& url) {
       url_formatter::kFormatUrlOmitDefaults |
       url_formatter::kFormatUrlOmitHTTPS |
       url_formatter::kFormatUrlOmitTrivialSubdomains;
-  const auto format = [&url](url_formatter::FormatUrlTypes extra) {
-    return base::UTF16ToUTF8(url_formatter::FormatUrl(
-        url, extra, base::UnescapeRule::NORMAL, nullptr, nullptr, nullptr));
-  };
-  ShellDisplayUrl shown{format(types), std::string()};
-  if (url.IsStandard() && url.has_host()) {
-    shown.host = format(types | url_formatter::kFormatUrlTrimAfterHost);
+  url::Parsed parts;
+  const std::u16string formatted = url_formatter::FormatUrl(
+      url, types, base::UnescapeRule::NORMAL, &parts, nullptr, nullptr);
+  ShellDisplayUrl shown{base::UTF16ToUTF8(formatted), std::string()};
+  if (url.SchemeIsHTTPOrHTTPS() && parts.host.is_nonempty()) {
+    // The formatter reports offsets in the final UTF-16 text, after IDN
+    // checks, credential removal and scheme elision. Reuse its exact prefix.
+    const auto& last = parts.port.is_nonempty() ? parts.port : parts.host;
+    const auto end = static_cast<size_t>(last.end());
+    shown.host = end == formatted.size()
+                     ? shown.url
+                     : base::UTF16ToUTF8(std::u16string_view(formatted).substr(0, end));
+  } else if (url.IsStandard() && url.has_host()) {
+    shown.host = base::UTF16ToUTF8(url_formatter::FormatUrl(
+        url, types | url_formatter::kFormatUrlTrimAfterHost,
+        base::UnescapeRule::NORMAL, nullptr, nullptr, nullptr));
     // Trimming can leave a bare host's slash, as in "example.com/".
     if (shown.host.ends_with('/')) {
       shown.host.pop_back();
@@ -68,7 +77,7 @@ std::string ShellSecurityState(content::WebContents* contents) {
   if (level == security_state::DANGEROUS) {
     return shell::security::kDangerous;
   }
-  const GURL url = contents->GetVisibleURL();
+  const GURL& url = contents->GetVisibleURL();
   if (!url.SchemeIsHTTPOrHTTPS()) {
     return shell::security::kInternal;
   }
