@@ -16,6 +16,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/range/range.h"
 
@@ -117,11 +118,14 @@ base::ListValue GroupsSnapshot(TabStripModel* strip) {
   if (!strip->SupportsTabGroups() || strip->group_model()->ListTabGroups().empty()) {
     return groups;
   }
-  std::set<std::string> seen;
-  for (int i = 0; i < strip->count(); ++i) {
-    const auto id = strip->GetTabGroupForTab(i);
-    const TabGroup* group = id ? Group(strip, *id) : nullptr;
-    if (!group || !seen.insert(GroupKey(*id)).second) {
+  std::set<tab_groups::TabGroupId> seen;
+  for (auto* tab : *strip) {
+    const auto id = tab->GetGroup();
+    if (!id || !seen.insert(*id).second) {
+      continue;
+    }
+    const TabGroup* group = Group(strip, *id);
+    if (!group) {
       continue;
     }
     const tab_groups::TabGroupVisualData* visual = group->visual_data();

@@ -477,7 +477,8 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   int revision() const { return revision_; }
   bool SharesTabs();
   bool IsSharedTab(int index);
-  Dict DescribeTab(TabStripModel* strip, int index);
+  static bool CanShare(tabs::TabInterface* tab);
+  Dict DescribeTab(tabs::TabInterface* tab);
   void TidyOldTabs();
   bool toolbar_hidden = false;
   int last_link_modifiers = 0;
@@ -990,10 +991,11 @@ void WindowState::SyncSplitVisibility() {
   auto* window = browser_->GetWindow();
   // A minimized or hidden window shows nothing.
   if (active < 0 || !window || !window->IsVisible() || window->IsMinimized()) return;
-  const auto split = strip->GetSplitForTab(active);
-  for (int i = 0; i < strip->count(); ++i) {
-    auto* contents = strip->GetWebContentsAt(i);
-    const bool shown = i == active || (split && strip->GetSplitForTab(i) == split);
+  auto* selected = strip->GetActiveTab();
+  const auto split = selected->GetSplit();
+  for (auto* tab : *strip) {
+    auto* contents = tab->GetContents();
+    const bool shown = tab == selected || (split && tab->GetSplit() == split);
     const auto visibility = contents->GetVisibility();
     if (shown && visibility == content::Visibility::HIDDEN) contents->WasShown();
     else if (!shown && visibility == content::Visibility::VISIBLE) contents->WasHidden();
@@ -1028,41 +1030,52 @@ bool WindowState::SharesTabs() {
 
 bool WindowState::IsSharedTab(int index) {
   auto* strip = browser_->GetTabStripModel();
-  if (!strip->ContainsIndex(index) || strip->IsTabPinned(index) || strip->GetSplitForTab(index))
-    return false;
-  auto* contents = strip->GetWebContentsAt(index);
+  return strip->ContainsIndex(index) && CanShare(strip->GetTabAtIndex(index));
+}
+
+bool WindowState::CanShare(tabs::TabInterface* tab) {
+  if (tab->IsPinned() || tab->GetSplit()) return false;
+  auto* contents = tab->GetContents();
   return contents->GetVisibleURL().SchemeIsHTTPOrHTTPS() ||
       modal_browser::RestoredWebKitPage(contents).has_value();
 }
 
-Dict WindowState::DescribeTab(TabStripModel* strip, int i) {
-  auto* tab = strip->GetTabAtIndex(i);
+Dict WindowState::DescribeTab(tabs::TabInterface* tab) {
   auto* contents = tab->GetContents();
   // The shell shows these, never its own reading of `url`: Chromium's
   // formatting hides user names and spoofed hosts, and its security state
   // knows about certificate errors the scheme can't show.
-  const auto shown = modal_browser::FormatShellDisplayUrl(contents->GetVisibleURL());
+  auto shown = modal_browser::FormatShellDisplayUrl(contents->GetVisibleURL());
   const auto favicon_key = FaviconKey(contents);
-  Dict entry = Dict().Set("id", TabId(tab))
-    .Set("title", base::UTF16ToUTF8(contents->GetTitle()))
-    .Set("url", contents->GetVisibleURL().spec()).Set("displayUrl", shown.url).Set("displayHost", shown.host)
-    .Set("security", modal_browser::ShellSecurityState(contents))
-    .Set("loading", contents->IsLoading()).Set("crashed", contents->IsCrashed())
-    .Set("pinned", strip->IsTabPinned(i)).Set("audible", contents->IsCurrentlyAudible())
-    .Set("muted", contents->IsAudioMuted()).Set("bookmarked", modal_browser::IsPageBookmarked(contents))
-    .Set("discarded", contents->WasDiscarded())
-    .Set("canGoBack", contents->GetController().CanGoBack())
-    .Set("canGoForward", contents->GetController().CanGoForward())
-    .Set("favicon", favicon_key).Set("start", ShowsStartPage(contents));
+  // DictValue uses a sorted vector. Append the common fields in key order.
+  Dict entry;
+  entry.reserve(24);
+  entry.Set("audible", contents->IsCurrentlyAudible());
+  entry.Set("bookmarked", modal_browser::IsPageBookmarked(contents));
+  entry.Set("canGoBack", contents->GetController().CanGoBack());
+  entry.Set("canGoForward", contents->GetController().CanGoForward());
+  entry.Set("crashed", contents->IsCrashed());
+  entry.Set("discarded", contents->WasDiscarded());
+  entry.Set("displayHost", std::move(shown.host));
+  entry.Set("displayUrl", std::move(shown.url));
+  entry.Set("favicon", favicon_key);
+  entry.Set("id", TabId(tab));
+  entry.Set("loading", contents->IsLoading());
+  entry.Set("muted", contents->IsAudioMuted());
+  entry.Set("pinned", tab->IsPinned());
+  entry.Set("security", modal_browser::ShellSecurityState(contents));
+  entry.Set("start", ShowsStartPage(contents));
+  entry.Set("title", base::UTF16ToUTF8(contents->GetTitle()));
+  entry.Set("url", contents->GetVisibleURL().spec());
   if (modal_browser::IsDeferredTab(contents)) entry.Set("deferredLoad", true);
   if (auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents))
     entry.Set("keepAwake", !unit->IsAutoDiscardable());
   if (auto media = Media(contents); !media.is_none()) entry.Set("media", std::move(media));
   if (const auto* zoom = zoom::ZoomController::FromWebContents(contents))
     entry.Set("zoom", Dict().Set("percent", zoom->GetZoomPercent()).Set("default", zoom->IsAtDefaultZoom()));
-  if (const auto group = strip->GetTabGroupForTab(i)) entry.Set("group", modal_browser::GroupKey(*group));
+  if (const auto group = tab->GetGroup()) entry.Set("group", modal_browser::GroupKey(*group));
   // Every split, not only the one on screen, so the tabs can show each as one piece.
-  if (const auto split = strip->GetSplitForTab(i)) entry.Set("split", split->ToString());
+  if (const auto split = tab->GetSplit()) entry.Set("split", split->ToString());
   if (auto color = SiteColor(contents, favicon_key, icon_colors_); !color.empty()) entry.Set("color", std::move(color));
   if (const auto edge = modal_browser::PageEdgeColor::Get(contents)) entry.Set("surface", HexColor(*edge));
   if (const auto* identity = modal_browser::PageIdentity::FromWebContents(contents); identity && identity->user_initiated())
@@ -1078,33 +1091,39 @@ Dict WindowState::Snapshot(const std::vector<int>* changed) {
               changed ? static_cast<int>(changed->size()) : browser_->GetTabStripModel()->count());
   auto* strip = browser_->GetTabStripModel();
   List tabs;
+  tabs.reserve(changed ? changed->size() : strip->count());
   List groups = modal_browser::GroupsSnapshot(strip);
   if (changed) {
-    for (int i : *changed) tabs.Append(DescribeTab(strip, i));
+    for (int i : *changed) tabs.Append(DescribeTab(strip->GetTabAtIndex(i)));
   } else if (!SharesTabs()) {
-    for (int i = 0; i < strip->count(); ++i)
-      tabs.Append(DescribeTab(strip, i));
+    // Indexed lookups start from the root of the collection tree each time.
+    for (auto* tab : *strip) tabs.Append(DescribeTab(tab));
   } else {
     struct SharedTab {
-      WindowState* owner;
-      int index;
+      raw_ptr<WindowState> owner;
+      raw_ptr<tabs::TabInterface> tab;
       bool ordered = false;
       bool appended = false;
     };
     std::map<std::string, SharedTab> shared_tabs;
-    std::vector<std::string> discovered;
+    std::vector<decltype(shared_tabs)::iterator> discovered;
+    // Map nodes stay stable until this snapshot is complete. Record each
+    // group's native order once, skipping tabs that stay in their own window.
+    using Group = std::pair<WindowState*, tab_groups::TabGroupId>;
+    std::map<Group, std::vector<SharedTab*>> members;
     for (const auto& [id, peer] : GetRegistry().windows) {
       if (!peer->SharesTabs() || peer->browser()->GetProfile() != browser_->GetProfile())
         continue;
       auto* peer_strip = peer->browser()->GetTabStripModel();
-      for (int i = 0; i < peer_strip->count(); ++i) {
-        if (!peer->IsSharedTab(i)) {
-          if (peer.get() == this) tabs.Append(DescribeTab(strip, i));
+      for (auto* tab : *peer_strip) {
+        if (!CanShare(tab)) {
+          if (peer.get() == this) tabs.Append(DescribeTab(tab));
           continue;
         }
-        const auto tab_id = TabId(peer_strip->GetTabAtIndex(i));
-        shared_tabs.emplace(tab_id, SharedTab{peer.get(), i});
-        discovered.push_back(tab_id);
+        auto it = shared_tabs.emplace(TabId(tab), SharedTab{peer.get(), tab}).first;
+        discovered.push_back(it);
+        if (const auto group = tab->GetGroup())
+          members[{peer.get(), *group}].push_back(&it->second);
       }
       if (peer.get() != this) {
         auto peer_groups = modal_browser::GroupsSnapshot(peer_strip);
@@ -1119,20 +1138,19 @@ Dict WindowState::Snapshot(const std::vector<int>* changed) {
       found->second.ordered = true;
       return false;
     });
-    for (const auto& id : discovered) {
-      if (!shared_tabs.at(id).ordered) order.push_back(id);
+    for (auto it : discovered) {
+      if (!it->second.ordered) order.push_back(it->first);
     }
     // Keep each native group contiguous in the shared strip, even if it was
     // assembled from tabs that previously sat far apart.
     for (const auto& id : order) {
       auto& shared = shared_tabs.at(id);
       if (shared.appended) continue;
-      auto* owner = shared.owner;
-      auto* owner_strip = owner->browser()->GetTabStripModel();
-      const auto group = owner_strip->GetTabGroupForTab(shared.index);
+      auto* owner = shared.owner.get();
+      const auto group = shared.tab->GetGroup();
       auto append = [&](SharedTab& member) {
         member.appended = true;
-        auto value = owner->DescribeTab(owner_strip, member.index);
+        auto value = owner->DescribeTab(member.tab);
         if (owner != this) value.Set("sharedFrom", WindowId(owner->browser()));
         tabs.Append(std::move(value));
       };
@@ -1140,13 +1158,7 @@ Dict WindowState::Snapshot(const std::vector<int>* changed) {
         append(shared);
         continue;
       }
-      // A native group is contiguous. Walk just this group, in strip order.
-      int first = shared.index;
-      while (first > 0 && owner_strip->GetTabGroupForTab(first - 1) == group) --first;
-      for (int i = first; i < owner_strip->count() && owner_strip->GetTabGroupForTab(i) == group; ++i) {
-        auto member = shared_tabs.find(TabId(owner_strip->GetTabAtIndex(i)));
-        if (member != shared_tabs.end()) append(member->second);
-      }
+      for (auto* member : members.at({owner, *group})) append(*member);
     }
   }
   std::erase_if(media_, [](const auto& watch) { return !watch.second->connected(); });
@@ -1154,8 +1166,7 @@ Dict WindowState::Snapshot(const std::vector<int>* changed) {
   // the whole map would repeat bitmap analysis on every subsequent snapshot.
   if (icon_colors_.size() > static_cast<size_t>(strip->count()) + 256) {
     std::set<std::string> live;
-    for (int i = 0; i < strip->count(); ++i)
-      live.insert(FaviconKey(strip->GetWebContentsAt(i)));
+    for (auto* tab : *strip) live.insert(FaviconKey(tab->GetContents()));
     std::erase_if(icon_colors_, [&](const auto& entry) { return !live.contains(entry.first); });
   }
   // Running downloads and the most recent others; the Library asks for all

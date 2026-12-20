@@ -327,6 +327,47 @@ class StartWindowsTest(MerlinTestCase):
 class SharedTabsTest(MerlinTestCase):
     shell_preferences = {"sharedTabs": "on", "warnBeforeClosingWindow": "off"}
 
+    def test_shared_snapshot_keeps_native_group_order_and_local_pins(self) -> None:
+        browser = self.browser
+
+        def call(method, **args):
+            reply = browser.shell_call(method, args)
+            self.assertTrue(reply.get("ok"), reply)
+
+        pin = browser.snapshot()["activeTabId"]
+        call("tabs.pin", tabId=pin, pinned=True)
+        urls = [self.server.url(f"/doc?shared={i}") for i in range(4)]
+        for url in urls:
+            call("tabs.create", url=url)
+        self.wait(lambda: {t["url"] for t in browser.snapshot()["tabs"]} >= set(urls),
+                  "four shareable pages")
+        ids = {t["url"]: t["id"] for t in browser.snapshot()["tabs"]}
+        call("tabs.group", tabId=ids[urls[0]], groupId=None, title="Research")
+        group = browser.snapshot()["groups"][0]["id"]
+        call("tabs.group", tabId=ids[urls[2]], groupId=group)
+        native = [t["url"] for t in browser.tabs() if t.get("group") == "Research"]
+        self.assertCountEqual(native, [urls[0], urls[2]])
+        self.assertTrue(browser.snapshot()["tabs"][0]["pinned"])
+
+        reply = browser.browserctl("open", url=self.server.url("/doc?owner=two"), where="window")
+        self.assertTrue(reply.get("ok"), reply)
+
+        def remote_snapshot():
+            state = browser.snapshot()
+            remote = [t for t in state["tabs"] if t.get("sharedFrom")]
+            return (state, remote) if len(remote) == len(urls) else None
+
+        state, remote = self.wait(remote_snapshot, "shared pages from the first window")
+        self.assertNotIn(pin, [t["id"] for t in state["tabs"]])
+        self.assertCountEqual([t["url"] for t in remote], urls)
+        self.assertEqual([g["id"] for g in state["groups"]], [group])
+        grouped = [i for i, t in enumerate(state["tabs"]) if t.get("group") == group]
+        self.assertEqual(len(grouped), 2)
+        self.assertEqual(grouped[1], grouped[0] + 1)
+        self.assertEqual([state["tabs"][i]["url"] for i in grouped], native)
+        browser.command("browser close-window")
+        self.wait(lambda: len({t["window"] for t in browser.tabs()}) == 1, "one window")
+
     def test_shared_favicon_lookup_does_not_move_the_live_page(self) -> None:
         browser = self.browser
         page = browser.open("/icon-page?name=shared")
