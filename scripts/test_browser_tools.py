@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -151,6 +152,33 @@ class BrowserRunnerTest(unittest.TestCase):
     def test_upstream_suites_run_without_the_ad_blocker(self):
         args = self.run_runner("BrowserViewTest.*")["args"]
         self.assertIn("--disable-features=MerlinAdblock", args)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "uses the macOS process ledger")
+class ProcessLedgerTest(unittest.TestCase):
+    def test_helpers_belong_to_only_their_own_bundle_and_process_kind(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as cleanup:
+            root = Path(directory).resolve()
+            app = root / "Merlin.app"
+            meter = root / "meter"
+            subprocess.run(["xcrun", "clang", "-O2", "-Wall", "-Wextra", "-Werror",
+                            ROOT / "scripts/final_bench/probe.c", "-o", meter], check=True)
+
+            def sleeper(path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy("/bin/sleep", path)
+                child = cleanup.enter_context(subprocess.Popen([path, "30"]))
+                cleanup.callback(child.terminate)
+                return child.pid
+
+            browser = sleeper(app / "Merlin")
+            crashpad = sleeper(app / "Helpers/chrome_crashpad_handler")
+            other = sleeper(root / "Merlin.app-backup/Merlin")
+            report = json.loads(subprocess.check_output([meter, app, str(browser)]))
+            found = {row["pid"]: row["kind"] for row in report["processes"]}
+            self.assertEqual(found[browser], "browser")
+            self.assertEqual(found[crashpad], "crashpad")
+            self.assertNotIn(other, found)
 
 
 class PairedBenchmarksTest(unittest.TestCase):

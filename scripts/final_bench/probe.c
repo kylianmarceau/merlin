@@ -18,18 +18,32 @@ static int kind_of(pid_t pid, char *out, size_t n) {
   snprintf(out, n, "browser");
   if (sysctl(mib, 3, NULL, &size, NULL, 0) != 0 || size == 0) return 0;
   char *buf = malloc(size);
-  if (sysctl(mib, 3, buf, &size, NULL, 0) != 0) { free(buf); return 0; }
+  if (!buf || sysctl(mib, 3, buf, &size, NULL, 0) != 0 || size <= sizeof(int)) {
+    free(buf);
+    return 0;
+  }
   int argc; memcpy(&argc, buf, sizeof argc);
   char *p = buf + sizeof argc, *end = buf + size;
-  p += strlen(p) + 1;                       // exec path
+  const char *path = p;
+  p = memchr(p, 0, end - p);
+  if (!p) { free(buf); return 0; }
+  p++;
   while (p < end && *p == 0) p++;
-  int plugin = strstr(buf + sizeof argc, "plugin-container") != NULL, gpu = strstr(buf + sizeof argc, "GPU Helper") != NULL;
-  if (gpu) snprintf(out, n, "gpu-process");
+  const char *name = strrchr(path, '/');
+  name = name ? name + 1 : path;
+  int plugin = strstr(path, "plugin-container") != NULL, gpu = strstr(path, "GPU Helper") != NULL;
+  // Crashpad has no --type switch. Count it in the total without adding
+  // its footprint to the main browser process.
+  if (!strcmp(name, "chrome_crashpad_handler") || !strcmp(name, "crashpad_handler"))
+    snprintf(out, n, "crashpad");
+  else if (gpu) snprintf(out, n, "gpu-process");
   else if (plugin) snprintf(out, n, "utility");
   for (int i = 0; i < argc && p < end; i++) {
+    char *next = memchr(p, 0, end - p);
+    if (!next) break;
     if (!strncmp(p, "--type=", 7)) { snprintf(out, n, "%s", p + 7); break; }
     if (plugin && !strcmp(p, "-isForBrowser")) { snprintf(out, n, "renderer"); break; }
-    p += strlen(p) + 1;
+    p = next + 1;
   }
   free(buf);
   return 1;
@@ -55,7 +69,8 @@ int main(int argc, char **argv) {
   size_t bl = strlen(bundle);
   for (int i = 0; i < n; i++) if (!in[i] && bl > 4) {
     char path[PROC_PIDPATHINFO_MAXSIZE];
-    if (proc_pidpath(pids[i], path, sizeof path) > 0 && !strncmp(path, bundle, bl)) in[i] = 1;
+    if (proc_pidpath(pids[i], path, sizeof path) > 0 &&
+        !strncmp(path, bundle, bl) && (path[bl] == '/' || bundle[bl - 1] == '/')) in[i] = 1;
   }
   mach_timebase_info_data_t tb; mach_timebase_info(&tb);
   printf("{\"t\":%.3f,\"processes\":[", (double)clock_gettime_nsec_np(CLOCK_REALTIME) / 1e6);
