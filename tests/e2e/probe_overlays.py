@@ -14,6 +14,22 @@ from probe_runtime import Measurements, now
 
 
 class Overlays(Measurements):
+    def check_colour(self, session, expected):
+        shot = self.m.cdp.call("Page.captureScreenshot", {
+            "format": "png", "clip": {"x": 0, "y": 0, "width": 24, "height": 24, "scale": 1},
+        }, session)
+        pixels = self.m.eval("""(async () => {
+            const image = new Image();
+            image.src = URL;
+            await image.decode();
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.drawImage(image, 0, 0);
+            return Array.from(ctx.getImageData(6, 6, 1, 1).data);
+        })()""".replace("URL", json.dumps("data:image/png;base64," + shot["data"])), session)
+        self.assertEqual(len(pixels), 4)
+        for value, channel in zip(pixels, [*expected, 255]):
+            self.assertAlmostEqual(value, channel, delta=8)
+
     def test_idle_page(self):
         with self.launch():
             self.load(0, False)
@@ -36,20 +52,7 @@ class Overlays(Measurements):
             })()""")
             report(stage="overlay-resume", resume=round(resume, 2), interval=timings(intervals))
             self.assertEqual(len(intervals), 59)
-            shot = self.m.cdp.call("Page.captureScreenshot", {
-                "format": "png", "clip": {"x": 0, "y": 0, "width": 24, "height": 24, "scale": 1},
-            }, self.m.active_session())
-            pixels = self.m.eval("""(async () => {
-                const image = new Image();
-                image.src = URL;
-                await image.decode();
-                const ctx = document.createElement('canvas').getContext('2d');
-                ctx.drawImage(image, 0, 0);
-                return Array.from(ctx.getImageData(6, 6, 1, 1).data);
-            })()""".replace("URL", json.dumps("data:image/png;base64," + shot["data"])))
-            self.assertEqual(len(pixels), 4)
-            for value, expected in zip(pixels, [149, 1, 35, 255]):
-                self.assertAlmostEqual(value, expected, delta=8)
+            self.check_colour(self.m.active_session(), [149, 1, 35])
             self.assertEqual(len(self.server.requests_to("/paper/")), 1)
 
     def test_five_windows(self):
@@ -64,4 +67,23 @@ class Overlays(Measurements):
             self.assertEqual(len({t["window"] for t in self.m.tabs()}), 5)
             report(stage="overlay-windows-live", fcp=timings(paints), **self.memory(2))
             report(stage="overlay-windows-idle", **self.memory(14))
+            self.check_windows()
             self.assertEqual(len(self.server.requests_to("/paper/")), 5)
+
+    def check_windows(self):
+        # Repaint every window after the idle sample. Each must still
+        # show its own document, even after the GPU recycles buffers.
+        pages = {p["url"]: p["targetId"] for p in self.m.cdp.pages()}
+        windows = []
+        for i in range(5):
+            url = self.server.url(f"/paper/{i}", f"loaded{i}.test")
+            session = self.m.cdp.session_for(pages[url])
+            colour = [32 + i * 41, 195 - i * 37, 96]
+            self.m.eval("""(async () => {
+                document.body.style.backgroundColor = 'rgb(RGB)';
+                await new Promise(requestAnimationFrame);
+                await new Promise(requestAnimationFrame);
+            })()""".replace("RGB", ",".join(map(str, colour))), session)
+            windows.append((session, colour))
+        for session, colour in windows:
+            self.check_colour(session, colour)
