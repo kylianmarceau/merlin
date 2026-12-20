@@ -2,10 +2,11 @@
 //! the default browser, and the save panel for a file Chromium then writes.
 
 use block2::RcBlock;
-use objc2::rc::autoreleasepool;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool};
-use objc2::{class, msg_send};
-use objc2_foundation::NSString;
+use objc2::{AnyThread, class, msg_send};
+use objc2_app_kit::NSImage;
+use objc2_foundation::{NSSize, NSString};
 
 #[link(name = "ServiceManagement", kind = "framework")]
 unsafe extern "C" {}
@@ -190,27 +191,25 @@ pub fn icon_style() -> Option<String> {
     })
 }
 
+fn dock_image(path: &str) -> Option<Retained<NSImage>> {
+    let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(path))?;
+    // The bundled icons are 512 pixels square. Give AppKit their size in
+    // points at 2x so it doesn't retain a 1024-pixel upscaled snapshot.
+    // setSize leaves the original bitmap representation intact.
+    image.setSize(NSSize::new(256.0, 256.0));
+    Some(image)
+}
+
 /// Shows the picture at `path` as Merlin's icon in the Dock and the app
 /// switcher, or the bundle's own icon with `None`.
 pub fn set_dock_icon(path: Option<&str>) {
     autoreleasepool(|_| {
-        // SAFETY: The image is made from a file path (nil when it can't be
-        // read, which shows the bundle's icon) and handed to the shared
-        // application, which retains it.
+        let image = path.and_then(dock_image);
+        // SAFETY: The shared application accepts an NSImage or nil (restore
+        // the bundle icon). The image stays alive for the entire call.
         unsafe {
-            let image: *mut AnyObject = match path {
-                Some(path) => {
-                    let path = NSString::from_str(path);
-                    let made: *mut AnyObject = msg_send![class!(NSImage), alloc];
-                    msg_send![made, initWithContentsOfFile: &*path]
-                }
-                None => std::ptr::null_mut(),
-            };
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let () = msg_send![app, setApplicationIconImage: image];
-            if !image.is_null() {
-                let () = msg_send![image, release];
-            }
+            let () = msg_send![app, setApplicationIconImage: image.as_deref()];
         }
     })
 }
@@ -235,4 +234,32 @@ pub fn announce_app_icon(id: &str) {
             let () = msg_send![center, postNotificationName: &*name, object: nothing, userInfo: info, deliverImmediately: true];
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::symbols::draw_image;
+
+    #[test]
+    fn dock_images_keep_the_full_resolution_artwork() {
+        let icons = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/AppIcons");
+        let mut tested = 0;
+        for entry in std::fs::read_dir(icons).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("png") {
+                continue;
+            }
+            autoreleasepool(|_| {
+                let path = path.to_str().unwrap();
+                let original = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(path)).unwrap();
+                let dock = dock_image(path).unwrap();
+                assert_eq!(dock.size(), NSSize::new(256.0, 256.0));
+                let pixels = draw_image(&original, 512, 512, None).unwrap();
+                assert!(pixels == draw_image(&dock, 512, 512, None).unwrap(), "{path}");
+            });
+            tested += 1;
+        }
+        assert!(tested > 0);
+    }
 }
