@@ -627,6 +627,36 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockNativeIdentifiersBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockNativeIdentifiersBrowserTest,
+                       CommittedChildrenUseTheirOwnRuleGeneration) {
+  Rules("news.test##.first");
+  ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early")));
+  ASSERT_TRUE(content::ExecJs(contents(), R"JS(
+    window.addStory = async () => {
+      const frame = document.createElement('iframe');
+      const loaded = new Promise(resolve => frame.onload = resolve);
+      frame.srcdoc = '<!doctype html><div class="first"></div><div class="second"></div>';
+      document.body.appendChild(frame);
+      await loaded;
+      return frame;
+    };
+    window.shown = frame => Array.from(frame.contentDocument.querySelectorAll('div'),
+        el => frame.contentWindow.getComputedStyle(el).display).join(',');
+  )JS"));
+  EXPECT_EQ("none,block", content::EvalJs(contents(), R"JS(
+    (async () => {
+      window.firstStory = await addStory();
+      const sibling = await addStory();
+      firstStory.contentDocument.querySelector('.first').style.setProperty('display', 'block', 'important');
+      return shown(sibling);
+    })()
+  )JS"));
+  Rules("news.test##.second");
+  EXPECT_EQ("block,none", content::EvalJs(contents(), R"JS(
+    (async () => shown(await addStory()))()
+  )JS"));
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockNativeIdentifiersBrowserTest,
                        GenericRulesFollowInsertedAndRenamedElements) {
   Rules(
       "##.sponsor\n##.after-insertion\n###renamed-ad\n##.moved-ad\n##.live-ad\n"

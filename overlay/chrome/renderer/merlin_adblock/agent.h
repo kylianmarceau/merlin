@@ -56,6 +56,7 @@ class Agent : public content::RenderFrameObserver,
                           base::span<const blink::WebString> ids);
   void EnsureHost();
   void InheritInitialConfiguration();
+  void ReuseParentRulesIfIdentical();
   void SetCachePartition();
   void InsertInitialSelectors();
   void InsertSelectors(const std::vector<std::string>& selectors, bool initial);

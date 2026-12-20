@@ -264,9 +264,46 @@ void Agent::DidCreateNewDocument() {
   rules_ = current_ && current_->enabled
                ? std::make_shared<const CosmeticRules>(*current_)
                : nullptr;
+  if (rules_ && rules_->parsed &&
+      (current_->url.IsAboutBlank() || current_->url.IsAboutSrcdoc())) {
+    ReuseParentRulesIfIdentical();
+  }
   injected_ = false;
   helper_installed_ = false;
   SetCachePartition();
+}
+void Agent::ReuseParentRulesIfIdentical() {
+  // Unlike an initial empty document, a committed srcdoc gets its own
+  // browser decision. Keep that decision, including its token, permissions
+  // and cache partition. Only intern an identical immutable rule payload.
+  auto* frame = render_frame()->GetWebFrame();
+  auto* parent = frame->Parent();
+  if (!parent || !parent->IsWebLocalFrame()) {
+    return;
+  }
+  auto origin = frame->GetSecurityOrigin();
+  if (origin.IsNull() || origin.IsOpaque() ||
+      !origin.IsSameOriginWith(parent->GetSecurityOrigin())) {
+    return;
+  }
+  auto* parent_frame =
+      content::RenderFrame::FromWebFrame(parent->ToWebLocalFrame());
+  auto* owner = parent_frame ? Agent::Get(parent_frame) : nullptr;
+  if (!owner || !owner->rules_ || !owner->current_ ||
+      current_->generation != owner->current_->generation ||
+      current_->cache_partition != owner->current_->cache_partition ||
+      current_->scripts_allowed != owner->current_->scripts_allowed ||
+      current_->generichide != owner->current_->generichide) {
+    return;
+  }
+  const auto& other = *owner->rules_;
+  if (rules_->main_script == other.main_script &&
+      rules_->isolated_script == other.isolated_script &&
+      rules_->procedural == other.procedural &&
+      rules_->selectors == other.selectors) {
+    TRACE_EVENT_INSTANT("loading", "MerlinAdblock.ReuseParentRules");
+    rules_ = owner->rules_;
+  }
 }
 void Agent::SetCachePartition() {
   if (!current_ || current_->cache_partition.empty())
