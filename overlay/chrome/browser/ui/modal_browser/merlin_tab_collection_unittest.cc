@@ -11,7 +11,6 @@
 #include "components/tabs/public/fake_tab_interface.h"
 #include "components/tabs/public/tab_collection.h"
 #include "components/tabs/public/unpinned_tab_collection.h"
-#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace {
@@ -22,8 +21,7 @@ TEST(MerlinTabCollectionTest, FlatStripAccess) {
   for (const size_t count : {16u, 160u, 480u}) {
     tabs::UnpinnedTabCollection strip;
     for (size_t i = 0; i < count; ++i) {
-      strip.AddTab(std::make_unique<testing::NiceMock<tabs::FakeTabInterface>>(),
-                   i);
+      strip.AddTab(std::make_unique<tabs::FakeTabInterface>(), i);
     }
     ASSERT_EQ(count, strip.TabCountRecursive());
     const size_t rounds = 240000 / count;
@@ -65,11 +63,12 @@ TEST(MerlinTabCollectionTest, FlatStripAccess) {
     const double adjacent = measure(1);
     const double selected = measure(0);
     const double scattered = measure(197);
-    std::printf("Merlin tabs=%zu visits=%.0f indexed_ns=%.3f walk_ns=%.3f "
-                "adjacent_ns=%.3f selected_ns=%.3f scattered_ns=%.3f\n",
-                count, visits, index_time.InMillisecondsF() * 1e6 / visits,
-                walk_time.InMillisecondsF() * 1e6 / visits, adjacent, selected,
-                scattered);
+    std::printf(
+        "Merlin tabs=%zu visits=%.0f indexed_ns=%.3f walk_ns=%.3f "
+        "adjacent_ns=%.3f selected_ns=%.3f scattered_ns=%.3f\n",
+        count, visits, index_time.InMillisecondsF() * 1e6 / visits,
+        walk_time.InMillisecondsF() * 1e6 / visits, adjacent, selected,
+        scattered);
   }
 }
 
