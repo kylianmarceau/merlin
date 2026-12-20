@@ -22,7 +22,7 @@ class ClosedTabs(Measurements):
         report(stage="cycle-" + name, **row)
 
     def launch_browser(self):
-        return Merlin(self.server, preferences=self.fixed_lists, implicit_start=True, throttle_inactive=True)
+        return Merlin(self.server, **self.local_profile, implicit_start=True, throttle_inactive=True)
 
     def test_return_to_one(self):
         count = int(os.environ.get("MERLIN_CYCLE_TABS", 50))

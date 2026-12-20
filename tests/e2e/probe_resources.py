@@ -83,7 +83,7 @@ class Resources(Measurements):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(Assets()))
             self.m = cleanup.enter_context(contextlib.closing(Merlin(
-                self.server, preferences=self.fixed_lists, throttle_inactive=True)))
+                self.server, **self.local_profile, throttle_inactive=True)))
             self.m.open('/projects', 'workspace.test')
             self.m.eval("applyPanels('script', 5000, 6)")
             time.sleep(2)

@@ -79,6 +79,9 @@ class Measurements(unittest.TestCase):
     # A fresh profile checks for remote list changes after one minute. Keep
     # blocking enabled with the bundled rules in long local workloads.
     fixed_lists = {"merlin": {"adblock": {"updates": False}}}
+    # Long local workloads must not time a fresh profile's first component
+    # installs. Use this only in the throwaway loopback measurement profiles.
+    local_profile = {"preferences": fixed_lists, "extra_args": ["--disable-component-update"]}
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

@@ -60,7 +60,7 @@ class Bulk(Measurements):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(PageServer()))
             self.m = cleanup.enter_context(contextlib.closing(
-                Merlin(self.server, preferences=self.fixed_lists, implicit_start=True, throttle_inactive=True)))
+                Merlin(self.server, **self.local_profile, implicit_start=True, throttle_inactive=True)))
             count = 1
             for target in (16, 160, 480):
                 for _ in range(count, target):
@@ -96,7 +96,7 @@ class Bulk(Measurements):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(PageServer()))
             self.m = cleanup.enter_context(contextlib.closing(
-                Merlin(self.server, preferences=self.fixed_lists, implicit_start=True, throttle_inactive=True)))
+                Merlin(self.server, **self.local_profile, implicit_start=True, throttle_inactive=True)))
             hosts = ("www.site.test", "xn--mnchen-3ya.test", "xn--80ak6aa92e.test", "ftp.site.test")
             for i in range(24):
                 url = self.server.url(f"/doc?item={i}#notes", hosts[i % len(hosts)])
@@ -113,7 +113,7 @@ class Bulk(Measurements):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(PageServer()))
             self.m = cleanup.enter_context(contextlib.closing(
-                Merlin(self.server, preferences=self.fixed_lists, implicit_start=True, throttle_inactive=True)))
+                Merlin(self.server, **self.local_profile, implicit_start=True, throttle_inactive=True)))
             report(stage="strip-start", **self.memory(4))
 
             def strip():

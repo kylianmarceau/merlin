@@ -144,6 +144,11 @@ and 95th percentile in milliseconds. Tab presentation comes from
 Chromium feedback. The page visibility measurement waits for two
 animation frames in the document.
 
+The longer local workloads use the bundled filter lists and skip Chromium
+component downloads in their disposable profiles. A fresh profile can
+otherwise install several components during the idle measurement. Compare
+these numbers separately from profiles that have already received updates.
+
 For idle CPU and wakeups use `probe_workloads.Hidden.test_sites`. It
 leaves the hidden shell's test drawing mode off, takes a 20-second
 settling sample and a separate 30-second quiet sample across 20 static
@@ -189,7 +194,7 @@ Mac with the same fonts, browser zoom and display scale.
 
 The last three commands need the pinned Chromium source tree. The sources
 probe loads four bundles into each of ten separate sites and leaves their
-functions uncalled. It measures footprint and CPU over 38 seconds of idle
+functions uncalled. It measures footprint and CPU over 52 seconds of idle
 time, then checks the byte length of each restored function. Its switch
 time measures page visibility. Its read time includes converting all four
 functions back to UTF-8.

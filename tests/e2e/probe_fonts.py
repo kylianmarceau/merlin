@@ -98,7 +98,7 @@ class FontTables(Measurements):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(Fonts()))
             self.m = cleanup.enter_context(contextlib.closing(Merlin(
-                self.server, preferences=self.fixed_lists, throttle_inactive=True)))
+                self.server, **self.local_profile, throttle_inactive=True)))
             time.sleep(2)
             load, paint = [], []
             count = 10

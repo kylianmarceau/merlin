@@ -116,7 +116,7 @@ class Gallery(Measurements):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(Album()))
             self.m = cleanup.enter_context(contextlib.closing(
-                Merlin(self.server, preferences=self.fixed_lists,
+                Merlin(self.server, **self.local_profile,
                        throttle_inactive=True, shell_preferences={"showBookmarks": "off"})))
             time.sleep(2)
             n = 8

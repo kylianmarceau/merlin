@@ -58,7 +58,7 @@ class Sources(Measurements):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(Scripts()))
             self.m = cleanup.enter_context(contextlib.closing(Merlin(
-                self.server, preferences=self.fixed_lists, throttle_inactive=True)))
+                self.server, **self.local_profile, throttle_inactive=True)))
             time.sleep(2)
             loads, paints = [], []
             for i in range(TABS):
@@ -70,7 +70,7 @@ class Sources(Measurements):
             report(stage="sources-live", n=TABS, source_bytes=sum(self.server.lengths) * TABS,
                    load=timings(loads), paint=timings(paints), **self.memory(4))
             before = self.sample()
-            time.sleep(38)
+            time.sleep(52)
             self.resources("sources-rest", before, self.sample())
             report(stage="sources-idle", n=TABS, **self.memory(0))
             elapsed, read, visible = [], [], []
