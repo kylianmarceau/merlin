@@ -16,6 +16,7 @@ import re
 from statistics import median
 import subprocess
 import sys
+import tempfile
 
 from probe_desktop_memory import STORIES
 
@@ -23,6 +24,22 @@ SUITES = {"JetStream 3.0", "MotionMark 1.3.1", "Speedometer 3.1"}
 PROBES = {"web": "probe_browserbench", "tm": "probe_desktop_memory"}
 WITH_GIF = set(STORIES) | {"TrivialGifPageSharedPageState"}
 STORY_SETS = (set(STORIES), WITH_GIF, WITH_GIF | {"TrivialFullscreenVideoPageSharedPageState"})
+
+
+def identity_from_log(path):
+    with path.open(errors="replace") as stream:
+        header = stream.read(2000)
+    ids = tuple(re.findall(r"^  (?:host|framework): +(.+)$", header, re.MULTILINE))
+    if len(ids) != 2 or any("unknown" in value for value in ids):
+        raise ValueError(f"{path} lacks the host and framework UUIDs")
+    return ids
+
+
+def build_identity(app):
+    from merlin_e2e import macho_uuids
+
+    return (macho_uuids(app / "Contents/MacOS/Merlin"),
+            macho_uuids(app / "Contents/Frameworks/Merlin Framework.framework/Merlin Framework"))
 
 
 def measurements(path, group, settings):
@@ -35,6 +52,8 @@ def measurements(path, group, settings):
         try:
             row = json.loads(line[line.index("{"):])
         except ValueError:
+            continue
+        if not isinstance(row, dict):
             continue
         if group == "web" and "score" in row:
             key, value = row["suite"], row["score"]
@@ -61,9 +80,8 @@ def compare(folder, groups, rounds):
             samples = []
             for side in ("base", "new"):
                 path = folder / f"{side}-{i}-{group}.log"
-                header = path.read_text(errors="replace")[:2000]
-                ids = tuple(re.findall(r"^  (?:host|framework): +(.+)$", header, re.MULTILINE))
-                if len(ids) != 2 or identity.setdefault(side, ids) != ids:
+                ids = identity_from_log(path)
+                if identity.setdefault(side, ids) != ids:
                     raise ValueError(f"{path} missing or changed executable UUIDs")
                 samples.append(measurements(path, group, settings))
             for key, before in samples[0].items():
@@ -85,6 +103,26 @@ def write_report(folder, pairs):
             print(f"{key:38s} {unit:5s}  {a:9.2f}  {b:9.2f}  {b/a - 1:+8.1%}  {wins:>11d}/{len(values)}")
 
 
+def run_measurement(runner, path, group, app, expected, settings):
+    if not path.exists():
+        print(f"Running {PROBES[group]} on {app} ({path})", flush=True, file=sys.stderr)
+        env = dict(os.environ, MERLIN_APP=str(app), MERLIN_E2E_DOMAIN_SUFFIX=f"pair{os.getpid()}")
+        # A stopped run leaves its partial output for diagnosis. Publish the
+        # final name only after validation so a later run can safely resume.
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False,
+                                         prefix=f"{path.name}.partial-") as stream:
+            subprocess.run([runner, "--allow-other-build", PROBES[group]], env=env,
+                           stdout=stream, stderr=subprocess.STDOUT, check=True)
+        result = Path(stream.name)
+    else:
+        result = path
+    if identity_from_log(result) != expected:
+        raise ValueError(f"{result} executable UUIDs do not match {app}")
+    measurements(result, group, settings)
+    if result != path:
+        result.rename(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
@@ -92,6 +130,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--rounds", default=4, type=int)
     parser.add_argument("--only", choices=PROBES)
+    parser.add_argument("--resume", action="store_true", help="reuse checked results in this output directory")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("Choose an even number of rounds to balance order.")
@@ -99,20 +138,21 @@ def main():
     for _, app in builds:
         if not (app / "Contents/MacOS/Merlin").is_file():
             parser.error(f"Missing Merlin executable in {app}")
-    args.output.mkdir(parents=True, exist_ok=False)
+    args.output.mkdir(parents=True, exist_ok=args.resume)
     groups = [args.only] if args.only else list(PROBES)
     settings = {}
+    if "tm" in groups:
+        media = os.environ.get("MERLIN_TELEMETRY_MEDIA", "0")
+        if media not in ("0", "gif", "1"):
+            parser.error("Choose 0, gif or 1 for MERLIN_TELEMETRY_MEDIA.")
+        settings["stories"] = dict(zip(("0", "gif", "1"), STORY_SETS))[media]
+    identity = {side: build_identity(app) for side, app in builds}
     runner = Path(__file__).resolve().parents[2] / "scripts/run_e2e_tests.sh"
     for i in range(1, args.rounds + 1):
         for group in groups:
             for side, app in (builds if i % 2 else builds[::-1]):
                 path = args.output / f"{side}-{i}-{group}.log"
-                print(f"Running {PROBES[group]} on {app} ({path})", flush=True, file=sys.stderr)
-                env = dict(os.environ, MERLIN_APP=str(app), MERLIN_E2E_DOMAIN_SUFFIX=f"pair{os.getpid()}")
-                with path.open("x") as stream:
-                    subprocess.run([runner, "--allow-other-build", PROBES[group]], env=env,
-                                   stdout=stream, stderr=subprocess.STDOUT, check=True)
-                measurements(path, group, settings)
+                run_measurement(runner, path, group, app, identity[side], settings)
     write_report(args.output, compare(args.output, groups, args.rounds))
 
 

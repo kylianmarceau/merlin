@@ -226,6 +226,10 @@ the raw logs and a `paired.csv`. It reports each build's median and how
 many same-round pairs improved. A higher suite score or a lower memory
 reading counts as an improvement. Use `--only web` or `--only tm` to
 run just BrowserBench or Telemetry.
+If a run stops partway through, rerun the same command with `--resume`.
+The driver checks the two binaries and completed results, keeps partial
+logs for diagnosis, and reruns the interrupted group. Use a fresh directory
+if the display, power source, benchmark inputs or builds changed.
 
 ```bash
 MERLIN_TELEMETRY_MEDIA=gif python3 tests/e2e/compare_standard.py \

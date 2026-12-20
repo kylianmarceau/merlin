@@ -153,5 +153,61 @@ class BrowserRunnerTest(unittest.TestCase):
         self.assertIn("--disable-features=MerlinAdblock", args)
 
 
+class PairedBenchmarksTest(unittest.TestCase):
+    def setUp(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "tests/e2e"), *sys.path]):
+            import compare_standard
+        self.bench = compare_standard
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "base-1-web.log"
+        self.ids = ("AA (arm64)", "BB (arm64)")
+        self.header = "  host:      AA (arm64)\n  framework: BB (arm64)\n"
+        self.rows = [json.dumps({"suite": suite, "score": 20, "cadence": None,
+                                 "environment": ["title", 1200, 900, 2, "visible"]})
+                     for suite in sorted(self.bench.SUITES)]
+
+    def run_group(self, ids=None):
+        self.bench.run_measurement("runner", self.path, "web", "app", ids or self.ids, {})
+
+    def test_interruption_leaves_only_a_partial_log_and_resume_checks_build(self):
+        def finish(*args, stdout, **kwargs):
+            stdout.write(self.header + "\n".join(self.rows) + "\nOK\n")
+
+        with mock.patch.object(subprocess, "run") as run:
+            run.side_effect = subprocess.CalledProcessError(1, ["runner"])
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_group()
+            self.assertFalse(self.path.exists())
+            self.assertEqual(len(list(self.path.parent.glob("*.partial-*"))), 1)
+            run.side_effect = finish
+            self.run_group()
+            self.run_group()
+            with self.assertRaises(ValueError):
+                self.run_group(("CC (arm64)", self.ids[1]))
+            self.assertEqual(run.call_count, 2)
+
+    def test_incomplete_duplicate_or_changed_environment_is_rejected(self):
+        for rows in (self.rows[:2], self.rows + self.rows[:1],
+                     [row.replace("visible", "hidden") for row in self.rows]):
+            self.path.write_text(self.header + "\n".join(rows) + "\nOK\n")
+            with self.assertRaises(ValueError):
+                self.run_group()
+        self.path.write_text(self.header + "\n".join(self.rows) + "\nOK\n")
+        settings = {}
+        self.bench.measurements(self.path, "web", settings)
+        self.path.write_text(self.path.read_text().replace("1200", "1210"))
+        with self.assertRaises(ValueError):
+            self.bench.measurements(self.path, "web", settings)
+
+    def test_resume_keeps_the_requested_memory_stories(self):
+        rows = [json.dumps({"stage": "memory.desktop", "story": key, "private_bytes": 2**20})
+                for key in self.bench.STORIES]
+        self.path.write_text(self.header + "\n".join(rows) + "\nOK\n")
+        self.assertTrue(self.bench.measurements(self.path, "tm", {}))
+        with self.assertRaises(ValueError):
+            self.bench.measurements(self.path, "tm", {"stories": self.bench.WITH_GIF})
+
+
 if __name__ == "__main__":
     unittest.main()
