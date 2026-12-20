@@ -125,7 +125,7 @@ several runs. The runner prints build revisions and binary UUIDs.
 export MERLIN_APP="$PWD/shell/target/assembled/Merlin.app"
 export CHROMIUM_SRC="$HOME/chromium/src"
 scripts/run_e2e_tests.sh probe_runtime probe_workloads
-scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames
+scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames probe_strip
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
 ```

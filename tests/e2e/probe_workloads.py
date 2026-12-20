@@ -87,17 +87,6 @@ class Workloads(Measurements):
                 time.sleep(2)
                 yield
 
-    def resources(self, stage, a, b):
-        before, after = [{p["pid"]: p for p in sample["processes"]} for sample in (a, b)]
-        stable = before.keys() & after.keys()
-
-        def delta(name):
-            return sum(after[pid][name] - before[pid][name] for pid in stable)
-
-        report(stage=stage, elapsed_ms=round(b["t"] - a["t"], 2), cpu_ms=round(delta("cpu_ns") / 1e6, 2),
-               cpu_mj=round(delta("energy_nj") / 1e6, 2), wakeups=delta("int_wakeups"),
-               changed_processes=len(before.keys() ^ after.keys()))
-
     def test_background(self):
         with self.workload():
             for i in range(20):

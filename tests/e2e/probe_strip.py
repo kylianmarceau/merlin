@@ -1,0 +1,77 @@
+"""Measure the shell's work to add, select and close tabs in a large window.
+
+Run scripts/run_e2e_tests.sh probe_strip. Trace the browser's own row counts
+and encoded bytes. RPC times end at the command reply, before the next
+frame may have drawn. Keep this separate from tab presentation latency.
+"""
+from __future__ import annotations
+
+import contextlib
+import time
+
+from merlin_e2e import Merlin, PageServer, wait_until
+from probe_efficiency import report, timings
+from probe_runtime import Measurements
+
+
+class Bulk(Measurements):
+    def batch(self, stage, method, ids):
+        cdp = self.m.cdp
+        cdp.events.clear()
+        cdp.call("Tracing.start", {"categories": "-*,browser", "transferMode": "ReportEvents"})
+        try:
+            time.sleep(.2)
+            before = self.sample()
+            durations = []
+            for key in ids:
+                start = time.perf_counter()
+                self.ok(self.m.shell_call(method, {"tabId": key} if key else {}))
+                durations.append((time.perf_counter() - start) * 1000)
+                # Let Chromium flush the change to the shell before the next request.
+                time.sleep(.045)
+            time.sleep(.2)
+            after = self.sample()
+        finally:
+            cdp.call("Tracing.end")
+
+        def collected():
+            cdp.call("Browser.getVersion")
+            return next((e for e in cdp.events if e["method"] == "Tracing.tracingComplete"), None)
+
+        done = wait_until(collected, message="shell delivery trace")
+        self.assertFalse(done["params"].get("dataLossOccurred"))
+        points = [p for e in cdp.events if e["method"] == "Tracing.dataCollected" for p in e["params"]["value"]]
+        snapshots = [p for p in points if p["name"] == "Merlin.Shell.Snapshot" and p["ph"] in ("B", "X")]
+        notifications = [p for p in points if p["name"] == "Merlin.Shell.Notify" and p["ph"] in ("B", "X")]
+        self.assertGreater(len(snapshots), 0)
+        self.assertGreater(len(notifications), 0)
+        self.resources(stage + "-resources", before, after)
+        report(stage=stage, n=len(durations), rpc_ms=timings(durations), snapshots=len(snapshots),
+               rows=sum(s["args"]["rows"] for s in snapshots), bytes=sum(n["args"]["bytes"] for n in notifications),
+               snapshot_ms=round(sum(p.get("dur", 0) for p in snapshots) / 1000, 3), **self.memory(.3))
+
+    def test_tabs(self):
+        with contextlib.ExitStack() as cleanup:
+            self.server = cleanup.enter_context(contextlib.closing(PageServer()))
+            self.m = cleanup.enter_context(contextlib.closing(
+                Merlin(self.server, implicit_start=True, throttle_inactive=True)))
+            report(stage="strip-start", **self.memory(4))
+
+            def strip():
+                return [tab["id"] for tab in self.m.snapshot()["tabs"]]
+
+            initial = strip()
+            self.assertEqual(len(initial), 1)
+            self.batch("strip-add", "tabs.create", [None] * 80)
+            self.assertEqual(len(strip()), 81)
+            self.batch("strip-grow", "tabs.create", [None] * 80)
+            all_ids = strip()
+            self.assertEqual(len(set(all_ids)), 161)
+            self.batch("strip-select", "tabs.activate", all_ids[2::2])
+            self.assertEqual(strip(), all_ids)
+            self.batch("strip-delete", "tabs.close", all_ids[1::2])
+            self.assertEqual(strip(), all_ids[::2])
+            self.batch("strip-close", "tabs.close", all_ids[:1:-2])
+            self.assertEqual(strip(), initial)
+            report(stage="strip-rest", **self.memory(26))
+            self.assertEqual(strip(), initial)
