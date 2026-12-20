@@ -141,6 +141,18 @@
 
 namespace {
 BASE_FEATURE(kMerlinWarmAddressSpare, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMerlinEarlyAddressIntent, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMerlinPrepareFirstWebPreferences, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsUncommittedStart(content::WebContents* contents) {
+  if (!contents || contents->IsBeingDestroyed() || contents->IsLoading() ||
+      contents->GetPrimaryMainFrame()->IsRenderFrameLive()) {
+    return false;
+  }
+  auto* entry = contents->GetController().GetLastCommittedEntry();
+  return entry && entry->IsInitialEntry() &&
+         entry->GetVirtualURL() == GURL("about:blank");
+}
 
 using Dict = base::DictValue;
 using List = base::ListValue;
@@ -1155,16 +1167,31 @@ void WindowState::Suggest(const std::string& query, const std::string& text, boo
         base::BindRepeating(&WindowState::OnSuggestions, base::Unretained(this)));
   }
   auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
-  // A launch straight into Start has no renderer at all. Once the draft
-  // resembles a URL, overlap a single unassigned spare with typing. It
-  // expires after ten seconds even if the user never leaves Start.
-  if (contents && text.size() >= 3 && text.find_first_of("./") != std::string::npos &&
+  // The native Start page has no renderer. The first meaningful draft can
+  // overlap typing with an unassigned spare. No URL is sent to the spare.
+  if (text.size() >= 3 &&
+      (text.find_first_of("./") != std::string::npos ||
+       (base::FeatureList::IsEnabled(kMerlinEarlyAddressIntent) &&
+        text.find_first_not_of(" \t\r\n") != std::string::npos)) &&
       base::FeatureList::IsEnabled(kMerlinWarmAddressSpare) &&
-      !contents->IsLoading() && !contents->GetPrimaryMainFrame()->IsRenderFrameLive()) {
-    auto* entry = contents->GetController().GetLastCommittedEntry();
-    if (entry && entry->IsInitialEntry() && entry->GetVirtualURL() == GURL("about:blank")) {
-      content::SpareRenderProcessHostManager::MaybeWarmupTemporarySpare(
-          browser_->GetProfile(), base::Seconds(10));
+      IsUncommittedStart(contents) &&
+      content::SpareRenderProcessHostManager::Get().GetSpares().empty()) {
+    content::SpareRenderProcessHostManager::MaybeWarmupTemporarySpare(
+        browser_->GetProfile(), base::Seconds(10));
+    if (base::FeatureList::IsEnabled(kMerlinPrepareFirstWebPreferences) &&
+        !content::SpareRenderProcessHostManager::Get().GetSpares().empty()) {
+      // The first render view synchronously consults the hardware and
+      // profile preferences. Use the tab's own cache and invalidations.
+      // Schedule only on creation of a spare, never on every keystroke.
+      content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
+          ->PostTask(FROM_HERE, base::BindOnce(
+              [](base::WeakPtr<content::WebContents> page) {
+                if (IsUncommittedStart(page.get())) {
+                  TRACE_EVENT("browser", "Merlin.PrepareFirstWebPreferences");
+                  page->GetOrCreateWebPreferences();
+                }
+              },
+              contents->GetWeakPtr()));
     }
   }
   suggestions->SetTarget(contents);

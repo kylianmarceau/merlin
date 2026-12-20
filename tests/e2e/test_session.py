@@ -42,9 +42,16 @@ class EmptyLaunchTest(unittest.TestCase):
         self.assertFalse(tab["canGoBack"])
 
     def test_first_cancelled_url_expires_without_a_navigation(self) -> None:
+        self.cancel_first_draft(False)
+
+    def test_cancelled_letters_release_the_temporary_renderer(self) -> None:
+        self.cancel_first_draft(True)
+
+    def cancel_first_draft(self, letters: bool) -> None:
         server = PageServer()
         self.addCleanup(server.close)
-        browser = Merlin(server, implicit_start=True)
+        flags = ["--enable-features=MerlinEarlyAddressIntent,MerlinPrepareFirstWebPreferences"] if letters else []
+        browser = Merlin(server, implicit_start=True, extra_args=flags)
         self.addCleanup(browser.close)
         start = wait_until(lambda: browser.snapshot()["tabs"], message="Start tab")
 
@@ -53,8 +60,8 @@ class EmptyLaunchTest(unittest.TestCase):
                     if p["type"] == "renderer"]
 
         initial = len(renderers())
-        url = server.url("/doc?abandoned", "abandoned.test")
-        reply = browser.shell_call("omnibox.query", {"queryId": "edit", "text": url, "preventInline": True})
+        draft = "abandoned" if letters else server.url("/doc?abandoned", "abandoned.test")
+        reply = browser.shell_call("omnibox.query", {"queryId": "edit", "text": draft, "preventInline": True})
         self.assertTrue(reply["ok"], reply)
         time.sleep(.5)
         self.assertLessEqual(len(renderers()), 1)
