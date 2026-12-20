@@ -525,6 +525,15 @@ class PageServer:
             "/hints": HINTS_HTML,
             "/inner": INNER_SCROLL_HTML,
             "/doc": DOC_HTML,
+            "/edge": """<!doctype html><title>Page edge</title>
+                <meta name="theme-color" content="#ffffff">
+                <style>body { margin: 0; background: #eedd21; padding-top: 40px }</style>
+                <p>Styled just after the first frame</p>
+                <script>
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    document.body.style.background = location.search === '?red' ? '#c42510' : '#183bde';
+                }));
+                </script>""",
             "/viewport": """<!doctype html><title>Viewport</title>
                 <p>First paint</p><script>
                 window.sizes = [];

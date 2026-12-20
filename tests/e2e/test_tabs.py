@@ -201,6 +201,27 @@ class TabsTest(MerlinTestCase):
         self.assertTrue(self.browser.shell_call("tabs.activate", {"tabId": tab_id})["ok"])
         self.assertEqual(self.browser.eval("document.getElementById('t').value"), "note")
 
+    def test_page_edge_follows_the_painted_document_after_fast_switches(self) -> None:
+        m = self.browser
+
+        def edge(red):
+            state = m.snapshot()
+            color = next(t.get("surface") for t in state["tabs"] if t["id"] == state["activeTabId"])
+            if not color:
+                return False
+            r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+            return (r > max(g, b) + 60) if red else (b > max(r, g) + 60)
+
+        m.open("/edge?red")
+        self.wait(lambda: edge(True), "the red header, independent of the white theme-color")
+        self.assertTrue(m.shell_call("tabs.create", {})["ok"])
+        m.open("/edge?blue", "blue.test")
+        for n in (1, 2, 1, 2):
+            self.assertTrue(m.browserctl("focus", tab=n)["ok"])
+        self.wait(lambda: edge(False), "the selected tab's blue header")
+        m.open("/edge?red", "red.test")
+        self.wait(lambda: edge(True), "the replacement document's red header")
+
     def test_ending_a_split_resamples_the_active_page_edge(self) -> None:
         m = self.browser
         url = self.server.url("/doc?edge")

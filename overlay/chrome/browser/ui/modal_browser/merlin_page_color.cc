@@ -9,6 +9,7 @@
 
 #include "base/functional/bind.h"
 #include "base/time/time.h"
+#include "base/trace_event/trace_event.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
@@ -51,14 +52,15 @@ void PageEdgeColor::PageChanged(content::WebContents* contents) {
 }
 
 // static
-void PageEdgeColor::Sample(content::WebContents* contents, base::RepeatingClosure changed) {
-  if (!contents || contents->GetVisibility() != content::Visibility::VISIBLE) return;
+bool PageEdgeColor::Sample(content::WebContents* contents, base::RepeatingClosure changed) {
+  if (!contents || contents->GetVisibility() != content::Visibility::VISIBLE) return false;
   auto* view = contents->GetRenderWidgetHostView();
-  if (!view || !view->IsSurfaceAvailableForCopy()) return;
+  if (!view || !view->IsSurfaceAvailableForCopy()) return false;
   const gfx::Size size = view->GetViewBounds().size();
-  if (size.width() < kColumns || size.height() < kBand) return;
+  if (size.width() < kColumns || size.height() < kBand) return false;
   auto* data = GetOrCreateForWebContents(contents);
-  if (data->reading_) return;
+  if (data->reading_) return false;
+  TRACE_EVENT_INSTANT("browser", "Merlin.Shell.SampleEdge");
   data->reading_ = true;
   // The read describes this document: one that arrives after the page has
   // navigated is dropped, so the next page never takes the last one's colour.
@@ -84,6 +86,7 @@ void PageEdgeColor::Sample(content::WebContents* contents, base::RepeatingClosur
                                self, std::move(changed), std::move(document), read, color));
           },
           data->weak_factory_.GetWeakPtr(), std::move(changed), std::move(document)));
+  return true;
 }
 
 void PageEdgeColor::OnSampled(base::RepeatingClosure changed, std::optional<SkColor> color) {

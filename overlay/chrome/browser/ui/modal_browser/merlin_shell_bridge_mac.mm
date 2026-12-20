@@ -283,8 +283,8 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
         browser_, base::BindRepeating(&WindowState::Changed, base::Unretained(this)));
     content::GetUIThreadTaskRunner({})->PostTask(FROM_HERE, base::BindOnce(
         &WindowState::WatchDownloads, weak_factory_.GetWeakPtr()));
-    // The page's edge colour is read when it may have changed, never on a
-    // timer: a quiet page costs no wakeups (7.7). A sticky header that
+    // The page's edge colour is read only after an event. A quiet page
+    // costs no periodic wakeups (7.7). A sticky header that
     // changes colour as the page scrolls is read once the scroll ends.
     scrolls_.Watch(web_contents());
     theme_.Observe(ui::NativeTheme::GetInstanceForNativeUi());
@@ -365,7 +365,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   void RenderViewReady() override { scrolls_.Watch(web_contents()); }
   // Modal scrolling (j, k, gg, G) runs in the page; its scroll ends later.
   void PageScrolled() { if (matches_page_) edge_after_scroll_.Start(FROM_HERE, base::Milliseconds(600),
-      base::BindOnce(&WindowState::SampleEdge, base::Unretained(this))); }
+      base::BindOnce(&WindowState::SampleEdge, base::Unretained(this), false)); }
   // The system appearance changed: pages that follow it restyle.
   void OnNativeThemeUpdated(ui::NativeTheme*) override { SampleEdgeSoon(); }
   void DocumentOnLoadCompletedInPrimaryMainFrame() override { SampleEdgeSoon(); }
@@ -476,8 +476,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   bool propagate_shared_ = false;
   base::TimeTicks last_delivery_;
   void StopHoldingStartPage();
-  // The active page's top edge colour (see PageEdgeColor): read now, and again
-  // shortly after, once the page has styled itself.
+  // Match the active page's top edge after it has styled itself.
   static bool MatchesPage() {
     NSString* style = [NSUserDefaults.standardUserDefaults stringForKey:@"MerlinShell.toolbarColor"];
     // Absent or unrecognised values default to Match in the shell.
@@ -486,7 +485,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   }
   id __strong defaults_observer_ = nil;
   bool matches_page_ = true;
-  void SampleEdge();
+  void SampleEdge(bool retry_if_unavailable);
   void SampleEdgeSoon();
   void SampleEdgeAfterLayout();
   base::RepeatingTimer tidy_timer_;
@@ -728,22 +727,28 @@ void WindowState::DidStartNavigation(content::NavigationHandle* navigation) {
     if (!page.superview) page.frame = holder.bounds;
   }
 }
-void WindowState::SampleEdge() {
+void WindowState::SampleEdge(bool retry_if_unavailable) {
   if (!matches_page_ || !web_contents() || CommittedStartPage(web_contents())) return;
-  modal_browser::PageEdgeColor::Sample(web_contents(),
+  const bool started = modal_browser::PageEdgeColor::Sample(web_contents(),
       base::BindRepeating(&WindowState::ActiveChanged, weak_factory_.GetWeakPtr()));
+  if (!started && retry_if_unavailable &&
+      web_contents()->GetVisibility() == content::Visibility::VISIBLE) {
+    SampleEdgeAfterLayout();
+  }
 }
 void WindowState::SampleEdgeSoon() {
-  if (!matches_page_ || !web_contents() || CommittedStartPage(web_contents())) return;
-  // Visibility, first paint and load completion often arrive in a burst.
-  // Read once now and once after layout; reset the burst on a new document.
-  if (!edge_soon_.IsRunning()) SampleEdge();
-  SampleEdgeAfterLayout();
+  if (!matches_page_ || !web_contents() || CommittedStartPage(web_contents()) ||
+      edge_soon_.IsRunning()) return;
+  // A copy request on the first frame forces extra compositing before
+  // presentation. Read once after the paint and load events have settled.
+  // Switching away cancels the read, including while cycling through tabs.
+  edge_soon_.Start(FROM_HERE, base::Milliseconds(160),
+      base::BindOnce(&WindowState::SampleEdge, base::Unretained(this), true));
 }
 void WindowState::SampleEdgeAfterLayout() {
   if (!matches_page_) return;
   edge_soon_.Start(FROM_HERE, base::Milliseconds(250),
-      base::BindOnce(&WindowState::SampleEdge, base::Unretained(this)));
+      base::BindOnce(&WindowState::SampleEdge, base::Unretained(this), false));
 }
 void WindowState::DidFinishNavigation(content::NavigationHandle* navigation) {
   if (navigation->IsInPrimaryMainFrame() && !navigation->IsSameDocument() && navigation->HasCommitted()) {
