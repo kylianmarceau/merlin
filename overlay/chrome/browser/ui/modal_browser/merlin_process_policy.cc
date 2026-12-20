@@ -35,6 +35,8 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MerlinNativeIdentifiers",
     // Reuse a parsed selector sheet in compatible same-origin child frames.
     "MerlinReuseSelectorSheets",
+    // Keep an identical tab preview without encoding the same JPEG again.
+    "MerlinReuseTabPreviews",
 };
 
 base::flat_set<std::string> FeatureNames(std::string_view entries) {

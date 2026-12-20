@@ -1,0 +1,263 @@
+diff --git a/chrome/browser/ui/thumbnails/BUILD.gn b/chrome/browser/ui/thumbnails/BUILD.gn
+--- a/chrome/browser/ui/thumbnails/BUILD.gn
++++ b/chrome/browser/ui/thumbnails/BUILD.gn
+@@ -3,6 +3,7 @@
+ # found in the LICENSE file.
+
+ import("//build/config/chromeos/args.gni")
++import("//testing/test.gni")
+
+ if (!is_android) {
+   source_set("thumbnails") {
+@@ -38,11 +39,38 @@
+     deps = [
+       "//chrome/browser/ui/tabs",
+       "//components/tabs:public",
++      "//crypto",
+       "//media/capture/mojom:video_capture_buffer",
+       "//ui/gfx/codec",
+       "//ui/gfx/geometry:geometry_skia",
+       "//ui/native_theme",
+     ]
++  }
++
++  # Standalone coverage for the thumbnail changes without relinking all
++  # of Chrome's unit_tests.
++  if (is_mac) {
++    test("merlin_thumbnail_unittests") {
++      sources = [
++        "thumbnail_image.cc",
++        "thumbnail_image.h",
++        "thumbnail_image_unittest.cc",
++      ]
++      deps = [
++        "//base",
++        "//base/test:run_all_unittests",
++        "//base/test:test_support",
++        "//crypto",
++        "//skia",
++        "//testing/gtest",
++        "//ui/base",
++        "//ui/gfx",
++        "//ui/gfx:test_support",
++        "//ui/gfx/codec",
++        "//ui/gfx/geometry",
++        "//ui/gfx/geometry:geometry_skia",
++      ]
++    }
+   }
+
+   source_set("unit_tests") {
+@@ -64,6 +92,7 @@
+       "//skia",
+       "//testing/gmock",
+       "//testing/gtest",
++      "//ui/base",
+       "//ui/gfx",
+       "//ui/gfx:test_support",
+     ]
+diff --git a/chrome/browser/ui/thumbnails/thumbnail_image.cc b/chrome/browser/ui/thumbnails/thumbnail_image.cc
+--- a/chrome/browser/ui/thumbnails/thumbnail_image.cc
++++ b/chrome/browser/ui/thumbnails/thumbnail_image.cc
+@@ -5,18 +5,67 @@
+ #include "chrome/browser/ui/thumbnails/thumbnail_image.h"
+
+ #include <algorithm>
++#include <array>
+ #include <utility>
+
++#include "base/feature_list.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/task/task_traits.h"
+ #include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
++#include "crypto/hash.h"
+ #include "third_party/perfetto/include/perfetto/tracing/track_event_args.h"
+ #include "third_party/skia/include/core/SkBitmap.h"
+ #include "ui/gfx/codec/jpeg_codec.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/skia_span_util.h"
++
++namespace {
++BASE_FEATURE(kMerlinReuseTabPreviews, base::FEATURE_DISABLED_BY_DEFAULT);
++}  // namespace
++
++struct ThumbnailImage::PreviewKey {
++  SkImageInfo info;
++  std::array<uint8_t, crypto::hash::kSha256Size> pixels;
++  bool operator==(const PreviewKey&) const = default;
++};
++
++struct ThumbnailImage::Encoding {
++  // A missing result means the committed JPEG already describes this bitmap.
++  // An empty vector still means the codec failed, as before.
++  std::optional<std::vector<uint8_t>> data;
++  std::unique_ptr<PreviewKey> key;
++
++  static Encoding Run(SkBitmap bitmap,
++                      std::optional<uint64_t> frame_id,
++                      std::optional<PreviewKey> previous) {
++    Encoding result;
++    // Keep the readback so changes in video, nested frames and compositor
++    // animations are visible. Only compare tightly packed stills, on the
++    // encoder worker. No padding bytes or other tabs enter the comparison.
++    if (!frame_id && !bitmap.drawsNothing() &&
++        bitmap.rowBytes() == bitmap.info().minRowBytes() &&
++        base::FeatureList::IsEnabled(kMerlinReuseTabPreviews)) {
++      TRACE_EVENT0("ui", "Merlin.CompareTabPreview");
++      const auto pixels = gfx::SkPixmapToSpan(bitmap.pixmap());
++      if (!pixels.empty()) {
++        PreviewKey current{bitmap.info(), crypto::hash::Sha256(pixels)};
++        if (previous && *previous == current) {
++          TRACE_EVENT_INSTANT("ui", "Merlin.ReuseTabJPEG");
++          return result;
++        }
++        result.key = std::make_unique<PreviewKey>(std::move(current));
++      }
++    }
++    result.data = CompressBitmap(std::move(bitmap), frame_id);
++    if (result.data->empty()) {
++      result.key.reset();
++    }
++    return result;
++  }
++};
+
+ ThumbnailImage::Subscription::Subscription(
+     scoped_refptr<ThumbnailImage> thumbnail)
+@@ -79,8 +128,8 @@
+       FROM_HERE,
+       {base::TaskPriority::USER_VISIBLE,
+        base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+-      base::BindOnce(&ThumbnailImage::CompressBitmap, std::move(bitmap),
+-                     frame_id),
++      base::BindOnce(&Encoding::Run, std::move(bitmap), frame_id,
++                     preview_key_ ? std::optional(*preview_key_) : std::nullopt),
+       base::BindOnce(&ThumbnailImage::AssignJPEGData,
+                      weak_ptr_factory_.GetWeakPtr(), thumbnail_id_,
+                      base::TimeTicks::Now(), frame_id));
+@@ -99,6 +148,7 @@
+   const bool should_notify = !!data_;
+
+   data_.reset();
++  preview_key_.reset();
+   thumbnail_id_ = base::Token();
+
+   // Notify observers of the new, blank thumbnail.
+@@ -129,7 +179,7 @@
+ void ThumbnailImage::AssignJPEGData(base::Token thumbnail_id,
+                                     base::TimeTicks assign_sk_bitmap_time,
+                                     std::optional<uint64_t> frame_id_for_trace,
+-                                    std::vector<uint8_t> data) {
++                                    Encoding result) {
+   // If the image is stale (a new thumbnail was assigned or the
+   // thumbnail was cleared after AssignSkBitmap), ignore it.
+   if (thumbnail_id != thumbnail_id_) {
+@@ -139,8 +189,15 @@
+     return;
+   }
+
+-  data_ = base::MakeRefCounted<base::RefCountedData<std::vector<uint8_t>>>(
+-      std::move(data));
++  // Only the latest assignment can publish a key. On a hit, keep the same
++  // immutable bytes but still deliver the normal subscriber notifications.
++  if (result.data) {
++    preview_key_ = std::move(result.key);
++    data_ = base::MakeRefCounted<base::RefCountedData<std::vector<uint8_t>>>(
++        std::move(*result.data));
++  } else {
++    DCHECK(data_ && preview_key_);
++  }
+
+   // We select a TRACE_EVENT_* macro based on |frame_id|'s presence.
+   // Since these are scoped traces, the macro invocation must be in the
+diff --git a/chrome/browser/ui/thumbnails/thumbnail_image.h b/chrome/browser/ui/thumbnails/thumbnail_image.h
+--- a/chrome/browser/ui/thumbnails/thumbnail_image.h
++++ b/chrome/browser/ui/thumbnails/thumbnail_image.h
+@@ -178,10 +178,12 @@
+
+   virtual ~ThumbnailImage();
+
++  struct PreviewKey;
++  struct Encoding;
+   void AssignJPEGData(base::Token thumbnail_id,
+                       base::TimeTicks assign_sk_bitmap_time,
+                       std::optional<uint64_t> frame_id_for_trace,
+-                      std::vector<uint8_t> data);
++                      Encoding result);
+   bool ConvertJPEGDataToImageSkiaAndNotifyObservers();
+   void NotifyUncompressedDataObservers(base::Token thumbnail_id,
+                                        gfx::ImageSkia image);
+@@ -205,6 +207,8 @@
+   // |data_| itself can be changed as this does not affect references to
+   // the old data.
+   CompressedThumbnailData data_;
++  // Only for the JPEG currently in data_. No full-size pixel buffer is kept.
++  std::unique_ptr<PreviewKey> preview_key_;
+
+   // A randomly generated ID associated with each image assigned by
+   // AssignSkBitmap().
+diff --git a/chrome/browser/ui/thumbnails/thumbnail_image_unittest.cc b/chrome/browser/ui/thumbnails/thumbnail_image_unittest.cc
+--- a/chrome/browser/ui/thumbnails/thumbnail_image_unittest.cc
++++ b/chrome/browser/ui/thumbnails/thumbnail_image_unittest.cc
+@@ -11,9 +11,11 @@
+ #include "base/functional/callback_helpers.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/run_loop.h"
++#include "base/test/scoped_feature_list.h"
+ #include "base/test/task_environment.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ #include "third_party/skia/include/core/SkBitmap.h"
++#include "ui/base/resource/resource_scale_factor.h"
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/gfx/image/image_unittest_util.h"
+
+@@ -92,6 +94,10 @@
+   }
+
+   bool is_being_observed_ = false;
++  // ImageSkia::MakeThreadSafe needs the supported scales. Standalone
++  // tests do not initialize Chrome's full resource bundle.
++  ui::test::ScopedSetSupportedResourceScaleFactors scales_{
++      {ui::k100Percent, ui::k200Percent}};
+   base::test::TaskEnvironment task_environment_;
+ };
+
+@@ -243,6 +249,35 @@
+   waiter2.Wait();
+   EXPECT_TRUE(waiter1.called());
+   EXPECT_TRUE(waiter2.called());
++}
++
++TEST_F(ThumbnailImageTest, IdenticalStillReusesOnlyTheCommittedPreview) {
++  base::test::ScopedFeatureList features;
++  features.InitFromCommandLine("MerlinReuseTabPreviews", "");
++  auto image = base::MakeRefCounted<ThumbnailImage>(this);
++  auto subscription = image->Subscribe();
++  CallbackWaiter compressed;
++  subscription->SetCompressedImageCallback(
++      base::IgnoreArgs<ThumbnailImage::CompressedThumbnailData>(
++          compressed.callback()));
++  auto assign = [&](SkBitmap bitmap) {
++    compressed.Reset();
++    image->AssignSkBitmap(std::move(bitmap));
++    compressed.Wait();
++    return image->data();
++  };
++
++  auto first = assign(gfx::test::CreateBitmap(20, 40, SK_ColorGREEN));
++  ASSERT_TRUE(first);
++  EXPECT_EQ(first, assign(gfx::test::CreateBitmap(20, 40, SK_ColorGREEN)));
++  // Identical byte strings of different shapes are different pictures.
++  auto wide = assign(gfx::test::CreateBitmap(40, 20, SK_ColorGREEN));
++  EXPECT_NE(first, wide);
++  auto changed = assign(gfx::test::CreateBitmap(40, 20, SK_ColorRED));
++  EXPECT_NE(wide, changed);
++  image->ClearData();
++  EXPECT_FALSE(image->has_data());
++  EXPECT_NE(changed, assign(gfx::test::CreateBitmap(40, 20, SK_ColorRED)));
+ }
+
+ TEST_F(ThumbnailImageTest, CompressedOnlyUntilFirstBitmapRequest) {

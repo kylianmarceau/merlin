@@ -26,6 +26,7 @@ ENABLED_FEATURES = {
     "MerlinLazyVizBuffers",
     "MerlinNativeIdentifiers",
     "MerlinReuseSelectorSheets",
+    "MerlinReuseTabPreviews",
     "MerlinSavedFramePolicy",
     "MerlinWarmAddressSpare",
 }
