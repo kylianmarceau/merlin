@@ -36,8 +36,10 @@ def verify():
         if item is not manifest['resources']:
             minimum = item.get('minimum_rules', 1)
             count = sum(bool(line) and not line.startswith(('!', '['))
-                        for raw in text.splitlines()
+                        for raw in text.split('\n')
                         if (line := raw.strip(' \t\r\n\f\v')))
+            if type(item.get('rule_count')) is not int or count != item['rule_count']:
+                raise ValueError('bundled rule count mismatch: ' + file)
             if type(minimum) is not int or minimum < 0 or count < minimum:
                 raise ValueError('bundled list violates its rule minimum: ' + file)
         if len(data) > 16 * 1024 * 1024:

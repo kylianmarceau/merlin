@@ -1,6 +1,7 @@
 #ifndef CHROME_BROWSER_MERLIN_ADBLOCK_EVALUATOR_H_
 #define CHROME_BROWSER_MERLIN_ADBLOCK_EVALUATOR_H_
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -40,6 +41,8 @@ struct Source {
   std::string revision;
   std::string digest;
   double retrieved_at = 0;
+  // Only for the pinned application snapshot. Downloaded lists can differ.
+  std::optional<size_t> bundled_rule_count = std::nullopt;
 };
 struct Bundle {
   std::vector<Source> sources;

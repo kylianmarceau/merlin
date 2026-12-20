@@ -34,6 +34,7 @@
       "sha256": "8ca9e6821ee4ea3aacf6dc3b53af0bb06365ff9dc8fb5202891a72b5d2879ba6",
       "permissions": 0,
       "license": "GPL-3.0-or-later",
+      "rule_count": 76757,
       "minimum_rules": 1000,
       "expires_hours": 96,
       "retrieved_at": 1793546224.2609684
@@ -48,6 +49,7 @@
       "sha256": "00656b33e2f09dcdb11835c1a511bdb1c2b60a6df43e3ea3765388240296a623",
       "permissions": 0,
       "license": "GPL-3.0-or-later",
+      "rule_count": 56450,
       "minimum_rules": 1000,
       "expires_hours": 96,
       "retrieved_at": 1793546224.6275392
@@ -62,6 +64,7 @@
       "sha256": "118d32ee30089ed3b8cecb30e63eb884bfd138dabd10d51fb3edcc8ef8acdad0",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 6078,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.890136
@@ -76,6 +79,7 @@
       "sha256": "7b0e9de801147e997c6e5be0ba3af3a865a6613fccb9a55f613ac66f4c1e087a",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 1696,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.8907104
@@ -90,6 +94,7 @@
       "sha256": "f8e8dbea4f3f516ff1844528ab48031ffc348f90eca40aef5bfe1c0840000f89",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 2253,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.891015
@@ -104,6 +109,7 @@
       "sha256": "3a752f40c39d24df885922496b4a97d3f8a642e8af21ad8694cb661b19af8e70",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 1942,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.8913836
@@ -118,6 +124,7 @@
       "sha256": "b4455e65cb94f0b4a214cf22e1af1b5239a29e1bef4db9481f907f4aa006108a",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 2415,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.891739
@@ -132,6 +139,7 @@
       "sha256": "00bbcecbfbda9207925731a498057fdd1928f66b0f8904df80fc5dd704ee3bb7",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 2182,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.8921292
@@ -146,6 +154,7 @@
       "sha256": "35c5ce452369c692a6131f3f6c1e23eb51ce52c6d4fe2eef1db62c5df0ea70a0",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 1902,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.892634
@@ -160,6 +169,7 @@
       "sha256": "432e33b2b5de54673cd60ada146cac03949747fd5357c87c2d0717572df9d987",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 1227,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.8929808
@@ -174,6 +184,7 @@
       "sha256": "45e48e17f2e620257c4716efde99328e2d2cccf049ae76ed014c5a47fb8eb10b",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 2852,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.8935525
@@ -188,6 +199,7 @@
       "sha256": "8d9528bcd64849c2a3d2126631b3cd46c9e4ceca1111a4220cc2dfa589884174",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 1330,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.8942528
@@ -202,6 +214,7 @@
       "sha256": "67678f10ff1ca874d13f9878e78f9035bc98dca289b271fea651c181f7e5ab53",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 2574,
       "minimum_rules": 1,
       "expires_hours": 120,
       "retrieved_at": 1793546300.894551
@@ -216,8 +229,9 @@
       "sha256": "fe5585d22e38a78eacfb4f11cb5c2f90f7f3c0c81fd2f93890e311fe79475087",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 515,
       "minimum_rules": 1,
-      "expires_hours": 6,
+      "expires_hours": 8,
       "retrieved_at": 1793546300.8949265
     },
     {
@@ -230,8 +244,9 @@
       "sha256": "3e41e7c216e7c982032c6fd4c856c6fc13fe25ab563ed664838f862c30fb4819",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 1785,
       "minimum_rules": 1,
-      "expires_hours": 120,
+      "expires_hours": 168,
       "retrieved_at": 1793546300.895196
     },
     {
@@ -244,8 +259,9 @@
       "sha256": "26758d49f533218b559207724a3d294d1fa74e36cdce080999bc1b7f96ad552a",
       "permissions": 1,
       "license": "GPL-3.0-or-later",
+      "rule_count": 78,
       "minimum_rules": 1,
-      "expires_hours": 120,
+      "expires_hours": 168,
       "retrieved_at": 1793546300.8955135
     },
     {
@@ -258,8 +274,9 @@
       "sha256": "f2fa61e972136c51b052cf1e832480cbba22adf03c1210eaff5a654b8e0935a1",
       "permissions": 2,
       "license": "MPL-2.0",
+      "rule_count": 81,
       "minimum_rules": 1,
-      "expires_hours": 6,
+      "expires_hours": 48,
       "retrieved_at": 1793546300.895701
     },
     {
@@ -272,6 +289,7 @@
       "sha256": "63a1fdc6aeebbb93b8c15602b6180c85f9aadfddfab200b7c8f4e0cc8ee76159",
       "permissions": 2,
       "license": "MPL-2.0",
+      "rule_count": 0,
       "minimum_rules": 0,
       "expires_hours": 6,
       "retrieved_at": 1793546300.8958888

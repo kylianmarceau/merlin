@@ -23,6 +23,7 @@ bool SaveBundleCache(const Bundle& bundle);
 Bundle IdentifyBundle(Bundle bundle);
 base::FilePath ListsPath(const base::FilePath& engine_path);
 std::string TextDigest(std::string_view text);
+size_t SourceRuleCount(std::string_view text);
 unsigned SourceExpiryHours(std::string_view text, unsigned fallback);
 }  // namespace merlin_adblock
 #endif

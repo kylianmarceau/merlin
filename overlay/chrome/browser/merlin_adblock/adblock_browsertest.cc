@@ -940,6 +940,21 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
+                       BundledMetadataMatchesEveryListBeforeRefresh) {
+  base::ScopedAllowBlockingForTesting allow;
+  auto bundle = LoadBundle({}, {}, service()->Groups(), /*with_engine=*/false);
+  ASSERT_EQ(18u, bundle.sources.size());
+  ASSERT_TRUE(LoadSourceTexts(bundle.sources, {}));
+  for (size_t i = 0; i < bundle.sources.size(); ++i) {
+    const auto& source = bundle.sources[i];
+    SCOPED_TRACE(source.id);
+    ASSERT_TRUE(source.bundled_rule_count.has_value());
+    EXPECT_EQ(SourceRuleCount(source.text), *source.bundled_rule_count);
+    EXPECT_EQ(source.expires_hours, bundle.bundled_sources[i].expires_hours);
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                        ExpiryReadsValidateMetadataAndNeverSupplyEngineBytes) {
   base::ScopedAllowBlockingForTesting allow;
   base::ScopedTempDir directory;
@@ -957,6 +972,7 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
   ASSERT_FALSE(metadata.sources.empty());
   EXPECT_EQ(123456, metadata.sources.front().retrieved_at);
   EXPECT_FALSE(metadata.sources.front().text_loaded);
+  EXPECT_FALSE(metadata.sources.front().bundled_rule_count.has_value());
 
   // An equal-size metadata edit must invalidate even an otherwise matching
   // fingerprint. Restore the mtime to exercise the header digest check.

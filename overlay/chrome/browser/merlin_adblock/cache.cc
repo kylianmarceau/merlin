@@ -181,6 +181,7 @@ std::optional<EngineFile> ReadEngineFile(const base::FilePath& path,
     source.text.clear();
     source.text_loaded = false;
     source.cached_text = true;
+    source.bundled_rule_count.reset();
   }
   if (!header_only)
     RememberHeader(std::string_view(bytes).substr(0, engine_at), info);
@@ -265,6 +266,20 @@ base::FilePath ListsPath(const base::FilePath& engine_path) {
 std::string TextDigest(std::string_view text) {
   return base::ToLowerASCII(
       base::HexEncode(crypto::hash::Sha256(base::as_byte_span(text))));
+}
+
+size_t SourceRuleCount(std::string_view text) {
+  size_t count = 0;
+  while (!text.empty()) {
+    const auto end = text.find('\n');
+    auto line = base::TrimWhitespaceASCII(text.substr(0, end), base::TRIM_ALL);
+    if (!line.empty() && line.front() != '!' && line.front() != '[')
+      ++count;
+    if (end == std::string_view::npos)
+      break;
+    text.remove_prefix(end + 1);
+  }
+  return count;
 }
 
 unsigned SourceExpiryHours(std::string_view text, unsigned fallback) {
@@ -403,6 +418,8 @@ Bundle LoadBundle(base::FilePath read_cache,
     source.update_url = GURL(*url);
     source.expires_hours = data.FindInt("expires_hours").value_or(6);
     source.minimum_rules = data.FindInt("minimum_rules").value_or(1);
+    if (auto count = data.FindInt("rule_count"); count && *count >= 0)
+      source.bundled_rule_count = static_cast<size_t>(*count);
     source.revision =
         data.FindString("revision") ? *data.FindString("revision") : "bundled";
     source.digest = *digest;

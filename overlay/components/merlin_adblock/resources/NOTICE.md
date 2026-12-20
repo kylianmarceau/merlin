@@ -1,8 +1,8 @@
 # Native blocker data
 
 `manifest.json` pins each list, resource source revision, digest, permissions,
-retrieval date, license and HTTPS update endpoint. The text files and JSON are
-the offline release snapshot; they are distributed with the application. Lists
+rule count, expiry, retrieval date, license and HTTPS update endpoint. The
+application includes this offline snapshot of the text files and JSON. Lists
 are independently selectable data. The sources and their notices remain under
 their upstream licenses; Merlin's wrapper does not relicense them.
 

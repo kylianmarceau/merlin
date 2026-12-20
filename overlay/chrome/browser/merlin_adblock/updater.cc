@@ -30,19 +30,6 @@ namespace merlin_adblock {
 namespace {
 constexpr size_t kMaxListBytes =
     network::SimpleURLLoader::kMaxBoundedStringDownloadSize;
-size_t Rules(std::string_view text) {
-  size_t count = 0;
-  while (!text.empty()) {
-    const auto end = text.find('\n');
-    auto line = base::TrimWhitespaceASCII(text.substr(0, end), base::TRIM_ALL);
-    if (!line.empty() && line.front() != '!' && line.front() != '[')
-      ++count;
-    if (end == std::string_view::npos)
-      break;
-    text.remove_prefix(end + 1);
-  }
-  return count;
-}
 std::optional<Source> Validate(Source source, std::string body) {
   if (body.empty() || body.size() > kMaxListBytes || !base::IsStringUTF8(body))
     return std::nullopt;
@@ -50,7 +37,8 @@ std::optional<Source> Validate(Source source, std::string body) {
   if (prefix.find("<!doctype") != std::string::npos ||
       prefix.find("<html") != std::string::npos)
     return std::nullopt;
-  const size_t count = Rules(body), previous = Rules(source.text);
+  const size_t count = SourceRuleCount(body);
+  const size_t previous = SourceRuleCount(source.text);
   if (count < source.minimum_rules ||
       (previous > 20 && (count < previous / 2 || count > previous * 2 + 100)))
     return std::nullopt;
@@ -58,6 +46,7 @@ std::optional<Source> Validate(Source source, std::string body) {
   source.text = std::move(body);
   source.digest = TextDigest(source.text);
   source.cached_text = false;
+  source.bundled_rule_count.reset();
   source.text_loaded = true;
   source.revision = "sha256:" + source.digest;
   source.retrieved_at = base::Time::Now().InSecondsFSinceUnixEpoch();
