@@ -143,6 +143,14 @@ and 95th percentile in milliseconds. Tab presentation comes from
 Chromium feedback. The page visibility measurement waits for two
 animation frames in the document.
 
+For idle CPU and wakeups use `probe_workloads.Hidden.test_sites`. It
+leaves the hidden shell's test drawing mode off, takes a 20-second
+settling sample and a separate 30-second quiet sample across 20 static
+sites. Both use the macOS process ledgers without polling DevTools.
+Compare intervals with no process changes. CPU percent refers to one
+core and the energy estimate covers CPU work only. A visible window's
+display and GPU energy are outside this measurement.
+
 The strip probe separates add, select and close notifications from full
 snapshot requests. The latter read all rows 24 times each with 16, 160
 and 480 native Start tabs, then repeat with a group in the large window.

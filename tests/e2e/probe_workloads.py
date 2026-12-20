@@ -168,7 +168,20 @@ class Hidden(Measurements):
                 time.sleep(.15)
                 if i in (0, 19):
                     report(stage="hidden-live", n=i + 1, **self.memory(4))
+            # Read the kernel ledgers without any DevTools calls during the
+            # two intervals. A hidden shell with the test API off can sleep.
+            processes = self.m.cdp.call("SystemInfo.getProcessInfo")["processInfo"]
+            pid = next(p["id"] for p in processes if p["type"] == "browser")
+            before = self.sample(pid)
             time.sleep(20)
+            self.resources("hidden-settling", before, self.sample(pid))
             self.assertEqual(len(self.m.tabs()), 20)
             self.assertEqual(len(self.server.requests_to("/paper/")), 20)
             report(stage="hidden-rest", n=20, **self.memory(0))
+            time.sleep(22)
+            before = self.sample(pid)
+            time.sleep(30)
+            self.resources("hidden-quiet", before, self.sample(pid))
+            report(stage="hidden-minute", n=20, **self.memory(0))
+            self.assertEqual(len(self.m.tabs()), 20)
+            self.assertEqual(len(self.server.requests_to("/paper/")), 20)
