@@ -83,7 +83,8 @@ class Workloads(Measurements):
     @contextlib.contextmanager
     def workload(self):
         with contextlib.closing(WorkloadServer()) as self.server:
-            with contextlib.closing(Merlin(self.server, throttle_inactive=True)) as self.m:
+            with contextlib.closing(Merlin(
+                self.server, preferences=self.fixed_lists, throttle_inactive=True)) as self.m:
                 time.sleep(2)
                 yield
 
@@ -142,7 +143,8 @@ class Hidden(Measurements):
     @contextlib.contextmanager
     def hidden(self):
         with contextlib.closing(Journal()) as self.server:
-            with contextlib.closing(Merlin(self.server, shell_api=False, throttle_inactive=True)) as self.m:
+            with contextlib.closing(Merlin(
+                self.server, preferences=self.fixed_lists, shell_api=False, throttle_inactive=True)) as self.m:
                 time.sleep(2)
                 yield
 

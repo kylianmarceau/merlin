@@ -106,7 +106,7 @@ class MultiSite(Measurements):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(LocalSites()))
             self.m = cleanup.enter_context(contextlib.closing(
-                Merlin(self.server, implicit_start=True, throttle_inactive=True)))
+                Merlin(self.server, preferences=self.fixed_lists, implicit_start=True, throttle_inactive=True)))
             time.sleep(2)
             sessions, loads, paints = zip(*(self.load_app(i, page, *steps)
                                              for i, (page, steps) in enumerate(PAGES)))

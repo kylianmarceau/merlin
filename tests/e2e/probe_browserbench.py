@@ -68,7 +68,7 @@ class BrowserBench(Measurements):
             # paint, after suites have already started measuring.
             browser = cleanup.enter_context(contextlib.closing(
                 Merlin(fixtures, shell_preferences={"showBookmarks": "off"},
-                       preferences={"merlin": {"adblock": {"updates": False}}},
+                       preferences=self.fixed_lists,
                        extra_args=["--disable-background-networking", "--disable-component-update"])))
             self.m = browser
             settings = browser.shell_call("settings.get")["result"]["adblock"]

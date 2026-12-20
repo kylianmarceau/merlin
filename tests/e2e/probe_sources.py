@@ -57,7 +57,8 @@ class Sources(Measurements):
     def test_sources(self):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(Scripts()))
-            self.m = cleanup.enter_context(contextlib.closing(Merlin(self.server, throttle_inactive=True)))
+            self.m = cleanup.enter_context(contextlib.closing(Merlin(
+                self.server, preferences=self.fixed_lists, throttle_inactive=True)))
             time.sleep(2)
             loads, paints = [], []
             for i in range(TABS):

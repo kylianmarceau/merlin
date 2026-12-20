@@ -58,7 +58,7 @@ class History(Measurements):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(HistoryServer()))
             self.m = cleanup.enter_context(contextlib.closing(
-                Merlin(self.server, implicit_start=True, throttle_inactive=True)))
+                Merlin(self.server, preferences=self.fixed_lists, implicit_start=True, throttle_inactive=True)))
             time.sleep(2)
             for i in range(TABS):
                 for j in range(DEPTH):

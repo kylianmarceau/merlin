@@ -76,6 +76,10 @@ class Journal(PageServer):
 
 
 class Measurements(unittest.TestCase):
+    # A fresh profile checks for remote list changes after one minute. Keep
+    # blocking enabled with the bundled rules in long local workloads.
+    fixed_lists = {"merlin": {"adblock": {"updates": False}}}
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
