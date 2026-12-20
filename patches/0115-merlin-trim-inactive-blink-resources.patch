@@ -1,0 +1,247 @@
+diff --git a/third_party/blink/renderer/platform/loader/fetch/memory_cache.h b/third_party/blink/renderer/platform/loader/fetch/memory_cache.h
+--- a/third_party/blink/renderer/platform/loader/fetch/memory_cache.h
++++ b/third_party/blink/renderer/platform/loader/fetch/memory_cache.h
+@@ -40,6 +40,7 @@
+ #include "third_party/blink/renderer/platform/loader/fetch/resource.h"
+ #include "third_party/blink/renderer/platform/platform_export.h"
+ #include "third_party/blink/renderer/platform/scheduler/public/thread.h"
++#include "third_party/blink/renderer/platform/timer.h"
+ #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_hash.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+@@ -84,6 +85,7 @@
+   // Return the memory cache.
+   // TODO(crbug.com/1127971): This should be per AgentCluster.
+   static MemoryCache* Get();
++  static void SetRendererBackgrounded(bool backgrounded);
+
+   void Trace(Visitor*) const override;
+
+@@ -203,6 +205,8 @@
+   void PruneTieredStrongReferences();
+
+   void PruneStrongReferences();
++  void PruneInactiveResources(TimerBase*);
++  size_t ApplyInactiveBudget(size_t limit);
+   void RemoveFromLRU(Resource* resource);
+   void UpdateCacheSize(Resource* resource, size_t old_size, size_t new_size);
+   void AddOrTouchDataURIStrongReference(Resource*);
+@@ -236,6 +240,7 @@
+   // This is the size of the LRU alone. The tiered and data-URI caches
+   // have separate accounting. A resource need not be in resource_maps_.
+   size_t strong_references_total_bytes_ = 0;
++  HeapTaskRunnerTimer<MemoryCache> inactive_resource_timer_;
+
+   HeapVector<Member<Resource>> tiered_strong_references_;
+
+@@ -255,6 +260,7 @@
+   FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest, ResourceTimeout);
+   FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest, LRU);
+   FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest, LRUAccounting);
++  FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest, InactiveBudget);
+   FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest,
+                            ClearStrongReferences);
+   FRIEND_TEST_ALL_PREFIXES(MemoryCacheStrongReferenceTest,
+diff --git a/third_party/blink/renderer/platform/loader/fetch/memory_cache.cc b/third_party/blink/renderer/platform/loader/fetch/memory_cache.cc
+--- a/third_party/blink/renderer/platform/loader/fetch/memory_cache.cc
++++ b/third_party/blink/renderer/platform/loader/fetch/memory_cache.cc
+@@ -135,6 +135,14 @@
+
+ static Persistent<MemoryCache>* g_memory_cache;
+
++namespace {
++BASE_FEATURE(kMerlinInactiveResourceBudget, base::FEATURE_DISABLED_BY_DEFAULT);
++constexpr auto kResourceGracePeriod = base::Seconds(12);
++// Main thread only. Record the deadline even when a background renderer
++// hasn't created its cache yet. No cache allocation for an idle spare.
++base::TimeTicks g_inactive_budget_deadline;
++}  // namespace
++
+ static constexpr base::TimeDelta kDefaultStrongReferencePruneDelay =
+ #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+     base::Minutes(60);
+@@ -194,6 +202,9 @@
+           MemoryConsumerRegistration::CheckUnregister::kDisabled),
+       strong_references_max_size_(
+           features::kMemoryCacheStrongReferenceTotalSizeThresholdParam.Get()),
++      inactive_resource_timer_(task_runner,
++                               this,
++                               &MemoryCache::PruneInactiveResources),
+       strong_references_prune_duration_(kDefaultStrongReferencePruneDelay),
+       task_runner_(std::move(task_runner)) {
+   MemoryCacheDumpProvider::Instance()->SetMemoryCache(this);
+@@ -205,6 +216,7 @@
+ void MemoryCache::Trace(Visitor* visitor) const {
+   visitor->Trace(resource_maps_);
+   visitor->Trace(strong_references_);
++  visitor->Trace(inactive_resource_timer_);
+   visitor->Trace(tiered_strong_references_);
+   visitor->Trace(data_uri_strong_references_);
+   MemoryCacheDumpClient::Trace(visitor);
+@@ -723,6 +735,57 @@
+   strong_references_.erase(it);
+ }
+
++void MemoryCache::SetRendererBackgrounded(bool backgrounded) {
++  DCHECK(IsMainThread());
++  const bool was_backgrounded = !g_inactive_budget_deadline.is_null();
++  if (backgrounded == was_backgrounded ||
++      !base::FeatureList::IsEnabled(kMerlinInactiveResourceBudget)) {
++    return;
++  }
++  g_inactive_budget_deadline =
++      backgrounded ? base::TimeTicks::Now() + kResourceGracePeriod
++                   : base::TimeTicks();
++  if (!g_memory_cache) {
++    return;
++  }
++  auto* cache = g_memory_cache->Get();
++  if (!backgrounded) {
++    cache->inactive_resource_timer_.Stop();
++  } else if (cache->strong_references_total_bytes_ > 0) {
++    cache->ApplyInactiveBudget(cache->strong_references_max_size_);
++  }
++}
++
++size_t MemoryCache::ApplyInactiveBudget(size_t limit) {
++  if (g_inactive_budget_deadline.is_null() ||
++      memory_limit() >= base::MemoryLimit::Default()) {
++    return limit;
++  }
++  // With Memory Saver, preserve a recent working set of 24, 16 or 8 MiB
++  // (conservative, balanced or aggressive). Only drop the cache's extra
++  // references. Live documents and the HTTP cache still own their data.
++  constexpr size_t kBackgroundBase = 32 * 1024 * 1024;
++  const size_t budget = std::min(limit, memory_limit().Scale(kBackgroundBase));
++  if (strong_references_total_bytes_ <= budget) {
++    return limit;
++  }
++  const auto remaining = g_inactive_budget_deadline - base::TimeTicks::Now();
++  if (!remaining.is_positive()) {
++    TRACE_EVENT_INSTANT("blink", "Merlin.InactiveResourceBudget", "held_bytes",
++                        strong_references_total_bytes_, "budget_bytes", budget);
++    return budget;
++  }
++  // Never wake up for a small cache or a quick return to the tab.
++  if (!inactive_resource_timer_.IsActive()) {
++    inactive_resource_timer_.StartOneShot(remaining, FROM_HERE);
++  }
++  return limit;
++}
++
++void MemoryCache::PruneInactiveResources(TimerBase*) {
++  PruneStrongReferences();
++}
++
+ void MemoryCache::PruneStrongReferences() {
+   if (base::FeatureList::IsEnabled(features::kMemoryCacheIntelligentPruning)) {
+     PruneTieredStrongReferences();
+@@ -732,7 +795,7 @@
+   SCOPED_UMA_HISTOGRAM_TIMER("MemoryCache.PruneStrongReferences.Time");
+
+   DCHECK(base::FeatureList::IsEnabled(features::kMemoryCacheStrongReference));
+-  const size_t max_threshold = strong_references_max_size_;
++  const size_t max_threshold = ApplyInactiveBudget(strong_references_max_size_);
+
+   // Pruning runs on every insertion, touch and resize. Keep the full
+   // consistency walk in debug builds so loading N resources takes O(N)
+@@ -841,6 +904,7 @@
+ }
+
+ void MemoryCache::ClearStrongReferences() {
++  inactive_resource_timer_.Stop();
+   strong_references_.clear();
+   strong_references_total_bytes_ = 0;
+   tiered_strong_references_.clear();
+diff --git a/third_party/blink/renderer/platform/loader/fetch/memory_cache_test.cc b/third_party/blink/renderer/platform/loader/fetch/memory_cache_test.cc
+--- a/third_party/blink/renderer/platform/loader/fetch/memory_cache_test.cc
++++ b/third_party/blink/renderer/platform/loader/fetch/memory_cache_test.cc
+@@ -425,6 +425,63 @@
+   EXPECT_EQ(cache->GetStrongReferencesTotalSize(), 0u);
+ }
+
++TEST_F(MemoryCacheStrongReferenceTest, InactiveBudget) {
++  base::test::ScopedFeatureList feature_list;
++  feature_list.InitFromCommandLine(
++      "MerlinInactiveResourceBudget,StatefulMemoryPressure", "");
++  MemoryCache* cache = MemoryCache::Get();
++  auto* a =
++      MakeGarbageCollected<FakeResource>("http://test/a", ResourceType::kRaw);
++  auto* b =
++      MakeGarbageCollected<FakeResource>("http://test/b", ResourceType::kRaw);
++  // Only the reported sizes are large. No large allocations in this test.
++  a->FakeDecodedSize(9 * 1024 * 1024);
++  b->FakeDecodedSize(9 * 1024 * 1024);
++  cache->strong_references_max_size_ = 100 * 1024 * 1024;
++  cache->Add(a);
++  cache->Add(b);
++  cache->SaveStrongReference(a);
++  cache->SaveStrongReference(b);
++  cache->SetRendererBackgrounded(true);
++  EXPECT_FALSE(cache->inactive_resource_timer_.IsActive());
++  cache->SetRendererBackgrounded(false);
++
++  test_memory_consumer_registry_.NotifyUpdateMemoryLimitAsync(
++      base::MemoryLimit::FromPercent(50), task_environment_.QuitClosure());
++  task_environment_.RunUntilQuit();
++  cache->SetRendererBackgrounded(true);
++  EXPECT_TRUE(cache->inactive_resource_timer_.IsActive());
++  task_environment_.FastForwardBy(base::Seconds(10));
++  cache->SetRendererBackgrounded(false);
++  EXPECT_FALSE(cache->inactive_resource_timer_.IsActive());
++  task_environment_.FastForwardBy(base::Seconds(8));
++  EXPECT_EQ(cache->strong_references_.size(), 2u);
++
++  cache->SetRendererBackgrounded(true);
++  task_environment_.FastForwardBy(base::Seconds(13));
++  EXPECT_TRUE(cache->Contains(a));
++  EXPECT_FALSE(cache->HasStrongReferenceForTesting(a));
++  EXPECT_TRUE(cache->HasStrongReferenceForTesting(b));
++  cache->SaveStrongReference(a);
++  EXPECT_TRUE(cache->HasStrongReferenceForTesting(a));
++  EXPECT_FALSE(cache->HasStrongReferenceForTesting(b));
++  cache->SetRendererBackgrounded(false);
++  cache->SaveStrongReference(b);
++  EXPECT_EQ(cache->strong_references_.size(), 2u);
++
++  // A small cache should stay asleep until it actually needs a smaller
++  // budget. Clearing it also cancels a pending callback.
++  cache->ClearStrongReferences();
++  cache->SetRendererBackgrounded(true);
++  cache->SaveStrongReference(a);
++  EXPECT_FALSE(cache->inactive_resource_timer_.IsActive());
++  cache->SaveStrongReference(b);
++  EXPECT_TRUE(cache->inactive_resource_timer_.IsActive());
++  cache->ClearStrongReferences();
++  EXPECT_FALSE(cache->inactive_resource_timer_.IsActive());
++  cache->SetRendererBackgrounded(false);
++}
++
+ TEST_F(MemoryCacheStrongReferenceTest, ClearStrongReferences) {
+   const KURL kURL("http://test/resource1");
+   Member<FakeResource> resource =
+diff --git a/third_party/blink/renderer/controller/blink_initializer.cc b/third_party/blink/renderer/controller/blink_initializer.cc
+--- a/third_party/blink/renderer/controller/blink_initializer.cc
++++ b/third_party/blink/renderer/controller/blink_initializer.cc
+@@ -65,6 +65,7 @@
+ #include "third_party/blink/renderer/platform/bindings/v8_per_isolate_data.h"
+ #include "third_party/blink/renderer/platform/disk_data_allocator.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
++#include "third_party/blink/renderer/platform/loader/fetch/memory_cache.h"
+ #include "third_party/blink/renderer/platform/scheduler/public/main_thread.h"
+ #include "third_party/blink/renderer/platform/wtf/allocator/partitions.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+@@ -367,11 +368,13 @@
+ // Function defined in third_party/blink/public/web/blink.h.
+ void OnProcessForegrounded() {
+   Partitions::AdjustPartitionsForForeground();
++  MemoryCache::SetRendererBackgrounded(false);
+ }
+
+ // Function defined in third_party/blink/public/web/blink.h.
+ void OnProcessBackgrounded() {
+   Partitions::AdjustPartitionsForBackground();
++  MemoryCache::SetRendererBackgrounded(true);
+ }
+
+ }  // namespace blink

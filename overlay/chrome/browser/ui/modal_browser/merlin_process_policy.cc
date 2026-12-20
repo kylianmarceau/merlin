@@ -21,6 +21,8 @@ namespace {
 constexpr const char* kMerlinEnabledFeatures[] = {
     // Tie cache budgets to the user's live Memory Saver setting.
     "MemorySaverMemoryCoordinatorPolicy",
+    // Limit unused scripts, stylesheets and fonts after a background grace period.
+    "MerlinInactiveResourceBudget",
     // Wait until Viz actually needs a composited primary plane on macOS.
     "MerlinLazyVizBuffers",
     // Reclaim older hidden surfaces under Memory Saver.
