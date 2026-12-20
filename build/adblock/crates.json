@@ -3,6 +3,10 @@
     "name": "adblock",
     "version": "0.13.3",
     "sha256": "f44b96a666a23c12acad7c688bfe8638a7094e7eabe765b09a6864ab991c676d",
+    "gnrt_patched_sources": {
+      "src/engine.rs": "4470d21c32dc930d9c570e722b587257a2c163347c0829242247d7d7107a8c28",
+      "src/flatbuffers/unsafe_tools.rs": "092d5443aaa2516331594da69621ab30ce634f4301d8d2470bb2ba44a9bebbba"
+    },
     "rust_sources": {
       "src/blocker.rs": "fdcf2ce644e367e893eed336544a07a24a75db5283ac58b2946388a56b53bdb5",
       "src/content_blocking.rs": "48678160aea11647320bae3d9dff4bf9e33843128c2489cd05ffdf21055960a0",

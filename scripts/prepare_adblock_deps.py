@@ -32,10 +32,16 @@ def verify_crates(src, release):
             parts = version.split('.')
             epoch = 'v' + (parts[0] if parts[0] != '0' else '_'.join(parts[:2]))
             vendor = src / 'third_party/rust/chromium_crates_io/vendor' / f'{name}-{epoch}'
-            expected = entry.get('gnrt_placeholder', entry['rust_sources'])
+            # gnrt applies Chromium's checked-in patches after extracting the
+            # pinned archive. Pin the resulting source digests as well.
+            expected = entry.get('gnrt_placeholder', entry['rust_sources']).copy()
+            patched = entry.get('gnrt_patched_sources', {})
+            if not patched.keys() <= expected.keys():
+                raise SystemExit(f'Unknown patched Rust source for {name}')
+            expected.update(patched)
             for file, digest in expected.items():
                 if hashlib.sha256((vendor / file).read_bytes()).hexdigest() != digest:
-                    raise SystemExit(f'Vendored Rust source differs from audited archive: {name}/{file}')
+                    raise SystemExit(f'Vendored Rust source differs from audited version: {name}/{file}')
     print(f'Verified {len(entries)} pinned crate archives and their Rust sources')
 
 

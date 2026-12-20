@@ -1,0 +1,100 @@
+diff --git a/third_party/rust/chromium_crates_io/patches/adblock-v0_13/0001-borrow-verified-static-tables.patch b/third_party/rust/chromium_crates_io/patches/adblock-v0_13/0001-borrow-verified-static-tables.patch
+new file mode 100644
+--- /dev/null
++++ b/third_party/rust/chromium_crates_io/patches/adblock-v0_13/0001-borrow-verified-static-tables.patch
+@@ -0,0 +1,95 @@
++diff --git a/third_party/rust/chromium_crates_io/vendor/adblock-v0_13/src/engine.rs b/third_party/rust/chromium_crates_io/vendor/adblock-v0_13/src/engine.rs
++--- a/third_party/rust/chromium_crates_io/vendor/adblock-v0_13/src/engine.rs
+++++ b/third_party/rust/chromium_crates_io/vendor/adblock-v0_13/src/engine.rs
++@@ -444,12 +444,27 @@
++     /// no guarantee that later versions of the format will be deserializable across minor versions
++     /// of adblock-rust; the format is provided only as a caching optimization.
++     pub fn deserialize(&mut self, serialized: &[u8]) -> Result<(), DeserializationError> {
++-        let current_tags = self.blocker.tags_enabled();
++-
++         let data = deserialize_dat_file(serialized)?;
++         let memory = VerifiedFlatbufferMemory::from_raw(data)
++             .map_err(DeserializationError::FlatBufferParsingError)?;
++-
+++        self.install_memory(memory);
+++        Ok(())
+++    }
+++
+++    /// Like `deserialize`, but aligned, immutable program data can be borrowed.
+++    pub fn deserialize_static(
+++        &mut self,
+++        serialized: &'static [u8],
+++    ) -> Result<(), DeserializationError> {
+++        let data = deserialize_dat_file(serialized)?;
+++        let memory = VerifiedFlatbufferMemory::from_static(data)
+++            .map_err(DeserializationError::FlatBufferParsingError)?;
+++        self.install_memory(memory);
+++        Ok(())
+++    }
+++
+++    fn install_memory(&mut self, memory: VerifiedFlatbufferMemory) {
+++        let current_tags = self.blocker.tags_enabled();
++         let context = FilterDataContext::new(memory);
++         self.filter_data_context = context;
++         self.blocker =
++@@ -459,7 +474,6 @@
++         self.cosmetic_cache = CosmeticFilterCache::from_context(FilterDataContextRef::clone(
++             &self.filter_data_context,
++         ));
++-        Ok(())
++     }
++ }
++
++diff --git a/third_party/rust/chromium_crates_io/vendor/adblock-v0_13/src/flatbuffers/unsafe_tools.rs b/third_party/rust/chromium_crates_io/vendor/adblock-v0_13/src/flatbuffers/unsafe_tools.rs
++--- a/third_party/rust/chromium_crates_io/vendor/adblock-v0_13/src/flatbuffers/unsafe_tools.rs
+++++ b/third_party/rust/chromium_crates_io/vendor/adblock-v0_13/src/flatbuffers/unsafe_tools.rs
++@@ -40,7 +40,7 @@
++ //    This is necessary for fb_vector_to_slice.
++ pub(crate) struct VerifiedFlatbufferMemory {
++     // The buffer containing the flatbuffer data.
++-    raw_data: Vec<u8>,
+++    raw_data: std::borrow::Cow<'static, [u8]>,
++
++     // The offset of the data in the buffer.
++     // Must be aligned to MIN_ALIGNMENT bytes.
++@@ -49,12 +49,27 @@
++
++ impl VerifiedFlatbufferMemory {
++     pub(crate) fn from_raw(data: &[u8]) -> Result<Self, flatbuffers::InvalidFlatbuffer> {
++-        let memory = Self::from_slice(data);
+++        Self::from_slice(data).verify()
+++    }
++
++-        // Verify that the data is a valid flatbuffer.
++-        let _ = fb::root_as_engine(memory.data())?;
+++    pub(crate) fn from_static(
+++        data: &'static [u8],
+++    ) -> Result<Self, flatbuffers::InvalidFlatbuffer> {
+++        // Borrow only immutable bytes embedded in the binary. The existing
+++        // copy path supplies the required alignment for all other inputs.
+++        if !(data.as_ptr() as usize).is_multiple_of(MIN_ALIGNMENT) {
+++            return Self::from_raw(data);
+++        }
+++        Self {
+++            raw_data: std::borrow::Cow::Borrowed(data),
+++            start: 0,
+++        }
+++        .verify()
+++    }
++
++-        Ok(memory)
+++    fn verify(self) -> Result<Self, flatbuffers::InvalidFlatbuffer> {
+++        let _ = fb::root_as_engine(self.data())?;
+++        Ok(self)
++     }
++
++     // Creates a new VerifiedFlatbufferMemory from a builder.
++@@ -82,7 +97,7 @@
++         assert!((vec.as_ptr() as usize + start).is_multiple_of(MIN_ALIGNMENT));
++
++         let memory = Self {
++-            raw_data: vec,
+++            raw_data: std::borrow::Cow::Owned(vec),
++             start,
++         };
++         assert!((memory.data().as_ptr() as usize).is_multiple_of(MIN_ALIGNMENT));
