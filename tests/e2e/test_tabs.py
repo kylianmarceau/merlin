@@ -40,6 +40,29 @@ class TabsTest(MerlinTestCase):
         self.assertEqual((tab["id"], tab["url"]), (starts[0]["id"], url))
         self.assertFalse(tab["canGoBack"])
 
+    def test_cancelled_address_drafts_leave_start_tabs_rendererless(self) -> None:
+        def renderers():
+            return sum(p["type"] == "renderer" for p in
+                       self.browser.cdp.call("SystemInfo.getProcessInfo")["processInfo"])
+
+        before = renderers()
+        for i in range(8):
+            self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
+            url = self.server.url(f"/doc?draft{i}", f"draft{i}.test")
+            reply = self.browser.shell_call("omnibox.query", {
+                "queryId": f"draft{i}", "text": url, "preventInline": True,
+            })
+            self.assertTrue(reply["ok"], reply)
+            self.assertTrue(self.browser.shell_call("omnibox.stop")["ok"])
+        self.wait(lambda: len(self.browser.tabs()) == 9, "draft tabs")
+        for i, tab in enumerate(self.browser.snapshot()["tabs"][1:]):
+            self.assertTrue(tab["start"])
+            self.assertFalse(tab["canGoBack"])
+            self.assertFalse(tab["loading"])
+            self.assertFalse(self.server.requested(f"/doc?draft{i}"))
+        # One unassigned Chromium spare can appear at any time.
+        self.assertLessEqual(renderers(), before + 1)
+
     def test_address_draft_on_start_does_not_commit_a_navigation(self) -> None:
         self.assertTrue(self.browser.shell_call("tabs.create")["ok"])
         start = self.browser.snapshot()["tabs"][-1]

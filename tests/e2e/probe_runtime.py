@@ -263,6 +263,25 @@ class Runtime(unittest.TestCase):
                 report(stage="presentation", n=count, successes=successes, saved=hits,
                        ms=timings(samples), samples=samples)
 
+    def test_drafts(self):
+        # Load a real page, then abandon URLs without navigating. Keep
+        # the tabs open to distinguish retained processes from launch spikes.
+        with self.launch():
+            self.load(0, False)
+            report(stage="drafts", n=0, **self.memory())
+            for i in range(1, 11):
+                self.ok(self.m.shell_call("tabs.create", {}))
+                time.sleep(.25)
+                for text in ("", "fo", "foo.test", "foo.test/path", ""):
+                    self.ok(self.m.shell_call("omnibox.query", {
+                        "queryId": f"draft{i}", "text": text, "preventInline": True,
+                    }))
+                    time.sleep(.1)
+                self.ok(self.m.shell_call("omnibox.stop", {}))
+                if i in (1, 5, 10):
+                    report(stage="drafts", n=i, **self.memory(1))
+            report(stage="drafts-settled", n=10, **self.memory(8))
+
     def test_enter(self):
         # The direct navigation probe bypasses the suggestion pipeline. Exercise
         # the ordinary shell query and Enter path separately, after warming up.

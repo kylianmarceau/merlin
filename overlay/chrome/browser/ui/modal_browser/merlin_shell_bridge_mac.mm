@@ -122,7 +122,6 @@
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/render_widget_host_view.h"
@@ -1098,17 +1097,8 @@ void WindowState::Suggest(const std::string& query, const std::string& text, boo
         base::BindRepeating(&WindowState::OnSuggestions, base::Unretained(this)));
   }
   auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
-  // A native Start tab has no running renderer. Overlap its process launch
-  // with typing a URL, without loading a document or changing site selection.
-  // Empty fields, tab searches and ordinary search terms stay cheap.
-  if (contents && text.size() >= 3 && text.find_first_of("./") != std::string::npos &&
-      !contents->IsLoading() && !contents->GetPrimaryMainFrame()->IsRenderFrameLive()) {
-    auto* entry = contents->GetController().GetLastCommittedEntry();
-    if (entry && entry->IsInitialEntry() && entry->GetVirtualURL() == GURL("about:blank")) {
-      // Init is idempotent and only starts this tab's assigned process.
-      contents->GetPrimaryMainFrame()->GetProcess()->Init();
-    }
-  }
+  // Keep Start rendererless until navigation. Chromium can take the
+  // unassigned spare then, even if the user never typed a draft.
   suggestions->SetTarget(contents);
   suggest_query = query;
   suggestions->Query(base::UTF8ToUTF16(text), prevent_inline);
