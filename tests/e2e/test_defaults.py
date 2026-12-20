@@ -21,6 +21,7 @@ from merlin_e2e import MerlinTestCase
 
 ENABLED_FEATURES = {
     "DeferSpeculativeRFHCreation",
+    "KillSpareRenderOnMemoryPressure",
     "MemorySaverMemoryCoordinatorPolicy",
     "MerlinCardSizedPreviews",
     "MerlinCoalesceBackgroundReclaim",
@@ -32,6 +33,7 @@ ENABLED_FEATURES = {
     "MerlinReuseTabPreviews",
     "MerlinSavedFramePolicy",
     "MerlinWarmAddressSpare",
+    "SpareRPHUseCriticalMemoryPressure",
 }
 
 # Features Merlin turns off at run time (merlin_process_policy.h).

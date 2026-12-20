@@ -1,4 +1,4 @@
-"""Count delayed PartitionAlloc cleanups after a burst of tab switches.
+"""Measure background cleanups and how memory pressure affects a spare renderer.
 
 Run scripts/run_e2e_tests.sh probe_tab_reclaim. Uses real background
 priorities, the browser's own trace and a fresh, isolated profile.
@@ -16,6 +16,35 @@ from probe_runtime import Journal, Measurements, now
 
 
 class Reclaim(Measurements):
+    def test_only_critical_pressure_releases_the_spare(self):
+        with contextlib.ExitStack() as cleanup:
+            self.server = cleanup.enter_context(contextlib.closing(Journal()))
+            self.m = cleanup.enter_context(contextlib.closing(
+                Merlin(self.server, implicit_start=True, throttle_inactive=True)))
+            self.load(0, False)
+            marker = self.m.eval("globalThis.merlinMarker = Math.random()")
+            loaded = self.memory(5)
+            report(stage="spare-live", **loaded)
+            if loaded["renderers"] != 2:
+                self.skipTest("requires one page and one spare process")
+            for level, expected in (("moderate", 2), ("critical", 1)):
+                self.m.cdp.call("Memory.simulatePressureNotification", {"level": level},
+                                self.m.active_session())
+                state = self.memory(1)
+                report(stage="spare-" + level, **state)
+                self.assertEqual(self.m.eval("merlinMarker"), marker)
+                self.assertEqual(state["renderers"], expected)
+
+            name = "BrowserRenderProcessHost.SpareRendererDispatchResult"
+            histogram = self.m.cdp.call("Browser.getHistogram", {"name": name})["histogram"]
+            # SpareRendererDispatchResult::kMemoryPressure in Chromium.
+            self.assertTrue(any(b["low"] == 7 and b["count"] for b in histogram["buckets"]))
+            elapsed, fcp = self.load(1, True)
+            report(stage="spare-next", load=elapsed, fcp=fcp)
+            self.ok(self.m.browserctl("focus", tab=1))
+            self.assertEqual(self.m.eval("merlinMarker"), marker)
+            self.assertEqual(len(self.server.requests_to("/paper/")), 2)
+
     def test_returning_to_the_foreground_cancels_pending_cleanup(self):
         with contextlib.closing(Journal()) as self.server:
             with contextlib.closing(Merlin(self.server, throttle_inactive=True)) as self.m:

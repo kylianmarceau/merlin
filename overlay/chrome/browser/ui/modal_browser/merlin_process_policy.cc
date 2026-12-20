@@ -24,6 +24,10 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "DeferSpeculativeRFHCreation",
     // Tie cache budgets to the user's live Memory Saver setting.
     "MemorySaverMemoryCoordinatorPolicy",
+    // Let critical pressure discard an unassigned process. The ordinary
+    // Memory Saver budget must leave this spare available for the next URL.
+    "KillSpareRenderOnMemoryPressure",
+    "SpareRPHUseCriticalMemoryPressure",
     // Limit unused scripts, stylesheets and fonts after a background grace period.
     "MerlinInactiveResourceBudget",
     // Wait until Viz actually needs a composited primary plane on macOS.
