@@ -75,7 +75,7 @@ class Journal(PageServer):
         return round(self.events[i, name] - start, 2)
 
 
-class Runtime(unittest.TestCase):
+class Measurements(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -134,6 +134,8 @@ class Runtime(unittest.TestCase):
             self.ok(self.m.browserctl("open", url=url, where="current"))
         return self.server.event(i, "load", start), self.server.event(i, "fcp", start)
 
+
+class Runtime(Measurements):
     def test_blank(self):
         with self.launch():
             report(stage="blank", n=1, **self.memory(1.8))

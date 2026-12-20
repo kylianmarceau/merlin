@@ -826,7 +826,7 @@ class Merlin:
                  shell_api: bool = True, local_state: Optional[dict] = None,
                  extra_env: Optional[dict] = None, preferences: Optional[dict] = None,
                  shell_preferences: Optional[dict[str, str]] = None,
-                 first_run: bool = False) -> None:
+                 first_run: bool = False, *, throttle_inactive: bool = False) -> None:
         self.server = server
         self.shell_api = shell_api
         self.app = app_path()
@@ -865,9 +865,11 @@ class Merlin:
             "--use-mock-keychain", "--password-store=basic",
             f"--host-resolver-rules=MAP *.test 127.0.0.1, MAP pagead2.googlesyndication.com 127.0.0.1",
             "--window-size=1280,900",
-            # A hidden window is occluded; keep its pages running at full speed.
-            "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
-            "--disable-background-timer-throttling",
+            # A hidden window must still draw. An opt-in performance probe
+            # can leave normal scheduling in place for *inactive* tabs.
+            "--disable-backgrounding-occluded-windows",
+            *([] if throttle_inactive else ["--disable-renderer-backgrounding",
+                                             "--disable-background-timer-throttling"]),
             # browserctl shell-call: the React shell's own API (shell_call).
             *(["--merlin-test-shell-api"] if shell_api else []),
             *(extra_args or []),
