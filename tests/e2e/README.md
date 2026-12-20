@@ -129,6 +129,7 @@ scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames probe_strip
 scripts/run_e2e_tests.sh probe_navigation probe_overlays probe_history
 scripts/run_e2e_tests.sh probe_sources probe_sites
 scripts/run_e2e_tests.sh probe_control_t
+scripts/run_e2e_tests.sh probe_closed_tabs
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
 ```
@@ -148,10 +149,16 @@ the selected card appears in the accessibility tree. Each gesture starts
 from a loaded page and ends with Escape so the next one must check the
 live editing mode again.
 
+The closed-tabs probe opens 50 live sites, returns to the first one and
+closes the other 49. It repeats that cycle three times on the same hosts
+before a final sample one minute after closing. All pages must load and
+the original document must stay live. Set `MERLIN_CYCLE_TABS` and
+`MERLIN_CYCLES` to change the workload.
+
 The navigation probe times the first request separately from document
 load and paint. The overlay probe samples a static page and five drawn
-windows after idle, then checks the first window can paint a new colour
-by reading its screenshot. The preview probe traces 32 switches across
+windows after idle. It paints a distinct colour in each and checks every
+screenshot. The preview probe traces 32 switches across
 four static pages and checks that a changed page updates its JPEG.
 The history probe visits six sites in each of seven tabs. It records
 the number of restored documents at each step back and forward using
