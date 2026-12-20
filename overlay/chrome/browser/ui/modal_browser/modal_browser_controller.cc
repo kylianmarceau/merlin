@@ -8,11 +8,17 @@
 #include "chrome/browser/ui/modal_browser/modal_browser_controller.h"
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
+#include "base/feature_list.h"
 #include "base/memory_coordinator/memory_consumer.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/system/sys_info.h"
+#include "base/task/thread_pool.h"
+#include "base/trace_event/trace_event.h"
 #include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
 #include "chrome/browser/performance_manager/policies/memory_saver_mode_policy.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
+#include "chrome/browser/tab_list/tab_removed_reason.h"
+#include "chrome/browser/ui/modal_browser/merlin_closed_tab_batch.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_services.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
@@ -23,6 +29,7 @@
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/site_instance.h"
 #include "net/base/network_change_notifier.h"
+#include "partition_alloc/memory_reclaimer.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 #endif
 
@@ -222,6 +229,24 @@ static_assert(!AboveLiveTabBudget(20, 2000, 16384, false, false));
 static_assert(AboveLiveTabBudget(20, 2000, 16384, false, true));
 static_assert(!AboveLiveTabBudget(20, 1800, 16384, false, true));
 
+BASE_FEATURE(kMerlinReclaimClosedTabs, base::FEATURE_DISABLED_BY_DEFAULT);
+
+void ReclaimAfterClosingTabs() {
+  // Only release free allocator pages in this process. No synthetic memory
+  // pressure, live page eviction or synchronous work in the tab close path.
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::TaskPriority::BEST_EFFORT}, base::BindOnce([] {
+        TRACE_EVENT("memory", "Merlin.ReclaimClosedTabs");
+        auto* reclaimer = partition_alloc::MemoryReclaimer::Instance();
+        if (base::GetFieldTrialParamByFeatureAsBool(kMerlinReclaimClosedTabs,
+                                                    "full", false)) {
+          reclaimer->ReclaimAll();
+        } else {
+          reclaimer->ReclaimFast();
+        }
+      }));
+}
+
 // One budget for the browser, including its other windows and Spaces. This is
 // an earlier, more conservative pass than Chromium's time-based Memory Saver.
 // Leave urgent discards to Chromium. Never walk the strip during a switch.
@@ -247,10 +272,26 @@ class LiveTabBudget final : public base::MemoryConsumer {
 
   void RemoveWindow() {
     if (--windows_ == 0) {
+      closed_tabs_.Cancel();
       timer_.Stop();
       registration_.reset();
       slept_.clear();
       resume_at_ = {};
+    }
+  }
+
+  void TrackClosures(const TabStripModelChange& change) {
+    if (!base::FeatureList::IsEnabled(kMerlinReclaimClosedTabs)) {
+      return;
+    }
+    if (change.type() == TabStripModelChange::kInserted) {
+      closed_tabs_.Cancel();
+    } else if (change.type() == TabStripModelChange::kRemoved) {
+      closed_tabs_.Closed(std::ranges::count_if(
+          change.GetRemove()->contents, [](const auto& removed) {
+            return TabRemoveReasonUtils::WillDeleteWebContents(
+                removed.remove_reason);
+          }));
     }
   }
 
@@ -485,6 +526,7 @@ class LiveTabBudget final : public base::MemoryConsumer {
   }
 
   int windows_ = 0;
+  ClosedTabBatch closed_tabs_{base::BindRepeating(&ReclaimAfterClosingTabs)};
   base::OneShotTimer timer_;
   base::TimeTicks resume_at_;
   base::TimeTicks watch_until_;
@@ -3325,6 +3367,10 @@ void ModalBrowserController::OnTabStripModelChanged(
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
 #if BUILDFLAG(IS_MAC)
+  if (change.type() == TabStripModelChange::kRemoved ||
+      change.type() == TabStripModelChange::kInserted) {
+    LiveTabBudget::Get().TrackClosures(change);
+  }
   if (selection.active_tab_changed() ||
       change.type() == TabStripModelChange::kInserted) {
     LiveTabBudget::Get().TabsChanged(tab_strip_model);
