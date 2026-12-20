@@ -92,6 +92,23 @@ class Bulk(Measurements):
         report(stage=stage, reads=len(durations), rpc_ms=timings(durations),
                snapshots=len(native), native_ms=timings(native))
 
+    def test_web_snapshots(self):
+        with contextlib.ExitStack() as cleanup:
+            self.server = cleanup.enter_context(contextlib.closing(PageServer()))
+            self.m = cleanup.enter_context(contextlib.closing(
+                Merlin(self.server, implicit_start=True, throttle_inactive=True)))
+            hosts = ("www.site.test", "xn--mnchen-3ya.test", "xn--80ak6aa92e.test", "ftp.site.test")
+            for i in range(24):
+                url = self.server.url(f"/doc?item={i}#notes", hosts[i % len(hosts)])
+                if i:
+                    self.ok(self.m.shell_call("tabs.create", {"url": url}))
+                else:
+                    self.ok(self.m.browserctl("open", where="current", url=url))
+                wait_until(lambda: any(t["url"] == url and not t["loading"] and t["displayHost"]
+                                       for t in self.m.snapshot()["tabs"]), message="tab to settle")
+            time.sleep(1)
+            self.full_read("strip-read-web", 24)
+
     def test_tabs(self):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(PageServer()))

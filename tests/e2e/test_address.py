@@ -55,6 +55,13 @@ class AddressTest(MerlinTestCase):
                          (f"site.test:{port}/a?b=1#c", f"site.test:{port}"))
         self.assertEqual(self.shown(f"http://site.test:{port}/"), (f"site.test:{port}", f"site.test:{port}"))
 
+    def test_scheme_and_host_boundary_come_from_the_formatted_address(self):
+        # Chromium retains the scheme on ftp.* to avoid changing its meaning
+        # when pasted. An @ in the path does not move the site boundary.
+        site = f"http://ftp.site.test:{self.server.port}"
+        path = "/a@b.test?user=someone#fragment"
+        self.assertEqual(self.shown(site + path), (site + path, site))
+
     def test_a_lookalike_host_stays_in_punycode(self):
         port = self.server.port
         # Cyrillic "аррӏе", which reads as "apple": Chromium's spoof checks keep it in punycode.
