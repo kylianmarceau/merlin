@@ -76,6 +76,22 @@ test("modal_browser_unittests") {
   ]
 }
 
+# Run the pinned Chromium collection tests, including the Merlin storage
+# checks, without linking the monolithic components_unittests binary.
+test("merlin_tab_collection_unittests") {
+  sources = [ "merlin_tab_collection_unittest.cc" ]
+  deps = [
+    "//base",
+    "//base/test:run_all_unittests",
+    "//components/tabs:impl",
+    "//components/tabs:public",
+    "//components/tabs:test_support",
+    "//components/tabs:unit_tests",
+    "//testing/gmock",
+    "//testing/gtest",
+  ]
+}
+
 source_set("design_tokens") {
   sources = [ "merlin_design_tokens.h" ]
   public_deps = [ "//skia" ]
