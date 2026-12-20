@@ -128,7 +128,7 @@ scripts/run_e2e_tests.sh probe_runtime probe_workloads probe_previews
 scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames probe_strip
 scripts/run_e2e_tests.sh probe_navigation probe_overlays probe_history
 scripts/run_e2e_tests.sh probe_list_refresh
-scripts/run_e2e_tests.sh probe_sources probe_sites
+scripts/run_e2e_tests.sh probe_sources probe_sites probe_fonts
 scripts/run_e2e_tests.sh probe_control_t
 scripts/run_e2e_tests.sh probe_closed_tabs
 scripts/run_e2e_tests.sh probe_browserbench
@@ -180,6 +180,12 @@ the number of restored documents at each step back and forward using
 `pageshow.persisted`. A reload from the HTTP cache counts as a miss.
 The reported latency ends at `pageshow`, and `shown` waits another
 two animation frames.
+
+The font probe opens ten separate local sites with mixed scripts,
+emoji, ligatures and two fonts from the pinned Blink tests. It records
+the footprint before checking layout widths, canvas text metrics and
+the screenshot on return. Compare both digests across runs on the same
+Mac with the same fonts, browser zoom and display scale.
 
 The last three commands need the pinned Chromium source tree. The sources
 probe loads four bundles into each of ten separate sites and leaves their
