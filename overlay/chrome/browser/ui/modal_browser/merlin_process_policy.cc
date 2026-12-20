@@ -18,9 +18,12 @@ namespace modal_browser {
 
 namespace {
 
-// Keep the cache budget tied to Chromium's live Memory Saver setting. This
-// feature is off upstream, including when Memory Saver itself is enabled.
-constexpr char kCachePolicy[] = "MemorySaverMemoryCoordinatorPolicy";
+constexpr const char* kMerlinEnabledFeatures[] = {
+    // Tie cache budgets to the user's live Memory Saver setting.
+    "MemorySaverMemoryCoordinatorPolicy",
+    // Wait until Viz actually needs a composited primary plane on macOS.
+    "MerlinLazyVizBuffers",
+};
 
 base::flat_set<std::string> FeatureNames(std::string_view entries) {
   // Entries look like "Name", "Name<Trial" or "Name:param/value".
@@ -74,9 +77,15 @@ void AddMerlinDisabledFeatures(base::CommandLine& command_line) {
   std::string disabled =
       command_line.GetSwitchValueASCII(switches::kDisableFeatures);
   const auto enabled = FeatureNames(enable_list);
-  if (!enabled.contains(kCachePolicy) &&
-      !FeatureNames(disabled).contains(kCachePolicy)) {
-    base::StrAppend(&enable_list, {enable_list.empty() ? "" : ",", kCachePolicy});
+  const auto explicitly_disabled = FeatureNames(disabled);
+  bool changed = false;
+  for (const char* feature : kMerlinEnabledFeatures) {
+    if (!enabled.contains(feature) && !explicitly_disabled.contains(feature)) {
+      base::StrAppend(&enable_list, {enable_list.empty() ? "" : ",", feature});
+      changed = true;
+    }
+  }
+  if (changed) {
     command_line.AppendSwitchASCII(switches::kEnableFeatures, enable_list);
   }
   for (const char* feature : kMerlinDisabledFeatures) {

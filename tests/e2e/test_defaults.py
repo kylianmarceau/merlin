@@ -19,6 +19,11 @@ import unittest
 
 from merlin_e2e import MerlinTestCase
 
+ENABLED_FEATURES = {
+    "MemorySaverMemoryCoordinatorPolicy",
+    "MerlinLazyVizBuffers",
+}
+
 # Features Merlin turns off at run time (merlin_process_policy.h).
 DISABLED_FEATURES = ["Glic", "ApiGlicPrivate", "LensOverlay", "LensStandalone", "Compose",
                      "MediaRouter", "AIPromptAPI", "AISummarizationAPI", "AIWriterAPI",
@@ -94,7 +99,7 @@ class LeanDefaultsTest(DefaultsCase):
 
     def test_cache_policy(self) -> None:
         self.command_line()
-        self.assertIn("MemorySaverMemoryCoordinatorPolicy", self.features("enable"))
+        self.assertFalse(ENABLED_FEATURES - self.features("enable"))
 
     def test_no_field_trials(self) -> None:
         # disable_fieldtrial_testing_config: none of Chromium's test
@@ -126,12 +131,12 @@ class LeanDefaultsTest(DefaultsCase):
 
 
 class CachePolicyOverrideTest(DefaultsCase):
-    extra_args = ["--disable-features=MemorySaverMemoryCoordinatorPolicy"]
+    extra_args = ["--disable-features=" + ",".join(sorted(ENABLED_FEATURES))]
 
     def test_explicit_opt_out(self) -> None:
         self.command_line()
-        self.assertIn("MemorySaverMemoryCoordinatorPolicy", self.features("disable"))
-        self.assertNotIn("MemorySaverMemoryCoordinatorPolicy", self.features("enable"))
+        self.assertFalse(ENABLED_FEATURES - self.features("disable"))
+        self.assertFalse(ENABLED_FEATURES & self.features("enable"))
 
 
 class UpstreamDefaultsTest(DefaultsCase):
@@ -142,7 +147,7 @@ class UpstreamDefaultsTest(DefaultsCase):
     def test_chromium_defaults_return(self) -> None:
         self.command_line()
         self.assertFalse(set(DISABLED_FEATURES) & self.features("disable"))
-        self.assertNotIn("MemorySaverMemoryCoordinatorPolicy", self.features("enable"))
+        self.assertFalse(ENABLED_FEATURES & self.features("enable"))
 
 
 if __name__ == "__main__":

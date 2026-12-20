@@ -1,0 +1,95 @@
+diff --git a/components/viz/service/display_embedder/buffer_queue.cc b/components/viz/service/display_embedder/buffer_queue.cc
+--- a/components/viz/service/display_embedder/buffer_queue.cc
++++ b/components/viz/service/display_embedder/buffer_queue.cc
+@@ -8,17 +8,25 @@
+ #include <string>
+ #include <utility>
+
++#include "base/feature_list.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/trace_event/memory_allocator_dump.h"
+ #include "base/trace_event/memory_dump_request_args.h"
+ #include "base/trace_event/process_memory_dump.h"
+ #include "base/trace_event/trace_event.h"
++#include "build/build_config.h"
+ #include "components/viz/service/display/skia_output_surface.h"
+ #include "gpu/command_buffer/common/shared_image_trace_utils.h"
+ #include "gpu/command_buffer/common/shared_image_usage.h"
+
+ namespace viz {
++
++#if BUILDFLAG(IS_MAC)
++namespace {
++BASE_FEATURE(kMerlinLazyVizBuffers, base::FEATURE_DISABLED_BY_DEFAULT);
++}  // namespace
++#endif
+
+ BufferQueue::BufferQueue(SkiaOutputSurface* skia_output_surface,
+                          gpu::SurfaceHandle surface_handle,
+@@ -122,6 +130,18 @@
+       alpha_type == alpha_type_ && format == format_) {
+     return false;
+   }
++
++#if BUILDFLAG(IS_MAC)
++  // Core Animation can present delegated layers for the entire lifetime
++  // of a surface. Start in the deferred state used after delegation
++  // to avoid allocating three unused IOSurfaces on every new queue.
++  // GetNextBuffer() allocates the full queue with full damage if a primary
++  // plane is actually needed. Once used, resizing follows the usual policy.
++  if (!format_ && !is_protected_ &&
++      base::FeatureList::IsEnabled(kMerlinLazyVizBuffers)) {
++    SetBuffersPurgeable();
++  }
++#endif
+
+   size_ = size;
+   color_space_ = color_space;
+diff --git a/components/viz/service/display_embedder/buffer_queue_unittest.cc b/components/viz/service/display_embedder/buffer_queue_unittest.cc
+--- a/components/viz/service/display_embedder/buffer_queue_unittest.cc
++++ b/components/viz/service/display_embedder/buffer_queue_unittest.cc
+@@ -14,6 +14,7 @@
+ #include <utility>
+
+ #include "base/test/bind.h"
++#include "base/test/scoped_feature_list.h"
+ #include "build/build_config.h"
+ #include "components/viz/test/fake_skia_output_surface.h"
+ #include "gpu/command_buffer/common/mailbox.h"
+@@ -182,6 +183,35 @@
+   EXPECT_EQ(expected_mailbox, buffer_queue->GetCurrentBuffer());
+ }
+
++#if BUILDFLAG(IS_MAC)
++TEST_F(BufferQueueTest, DeferredUntilFirstPrimaryPlane) {
++  base::test::ScopedFeatureList features;
++  features.InitFromCommandLine("MerlinLazyVizBuffers", "");
++  ASSERT_TRUE(buffer_queue_->Reshape(screen_size, kBufferQueueColorSpace,
++                                     RenderPassAlphaType::kPremul,
++                                     kBufferQueueFormat));
++  EXPECT_EQ(0, buffer_queue_->GetCurrentAllocatedBuffers());
++  EXPECT_EQ(0, CountBuffers());
++  EXPECT_EQ(screen_rect, buffer_queue_->CurrentBufferDamage());
++  buffer_queue_->SwapBuffers();  // Empty swap during delegated compositing.
++  const gfx::Size resized(120, 80);
++  EXPECT_TRUE(buffer_queue_->Reshape(resized, kBufferQueueColorSpace,
++                                     RenderPassAlphaType::kPremul,
++                                     kBufferQueueFormat));
++  buffer_queue_->SwapBuffersComplete(/*did_present=*/true);
++  EXPECT_EQ(0, CountBuffers());
++  EXPECT_EQ(gfx::Rect(resized), buffer_queue_->CurrentBufferDamage());
++  auto first = SendDamagedFrame(gfx::Rect(resized));
++  EXPECT_FALSE(first.IsZero());
++  EXPECT_EQ(3, CountBuffers());
++  EXPECT_TRUE(CheckUnique());
++  SendDamagedFrame(small_damage);
++  SendDamagedFrame(small_damage);
++  EXPECT_EQ(small_damage, buffer_queue_->CurrentBufferDamage());
++  EXPECT_EQ(first, buffer_queue_->GetCurrentBuffer());
++}
++#endif
++
+ TEST_F(BufferQueueTest, PartialSwapReuse) {
+   EXPECT_TRUE(buffer_queue_->Reshape(screen_size, kBufferQueueColorSpace,
+                                      RenderPassAlphaType::kPremul,
