@@ -3,7 +3,9 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ref.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/timer/timer.h"
+#include "base/trace_event/trace_event.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/merlin_adblock/context.h"
@@ -25,6 +27,8 @@
 
 namespace merlin_adblock {
 namespace {
+BASE_FEATURE(kMerlinQueueDocumentRules, base::FEATURE_DISABLED_BY_DEFAULT);
+
 class Preparation {
  public:
   explicit Preparation(content::NavigationHandle& handle)
@@ -87,6 +91,24 @@ class Preparation {
       config->scripts_allowed = false;
     }
     frame->GetRemoteAssociatedInterfaces()->GetInterface(&agent_);
+    // A browser-initiated network load obtains NavigationClient from this
+    // frame's very same associated interface provider. The renderer binds
+    // both receivers on kInternalNavigationAssociated. Queue the rules first
+    // so the browser can proceed while a cold renderer is still starting.
+    // A renderer-initiated navigation can instead reuse its old frame's
+    // NavigationClient. Keep the explicit acknowledgment for those, for
+    // subframes and for documents committed without a network loader.
+    if (base::FeatureList::IsEnabled(kMerlinQueueDocumentRules) &&
+        Nav().IsInPrimaryMainFrame() && !Nav().IsRendererInitiated() &&
+        Nav().GetURL().SchemeIsHTTPOrHTTPS()) {
+      TRACE_EVENT("loading", "MerlinAdblock.QueueForCommit");
+      agent_->QueueForCommit(std::move(config));
+      // Configure can call back inline. Never resume inside Start().
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&Preparation::Finish,
+                                    weak_factory_.GetWeakPtr()));
+      return;
+    }
     agent_.set_disconnect_handler(
         base::BindOnce(&Preparation::Finish, weak_factory_.GetWeakPtr()));
     agent_->Prepare(

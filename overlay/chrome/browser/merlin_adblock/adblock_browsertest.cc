@@ -581,6 +581,35 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
   EXPECT_EQ(true, insert_and_wait("fresh-ad"));
 }
 
+class MerlinAdblockQueuedRulesBrowserTest : public MerlinAdblockBrowserTest {
+ public:
+  MerlinAdblockQueuedRulesBrowserTest() {
+    queued_.InitFromCommandLine("MerlinQueueDocumentRules", "");
+  }
+
+ private:
+  base::test::ScopedFeatureList queued_;
+};
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockQueuedRulesBrowserTest,
+                       FirstScriptSeesOnlyItsOwnRulesAcrossProcessSwaps) {
+  Rules("news.test##+js(set, merlinFixture, 42)\n"
+        "frame.test##+js(set, merlinFixture, 73)",
+        ReadBundledAsset("resources.json"));
+  for (int i = 0; i < 6; ++i) {
+    ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early")));
+    EXPECT_EQ("42", content::EvalJs(contents(), "document.title"));
+    ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early", "frame.test")));
+    EXPECT_EQ("73", content::EvalJs(contents(), "document.title"));
+    ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early", "plain.test")));
+    EXPECT_EQ("undefined", content::EvalJs(contents(), "document.title"));
+  }
+  ASSERT_TRUE(content::NavigateToURL(contents(), Url("/frames")));
+  auto* child = content::ChildFrameAt(contents(), 0);
+  ASSERT_TRUE(child);
+  EXPECT_EQ("73", content::EvalJs(child, "document.title"));
+}
+
 class MerlinAdblockNativeIdentifiersBrowserTest
     : public MerlinAdblockBrowserTest {
  public:

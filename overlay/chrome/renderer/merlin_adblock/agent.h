@@ -40,6 +40,7 @@ class Agent : public content::RenderFrameObserver,
   void ReceiveIdentifiers(std::string_view json);
   void Prepare(mojom::DocumentConfigPtr configuration,
                PrepareCallback done) override;
+  void QueueForCommit(mojom::DocumentConfigPtr configuration) override;
   void DidCreateNewDocument() override;
   void DidCreateScriptContext(v8::Local<v8::Context> context,
                               int world) override;

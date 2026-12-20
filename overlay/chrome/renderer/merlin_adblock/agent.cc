@@ -233,14 +233,21 @@ Agent::Agent(content::RenderFrame* frame)
 Agent::~Agent() = default;
 void Agent::Bind(
     mojo::PendingAssociatedReceiver<mojom::AdblockAgent> receiver) {
-  receivers_.Add(this, std::move(receiver));
+  // Match NavigationClient::Bind. A default queue can otherwise run after
+  // the higher priority navigation even when the Mojo messages are ordered.
+  receivers_.Add(this, std::move(receiver),
+                 render_frame()->GetTaskRunner(
+                     blink::TaskType::kInternalNavigationAssociated));
 }
 void Agent::Prepare(mojom::DocumentConfigPtr config, PrepareCallback done) {
+  QueueForCommit(std::move(config));
+  std::move(done).Run();
+}
+void Agent::QueueForCommit(mojom::DocumentConfigPtr config) {
   // At most one not-yet-committed generation per frame. Subsequent commit
   // messages on the same associated channel determine which document receives
   // it.
   pending_ = std::move(config);
-  std::move(done).Run();
 }
 void Agent::UpdateRequestPolicy(bool controlled) {
   mojo::PendingRemote<mojom::AdblockHost> host;

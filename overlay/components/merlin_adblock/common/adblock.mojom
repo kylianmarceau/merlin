@@ -23,9 +23,12 @@ struct DocumentConfig {
   string isolated_script;
 };
 
-// Associated with frame commit messages; ack before allowing commit.
+// Associated with frame commit messages.
 interface AdblockAgent {
   Prepare(DocumentConfig configuration) => ();
+  // Only for navigations whose commit follows this message on the same
+  // frame's associated channel and navigation task runner.
+  QueueForCommit(DocumentConfig configuration);
 };
 
 // Browser derives the source origin and top-level exception from the bound RFH.
