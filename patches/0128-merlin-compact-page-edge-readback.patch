@@ -1,0 +1,183 @@
+diff --git a/components/viz/service/display/surface_aggregator.cc b/components/viz/service/display/surface_aggregator.cc
+--- a/components/viz/service/display/surface_aggregator.cc
++++ b/components/viz/service/display/surface_aggregator.cc
+@@ -15,6 +15,7 @@
+ #include "base/check_op.h"
+ #include "base/containers/adapters.h"
+ #include "base/containers/map_util.h"
++#include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/logging.h"
+ #include "base/metrics/histogram_macros.h"
+@@ -23,6 +24,7 @@
+ #include "base/task/common/task_annotator.h"
+ #include "base/trace_event/trace_event.h"
+ #include "base/trace_event/typed_macros.h"
++#include "build/build_config.h"
+ #include "cc/base/math_util.h"
+ #include "components/viz/common/features.h"
+ #include "components/viz/common/quads/aggregated_render_pass.h"
+@@ -149,6 +151,45 @@
+
+ namespace {
+
++#if BUILDFLAG(IS_MAC)
++BASE_FEATURE(kMerlinCompactEdgeReadback, base::FEATURE_DISABLED_BY_DEFAULT);
++
++// A small top-edge sample needs its own backing for readback, but it does
++// not need to replace an otherwise mergeable surface on screen. Only copy
++// a flat list of plain tiles and fills. Nested surfaces, effects and video
++// must keep their usual aggregation, protection and damage handling.
++bool CanCompactEdgeReadback(const CompositorRenderPass& source,
++                            const AggregatedRenderPass& pass) {
++  if (pass.copy_requests.size() != 1 || pass.video_capture_enabled ||
++      pass.cache_render_pass || pass.generate_mipmap ||
++      pass.output_rect != source.output_rect ||
++      !pass.output_rect.origin().IsOrigin()) {
++    return false;
++  }
++  const CopyOutputRequest& request = *pass.copy_requests.front();
++  if (request.result_format() != CopyOutputRequest::ResultFormat::RGBA ||
++      request.result_destination() !=
++          CopyOutputRequest::ResultDestination::kSystemMemory ||
++      !request.has_area() || !request.has_result_selection() ||
++      !request.is_scaled()) {
++    return false;
++  }
++  const gfx::Rect& area = request.area();
++  if (!area.origin().IsOrigin() || area.IsEmpty() ||
++      area.width() != pass.output_rect.width() || area.height() > 64 ||
++      area.height() > pass.output_rect.height() / 4 ||
++      request.result_selection() != gfx::Rect(64, 8) ||
++      request.scale_from() != gfx::Vector2d(area.width(), area.height()) ||
++      request.scale_to() != gfx::Vector2d(64, 8)) {
++    return false;
++  }
++  return std::ranges::all_of(source.quad_list, [](const DrawQuad* quad) {
++    return quad->material == DrawQuad::Material::kSolidColor ||
++           quad->material == DrawQuad::Material::kTiledContent;
++  });
++}
++#endif
++
+ // Enum used for UMA histogram. These enum values must not be changed or
+ // reused.
+ enum class RenderPassDamage {
+@@ -1041,10 +1082,29 @@
+   // in a copy of the render pass quads in the intermediate pass and a copy in
+   // the dest pass. Since we are not copying the copy request itself to the dest
+   // pass, the quads that require overlay can still be promoted to overlay.
+-  const bool force_merge_pass =
++  bool force_merge_pass =
+       !merge_pass && pass_is_mergeable &&
+       std::ranges::any_of(dest_pass_list_->back()->quad_list,
+                           &OverlayCandidate::RequiresOverlay);
++
++#if BUILDFLAG(IS_MAC)
++  if (!merge_pass && pass_is_mergeable && !force_merge_pass &&
++      num_render_passes == 1 && !surface->IsVideoCaptureOnFromClient() &&
++      base::FeatureList::IsEnabled(kMerlinCompactEdgeReadback)) {
++    auto& pass = *dest_pass_list_->back();
++    if (CanCompactEdgeReadback(resolved_root_pass.render_pass(), pass)) {
++      TRACE_EVENT_INSTANT("viz", "Merlin.CompactEdgeReadback");
++      // Draw the full surface into the parent as in an ordinary frame.
++      // Give the independent copy a fresh ID so another embedding of the
++      // same surface cannot reference the cropped backing. The origin and
++      // requested scale stay unchanged.
++      pass.id = render_pass_id_generator_.GenerateNextId();
++      pass.output_rect = pass.copy_requests.front()->area();
++      pass.damage_rect = pass.output_rect;
++      force_merge_pass = true;
++    }
++  }
++#endif
+
+   if (merge_pass || force_merge_pass) {
+     // Compute a clip rect in |dest_pass| coordinate space to ensure merged
+diff --git a/components/viz/service/display/surface_aggregator_unittest.cc b/components/viz/service/display/surface_aggregator_unittest.cc
+--- a/components/viz/service/display/surface_aggregator_unittest.cc
++++ b/components/viz/service/display/surface_aggregator_unittest.cc
+@@ -23,6 +23,7 @@
+ #include "base/strings/stringprintf.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "base/time/time.h"
++#include "build/build_config.h"
+ #include "cc/base/math_util.h"
+ #include "cc/test/render_pass_test_utils.h"
+ #include "components/viz/common/features.h"
+@@ -2060,6 +2061,75 @@
+
+   testing::Mock::VerifyAndClearExpectations(&aggregated_damage_callback);
+ }
++
++#if BUILDFLAG(IS_MAC)
++TEST_F(SurfaceAggregatorValidSurfaceTest, MerlinCompactEdgeReadback) {
++  base::test::ScopedFeatureList scoped_features;
++  scoped_features.InitFromCommandLine("MerlinCompactEdgeReadback", "");
++  TestSurfaceIdAllocator child_id(child_sink_->frame_sink_id());
++  const gfx::Rect bounds(kSurfaceSize);
++  const gfx::Rect band(100, 20);
++  auto submit = [&](int requests, gfx::Rect area) {
++    child_sink_->SubmitCompositorFrame(
++        child_id.local_surface_id(),
++        CompositorFrameBuilder()
++            .AddRenderPass(
++                RenderPassBuilder(CompositorRenderPassId{1}, kSurfaceSize)
++                    .AddSolidColorQuad(bounds, SkColors::kGreen))
++            .Build());
++    for (int i = 0; i < requests; ++i) {
++      auto copy = CopyOutputRequest::CreateStubForTesting();
++      copy->set_area(area);
++      copy->set_result_selection(gfx::Rect(64, 8));
++      copy->SetScaleRatio(gfx::Vector2d(area.width(), area.height()),
++                          gfx::Vector2d(64, 8));
++      child_sink_->RequestCopyOfOutput(
++          std::make_unique<PendingCopyOutputRequest>(
++              child_id.local_surface_id(), SubtreeCaptureId(),
++              std::move(copy)));
++    }
++    root_sink_->SubmitCompositorFrame(
++        root_surface_id_.local_surface_id(),
++        CompositorFrameBuilder()
++            .AddRenderPass(
++                RenderPassBuilder(CompositorRenderPassId{1}, kSurfaceSize)
++                    .AddSurfaceQuad(bounds, SurfaceRange(child_id)))
++            .Build());
++    return AggregateFrame(root_surface_id_);
++  };
++  {
++    auto frame = submit(1, band);
++    ASSERT_EQ(2u, frame.render_pass_list.size());
++    const auto& copy = *frame.render_pass_list.front();
++    const auto& display = *frame.render_pass_list.back();
++    EXPECT_EQ(band, copy.output_rect);
++    EXPECT_EQ(band, copy.damage_rect);
++    ASSERT_EQ(1u, copy.copy_requests.size());
++    EXPECT_EQ(band, copy.copy_requests.front()->area());
++    EXPECT_EQ(gfx::Rect(64, 8), copy.copy_requests.front()->result_selection());
++    EXPECT_EQ(bounds, display.output_rect);
++    EXPECT_TRUE(display.copy_requests.empty());
++    ASSERT_EQ(1u, display.quad_list.size());
++    EXPECT_EQ(DrawQuad::Material::kSolidColor,
++              display.quad_list.front()->material);
++    EXPECT_EQ(bounds, display.quad_list.front()->visible_rect);
++  }
++  for (auto [count, area] : {std::pair{2, band}, std::pair{1, bounds},
++                             std::pair{1, gfx::Rect(0, 10, 100, 20)}}) {
++    auto frame = submit(count, area);
++    ASSERT_EQ(2u, frame.render_pass_list.size());
++    EXPECT_EQ(bounds, frame.render_pass_list.front()->output_rect);
++    EXPECT_EQ(static_cast<size_t>(count),
++              frame.render_pass_list.front()->copy_requests.size());
++    ASSERT_FALSE(frame.render_pass_list.back()->quad_list.empty());
++    EXPECT_EQ(DrawQuad::Material::kAggregatedRenderPass,
++              frame.render_pass_list.back()->quad_list.front()->material);
++  }
++  auto ordinary = submit(0, band);
++  ASSERT_EQ(1u, ordinary.render_pass_list.size());
++  EXPECT_EQ(bounds, ordinary.render_pass_list.back()->output_rect);
++}
++#endif
+
+ TEST_F(SurfaceAggregatorValidSurfaceTest, CopyRequest) {
+   auto embedded_support = std::make_unique<CompositorFrameSinkSupport>(
