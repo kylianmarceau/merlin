@@ -457,6 +457,9 @@ class PageServer:
         self.sent: list[Request] = []
         self.paced: dict[str, PacedDownload] = {}
         class Server(http.server.ThreadingHTTPServer):
+            # A gallery can fill Python 3.9's five-connection backlog before
+            # the fixture accepts a paint notification from the same page.
+            request_queue_size = 128
             daemon_threads = True
 
             def handle_error(self, request: Any, client_address: Any) -> None:
