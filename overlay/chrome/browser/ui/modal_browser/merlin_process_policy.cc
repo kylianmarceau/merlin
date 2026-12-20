@@ -19,6 +19,9 @@ namespace modal_browser {
 namespace {
 
 constexpr const char* kMerlinEnabledFeatures[] = {
+    // Let the network start while Chromium prepares the next frame host.
+    // Keep the zero-delay task and the usual initial-frame and WebUI checks.
+    "DeferSpeculativeRFHCreation",
     // Tie cache budgets to the user's live Memory Saver setting.
     "MemorySaverMemoryCoordinatorPolicy",
     // Limit unused scripts, stylesheets and fonts after a background grace period.
