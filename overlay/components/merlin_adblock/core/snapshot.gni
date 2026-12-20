@@ -1,0 +1,4 @@
+declare_args() {
+  # Enabled by the release build after generating the pinned default catalog.
+  merlin_embed_adblock = false
+}

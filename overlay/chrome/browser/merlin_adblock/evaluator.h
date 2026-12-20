@@ -2,6 +2,7 @@
 #define CHROME_BROWSER_MERLIN_ADBLOCK_EVALUATOR_H_
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/files/file_path.h"
@@ -45,6 +46,11 @@ struct Bundle {
   std::vector<Source> bundled_sources;
   std::string resources;
   std::string cache;
+  // Only immutable program data is borrowed. Profile data is always owned.
+  std::string_view embedded_cache;
+  std::string_view EngineBytes() const {
+    return cache.empty() ? embedded_cache : std::string_view(cache);
+  }
   base::FilePath cache_path;
   base::FilePath lists_path;
   // Lowercase hex SHA-256 identity of sources, resources and engine version.

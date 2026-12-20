@@ -57,15 +57,26 @@ snapshot="$(mktemp "${TMPDIR:-/tmp}/merlin-engine-sources.XXXXXX")"
 trap 'rm -f "$snapshot"' EXIT
 python3 scripts/stamp_build.py snapshot engine "$snapshot"
 
+# Embed the default rules as immutable program data. Generate into the same
+# directory as the final input, then publish atomically. Keep an unchanged
+# input's mtime so that an incremental build needn't relink the framework.
+rules="$ROOT/overlay/components/merlin_adblock/core/MerlinAdblock.bin"
+rules_tmp="$(mktemp "$rules.XXXXXX")"
+trap 'rm -f "$snapshot" "$rules_tmp"' EXIT
+cargo run --release --locked -p merlin_adblock_core --example precompile -- "$rules_tmp"
+if ! cmp -s "$rules_tmp" "$rules"; then
+  mv -f "$rules_tmp" "$rules"
+else
+  rm -f "$rules_tmp"
+fi
+
 cd "$SRC"
 gn gen "$OUT"
 autoninja -C "$OUT" chrome
 
 cd "$ROOT"
-# Precompile the default snapshot for fresh profiles. Updated lists and
-# custom selections still use the normal per-profile engine cache.
-cargo run --release --locked -p merlin_adblock_core --example precompile -- \
-  "$SRC/$OUT/Merlin.app/Contents/Resources/MerlinAdblock.bin"
+# A previous incremental build can still contain the old external copy.
+rm -f "$SRC/$OUT/Merlin.app/Contents/Resources/MerlinAdblock.bin"
 # What the engine was built from, checked by assembly (scripts/lib/build_stamp.py).
 python3 scripts/stamp_build.py engine "$SRC/$OUT/Merlin.app" --since "$snapshot"
 OUT="$OUT" scripts/licenses.sh

@@ -214,14 +214,14 @@ void Updater::Next() {
         base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
             base::BindOnce(
-                [](Bundle bundle, base::FilePath packaged) {
+                [](Bundle bundle) {
                   // A fresh profile may have loaded the packaged default
                   // without writing an engine file. Keep its first successful
                   // refresh's metadata even if no list contents changed.
-                  TryPackagedEngine(packaged, &bundle);
+                  TryPackagedEngine(&bundle);
                   return SaveBundleCache(bundle);
                 },
-                std::move(bundle), PackagedEnginePath()),
+                std::move(bundle)),
             base::BindOnce(
                 [](base::WeakPtr<Updater> self, bool ok) {
                   if (self)
@@ -236,6 +236,7 @@ void Updater::Next() {
     }
     status_ = "Validating a new rules generation";
     candidate_->cache.clear();
+    candidate_->embedded_cache = {};
     candidate_->key.clear();
     candidate_->from_cache = false;
     auto bundle = std::move(*candidate_);

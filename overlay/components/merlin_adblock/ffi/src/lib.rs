@@ -46,6 +46,7 @@ mod ffi {
             identity: &[u8],
         ) -> Box<Generation>;
         // No list text: startup only needs the serialized engine and resources.
+        fn packaged_generation() -> &'static [u8];
         fn load_generation(identity: &[u8], resources: &str, bytes: &[u8]) -> Box<Generation>;
         fn valid(self: &Generation) -> bool;
         fn error(self: &Generation) -> &str;
@@ -102,6 +103,10 @@ fn build_generation(
         core::Generation::build_with_identity(&sources(lists), resources, identity)
     }))
 }
+fn packaged_generation() -> &'static [u8] {
+    core::packaged_generation()
+}
+
 fn load_generation(identity_bytes: &[u8], resources: &str, bytes: &[u8]) -> Box<Generation> {
     wrap(
         identity(identity_bytes)

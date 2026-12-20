@@ -23,6 +23,23 @@ pub const MAX_URL_BYTES: usize = 64 * 1024;
 pub const MAX_TOKENS: usize = 1024;
 const CACHE_MAGIC: &[u8] = b"MERLIN-ADBLOCK-4\n0.13.3/css-validation/popup-adapter-1\n";
 
+/// Only the release build embeds the precompiled offline catalog. Its data
+/// is immutable for the life of the process, unlike a profile cache file.
+#[cfg(feature = "merlin_embed_adblock")]
+pub fn packaged_generation() -> &'static [u8] {
+    // The large network table begins at byte 216 in MAP1, including the
+    // adblock-rust header. The engine checks alignment before borrowing.
+    #[repr(align(8))]
+    struct Aligned([u8; include_bytes!("../MerlinAdblock.bin").len()]);
+    static DATA: Aligned = Aligned(*include_bytes!("../MerlinAdblock.bin"));
+    &DATA.0
+}
+
+#[cfg(not(feature = "merlin_embed_adblock"))]
+pub fn packaged_generation() -> &'static [u8] {
+    &[]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ResourceType {
@@ -724,6 +741,25 @@ impl Generation {
         resources: &str,
         data: &[u8],
     ) -> Result<Self, String> {
+        #[cfg(feature = "merlin_embed_adblock")]
+        {
+            // MAP1, outer checksum and catalog identity. Reuse an identical
+            // profile snapshot too, but always borrow from the binary.
+            if let Some(snapshot) = packaged_generation().get(4 + 32 + 32..)
+                && (std::ptr::eq(snapshot, data) || snapshot == data)
+            {
+                return Self::load_tables(identity, resources, snapshot, Engine::deserialize_static);
+            }
+        }
+        Self::load_tables(identity, resources, data, Engine::deserialize)
+    }
+
+    fn load_tables<'a>(
+        identity: [u8; 32],
+        resources: &str,
+        data: &'a [u8],
+        deserialize: fn(&mut Engine, &'a [u8]) -> Result<(), adblock::engine::DeserializationError>,
+    ) -> Result<Self, String> {
         let offset = CACHE_MAGIC.len();
         if data.len() < offset + 64
             || data.len() > MAX_GENERATION_BYTES
@@ -752,14 +788,10 @@ impl Generation {
         let mut engine = Engine::default();
         let mut popup_engine = Engine::default();
         let mut popunder_engine = Engine::default();
-        engine
-            .deserialize(&payload[16..split])
-            .map_err(|_| "invalid serialized engine")?;
-        popup_engine
-            .deserialize(&payload[split..end])
+        deserialize(&mut engine, &payload[16..split]).map_err(|_| "invalid serialized engine")?;
+        deserialize(&mut popup_engine, &payload[split..end])
             .map_err(|_| "invalid serialized popup engine")?;
-        popunder_engine
-            .deserialize(&payload[end..])
+        deserialize(&mut popunder_engine, &payload[end..])
             .map_err(|_| "invalid serialized popunder engine")?;
         let resource_world = approved.install(&mut engine);
         Ok(Self {

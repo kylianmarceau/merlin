@@ -1,9 +1,15 @@
 import("//build/rust/rust_static_library.gni")
 
+import("//components/merlin_adblock/core/snapshot.gni")
+
 rust_static_library("merlin_adblock_core") {
   crate_root = "src/lib.rs"
   sources = [ "src/lib.rs", "src/popup.rs" ]
   features = [ "chromium_gn" ]
+  if (merlin_embed_adblock) {
+    inputs = [ "MerlinAdblock.bin" ]
+    features += [ "merlin_embed_adblock" ]
+  }
   deps = [
     "//third_party/rust/adblock/v0_13:lib",
     "//third_party/rust/base64/v0_23:lib",

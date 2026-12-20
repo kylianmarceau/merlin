@@ -19,13 +19,9 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/synchronization/lock.h"
-#include "build/build_config.h"
+#include "components/merlin_adblock/ffi/src/lib.rs.h"
 #include "components/merlin_adblock/resources/bundled_data.h"
 #include "crypto/hash.h"
-
-#if BUILDFLAG(IS_MAC)
-#include "base/apple/bundle_locations.h"
-#endif
 
 namespace merlin_adblock {
 namespace {
@@ -231,43 +227,32 @@ std::map<std::string, std::string> ReadListsFile(const base::FilePath& path) {
 }
 }  // namespace
 
-base::FilePath PackagedEnginePath() {
-#if BUILDFLAG(IS_MAC)
-  auto app = base::apple::OuterBundlePath();
-  if (app.MatchesExtension(FILE_PATH_LITERAL(".app"))) {
-    return app.AppendASCII("Contents")
-        .AppendASCII("Resources")
-        .AppendASCII("MerlinAdblock.bin");
-  }
-#endif
-  return {};
+std::string_view PackagedPayload(std::string_view bytes, std::string_view key) {
+  constexpr size_t kHeader = kPrefix + crypto::hash::kSha256Size;
+  // Check identity before touching the body for a custom list selection.
+  if (bytes.size() <= kHeader || bytes.size() > kMaxCacheBytes ||
+      !IsDigest(key) ||
+      base::ToLowerASCII(base::HexEncode(base::as_byte_span(bytes).subspan(
+          kPrefix, crypto::hash::kSha256Size))) != key ||
+      !Valid(bytes, "MAP1"))
+    return {};
+  return bytes.substr(kHeader);
 }
 
-void TryPackagedEngine(const base::FilePath& path, Bundle* bundle) {
-  if (path.empty() || bundle->from_cache || !bundle->cache.empty() ||
-      bundle->sources.empty() || !IsDigest(bundle->key))
+void TryPackagedEngine(Bundle* bundle) {
+  if (bundle->from_cache || !bundle->EngineBytes().empty() ||
+      bundle->sources.empty())
     return;
-  // The app snapshot contains no profile metadata. Check the versioned
-  // manifest identity before reading the body for a custom list selection.
-  constexpr size_t kHeader = kPrefix + crypto::hash::kSha256Size;
-  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
-  base::File::Info info;
-  std::array<uint8_t, crypto::hash::kSha256Size> key;
-  if (!file.IsValid() || !file.GetInfo(&info) ||
-      info.size <= static_cast<int64_t>(kHeader) ||
-      info.size > static_cast<int64_t>(kMaxCacheBytes) ||
-      !file.ReadAndCheck(kPrefix, key) ||
-      base::ToLowerASCII(base::HexEncode(key)) != bundle->key)
+  const auto bytes = ffi::packaged_generation();
+  if (bytes.empty())
     return;
-  std::string bytes(static_cast<size_t>(info.size), '\0');
-  if (!file.ReadAndCheck(0, base::as_writable_byte_span(bytes)) ||
-      !Valid(bytes, "MAP1") ||
-      base::as_byte_span(bytes).subspan(kPrefix, key.size()) != base::span(key))
+  const auto payload = PackagedPayload(
+      {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, bundle->key);
+  if (payload.empty())
     return;
   // InstallCached still validates the inner identity, format, checksums and
   // FlatBuffers. Failure there takes the same rebuild path as a profile miss.
-  bytes.erase(0, kHeader);
-  bundle->cache = std::move(bytes);
+  bundle->embedded_cache = payload;
   bundle->cache_key = bundle->key;
   bundle->from_cache = true;
 }
@@ -459,7 +444,7 @@ bool SaveBundleCache(const Bundle& bundle) {
       return false;
   }
   std::string engine_storage;
-  std::string_view engine = bundle.cache;
+  std::string_view engine = bundle.EngineBytes();
   if (engine.empty()) {
     // Metadata-only refresh (for example new retrieval times after unchanged
     // downloads): keep the existing engine when it has the same identity.

@@ -1,3 +1,4 @@
+import("//components/merlin_adblock/core/snapshot.gni")
 import("//testing/test.gni")
 
 source_set("merlin_adblock") {
@@ -60,6 +61,9 @@ source_set("merlin_adblock") {
 source_set("browser_tests") {
   testonly = true
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+  if (merlin_embed_adblock) {
+    defines += [ "MERLIN_EMBED_ADBLOCK" ]
+  }
   sources = [ "adblock_browsertest.cc" ]
   deps = [
     ":merlin_adblock",

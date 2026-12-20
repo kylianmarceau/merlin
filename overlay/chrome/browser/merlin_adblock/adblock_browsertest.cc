@@ -955,7 +955,6 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
   base::ScopedAllowBlockingForTesting allow;
   base::ScopedTempDir directory;
   ASSERT_TRUE(directory.CreateUniqueTempDir());
-  const auto app = directory.GetPath().AppendASCII("MerlinAdblock.bin");
   const auto profile = directory.GetPath().AppendASCII("current");
   auto fresh = LoadBundle(profile, profile, service()->Groups());
   ASSERT_FALSE(fresh.from_cache);
@@ -964,45 +963,64 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
   payload += "serialized engine";
   ASSERT_TRUE(base::HexStringToString(TextDigest(payload), &checksum));
   auto bytes = "MAP1" + checksum + payload;
-  ASSERT_TRUE(base::WriteFile(app, bytes));
+  EXPECT_EQ(PackagedPayload(bytes, fresh.key), "serialized engine");
+  EXPECT_TRUE(PackagedPayload("MAP1", fresh.key).empty());
+  bytes.back() ^= 1;
+  EXPECT_TRUE(PackagedPayload(bytes, fresh.key).empty());
+  bytes.back() ^= 1;
 
   auto custom = LoadBundle({}, {}, {"brave"});
-  TryPackagedEngine(app, &custom);
+  EXPECT_TRUE(PackagedPayload(bytes, custom.key).empty());
+  TryPackagedEngine(&custom);
   EXPECT_FALSE(custom.from_cache);
   auto changed = fresh;
   changed.sources.front().permissions ^= 1;
   changed = IdentifyBundle(std::move(changed));
-  TryPackagedEngine(app, &changed);
+  EXPECT_TRUE(PackagedPayload(bytes, changed.key).empty());
+  TryPackagedEngine(&changed);
   EXPECT_FALSE(changed.from_cache);
   auto resources = fresh;
   resources.resources += " ";
   resources = IdentifyBundle(std::move(resources));
-  TryPackagedEngine(app, &resources);
+  EXPECT_TRUE(PackagedPayload(bytes, resources.key).empty());
+  TryPackagedEngine(&resources);
   EXPECT_FALSE(resources.from_cache);
 
   auto match = fresh;
-  TryPackagedEngine(app, &match);
+  TryPackagedEngine(&match);
+  EXPECT_FALSE(base::PathExists(profile));
+#if defined(MERLIN_EMBED_ADBLOCK)
   EXPECT_TRUE(match.from_cache);
   EXPECT_EQ(match.cache_key, match.key);
-  EXPECT_EQ(match.cache, "serialized engine");
+  EXPECT_TRUE(match.cache.empty());
+  ASSERT_GT(match.EngineBytes().size(), 1024u * 1024);
+  auto copy = match;
+  EXPECT_EQ(copy.EngineBytes().data(), match.EngineBytes().data());
+  // Merlin header (55), identity and checksum (64), two lengths (16),
+  // adblock-rust header (13). Only aligned network tables can be borrowed.
+  constexpr size_t kNetworkTable = 55 + 64 + 16 + 13;
+  const auto table = match.EngineBytes().substr(kNetworkTable);
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(table.data()) % 8, 0u);
+  ASSERT_TRUE(SaveBundleCache(match));
+  auto read = LoadBundle(profile, profile, service()->Groups());
+  EXPECT_TRUE(read.from_cache);
+  EXPECT_TRUE(read.embedded_cache.empty());
+  EXPECT_TRUE(read.cache == match.EngineBytes());
+#else
+  EXPECT_FALSE(match.from_cache);
+  EXPECT_TRUE(match.EngineBytes().empty());
+#endif
   EXPECT_FALSE(AllTextsLoaded(match.sources));
-  EXPECT_FALSE(base::PathExists(profile));
+  match.embedded_cache = {};
   match.cache = "profile engine";
   ASSERT_TRUE(SaveBundleCache(match));
   auto existing = LoadBundle(profile, profile, service()->Groups());
-  TryPackagedEngine(app, &existing);
+  TryPackagedEngine(&existing);
   EXPECT_EQ(existing.cache, "profile engine");
+  EXPECT_TRUE(existing.embedded_cache.empty());
   auto metadata = LoadBundle(profile, profile, service()->Groups(), false);
-  TryPackagedEngine(app, &metadata);
-  EXPECT_TRUE(metadata.cache.empty());
-
-  bytes.back() ^= 1;
-  ASSERT_TRUE(base::WriteFile(app, bytes));
-  TryPackagedEngine(app, &fresh);
-  EXPECT_FALSE(fresh.from_cache);
-  ASSERT_TRUE(base::WriteFile(app, "MAP1"));
-  TryPackagedEngine(app, &fresh);
-  EXPECT_FALSE(fresh.from_cache);
+  TryPackagedEngine(&metadata);
+  EXPECT_TRUE(metadata.EngineBytes().empty());
 }
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,

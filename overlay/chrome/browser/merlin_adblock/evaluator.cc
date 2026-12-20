@@ -81,6 +81,7 @@ Bundle Build(Bundle bundle) {
     bundle.from_cache = false;
   }
   bundle.cache.clear();
+  bundle.embedded_cache = {};
   if (!LoadSourceTexts(bundle.sources, bundle.lists_path))
     return bundle;
   bundle = IdentifyBundle(std::move(bundle));
@@ -123,14 +124,14 @@ class EngineState {
   bool Install(const Bundle& bundle) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-    if (bundle.cache.empty())
+    const auto bytes = bundle.EngineBytes();
+    if (bytes.empty())
       return false;
     const auto identity = Identity(bundle.key);
     auto candidate = ffi::load_generation(
         Bytes(identity), bundle.resources,
         rust::Slice<const uint8_t>(
-            reinterpret_cast<const uint8_t*>(bundle.cache.data()),
-            bundle.cache.size()));
+            reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
     if (!candidate->valid())
       return false;
     engine_ = std::move(candidate);
@@ -289,7 +290,7 @@ void Evaluator::Install(Bundle bundle, base::OnceCallback<void(bool)> done) {
   if (installing_)
     return;
   installing_ = true;
-  if (bundle.from_cache && !bundle.cache.empty()) {
+  if (bundle.from_cache && !bundle.EngineBytes().empty()) {
     auto cached = std::make_shared<Bundle>(std::move(bundle));
     state_.AsyncCall(&EngineState::InstallCached)
         .WithArgs(cached)

@@ -13,6 +13,8 @@ sha2 = "=0.10.9"
 
 [features]
 chromium_gn = []
+# Chromium's optimized build has the generated snapshot and the gnrt patch.
+merlin_embed_adblock = ["chromium_gn"]
 
 [lints]
 workspace = true

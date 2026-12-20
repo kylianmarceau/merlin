@@ -244,13 +244,13 @@ void Service::Initialize() {
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
       base::BindOnce(
           [](base::FilePath read, base::FilePath write,
-             std::vector<std::string> groups, base::FilePath packaged) {
+             std::vector<std::string> groups) {
             auto bundle = LoadBundle(std::move(read), std::move(write),
                                      std::move(groups));
-            TryPackagedEngine(packaged, &bundle);
+            TryPackagedEngine(&bundle);
             return bundle;
           },
-          read_cache, write_cache, Groups(), PackagedEnginePath()),
+          read_cache, write_cache, Groups()),
       base::BindOnce(
           [](base::WeakPtr<Service> self, uint64_t configuration,
              Bundle bundle) {

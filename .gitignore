@@ -1,4 +1,6 @@
 /target/
+# The release script compiles this from the checked-in, pinned lists.
+/overlay/components/merlin_adblock/core/MerlinAdblock.bin
 /shell/target/
 /node_modules/
 .DS_Store
