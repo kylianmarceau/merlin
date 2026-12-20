@@ -1,0 +1,272 @@
+diff --git a/components/viz/client/frame_eviction_manager.h b/components/viz/client/frame_eviction_manager.h
+--- a/components/viz/client/frame_eviction_manager.h
++++ b/components/viz/client/frame_eviction_manager.h
+@@ -39,6 +39,11 @@
+  public:
+   virtual ~FrameEvictionManagerClient() = default;
+   virtual void EvictCurrentFrame() = 0;
++
++ private:
++  friend class FrameEvictionManager;
++  // Stored on the client so a destroyed frame leaves no entry behind.
++  base::TimeTicks last_capacity_eviction_;
+ };
+
+ // This class is responsible for globally managing which renderers keep their
+@@ -97,6 +102,8 @@
+  private:
+   friend struct base::DefaultSingletonTraits<FrameEvictionManager>;
+   FRIEND_TEST_ALL_PREFIXES(FrameEvictionManagerTest, PeriodicCulling);
++  FRIEND_TEST_ALL_PREFIXES(FrameEvictionManagerTest, IdleSavedFrames);
++  FRIEND_TEST_ALL_PREFIXES(FrameEvictionManagerTest, RapidReturn);
+   FRIEND_TEST_ALL_PREFIXES(ash::LockStateControllerTest,
+                            PauseFrameEvictionWhileLocked);
+
+@@ -104,7 +111,7 @@
+   ~FrameEvictionManager() override;
+
+   void StartFrameCullingTimer();
+-  void CullUnlockedFrames(size_t saved_frame_limit);
++  void CullUnlockedFrames(size_t saved_frame_limit, bool rapid_return = false);
+ #if BUILDFLAG(IS_ANDROID)
+   void CullOldUnlockedFrames(base::MemoryReductionTaskContext task_type);
+ #else
+diff --git a/components/viz/client/frame_eviction_manager.cc b/components/viz/client/frame_eviction_manager.cc
+--- a/components/viz/client/frame_eviction_manager.cc
++++ b/components/viz/client/frame_eviction_manager.cc
+@@ -5,6 +5,7 @@
+ #include "components/viz/client/frame_eviction_manager.h"
+
+ #include <algorithm>
++#include <iterator>
+
+ #include "base/byte_size.h"
+ #include "base/check_op.h"
+@@ -23,6 +24,15 @@
+ namespace viz {
+
+ namespace {
++
++BASE_FEATURE(kMerlinSavedFramePolicy, base::FEATURE_DISABLED_BY_DEFAULT);
++constexpr auto kIdleDelay = base::Seconds(15);
++constexpr auto kRapidReturn = base::Seconds(5);
++
++bool UseSavedFramePolicy(base::MemoryLimit limit) {
++  return limit < base::MemoryLimit::Default() &&
++         base::FeatureList::IsEnabled(kMerlinSavedFramePolicy);
++}
+
+ constexpr base::MemoryConsumerTraits kMemoryConsumerTraits(
+     base::MemoryConsumerTraits::EstimatedMemoryUsage::kMedium,
+@@ -74,11 +84,17 @@
+ void FrameEvictionManager::AddFrame(FrameEvictionManagerClient* frame,
+                                     bool locked) {
+   RemoveFrame(frame);
+-  if (locked)
++  bool rapid_return = false;
++  if (locked) {
+     locked_frames_[frame] = 1;
+-  else
++    rapid_return =
++        !frame->last_capacity_eviction_.is_null() &&
++        clock_->NowTicks() - frame->last_capacity_eviction_ < kRapidReturn;
++  } else {
+     RegisterUnlockedFrame(frame);
+-  CullUnlockedFrames(max_number_of_saved_frames_);
++  }
++  frame->last_capacity_eviction_ = base::TimeTicks();
++  CullUnlockedFrames(max_number_of_saved_frames_, rapid_return);
+ }
+
+ void FrameEvictionManager::RemoveFrame(FrameEvictionManagerClient* frame) {
+@@ -114,10 +130,18 @@
+ }
+
+ void FrameEvictionManager::StartFrameCullingTimer() {
+-  // Unretained: `idle_frames_culling_timer_` is a member of `this`, doesn't
++  base::TimeDelta delay = kPeriodicCullingDelay;
++  if (unlocked_frames_.size() > 1 && UseSavedFramePolicy(memory_limit())) {
++    // Reuse the one-shot timer and batch releases. Keep the last hidden
++    // frame for the normal interval, so Back-to-previous-tab stays warm.
++    delay = std::clamp(
++        kIdleDelay - (clock_->NowTicks() - unlocked_frames_.back().second),
++        base::Seconds(1), kIdleDelay);
++  }
++  // Unretained: `idle_frame_culling_timer_` is a member of `this`, doesn't
+   // outlive it, and cancels the task in its destructor.
+   idle_frame_culling_timer_.Start(
+-      FROM_HERE, kPeriodicCullingDelay,
++      FROM_HERE, delay,
+       base::BindOnce(&FrameEvictionManager::CullOldUnlockedFrames,
+                      base::Unretained(this)));
+ }
+@@ -125,7 +149,8 @@
+ void FrameEvictionManager::RegisterUnlockedFrame(
+     FrameEvictionManagerClient* frame) {
+   unlocked_frames_.emplace_front(frame, clock_->NowTicks());
+-  if (!idle_frame_culling_timer_.IsRunning()) {
++  if (!idle_frame_culling_timer_.IsRunning() ||
++      (unlocked_frames_.size() == 2 && UseSavedFramePolicy(memory_limit()))) {
+     StartFrameCullingTimer();
+   }
+ }
+@@ -152,7 +177,8 @@
+   }
+ }
+
+-void FrameEvictionManager::CullUnlockedFrames(size_t saved_frame_limit) {
++void FrameEvictionManager::CullUnlockedFrames(size_t saved_frame_limit,
++                                              bool rapid_return) {
+   if (pause_count_) {
+     pending_unlocked_frame_limit_ = saved_frame_limit;
+     return;
+@@ -161,8 +187,19 @@
+   while (!unlocked_frames_.empty() &&
+          unlocked_frames_.size() + locked_frames_.size() > saved_frame_limit) {
+     size_t old_size = unlocked_frames_.size();
++    auto* frame = unlocked_frames_.back().first;
++    if (saved_frame_limit && UseSavedFramePolicy(memory_limit())) {
++      // A quick return to a just-evicted client can indicate a loop just
++      // larger than the cache. LRU would discard the next tab in the loop
++      // every time. Keep that tab and the most recently hidden one, at
++      // exactly the same capacity. Ordinary browsing still uses LRU.
++      if (rapid_return && old_size >= 3) {
++        frame = std::next(unlocked_frames_.begin())->first;
++        rapid_return = false;
++      }
++      frame->last_capacity_eviction_ = clock_->NowTicks();
++    }
+     // Should remove self from list.
+-    auto* frame = unlocked_frames_.back().first;
+     frame->EvictCurrentFrame();
+     if (unlocked_frames_.size() == old_size)
+       break;
+@@ -182,13 +219,16 @@
+       unlocked_frames_.begin(), unlocked_frames_.end(),
+       [](const auto& a, const auto& b) { return a.second >= b.second; }));
+
+-  // Try again later, since the timer is not cancelled.
++  // A paused one-shot timer must be rearmed after the pause.
+   if (pause_count_)
+     return;
+
+   auto now = clock_->NowTicks();
++  const bool trim_idle = UseSavedFramePolicy(memory_limit());
+   while (!unlocked_frames_.empty() &&
+          (should_cull_all ||
++          (trim_idle && unlocked_frames_.size() > 1 &&
++           now - unlocked_frames_.back().second >= kIdleDelay) ||
+           now - unlocked_frames_.back().second >= kPeriodicCullingDelay)) {
+     size_t old_size = unlocked_frames_.size();
+     auto* frame = unlocked_frames_.back().first;
+@@ -231,6 +271,11 @@
+     CullUnlockedFrames(pending_unlocked_frame_limit_.value());
+     pending_unlocked_frame_limit_.reset();
+   }
++  if (!pause_count_ && !unlocked_frames_.empty() &&
++      !idle_frame_culling_timer_.IsRunning() &&
++      UseSavedFramePolicy(memory_limit())) {
++    StartFrameCullingTimer();
++  }
+ }
+
+ bool FrameEvictionManager::OnMemoryDump(
+@@ -250,6 +295,9 @@
+ }
+
+ void FrameEvictionManager::OnUpdateMemoryLimit() {
++  if (unlocked_frames_.size() > 1 && UseSavedFramePolicy(memory_limit())) {
++    StartFrameCullingTimer();
++  }
+   // Do not drop the effective limit below the current number of frames to
+   // avoid freeing memory during the limit update.
+   size_t current_frames = unlocked_frames_.size() + locked_frames_.size();
+diff --git a/components/viz/client/frame_eviction_manager_unittest.cc b/components/viz/client/frame_eviction_manager_unittest.cc
+--- a/components/viz/client/frame_eviction_manager_unittest.cc
++++ b/components/viz/client/frame_eviction_manager_unittest.cc
+@@ -45,6 +45,10 @@
+   }
+
+   bool has_frame() const { return has_frame_; }
++  void ShowAgain() {
++    has_frame_ = true;
++    manager_->AddFrame(this, true);
++  }
+
+  private:
+   raw_ptr<FrameEvictionManager> manager_ = FrameEvictionManager::GetInstance();
+@@ -137,6 +141,74 @@
+                                   &TestFrameEvictionManagerClient::has_frame));
+ }
+
++TEST_P(FrameEvictionManagerTest, IdleSavedFrames) {
++  if (!GetParam()) {
++    return;
++  }
++  base::test::ScopedFeatureList features;
++  features.InitFromCommandLine("MerlinSavedFramePolicy", "");
++  base::TestMemoryConsumerRegistry registry;
++  auto runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
++  FrameEvictionManager manager;
++  manager.SetOverridesForTesting(runner, runner->GetMockTickClock());
++  registry.NotifyUpdateMemoryLimit(base::MemoryLimit::FromPercent(50));
++  TestFrameEvictionManagerClient one{&manager}, two{&manager}, locked{&manager};
++  manager.AddFrame(&one, false);
++  manager.AddFrame(&locked, true);
++  manager.AddFrame(&two, false);
++  runner->FastForwardBy(base::Seconds(14));
++  EXPECT_TRUE(one.has_frame());
++  manager.Pause();
++  runner->FastForwardBy(base::Seconds(2));
++  EXPECT_TRUE(one.has_frame());
++  manager.Unpause();
++  runner->FastForwardBy(base::Seconds(2));
++  EXPECT_FALSE(one.has_frame());
++  EXPECT_TRUE(two.has_frame());
++  EXPECT_TRUE(locked.has_frame());
++  runner->FastForwardBy(FrameEvictionManager::kPeriodicCullingDelay);
++  EXPECT_FALSE(two.has_frame());
++  EXPECT_TRUE(locked.has_frame());
++}
++
++TEST_P(FrameEvictionManagerTest, RapidReturn) {
++  if (!GetParam()) {
++    return;
++  }
++  base::test::ScopedFeatureList features;
++  features.InitFromCommandLine("MerlinSavedFramePolicy", "");
++  base::TestMemoryConsumerRegistry registry;
++  auto runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
++  FrameEvictionManager manager;
++  manager.SetOverridesForTesting(runner, runner->GetMockTickClock());
++  registry.NotifyUpdateMemoryLimit(base::MemoryLimit::FromPercent(50));
++  manager.set_max_number_of_saved_frames(3);
++  runner->FastForwardBy(base::Seconds(1));
++  TestFrameEvictionManagerClient a{&manager}, b{&manager}, c{&manager},
++      d{&manager};
++  manager.AddFrame(&a, false);
++  manager.AddFrame(&b, false);
++  manager.AddFrame(&c, false);
++  manager.AddFrame(&d, false);
++  EXPECT_FALSE(a.has_frame());
++  a.ShowAgain();
++  EXPECT_TRUE(b.has_frame());
++  EXPECT_FALSE(c.has_frame());
++  EXPECT_TRUE(d.has_frame());
++  EXPECT_EQ(2u, manager.GetUnlockedFramesCountForTesting());
++  EXPECT_EQ(1u, manager.GetLockedFramesCountForTesting());
++
++  runner->FastForwardBy(base::Seconds(6));
++  manager.UnlockFrame(&a);
++  c.ShowAgain();
++  EXPECT_FALSE(b.has_frame());
++  EXPECT_TRUE(d.has_frame());
++  EXPECT_TRUE(a.has_frame());
++  manager.PurgeAllUnlockedFrames();
++  EXPECT_EQ(0u, manager.GetUnlockedFramesCountForTesting());
++  EXPECT_TRUE(c.has_frame());
++}
++
+ TEST_P(FrameEvictionManagerTest, PeriodicCulling) {
+   // Cannot use a TaskEnvironment as there is already one which is not using
+   // MOCK_TIME.

@@ -23,6 +23,8 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MemorySaverMemoryCoordinatorPolicy",
     // Wait until Viz actually needs a composited primary plane on macOS.
     "MerlinLazyVizBuffers",
+    // Reclaim older hidden surfaces under Memory Saver.
+    "MerlinSavedFramePolicy",
     // Observe generic cosmetic selectors without a JavaScript world.
     "MerlinNativeIdentifiers",
 };
