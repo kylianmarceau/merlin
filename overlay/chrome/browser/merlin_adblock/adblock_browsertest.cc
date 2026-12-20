@@ -940,6 +940,54 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
+                       RefreshChecksTheCountOfTheActiveListGeneration) {
+  Rules("||old.test^$script");
+  const auto generation = service()->generation();
+  base::ScopedAllowBlockingForTesting allow;
+  base::ScopedTempDir directory;
+  ASSERT_TRUE(directory.CreateUniqueTempDir());
+  const auto path = directory.GetPath().AppendASCII("engine");
+  auto catalog = LoadBundle({}, path, {"brave"});
+  ASSERT_EQ(2u, catalog.sources.size());
+  ASSERT_EQ("brave-specific", catalog.sources[0].id);
+  ASSERT_GT(catalog.sources[0].bundled_rule_count.value_or(0), 20u);
+  auto refresh = [&](Bundle bundle) {
+    bundle.sources[0].update_url = embedded_test_server()->GetURL("/rules");
+    bundle.sources[1].update_url =
+        embedded_test_server()->GetURL("/empty-rules");
+    service()->updater_for_testing()->SetBundleForTesting(std::move(bundle));
+    service()->Refresh();
+    ASSERT_TRUE(base::test::RunUntil(
+        [&] { return !service()->updater_for_testing()->running(); }));
+  };
+  // Reject a one-rule response against the larger bundled list without
+  // needing to open the asset. Neither list has been read yet.
+  auto fresh = catalog;
+  fresh.sources[0].asset.clear();
+  refresh(std::move(fresh));
+  EXPECT_EQ("Invalid list data or rule-count anomaly; previous rules retained",
+            service()->UpdateStatus());
+  EXPECT_EQ(generation, service()->generation());
+  EXPECT_EQ(0, optional_update_hits_.load());
+
+  // A verified, previously downloaded one-rule list has a different baseline.
+  ASSERT_TRUE(LoadSourceTexts(catalog.sources, {}));
+  catalog.sources[0].text = "||old.test^$script";
+  catalog.sources[0].digest = TextDigest(catalog.sources[0].text);
+  catalog = IdentifyBundle(std::move(catalog));
+  catalog.cache = "test engine bytes";
+  ASSERT_TRUE(SaveBundleCache(catalog));
+  auto cached = LoadBundle(path, path, {"brave"}, /*with_engine=*/false);
+  ASSERT_TRUE(cached.from_cache);
+  ASSERT_FALSE(cached.sources.front().text_loaded);
+  refresh(std::move(cached));
+  EXPECT_EQ("Filter lists updated", service()->UpdateStatus());
+  EXPECT_EQ(generation + 1, service()->generation());
+  EXPECT_EQ(2, update_hits_.load());
+  EXPECT_EQ(1, optional_update_hits_.load());
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                        BundledMetadataMatchesEveryListBeforeRefresh) {
   base::ScopedAllowBlockingForTesting allow;
   auto bundle = LoadBundle({}, {}, service()->Groups(), /*with_engine=*/false);

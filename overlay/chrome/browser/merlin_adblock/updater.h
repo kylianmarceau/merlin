@@ -35,10 +35,10 @@ class Updater {
   void Schedule(base::TimeDelta delay);
   void Begin(bool manual);
   void Loaded(Bundle bundle);
-  void LoadTexts();
-  void TextsLoaded(std::optional<Bundle> bundle);
   void Next();
   void Downloaded(std::optional<std::string> body);
+  void TextsLoaded(std::string body, std::optional<Bundle> bundle);
+  void ValidateDownload(std::string body);
   void Validated(std::optional<Source> source);
   void Installed(bool ok);
   void Finish(bool ok, std::string status);

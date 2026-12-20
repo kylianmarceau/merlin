@@ -38,7 +38,10 @@ std::optional<Source> Validate(Source source, std::string body) {
       prefix.find("<html") != std::string::npos)
     return std::nullopt;
   const size_t count = SourceRuleCount(body);
-  const size_t previous = SourceRuleCount(source.text);
+  if (!source.text_loaded && (source.cached_text || !source.bundled_rule_count))
+    return std::nullopt;
+  const size_t previous = source.text_loaded ? SourceRuleCount(source.text)
+                                             : *source.bundled_rule_count;
   if (count < source.minimum_rules ||
       (previous > 20 && (count < previous / 2 || count > previous * 2 + 100)))
     return std::nullopt;
@@ -158,38 +161,6 @@ void Updater::Loaded(Bundle bundle) {
   if (!running_)
     return;
   candidate_ = std::move(bundle);
-  // Without a cached snapshot, bundled lists' own Expires headers decide when
-  // they are due, so read their text first. Cached metadata already has it.
-  if (std::ranges::any_of(candidate_->sources, [](const Source& source) {
-        return !source.text_loaded && !source.cached_text;
-      })) {
-    LoadTexts();
-    return;
-  }
-  Next();
-}
-void Updater::LoadTexts() {
-  auto bundle = std::move(*candidate_);
-  candidate_.reset();
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
-      base::BindOnce(
-          [](Bundle bundle) -> std::optional<Bundle> {
-            if (!LoadSourceTexts(bundle.sources, bundle.lists_path))
-              return std::nullopt;
-            return bundle;
-          },
-          std::move(bundle)),
-      base::BindOnce(&Updater::TextsLoaded, weak_factory_.GetWeakPtr()));
-}
-void Updater::TextsLoaded(std::optional<Bundle> bundle) {
-  if (!running_)
-    return;
-  if (!bundle) {
-    Finish(false, "Could not read current lists; previous rules retained");
-    return;
-  }
-  candidate_ = std::move(*bundle);
   Next();
 }
 void Updater::Next() {
@@ -207,6 +178,9 @@ void Updater::Next() {
                   // A fresh profile may have loaded the packaged default
                   // without writing an engine file. Keep its first successful
                   // refresh's metadata even if no list contents changed.
+                  if (!bundle.from_cache &&
+                      !LoadSourceTexts(bundle.sources, bundle.lists_path))
+                    return false;
                   TryPackagedEngine(&bundle);
                   return SaveBundleCache(bundle);
                 },
@@ -244,11 +218,6 @@ void Updater::Next() {
               base::Hours(source.expires_hours)) {
     ++index_;
     Next();
-    return;
-  }
-  // A download is due: the anomaly check compares with the current text.
-  if (!AllTextsLoaded(candidate_->sources)) {
-    LoadTexts();
     return;
   }
   if (!source.update_url.SchemeIs("https") &&
@@ -294,14 +263,45 @@ void Updater::Downloaded(std::optional<std::string> body) {
     Finish(false, "Could not refresh lists; previous rules retained");
     return;
   }
-  // The worker needs the previous list text for validation. Transfer it
-  // instead of copying potentially megabytes on UI. Validated() still needs
-  // the old digest, and replaces the slot before advancing to the next URL.
+  // The bundled counts are pinned to the assets. A downloaded generation
+  // needs its own verified text for comparison, but only after a response
+  // arrives. An offline check never has to decompress or read the old lists.
+  const auto& current = candidate_->sources[index_];
+  if (current.text_loaded || (!current.cached_text && current.bundled_rule_count)) {
+    ValidateDownload(std::move(*body));
+    return;
+  }
+  auto bundle = std::move(*candidate_);
+  candidate_.reset();
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
+      base::BindOnce(
+          [](Bundle bundle) -> std::optional<Bundle> {
+            if (!LoadSourceTexts(bundle.sources, bundle.lists_path))
+              return std::nullopt;
+            return bundle;
+          },
+          std::move(bundle)),
+      base::BindOnce(&Updater::TextsLoaded, weak_factory_.GetWeakPtr(),
+                     std::move(*body)));
+}
+void Updater::TextsLoaded(std::string body, std::optional<Bundle> bundle) {
+  if (!running_)
+    return;
+  if (!bundle) {
+    Finish(false, "Could not read current lists; previous rules retained");
+    return;
+  }
+  candidate_ = std::move(*bundle);
+  ValidateDownload(std::move(body));
+}
+void Updater::ValidateDownload(std::string body) {
+  // Keep the old digest for Validated() while the worker owns the source.
   Source source = std::move(candidate_->sources[index_]);
   candidate_->sources[index_].digest = source.digest;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::TaskPriority::BEST_EFFORT},
-      base::BindOnce(&Validate, std::move(source), std::move(*body)),
+      base::BindOnce(&Validate, std::move(source), std::move(body)),
       base::BindOnce(&Updater::Validated, weak_factory_.GetWeakPtr()));
 }
 void Updater::Validated(std::optional<Source> source) {
