@@ -21,6 +21,7 @@ from merlin_e2e import MerlinTestCase
 
 ENABLED_FEATURES = {
     "MemorySaverMemoryCoordinatorPolicy",
+    "MerlinCoalesceBackgroundReclaim",
     "MerlinLazyVizBuffers",
     "MerlinNativeIdentifiers",
     "MerlinSavedFramePolicy",

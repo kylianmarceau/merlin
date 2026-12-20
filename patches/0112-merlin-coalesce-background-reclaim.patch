@@ -1,0 +1,65 @@
+diff --git a/base/allocator/partition_alloc_support.cc b/base/allocator/partition_alloc_support.cc
+--- a/base/allocator/partition_alloc_support.cc
++++ b/base/allocator/partition_alloc_support.cc
+@@ -143,6 +143,18 @@
+ constexpr base::TimeDelta kFirstPAPurgeOrReclaimDelay = base::Minutes(1);
+
+ #if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
++#if BUILDFLAG(IS_MAC) && PA_CONFIG(THREAD_CACHE_SUPPORTED)
++BASE_FEATURE(kMerlinCoalesceBackgroundReclaim, FEATURE_DISABLED_BY_DEFAULT);
++
++// The renderer main thread delivers both priority transitions. Keep one
++// cancellable task per process: rapid switches otherwise leave a queue of
++// aggressive purges, including in the renderer that is now in front.
++OneShotDelayedBackgroundTimer& BackgroundReclaimTimer() {
++  static NoDestructor<OneShotDelayedBackgroundTimer> timer;
++  return *timer;
++}
++#endif
++
+ // Only tolerate up to |total_size_of_committed_pages >>
+ // k***MaxEmptySlotSpansDirtyBytesShift| dirty bytes in empty slot
+ // spans.
+@@ -1545,6 +1557,11 @@
+     }
+   }
+ #if PA_CONFIG(THREAD_CACHE_SUPPORTED)
++#if BUILDFLAG(IS_MAC)
++  if (base::FeatureList::IsEnabled(kMerlinCoalesceBackgroundReclaim)) {
++    BackgroundReclaimTimer().Stop();
++  }
++#endif
+   if (!base::FeatureList::IsEnabled(
+           features::kLowerPAMemoryLimitForNonMainRenderers) ||
+       has_main_frame) {
+@@ -1590,11 +1607,25 @@
+   // in the meantime, the worst case is a few more system calls.
+   //
+   // TODO(lizeb): Remove once/if the behavior of idle tasks changes.
+-  base::PostDelayedMemoryReductionTask(
+-      base::SingleThreadTaskRunner::GetCurrentDefault(), FROM_HERE,
+-      base::BindOnce(
+-          [] { ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll(); }),
+-      base::Seconds(10));
++#if BUILDFLAG(IS_MAC)
++  if (base::FeatureList::IsEnabled(kMerlinCoalesceBackgroundReclaim)) {
++    // Reclaim sooner for a tab that stays in the background. This trims
++    // empty pages and thread caches without discarding the document.
++    BackgroundReclaimTimer().Start(
++        FROM_HERE, base::Seconds(4), base::BindOnce([] {
++          TRACE_EVENT0("memory", "Merlin.BackgroundReclaim");
++          ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
++        }));
++  } else
++#endif
++  {
++    base::PostDelayedMemoryReductionTask(
++        base::SingleThreadTaskRunner::GetCurrentDefault(), FROM_HERE,
++        base::BindOnce([] {
++          ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
++        }),
++        base::Seconds(10));
++  }
+
+ #endif  // PA_CONFIG(THREAD_CACHE_SUPPORTED)
+   if (base::FeatureList::IsEnabled(

@@ -25,6 +25,8 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MerlinLazyVizBuffers",
     // Reclaim older hidden surfaces under Memory Saver.
     "MerlinSavedFramePolicy",
+    // Keep an aggressive PartitionAlloc cleanup off foreground renderers.
+    "MerlinCoalesceBackgroundReclaim",
     // Observe generic cosmetic selectors without a JavaScript world.
     "MerlinNativeIdentifiers",
 };
