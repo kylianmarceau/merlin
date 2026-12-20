@@ -16,7 +16,7 @@ from probe_runtime import Measurements
 
 class Bulk(Measurements):
     @contextlib.contextmanager
-    def trace(self):
+    def trace_delivery(self):
         cdp = self.m.cdp
         points = []
         cdp.events.clear()
@@ -36,7 +36,7 @@ class Bulk(Measurements):
         points.extend(p for e in cdp.events if e["method"] == "Tracing.dataCollected" for p in e["params"]["value"])
 
     def batch(self, stage, method, ids):
-        with self.trace() as points:
+        with self.trace_delivery() as points:
             before = self.sample()
             durations = []
             for key in ids:
@@ -80,7 +80,7 @@ class Bulk(Measurements):
         self.assertEqual(len(expected), count)
         self.assertEqual(len(set(expected)), count)
         durations = []
-        with self.trace() as points:
+        with self.trace_delivery() as points:
             for _ in range(24):
                 start = time.perf_counter()
                 rows = self.m.snapshot()["tabs"]
