@@ -25,6 +25,8 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MerlinInactiveResourceBudget",
     // Wait until Viz actually needs a composited primary plane on macOS.
     "MerlinLazyVizBuffers",
+    // Let go of large reusable images returned after the last macOS swap.
+    "MerlinIdleOverlayRelease",
     // Reclaim older hidden surfaces under Memory Saver.
     "MerlinSavedFramePolicy",
     // Keep an aggressive PartitionAlloc cleanup off foreground renderers.

@@ -1,0 +1,127 @@
+diff --git a/components/viz/service/display/skia_renderer.cc b/components/viz/service/display/skia_renderer.cc
+--- a/components/viz/service/display/skia_renderer.cc
++++ b/components/viz/service/display/skia_renderer.cc
+@@ -116,6 +116,11 @@
+
+ namespace {
+
++#if BUILDFLAG(IS_MAC)
++BASE_FEATURE(kMerlinIdleOverlayRelease, base::FEATURE_DISABLED_BY_DEFAULT);
++constexpr auto kOverlayReuseWindow = base::Seconds(6);
++#endif
++
+ // Feature to temporarily create a dump in the case where we try and sample from
+ // a render pass that has never been drawn to.
+ // See: crbug.com/344458294, crbug.com/345673794
+@@ -1281,11 +1286,7 @@
+ #if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_OZONE) || BUILDFLAG(IS_WIN)
+   // Delete render pass overlay backings from the previous frame that will not
+   // be used again.
+-  for (auto& overlay : available_render_pass_overlay_backings_) {
+-    skia_output_surface_->DestroySharedImage(
+-        overlay.render_pass_backing.mailbox);
+-  }
+-  available_render_pass_overlay_backings_.clear();
++  DestroyAvailableRenderPassOverlays();
+ #endif  // BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_OZONE) || BUILDFLAG(IS_WIN)
+
+ #if BUILDFLAG(ENABLE_VULKAN) && BUILDFLAG(IS_CHROMEOS) && \
+@@ -1422,6 +1423,40 @@
+   read_lock_release_fence_overlay_locks_.pop_front();
+ }
+
++#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_OZONE) || BUILDFLAG(IS_WIN)
++void SkiaRenderer::DestroyAvailableRenderPassOverlays() {
++  for (const auto& overlay : available_render_pass_overlay_backings_) {
++    DCHECK_EQ(overlay.ref_count, 0);
++    skia_output_surface_->DestroySharedImage(
++        overlay.render_pass_backing.mailbox);
++  }
++  available_render_pass_overlay_backings_.clear();
++}
++#endif
++
++#if BUILDFLAG(IS_MAC)
++void SkiaRenderer::ReleaseIdleOverlays() {
++  if (available_render_pass_overlay_backings_.empty()) {
++    return;
++  }
++  // Check the deadline when the timer fires instead of cancelling and
++  // posting another task on every frame during an animation.
++  const auto remaining =
++      kOverlayReuseWindow - (base::TimeTicks::Now() - last_overlay_return_);
++  if (remaining.is_positive()) {
++    idle_overlay_timer_.Start(FROM_HERE, remaining, this,
++                              &SkiaRenderer::ReleaseIdleOverlays);
++    return;
++  }
++  TRACE_EVENT("viz", "Merlin.ReleaseIdleOverlays", "count",
++              available_render_pass_overlay_backings_.size());
++  DestroyAvailableRenderPassOverlays();
++  // Destruction is queued. A static page may never swap again. Submit
++  // asynchronously without touching the current frame's resource locks.
++  skia_output_surface_->Flush();
++}
++#endif
++
+ void SkiaRenderer::DidReceiveReleasedOverlays(
+     const std::vector<gpu::Mailbox>& released_overlays) {
+ #if BUILDFLAG(IS_APPLE)
+@@ -1437,6 +1472,23 @@
+     }
+     awaiting_release_overlay_locks_.erase(iter);
+   }
++#if BUILDFLAG(IS_MAC)
++  // Only fully released images enter the available list. A small overlay
++  // alone doesn't warrant a timer. Leave in-flight and displayed images alone.
++  if (!available_render_pass_overlay_backings_.empty() &&
++      base::FeatureList::IsEnabled(kMerlinIdleOverlayRelease) &&
++      std::ranges::any_of(available_render_pass_overlay_backings_,
++                          [](const RenderPassOverlayParams& overlay) {
++                            return overlay.render_pass_backing.size.Area64() >=
++                                   1024 * 1024;
++                          }) &&
++      base::SingleThreadTaskRunner::HasCurrentDefault()) {
++    last_overlay_return_ = base::TimeTicks::Now();
++    if (!idle_overlay_timer_.IsRunning()) {
++      ReleaseIdleOverlays();
++    }
++  }
++#endif
+ #else
+   // Only macOS has the requirement of polling the OS compositor to check if the
+   // overlay images have been released.
+diff --git a/components/viz/service/display/skia_renderer.h b/components/viz/service/display/skia_renderer.h
+--- a/components/viz/service/display/skia_renderer.h
++++ b/components/viz/service/display/skia_renderer.h
+@@ -15,6 +15,8 @@
+ #include "base/containers/flat_map.h"
+ #include "base/containers/flat_set.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "base/trace_event/memory_dump_provider.h"
+ #include "build/build_config.h"
+ #include "components/viz/common/resources/transferable_resource.h"
+@@ -423,6 +425,7 @@
+   // order.
+   std::vector<RenderPassOverlayParams> in_flight_render_pass_overlay_backings_;
+   std::vector<RenderPassOverlayParams> available_render_pass_overlay_backings_;
++  void DestroyAvailableRenderPassOverlays();
+ #endif  // BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_OZONE) || BUILDFLAG(IS_WIN)
+
+   // Lock set for resources that are used for the current frame. All resources
+@@ -550,6 +553,13 @@
+   // the mailbox() as the unique key.
+   std::unordered_set<OverlayLock, OverlayLockHash, OverlayLockKeyEqual>
+       awaiting_release_overlay_locks_;
++#if BUILDFLAG(IS_MAC)
++  // CoreAnimation may return a reusable image after the last swap. Avoid
++  // keeping that extra full-window image for the lifetime of a static page.
++  void ReleaseIdleOverlays();
++  base::TimeTicks last_overlay_return_;
++  base::OneShotTimer idle_overlay_timer_;
++#endif
+ #endif  // BUILDFLAG(IS_APPLE)
+
+   // Returns true if we need to push a color conversion layer to correctly draw
