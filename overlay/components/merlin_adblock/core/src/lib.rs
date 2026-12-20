@@ -11,6 +11,7 @@ use adblock::resources::{
 use adblock::{Engine, request::Request};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -366,18 +367,23 @@ impl ResourceStorageBackend for WorldResources {
 
 // Evaluate list conditionals for this native Chromium embedder. Unknown
 // capabilities reject an update rather than enabling both branches silently.
-fn preprocess(
-    text: &str,
+fn preprocess<'a>(
+    text: &'a str,
     lists: &[ListRef<'_>],
     permissions: u8,
     depth: usize,
-) -> Result<String, String> {
+) -> Result<Cow<'a, str>, String> {
     if depth > 16 {
         return Err("cyclic or deeply nested list includes".into());
     }
+    // Included files still need their trailing line separator, even when
+    // the publisher omitted the last newline. A top-level list does not.
+    if depth == 0 && !text.contains("!#") {
+        return Ok(Cow::Borrowed(text));
+    }
     let mut stack: Vec<(bool, bool)> = Vec::new();
     let mut active = true;
-    let mut result = String::new();
+    let mut result = String::with_capacity(text.len());
     for raw in text.lines() {
         let line = raw.trim();
         if let Some(expression) = line.strip_prefix("!#if ") {
@@ -426,7 +432,7 @@ fn preprocess(
     if !stack.is_empty() {
         return Err("unterminated list conditional".into());
     }
-    Ok(result)
+    Ok(Cow::Owned(result))
 }
 
 impl Generation {
@@ -469,6 +475,7 @@ impl Generation {
         let mut ids = HashSet::new();
         let included: HashSet<_> = lists
             .iter()
+            .filter(|l| l.text.contains("!#include "))
             .flat_map(|l| l.text.lines())
             .filter_map(|line| line.trim().strip_prefix("!#include "))
             .collect();
@@ -487,7 +494,7 @@ impl Generation {
                 ..ParseOptions::default()
             };
             let text = preprocess(list.text, lists, list.permissions, 0)?;
-            let mut network_rules = String::new();
+            let mut network_rules = String::with_capacity(text.len());
             let mut popup_rules = String::new();
             let mut popunder_rules = String::new();
             // Keep an explicit audit of syntax the pinned engine does not understand.

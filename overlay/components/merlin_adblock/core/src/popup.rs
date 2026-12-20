@@ -2,16 +2,18 @@
 //! and evaluates patterns, exceptions, domains, party conditions and priorities.
 //! The normal network engine must never turn a popup-only rule into a generic
 //! subresource blocker. Popunders have a separate engine and reversed context.
+use std::borrow::Cow;
+
 #[derive(Default)]
-pub(crate) struct Adapted {
-    pub network: Option<String>,
+pub(crate) struct Adapted<'a> {
+    pub network: Option<Cow<'a, str>>,
     pub popup: Option<String>,
     pub popunder: Option<String>,
 }
 
-pub(crate) fn adapt(line: &str) -> Adapted {
+pub(crate) fn adapt(line: &str) -> Adapted<'_> {
     let unchanged = || Adapted {
-        network: Some(line.to_owned()),
+        network: Some(Cow::Borrowed(line)),
         ..Adapted::default()
     };
     if line.starts_with('!') || line.contains("##") || line.contains("#@#") {
@@ -20,10 +22,10 @@ pub(crate) fn adapt(line: &str) -> Adapted {
     let Some((pattern, tail)) = line.rsplit_once('$') else {
         return unchanged();
     };
-    let options: Vec<_> = tail.split(',').map(str::trim).collect();
+    let options = tail.split(',').map(str::trim);
     if !options
-        .iter()
-        .any(|v| matches!(*v, "popup" | "~popup" | "popunder" | "~popunder" | "all"))
+        .clone()
+        .any(|v| matches!(v, "popup" | "~popup" | "popunder" | "~popunder" | "all"))
     {
         return unchanged();
     }
@@ -31,6 +33,7 @@ pub(crate) fn adapt(line: &str) -> Adapted {
     if regex.starts_with('/') && !regex.ends_with('/') {
         return unchanged();
     }
+    let options: Vec<_> = options.collect();
     let popup = options.contains(&"popup") || options.contains(&"all");
     let popunder = options.contains(&"popunder");
     let negative_popup = options.contains(&"~popup");
@@ -98,9 +101,9 @@ pub(crate) fn adapt(line: &str) -> Adapted {
         network: if (popup || popunder) && !ordinary_positive {
             None
         } else if rest.is_empty() {
-            Some(pattern.to_owned())
+            Some(Cow::Borrowed(pattern))
         } else {
-            Some(format!("{pattern}${}", rest.join(",")))
+            Some(Cow::Owned(format!("{pattern}${}", rest.join(","))))
         },
         popup: (popup && !negative_popup).then(special),
         popunder: (popunder && !negative_popunder).then(special),

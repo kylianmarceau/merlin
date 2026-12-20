@@ -326,6 +326,43 @@ fn packaged_function_scriptlets_keep_their_execution_world() {
 }
 
 #[test]
+fn borrowed_and_expanded_lists_keep_their_line_boundaries() {
+    let rules = [
+        List {
+            id: "tail.txt",
+            text: "||first.test^$script",
+            permissions: 1,
+        },
+        List {
+            id: "main.txt",
+            text: "!#include tail.txt\r\n||second.test^$script",
+            permissions: 1,
+        },
+        List {
+            id: "plain.txt",
+            text: "||third.test^$script\r\n||fourth.test^$script",
+            permissions: 0,
+        },
+    ];
+    let g = Generation::build_from_views(&rules, "[]", [5; 32]).unwrap();
+    assert_eq!(g.audit.rules, 4);
+    for domain in ["first", "second", "third", "fourth"] {
+        assert_eq!(
+            check(
+                &g,
+                &format!("https://{domain}.test/s.js"),
+                "https://news.test",
+                Type::Script
+            ),
+            Decision::Block
+        );
+    }
+    let mut untrusted = rules;
+    untrusted[1].permissions = 0;
+    assert!(Generation::build_from_views(&untrusted, "[]", [5; 32]).is_err());
+}
+
+#[test]
 fn list_preprocessing_keeps_only_the_native_chromium_branch() {
     let rules = lists(
         "!#if cap_html_filtering\n||allowed.test^\n!#else\n||blocked.test^\n!#endif",
