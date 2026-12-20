@@ -28,6 +28,7 @@
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/merlin_adblock/common/features.h"
 #include "components/merlin_adblock/resources/bundled_data.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/network_service_util.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
@@ -937,6 +938,53 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
     EXPECT_EQ(0, blocked_hits_.load());
   }
   EXPECT_EQ(4, update_hits_.load());
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
+                       IncompatibleListsKeepTheirRetryTimeAcrossRestarts) {
+  Rules("||old.test^$script");
+  auto* profile = browser()->GetProfile();
+  auto* prefs = profile->GetPrefs();
+  ASSERT_TRUE(prefs->GetBoolean(kUpdatesPref));
+  UpdateFixture(2);
+  const auto retry = prefs->GetTime(kIncompatibleRetryPref);
+  EXPECT_GE(retry - base::Time::Now(), base::Hours(11));
+  EXPECT_LE(retry - base::Time::Now(), base::Hours(12) + base::Minutes(30));
+  {
+    Updater restarted(profile, {});
+    EXPECT_EQ(service()->UpdateStatus(), restarted.status());
+    EXPECT_GE(restarted.ScheduledDelayForTesting(), base::Hours(11));
+    EXPECT_LE(restarted.ScheduledDelayForTesting(),
+              base::Hours(12) + base::Minutes(30));
+  }
+  // A requested refresh is still possible while automatic work is delayed.
+  UpdateFixture(0);
+  EXPECT_EQ("Filter lists updated", service()->UpdateStatus());
+  EXPECT_TRUE(prefs->GetTime(kIncompatibleRetryPref).is_null());
+  UpdateFixture(2);
+  ASSERT_FALSE(prefs->GetTime(kIncompatibleRetryPref).is_null());
+  // Rules() stops the service's own preference observers for fixtures.
+  Updater restarted(profile, {});
+  prefs->SetBoolean(kUpdatesPref, false);
+  EXPECT_TRUE(prefs->GetTime(kIncompatibleRetryPref).is_null());
+  prefs->SetBoolean(kUpdatesPref, true);
+  EXPECT_EQ(base::Minutes(1), restarted.ScheduledDelayForTesting());
+}
+
+IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
+                       TransientFailuresAndClockChangesAllowStartupChecks) {
+  Rules("||old.test^$script");
+  auto* profile = browser()->GetProfile();
+  auto* prefs = profile->GetPrefs();
+  UpdateFixture(3);
+  EXPECT_TRUE(prefs->GetTime(kIncompatibleRetryPref).is_null());
+  for (auto delta : {-base::Days(1), base::Seconds(10), base::Days(2)}) {
+    prefs->SetTime(kIncompatibleRetryPref, base::Time::Now() + delta);
+    Updater restarted(profile, {});
+    EXPECT_EQ(base::Minutes(1), restarted.ScheduledDelayForTesting());
+    EXPECT_EQ(delta == base::Seconds(10),
+              !prefs->GetTime(kIncompatibleRetryPref).is_null());
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,

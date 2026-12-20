@@ -17,6 +17,8 @@ class SimpleURLLoader;
 }
 namespace merlin_adblock {
 inline constexpr char kLastUpdatePref[] = "merlin.adblock.last_update";
+inline constexpr char kIncompatibleRetryPref[] =
+    "merlin.adblock.incompatible_retry";
 
 class Updater {
  public:
@@ -29,6 +31,7 @@ class Updater {
   bool running() const { return running_; }
   const std::string& status() const { return status_; }
   void SetBundleForTesting(Bundle bundle);
+  base::TimeDelta ScheduledDelayForTesting() const;
 
  private:
   void PreferencesChanged();

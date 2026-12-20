@@ -81,6 +81,7 @@ source_set("browser_tests") {
     "//components/content_settings/core/common",
     "//components/merlin_adblock/common:features",
     "//components/merlin_adblock/resources",
+    "//components/prefs",
     "//content/test:test_support",
     "//net:test_support",
     "//testing/gtest",

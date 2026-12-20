@@ -28,11 +28,18 @@
 
 namespace merlin_adblock {
 namespace {
+constexpr auto kStartupDelay = base::Minutes(1);
+constexpr unsigned kMaxRetryHours = 24;
+constexpr int kMaxJitterSeconds = 1800;
+constexpr char kIncompatibleStatus[] =
+    "Incompatible list/resource generation; previous rules retained";
 constexpr size_t kMaxListBytes =
     network::SimpleURLLoader::kMaxBoundedStringDownloadSize;
 std::optional<Source> Validate(Source source, std::string body) {
-  if (body.empty() || body.size() > kMaxListBytes || !base::IsStringUTF8(body))
+  if (body.empty() || body.size() > kMaxListBytes ||
+      !base::IsStringUTF8(body)) {
     return std::nullopt;
+  }
   const std::string prefix = base::ToLowerASCII(body.substr(0, 512));
   if (prefix.find("<!doctype") != std::string::npos ||
       prefix.find("<html") != std::string::npos)
@@ -76,10 +83,26 @@ Updater::Updater(Profile* profile, InstallCallback install)
     : profile_(profile), install_(std::move(install)) {
   CHECK(!profile_->IsOffTheRecord());
   pref_changes_.Init(profile_->GetPrefs());
-  for (const char* pref : {kEnabledPref, kUpdatesPref, kListsPref})
+  for (const char* pref : {kEnabledPref, kUpdatesPref, kListsPref}) {
     pref_changes_.Add(pref, base::BindRepeating(&Updater::PreferencesChanged,
                                                 base::Unretained(this)));
-  Schedule(base::Minutes(1));
+  }
+  // A new process should not immediately download and rebuild a complete
+  // generation that failed validation. Bound the delay even if the system
+  // clock moves backwards. Manual checks do not consult this deadline.
+  const auto retry = profile_->GetPrefs()->GetTime(kIncompatibleRetryPref);
+  const auto remaining = retry - base::Time::Now();
+  if (remaining > base::TimeDelta() &&
+      remaining <=
+          base::Hours(kMaxRetryHours) + base::Seconds(kMaxJitterSeconds)) {
+    status_ = kIncompatibleStatus;
+    Schedule(std::max(kStartupDelay, remaining));
+  } else {
+    if (!retry.is_null()) {
+      profile_->GetPrefs()->ClearPref(kIncompatibleRetryPref);
+    }
+    Schedule(kStartupDelay);
+  }
 }
 Updater::~Updater() = default;
 void Updater::Stop() {
@@ -92,15 +115,19 @@ void Updater::Stop() {
   pref_changes_.RemoveAll();
 }
 void Updater::PreferencesChanged() {
-  if (running_)
+  if (running_) {
     Finish(false, "List refresh cancelled after settings changed");
-  Schedule(base::Minutes(1));
+  }
+  profile_->GetPrefs()->ClearPref(kIncompatibleRetryPref);
+  failures_ = 0;
+  Schedule(kStartupDelay);
 }
 void Updater::Schedule(base::TimeDelta delay) {
   schedule_.Stop();
   if (!profile_->GetPrefs()->GetBoolean(kEnabledPref) ||
-      !profile_->GetPrefs()->GetBoolean(kUpdatesPref))
+      !profile_->GetPrefs()->GetBoolean(kUpdatesPref)) {
     return;
+  }
   schedule_.Start(
       FROM_HERE, delay,
       base::BindOnce(&Updater::Begin, weak_factory_.GetWeakPtr(), false));
@@ -115,12 +142,19 @@ void Updater::SetBundleForTesting(Bundle bundle) {
   last_attempt_ = {};
   schedule_.Stop();
 }
+base::TimeDelta Updater::ScheduledDelayForTesting() const {
+  CHECK_IS_TEST();
+  return schedule_.IsRunning() ? schedule_.GetCurrentDelay()
+                               : base::TimeDelta();
+}
 void Updater::Begin(bool manual) {
-  if (running_)
+  if (running_) {
     return;
+  }
   if (!manual && (!profile_->GetPrefs()->GetBoolean(kEnabledPref) ||
-                  !profile_->GetPrefs()->GetBoolean(kUpdatesPref)))
+                  !profile_->GetPrefs()->GetBoolean(kUpdatesPref))) {
     return;
+  }
   const auto now = base::Time::Now();
   if (!last_attempt_.is_null() && now - last_attempt_ < base::Minutes(5)) {
     status_ = "Lists were checked recently";
@@ -321,12 +355,18 @@ void Updater::Validated(std::optional<Source> source) {
 void Updater::Installed(bool ok) {
   if (!running_)
     return;
-  if (ok)
+  if (ok) {
     profile_->GetPrefs()->SetDouble(
         kLastUpdatePref, base::Time::Now().InSecondsFSinceUnixEpoch());
-  Finish(ok,
-         ok ? "Filter lists updated"
-            : "Incompatible list/resource generation; previous rules retained");
+  }
+  Finish(ok, ok ? "Filter lists updated" : kIncompatibleStatus);
+  // Retain only the regular retry time. Network failures and incomplete
+  // downloads never create a new delay across launches.
+  if (!ok && schedule_.IsRunning()) {
+    profile_->GetPrefs()->SetTime(
+        kIncompatibleRetryPref,
+        base::Time::Now() + schedule_.GetCurrentDelay());
+  }
 }
 void Updater::Finish(bool ok, std::string status) {
   weak_factory_.InvalidateWeakPtrs();
@@ -335,8 +375,11 @@ void Updater::Finish(bool ok, std::string status) {
   deadline_.Stop();
   running_ = false;
   status_ = std::move(status);
+  if (ok && downloaded_) {
+    profile_->GetPrefs()->ClearPref(kIncompatibleRetryPref);
+  }
   failures_ = ok ? 0 : std::min(failures_ + 1, 3u);
-  Schedule(base::Hours(std::min(6u << failures_, 24u)) +
-           base::Seconds(base::RandIntInclusive(0, 1800)));
+  Schedule(base::Hours(std::min(6u << failures_, kMaxRetryHours)) +
+           base::Seconds(base::RandIntInclusive(0, kMaxJitterSeconds)));
 }
 }  // namespace merlin_adblock

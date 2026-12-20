@@ -721,6 +721,7 @@ void ServiceFactory::RegisterProfilePrefs(
   registry->RegisterBooleanPref(kEnabledPref, true);
   registry->RegisterBooleanPref(kUpdatesPref, true);
   registry->RegisterDoublePref(kLastUpdatePref, 0);
+  registry->RegisterTimePref(kIncompatibleRetryPref, base::Time());
   registry->RegisterDictionaryPref(kExceptionsPref);
   base::ListValue groups;
   for (const char* group : {"easylist", "easyprivacy", "ublock", "brave"})
