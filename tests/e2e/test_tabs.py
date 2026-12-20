@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 
 from merlin_e2e import MerlinTestCase
@@ -221,6 +222,30 @@ class TabsTest(MerlinTestCase):
         self.wait(lambda: edge(False), "the selected tab's blue header")
         m.open("/edge?red", "red.test")
         self.wait(lambda: edge(True), "the replacement document's red header")
+
+    def test_tab_switch_preview_fits_the_retina_card(self) -> None:
+        m = self.browser
+        m.open("/edge?blue")
+        key = m.snapshot()["activeTabId"]
+        self.wait(lambda: m.snapshot()["tabs"][0].get("surface"), "the first page to paint")
+        url = self.server.url("/doc?second", "dest.test")
+        self.assertTrue(m.browserctl("open", url=url, where="tab")["ok"])
+        self.wait(lambda: m.active_tab()["url"] == url and m.eval("location.href") == url,
+                  "the second document")
+
+        def capture():
+            return m.shell_call("tabs.thumbnail", {"tabId": key}).get("result")
+
+        data = self.wait(capture, "the hidden page preview")
+        self.assertTrue(data.startswith("data:image/jpeg;base64,"))
+        width, height = m.eval("""(async () => {
+            const image = new Image();
+            image.src = URL;
+            await image.decode();
+            return [image.naturalWidth, image.naturalHeight];
+        })()""".replace("URL", json.dumps(data)))
+        self.assertTrue(0 < width <= 352 and 0 < height <= 220, (width, height))
+        self.assertTrue(width == 352 or height == 220, (width, height))
 
     def test_ending_a_split_resamples_the_active_page_edge(self) -> None:
         m = self.browser

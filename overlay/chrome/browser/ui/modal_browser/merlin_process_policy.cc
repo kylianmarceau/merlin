@@ -42,6 +42,8 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MerlinReuseSelectorSheets",
     // Keep an identical tab preview without encoding the same JPEG again.
     "MerlinReuseTabPreviews",
+    // Fit stills to the Retina switcher card during GPU readback.
+    "MerlinCardSizedPreviews",
 };
 
 base::flat_set<std::string> FeatureNames(std::string_view entries) {

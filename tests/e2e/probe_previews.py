@@ -89,14 +89,18 @@ class Previews(Measurements):
             wait_until(lambda: self.preview(ids[0]) != old[0], message="updated tab preview")
             current = self.preview(ids[0])
             data = "data:image/jpeg;base64," + base64.b64encode(current).decode('ascii')
-            colours = self.m.eval("""(async () => {
+            decoded = self.m.eval("""(async () => {
                 const image = new Image();
                 image.src = URL;
                 await image.decode();
                 const c = document.createElement('canvas').getContext('2d');
                 c.drawImage(image, 0, 0);
-                return Array.from(c.getImageData(4, 4, 1, 1).data);
+                return {width: image.naturalWidth, height: image.naturalHeight,
+                        rgba: Array.from(c.getImageData(4, 4, 1, 1).data)};
             })()""".replace("URL", json.dumps(data)))
+            report(stage="preview-image", width=decoded["width"], height=decoded["height"],
+                   bytes=len(current))
+            colours = decoded["rgba"]
             # The page's new background is dark red. JPEG is lossy.
             self.assertEqual(len(colours), 4)
             for actual, expected in zip(colours, (149, 1, 35, 255)):

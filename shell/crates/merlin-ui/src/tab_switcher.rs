@@ -51,12 +51,24 @@ impl Grid {
 /// Decoding and scaling run on the background executor.
 pub fn thumbnail(url: &str) -> Option<Arc<RenderImage>> {
     let image = image::load_from_memory_with_format(&data_url_bytes(url)?, image::ImageFormat::Jpeg).ok()?;
-    let mut pixels =
-        image.thumbnail((geometry::SWITCHER_CARD * 2.0) as u32, (geometry::SWITCHER_THUMB * 2.0) as u32).into_rgba8();
+    let pixels = card_pixels(image);
+    crate::artwork::bitmap(pixels.width(), pixels.height(), pixels.into_raw())
+}
+
+fn card_pixels(image: image::DynamicImage) -> image::RgbaImage {
+    let width = (geometry::SWITCHER_CARD * 2.0) as u32;
+    let height = (geometry::SWITCHER_THUMB * 2.0) as u32;
+    // A native still already fits. Video frames and older captures may
+    // still require resizing. Leave small images at their native resolution.
+    let mut pixels = if image.width() <= width && image.height() <= height {
+        image.into_rgba8()
+    } else {
+        image.thumbnail(width, height).into_rgba8()
+    };
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2); // GPUI draws BGRA.
     }
-    crate::artwork::bitmap(pixels.width(), pixels.height(), pixels.into_raw())
+    pixels
 }
 
 /// A press outside cancels. GPUI delivers Control-click as a right click
@@ -181,6 +193,20 @@ pub fn overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_pixels_keep_the_native_buffer_and_fit_older_previews() {
+        let small = image::RgbaImage::from_pixel(120, 80, image::Rgba([1, 2, 3, 255]));
+        let buffer = small.as_ptr();
+        let pixels = card_pixels(image::DynamicImage::ImageRgba8(small));
+        assert_eq!(pixels.dimensions(), (120, 80));
+        assert_eq!(pixels.as_ptr(), buffer);
+        assert_eq!(pixels.get_pixel(0, 0).0, [3, 2, 1, 255]);
+        let wide = card_pixels(image::DynamicImage::new_rgb8(704, 360));
+        let tall = card_pixels(image::DynamicImage::new_rgb8(360, 880));
+        assert_eq!(wide.dimensions(), (352, 180));
+        assert_eq!(tall.dimensions(), (90, 220));
+    }
 
     #[test]
     fn large_windows_show_up_to_fifteen_cards_centered_on_the_selection() {
