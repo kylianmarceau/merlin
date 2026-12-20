@@ -127,6 +127,7 @@ export CHROMIUM_SRC="$HOME/chromium/src"
 scripts/run_e2e_tests.sh probe_runtime probe_workloads probe_previews
 scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames probe_strip
 scripts/run_e2e_tests.sh probe_navigation probe_overlays probe_history
+scripts/run_e2e_tests.sh probe_list_refresh
 scripts/run_e2e_tests.sh probe_sources probe_sites
 scripts/run_e2e_tests.sh probe_control_t
 scripts/run_e2e_tests.sh probe_closed_tabs
