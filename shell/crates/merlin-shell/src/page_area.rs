@@ -106,8 +106,7 @@ fn pane(model: &Entity<WindowModel>, tab: &Arc<Tab>, pages: Pages, window: &mut 
     let webkit_active = tab.engine == Some(TabEngine::Webkit);
     let page = pages.chromium;
     let theme = theme(cx);
-    let loading = !is_start_url(Some(&tab.url));
-    let start = tab.start.unwrap_or(!loading);
+    let start = tab.start.unwrap_or_else(|| is_start_url(Some(&tab.url)));
     let modal = model.read(cx).snapshot().map(|s| s.modal.clone());
     let prefix = modal.as_ref().and_then(|m| m.hint_prefix.clone()).unwrap_or_default();
     let hints: Vec<_> =
@@ -117,7 +116,9 @@ fn pane(model: &Entity<WindowModel>, tab: &Arc<Tab>, pages: Pages, window: &mut 
         .flex_1()
         .flex()
         .flex_col()
-        .when(loading || webkit_active, |area| area.children(page))
+        // Preserve the native holder's geometry even when it is empty.
+        // sync_page() still detaches the previous WebContents on Start.
+        .children(page)
         .when(start && !webkit_active, |area| {
             // The start page itself arrives with phase 3.4.
             area.child(div().absolute().inset_0().fill(Role::StartBackground, &theme))

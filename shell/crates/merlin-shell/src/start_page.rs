@@ -63,6 +63,7 @@ impl StartPage {
         &mut self,
         model: &Entity<WindowModel>,
         on_go: crate::address_field::OnEdit,
+        bookmarks_inset: f32,
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> Option<AnyElement> {
@@ -105,7 +106,8 @@ impl StartPage {
             NewTabDesign::Merlin98 => design::MERLIN98_WIDTH,
             NewTabDesign::Signal => design::signal::WIDTH,
         };
-        let (page_width, height) = page;
+        let (page_width, page_height) = page;
+        let height = (page_height - bookmarks_inset).max(0.0);
         let margin = if page_width < design::COMPACT_WIDTH { space::MD } else { space::XL };
         let width = (page_width - 2. * margin).clamp(0., max_width);
         // Keep the editor alive across preference changes, including marked text.

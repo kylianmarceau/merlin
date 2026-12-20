@@ -1159,7 +1159,28 @@ impl BrowserWindow {
                 });
             })
         };
-        let start = self.start.render(&model, on_go, window, cx);
+        // The first real page paints behind Start. Keep its final viewport
+        // throughout that paint, or dropping a Start-only bookmarks bar
+        // forces an immediate resize and a second layout of the new page.
+        // An always-visible bar still reserves a row in the card.
+        let show_bar = crate::bookmarks_bar::shows(&prefs, on_start, fullscreen);
+        let start_bar = show_bar && !crate::bookmarks_bar::shows(&prefs, false, fullscreen);
+        let large_bar = crate::bookmarks_bar::large(&prefs);
+        let inset = if start_bar { crate::bookmarks_bar::height(large_bar) } else { 0.0 };
+        let mut bookmarks_bar = show_bar.then(|| crate::bookmarks_bar::bookmarks_bar(&self.model, large_bar, window, cx));
+        let start = self.start.render(&model, on_go, inset, window, cx).map(|content| {
+            if !start_bar {
+                return content;
+            }
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .children(bookmarks_bar.take())
+                .child(div().relative().flex_1().child(content))
+                .into_any_element()
+        });
         let page_area = div()
             .relative()
             .flex_1()
@@ -1170,8 +1191,6 @@ impl BrowserWindow {
             .children(find)
             .children(crate::swipe_arrow::swipe_arrow(&self.model, window, cx));
         let status = (!fullscreen).then(|| status_line(&self.model, cx)).flatten();
-        let bookmarks_bar = crate::bookmarks_bar::shows(&prefs, on_start, fullscreen)
-            .then(|| crate::bookmarks_bar::bookmarks_bar(&self.model, crate::bookmarks_bar::large(&prefs), window, cx));
         // A long bookmarks lane must scroll within the page column,
         // never force the viewport beyond the window beside a sidebar.
         let card = div()

@@ -106,7 +106,7 @@ pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Wind
         .min_w_0()
         .role(gpui::Role::Toolbar)
         .aria_label("Bookmarks")
-        .h(pt(if large { geometry::BOOKMARKS_BAR_LARGE } else { geometry::BOOKMARKS_BAR }))
+        .h(pt(height(large)))
         .flex_none()
         .border_b(pt(geometry::HAIRLINE))
         .border_color(merlin_ui::style::color(theme.colors.get(Role::ToolbarDivider)))
@@ -195,7 +195,12 @@ fn bar_item(
     .into_any_element()
 }
 
-/// The bar's height for the size setting.
+/// Space reserved by the bar, including its bottom rule.
+pub fn height(large: bool) -> f32 {
+    if large { geometry::BOOKMARKS_BAR_LARGE } else { geometry::BOOKMARKS_BAR }
+}
+
+/// Whether to use the taller row and larger text.
 pub fn large(prefs: &ShellPrefs) -> bool {
     prefs.bookmarks_bar_size == BarSize::Large
 }

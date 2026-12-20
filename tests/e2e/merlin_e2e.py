@@ -522,6 +522,13 @@ class PageServer:
             "/hints": HINTS_HTML,
             "/inner": INNER_SCROLL_HTML,
             "/doc": DOC_HTML,
+            "/viewport": """<!doctype html><title>Viewport</title>
+                <p>First paint</p><script>
+                window.sizes = [];
+                const record = () => window.sizes.push([innerWidth, innerHeight]);
+                addEventListener("load", record);
+                addEventListener("resize", record);
+                </script>""",
             "/video": VIDEO_HTML,
             "/form": FORM_HTML,
             "/frame": CROSS_FRAME_HTML,
