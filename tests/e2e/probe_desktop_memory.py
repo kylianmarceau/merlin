@@ -3,8 +3,9 @@
 scripts/run_e2e_tests.sh probe_desktop_memory
 
 Needs the pinned Chromium checkout and depot_tools on PATH. Enable the
-two media stories with MERLIN_TELEMETRY_MEDIA=1 after fetching their
-movie and GIF (see README.md). Use one pass per invocation so
+GIF with MERLIN_TELEMETRY_MEDIA=gif or both media stories with
+MERLIN_TELEMETRY_MEDIA=1 after fetching the fixtures (see README.md).
+Use one pass per invocation so
 builds can be interleaved. The driver forces GC before measuring Chrome's
 OS-reported private footprint. Compare these readings separately from
 probe_runtime, which uses the macOS process ledger during normal browsing.
@@ -29,7 +30,7 @@ MEDIA = {"FullscreenVideo": "road_trip_640_480.mp4", "Gif": "bunny.gif"}
 
 
 def run_telemetry():
-    # Run inside Chromium's vpython. Only change how the test app starts.
+    # Run inside Chromium's vpython.
     # Telemetry normally asks macOS to bring the test browser to the
     # front. Keep focus with the user, as in the other Merlin probes.
     perf = Path.cwd() / "tools/perf"
@@ -42,6 +43,33 @@ def run_telemetry():
     config = json.loads(os.environ["MERLIN_TELEMETRY_LAUNCH"])
     app = Path(config["app"])
     binary = str(app / "Contents/MacOS/Merlin")
+
+    if "media" in config:
+        from telemetry.internal.actions.action_runner import ActionRunner
+        measure = ActionRunner.MeasureMemory
+
+        def verify_media(self, *args, **kwargs):
+            # Inspect the page after the unmodified measurement. A working
+            # video can still fail to enter fullscreen in a hidden window.
+            result = measure(self, *args, **kwargs)
+            state = self.EvaluateJavaScript("""(() => {
+                if (location.pathname.endsWith('/trivial_fullscreen_video.html')) {
+                    const v = document.querySelector('video');
+                    return {page: 'FullscreenVideo', fullscreen: !!v && document.fullscreenElement === v,
+                            playing: !!v && !v.paused && !v.error && v.currentTime > 0 && v.readyState >= 2};
+                }
+                if (location.pathname.endsWith('/trivial_gif.html')) {
+                    const img = document.querySelector('img');
+                    return {page: 'Gif', decoded: !!img && img.complete && img.naturalWidth > 0};
+                }
+                return null;
+            })()""")
+            if state:
+                with open(config["media"], "a") as stream:
+                    print(json.dumps(state), file=stream)
+            return result
+
+        ActionRunner.MeasureMemory = verify_media
 
     class BackgroundLaunch:
         def __getattr__(self, name):
@@ -78,14 +106,21 @@ class MemoryDesktop(unittest.TestCase):
 
         src = Path(os.environ.get("CHROMIUM_SRC", "~/chromium/src")).expanduser().resolve()
         stories = STORIES.copy()
-        if os.environ.get("MERLIN_TELEMETRY_MEDIA") == "1":
+        media = os.environ.get("MERLIN_TELEMETRY_MEDIA", "0")
+        self.assertIn(media, ("0", "gif", "1"))
+        selected = {}
+        if media != "0":
             folder = src / "tools/perf/page_sets/trivial_sites"
             for page, file in MEDIA.items():
+                if media == "gif" and page != "Gif":
+                    continue
                 # Telemetry can still return a number for a page with broken
                 # media. Only use the two fixtures matching this Chromium pin.
                 self.assertEqual(hashlib.sha1((folder / file).read_bytes()).hexdigest(),
                                  (folder / (file + ".sha1")).read_text().strip(), file)
-                stories.append(f"Trivial{page}PageSharedPageState")
+                story = f"Trivial{page}PageSharedPageState"
+                stories.append(story)
+                selected[story] = page
         app = app_path()
         binary = app / "Contents/MacOS/Merlin"
         with tempfile.TemporaryDirectory(prefix="merlin-tm-", dir="/tmp") as directory:
@@ -96,6 +131,8 @@ class MemoryDesktop(unittest.TestCase):
                 "MERLIN_WEBKIT_TEST_FOLDER": str(root / "webkit"),
                 "DYLD_INSERT_LIBRARIES": str(background_library(root)),
             }}
+            if selected:
+                config["media"] = str(root / "media.jsonl")
             env = dict(os.environ, MERLIN_TELEMETRY_LAUNCH=json.dumps(config))
             env.pop("PYTHONPATH", None)
             self.addCleanup(subprocess.run, ["defaults", "delete", E2E_BUNDLE_ID], capture_output=True)
@@ -126,10 +163,20 @@ class MemoryDesktop(unittest.TestCase):
                     self.assertNotIn(row["stories"], results)
                     results[row["stories"]] = int(float(row["avg"]))
             self.assertCountEqual(results.keys(), stories)
+            states = {}
+            if selected:
+                for line in Path(config["media"]).read_text().splitlines():
+                    state = json.loads(line)
+                    states[state.pop("page")] = state
+                self.assertCountEqual(states.keys(), selected.values())
             for story in stories:
                 self.assertGreater(results[story], 0)
+                state = states.get(selected.get(story), {})
+                if state and not all(state.values()):
+                    report(stage="memory.desktop-excluded", story=story, **state)
+                    continue
                 report(stage="memory.desktop", story=story, private_bytes=results[story],
-                       private_mib=round(results[story] / 2**20, 2))
+                       private_mib=round(results[story] / 2**20, 2), **state)
 
 
 if __name__ == "__main__":

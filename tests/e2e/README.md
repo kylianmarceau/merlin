@@ -126,6 +126,7 @@ export MERLIN_APP="$PWD/shell/target/assembled/Merlin.app"
 export CHROMIUM_SRC="$HOME/chromium/src"
 scripts/run_e2e_tests.sh probe_runtime probe_workloads probe_previews
 scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames probe_strip
+scripts/run_e2e_tests.sh probe_navigation probe_overlays
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
 ```
@@ -138,6 +139,12 @@ the app's processes on macOS. Timings reported as pairs are the median
 and 95th percentile in milliseconds. Tab presentation comes from
 Chromium feedback. The page visibility measurement waits for two
 animation frames in the document.
+
+The navigation probe times the first request separately from document
+load and paint. The overlay probe samples a static page and five drawn
+windows after idle, then checks the first window can paint a new colour
+by reading its screenshot. The preview probe traces 32 switches across
+four static pages and checks that a changed page updates its JPEG.
 
 The last two commands need the pinned Chromium source tree. BrowserBench
 runs the checkout's Speedometer, JetStream and MotionMark suites locally.
@@ -153,12 +160,15 @@ preferences and test library as the other probes. Telemetry requests
 garbage collection before measuring all-process private footprint.
 Keep these readings separate from the normal browsing measurements.
 
-To include the fullscreen video and GIF stories, download the Chromium
-fixtures once. The probe checks both against the pinned source tree.
+To include the GIF story, download the Chromium fixtures once. The
+probe checks the file against the pinned source tree and verifies that
+the image loaded. Set `MERLIN_TELEMETRY_MEDIA=1` to also try the fullscreen
+video. The probe excludes the video score if the hidden test window
+cannot enter fullscreen or the movie fails to play.
 
 ```bash
 download_from_google_storage -b chromium-telemetry -d "$CHROMIUM_SRC/tools/perf/page_sets/trivial_sites"
-MERLIN_TELEMETRY_MEDIA=1 scripts/run_e2e_tests.sh probe_desktop_memory
+MERLIN_TELEMETRY_MEDIA=gif scripts/run_e2e_tests.sh probe_desktop_memory
 ```
 
 ## Bookmark idle, typing and imports
