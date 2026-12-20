@@ -15,12 +15,28 @@ from probe_runtime import Measurements
 
 
 class Bulk(Measurements):
-    def batch(self, stage, method, ids):
+    @contextlib.contextmanager
+    def trace(self):
         cdp = self.m.cdp
+        points = []
         cdp.events.clear()
         cdp.call("Tracing.start", {"categories": "-*,browser", "transferMode": "ReportEvents"})
         try:
             time.sleep(.2)
+            yield points
+        finally:
+            cdp.call("Tracing.end")
+
+        def collected():
+            cdp.call("Browser.getVersion")
+            return next((e for e in cdp.events if e["method"] == "Tracing.tracingComplete"), None)
+
+        done = wait_until(collected, message="shell delivery trace")
+        self.assertFalse(done["params"].get("dataLossOccurred"))
+        points.extend(p for e in cdp.events if e["method"] == "Tracing.dataCollected" for p in e["params"]["value"])
+
+    def batch(self, stage, method, ids):
+        with self.trace() as points:
             before = self.sample()
             durations = []
             for key in ids:
@@ -31,16 +47,6 @@ class Bulk(Measurements):
                 time.sleep(.045)
             time.sleep(.2)
             after = self.sample()
-        finally:
-            cdp.call("Tracing.end")
-
-        def collected():
-            cdp.call("Browser.getVersion")
-            return next((e for e in cdp.events if e["method"] == "Tracing.tracingComplete"), None)
-
-        done = wait_until(collected, message="shell delivery trace")
-        self.assertFalse(done["params"].get("dataLossOccurred"))
-        points = [p for e in cdp.events if e["method"] == "Tracing.dataCollected" for p in e["params"]["value"]]
         snapshots = [p for p in points if p["name"] == "Merlin.Shell.Snapshot" and p["ph"] in ("B", "X")]
         notifications = [p for p in points if p["name"] == "Merlin.Shell.Notify" and p["ph"] in ("B", "X")]
         self.assertGreater(len(snapshots), 0)
@@ -49,6 +55,42 @@ class Bulk(Measurements):
         report(stage=stage, n=len(durations), rpc_ms=timings(durations), snapshots=len(snapshots),
                rows=sum(s["args"]["rows"] for s in snapshots), bytes=sum(n["args"]["bytes"] for n in notifications),
                snapshot_ms=round(sum(p.get("dur", 0) for p in snapshots) / 1000, 3), **self.memory(.3))
+
+    def test_full_snapshots(self):
+        with contextlib.ExitStack() as cleanup:
+            self.server = cleanup.enter_context(contextlib.closing(PageServer()))
+            self.m = cleanup.enter_context(contextlib.closing(
+                Merlin(self.server, implicit_start=True, throttle_inactive=True)))
+            count = 1
+            for target in (16, 160, 480):
+                for _ in range(count, target):
+                    self.ok(self.m.shell_call("tabs.create"))
+                count = target
+                time.sleep(1)
+                self.full_read(f"strip-read-{target}", target)
+            ids = [t["id"] for t in self.m.snapshot()["tabs"]]
+            self.ok(self.m.shell_call("tabs.group", {"tabId": ids[42], "groupId": None}))
+            group = self.m.snapshot()["groups"][0]["id"]
+            self.ok(self.m.shell_call("tabs.group", {"tabId": ids[-10], "groupId": group}))
+            time.sleep(1)
+            self.full_read("strip-read-grouped", count)
+
+    def full_read(self, stage, count):
+        expected = [t["id"] for t in self.m.snapshot()["tabs"]]
+        self.assertEqual(len(expected), count)
+        self.assertEqual(len(set(expected)), count)
+        durations = []
+        with self.trace() as points:
+            for _ in range(24):
+                start = time.perf_counter()
+                rows = self.m.snapshot()["tabs"]
+                durations.append((time.perf_counter() - start) * 1000)
+                self.assertEqual([row["id"] for row in rows], expected)
+        native = [p["dur"] / 1000 for p in points if p["name"] == "Merlin.Shell.Snapshot"
+                  and p["ph"] == "X" and p["args"]["rows"] == count]
+        self.assertGreaterEqual(len(native), len(durations))
+        report(stage=stage, reads=len(durations), rpc_ms=timings(durations),
+               snapshots=len(native), native_ms=timings(native))
 
     def test_tabs(self):
         with contextlib.ExitStack() as cleanup:

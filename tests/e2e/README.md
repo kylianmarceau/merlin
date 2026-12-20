@@ -143,6 +143,12 @@ and 95th percentile in milliseconds. Tab presentation comes from
 Chromium feedback. The page visibility measurement waits for two
 animation frames in the document.
 
+The strip probe separates add, select and close notifications from full
+snapshot requests. The latter read all rows 24 times each with 16, 160
+and 480 native Start tabs, then repeat with a group in the large window.
+The native trace measures construction of the snapshot. The request
+time also includes transport, serialization and parsing in the harness.
+
 The Control-T probe starts 20 fresh gestures each in windows with 4 and
 164 tabs. It reports synchronous key handling separately from time until
 the selected card appears in the accessibility tree. Each gesture starts
