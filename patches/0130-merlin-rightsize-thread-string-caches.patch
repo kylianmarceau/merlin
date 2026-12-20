@@ -1,0 +1,104 @@
+diff --git a/third_party/blink/renderer/platform/wtf/text/atomic_string_table.cc b/third_party/blink/renderer/platform/wtf/text/atomic_string_table.cc
+--- a/third_party/blink/renderer/platform/wtf/text/atomic_string_table.cc
++++ b/third_party/blink/renderer/platform/wtf/text/atomic_string_table.cc
+@@ -17,8 +17,10 @@
+ #include "base/compiler_specific.h"
+ #include "base/containers/heap_array.h"
+ #include "base/containers/span.h"
++#include "base/feature_list.h"
+ #include "base/notreached.h"
+ #include "base/synchronization/lock.h"
++#include "build/build_config.h"
+ #include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
+ #include "third_party/blink/renderer/platform/wtf/text/ascii_lower_hash_reader.h"
+ #include "third_party/blink/renderer/platform/wtf/text/character_visitor.h"
+@@ -27,6 +29,7 @@
+ #include "third_party/blink/renderer/platform/wtf/text/utf16.h"
+ #include "third_party/blink/renderer/platform/wtf/text/utf8.h"
+ #include "third_party/blink/renderer/platform/wtf/thread_specific.h"
++#include "third_party/blink/renderer/platform/wtf/wtf.h"
+
+ namespace blink {
+
+@@ -43,8 +46,8 @@
+ // thread-local, it's safe to clean the entries with use-count being 1.
+ // Consider doing this from an idle task if memory becomes an issue.
+ // Alternatively, use the cache only for the main thread.
+-struct alignas(64) SmallStringCache {
+-  // The cache size is 2^13 = 8192 entries (256 KB per thread).
++struct SmallStringCache {
++  // The full cache has 8192 entries (256 KiB per thread).
+   static constexpr size_t kLogSize = 13;
+   static constexpr size_t kSize = 1 << kLogSize;
+   static constexpr size_t kHashShift = 64 - kLogSize;
+@@ -57,15 +60,43 @@
+     uint32_t unused = 0;
+   };
+
+-  alignas(64) std::array<Entry, kSize> entries;
+-};
+-
+-NOINLINE SmallStringCache* SmallStringCacheInstance() {
+-  DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<SmallStringCache>, cache, ());
+-  return cache;
+-}
+-
+-constinit thread_local SmallStringCache* g_small_string_cache = nullptr;
++  template <size_t N>
++  struct alignas(64) Storage {
++    static_assert(std::has_single_bit(N) && N <= kSize);
++    std::array<Entry, N> entries;
++  };
++};
++
++template <size_t N>
++base::span<SmallStringCache::Entry> CacheForThread() {
++  using Storage = SmallStringCache::Storage<N>;
++  DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<Storage>, cache, ());
++  return cache->entries;
++}
++
++#if BUILDFLAG(IS_MAC)
++BASE_FEATURE(kMerlinCompactWorkerStrings, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kMerlinCompactDocumentStrings, base::FEATURE_DISABLED_BY_DEFAULT);
++#endif
++
++NOINLINE base::span<SmallStringCache::Entry> SmallStringCacheInstance() {
++#if BUILDFLAG(IS_MAC)
++  // Choose once on first use. ThreadSpecific still owns the array and
++  // releases its strong references on worker exit.
++  if (base::FeatureList::GetInstance()) {
++    if (!IsMainThread()) {
++      if (base::FeatureList::IsEnabled(kMerlinCompactWorkerStrings)) {
++        return CacheForThread<512>();
++      }
++    } else if (base::FeatureList::IsEnabled(kMerlinCompactDocumentStrings)) {
++      return CacheForThread<2048>();
++    }
++  }
++#endif
++  return CacheForThread<SmallStringCache::kSize>();
++}
++
++constinit thread_local base::span<SmallStringCache::Entry> g_small_string_cache;
+
+ ALWAYS_INLINE SmallStringCache::Entry&
+ GetSmallStringCacheEntry(uint64_t sig_low, uint64_t sig_high, uint32_t length) {
+@@ -77,13 +108,14 @@
+   const size_t index =
+       (hash_key * kGoldenRatio64) >> SmallStringCache::kHashShift;
+
+-  SmallStringCache* cache = g_small_string_cache;
+-  if (!cache) [[unlikely]] {
++  auto cache = g_small_string_cache;
++  if (cache.empty()) [[unlikely]] {
+     g_small_string_cache = SmallStringCacheInstance();
+     cache = g_small_string_cache;
+   }
+
+-  return cache->entries[index];
++  // Direct mapping still checks the full signature and length on a hit.
++  return cache[index & (cache.size() - 1)];
+ }
+
+ template <typename Generator>
