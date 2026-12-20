@@ -173,6 +173,7 @@ static void AnswerVisiblePrompt(void) {
 //                  e.g. "ctrl-down tab shift-tab ctrl-up". "tab-down" and
 //                  "tab-up" leave time to inspect a held Tab.
 //   tab-latency TITLE  time from pressing Tab to TITLE being highlighted
+//   t-latency TITLE    time to handle T and to highlight TITLE, with Control down
 //   responder      the class with keyboard focus in the host window
 //   texts          every piece of text drawn, one per line (a tooltip's too)
 //   increment LABEL, decrement LABEL (GPUI) VoiceOver's step on that control
@@ -564,9 +565,10 @@ static void MeasureKeyLatency(NSWindow* window, NSString* answer) {
 
 // Measure on the main thread so the 50 ms file polling interval doesn't
 // count towards switcher latency. Hold Control across successive samples.
-static void MeasureTabLatency(NSWindow* window, NSString* title, NSString* answer) {
+static void MeasureTabLatency(NSWindow* window, NSString* title, NSString* answer, BOOL letter) {
   const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-  SendShortcuts(window, @[@"tab"]);
+  SendShortcuts(window, @[letter ? @"t" : @"tab"]);
+  const double handled = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6;
   dispatch_source_t poll = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
   dispatch_source_set_timer(poll, DISPATCH_TIME_NOW, NSEC_PER_MSEC, 0);
   dispatch_source_set_event_handler(poll, ^{
@@ -576,6 +578,7 @@ static void MeasureTabLatency(NSWindow* window, NSString* title, NSString* answe
     if (selected || ms > 5000) {
       dispatch_source_cancel(poll);
       NSString* result = selected ? [NSString stringWithFormat:@"%.2f", ms] : @"no highlight";
+      if (letter && selected) result = [NSString stringWithFormat:@"%.3f %.2f", handled, ms];
       [result writeToFile:answer atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
   });
@@ -797,8 +800,8 @@ static void WatchPointer(NSString* path) {
       }
     } else if (gpui && [verb isEqualToString:@"shortcut"]) {
       result = SendShortcuts(window, [rest componentsSeparatedByString:@" "]);
-    } else if (gpui && [verb isEqualToString:@"tab-latency"]) {
-      MeasureTabLatency(window, rest, [path stringByAppendingString:@".result"]);
+    } else if (gpui && ([verb isEqualToString:@"tab-latency"] || [verb isEqualToString:@"t-latency"])) {
+      MeasureTabLatency(window, rest, [path stringByAppendingString:@".result"], [verb isEqualToString:@"t-latency"]);
       result = nil;
     } else if ([verb isEqualToString:@"responder"]) {
       result = NSStringFromClass(window.firstResponder.class) ?: @"none";

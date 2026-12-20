@@ -128,6 +128,7 @@ scripts/run_e2e_tests.sh probe_runtime probe_workloads probe_previews
 scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames probe_strip
 scripts/run_e2e_tests.sh probe_navigation probe_overlays probe_history
 scripts/run_e2e_tests.sh probe_sources probe_sites
+scripts/run_e2e_tests.sh probe_control_t
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
 ```
@@ -140,6 +141,12 @@ the app's processes on macOS. Timings reported as pairs are the median
 and 95th percentile in milliseconds. Tab presentation comes from
 Chromium feedback. The page visibility measurement waits for two
 animation frames in the document.
+
+The Control-T probe starts 20 fresh gestures each in windows with 4 and
+164 tabs. It reports synchronous key handling separately from time until
+the selected card appears in the accessibility tree. Each gesture starts
+from a loaded page and ends with Escape so the next one must check the
+live editing mode again.
 
 The navigation probe times the first request separately from document
 load and paint. The overlay probe samples a static page and five drawn
