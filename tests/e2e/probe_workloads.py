@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextlib
 import time
 
-from merlin_e2e import Merlin
+from merlin_e2e import Merlin, wait_until
 from probe_efficiency import report, timings
 from probe_runtime import Journal, Measurements, now
 
@@ -141,3 +141,45 @@ class Workloads(Measurements):
                        total_work_ms=round(sum(result["work"]), 2), interval=timings(result["frames"]))
                 time.sleep(.5)
             report(stage="table-rest", n=10, **self.memory(12))
+
+
+class Hidden(Measurements):
+    """Same hidden app, without the shell test switch that forces GPUI to draw.
+
+    The macOS shell can park unused Metal drawables. These figures describe
+    hidden windows and must be compared separately from visible page tests.
+    """
+
+    @contextlib.contextmanager
+    def hidden(self):
+        with contextlib.closing(Journal()) as self.server:
+            with contextlib.closing(Merlin(self.server, shell_api=False, throttle_inactive=True)) as self.m:
+                time.sleep(2)
+                yield
+
+    def test_windows(self):
+        with self.hidden():
+            report(stage="hidden-blank", **self.memory(4))
+            samples = []
+            for n in range(2, 7):
+                start = now()
+                self.ok(self.m.command("window"))
+                wait_until(lambda: len({t["window"] for t in self.m.tabs()}) == n, interval=.005)
+                samples.append(round(now() - start, 2))
+                time.sleep(.25)
+            report(stage="hidden-windows", n=6, create=timings(samples), samples=samples, **self.memory(6))
+
+    def test_sites(self):
+        with self.hidden():
+            for i in range(20):
+                url = self.server.url(f"/paper/{i}", f"loaded{i}.test")
+                start = now()
+                self.ok(self.m.browserctl("open", url=url, where="tab" if i else "current"))
+                self.server.event(i, "load", start)
+                time.sleep(.15)
+                if i in (0, 19):
+                    report(stage="hidden-live", n=i + 1, **self.memory(4))
+            time.sleep(20)
+            self.assertEqual(len(self.m.tabs()), 20)
+            self.assertEqual(len(self.server.requests_to("/paper/")), 20)
+            report(stage="hidden-rest", n=20, **self.memory(0))
