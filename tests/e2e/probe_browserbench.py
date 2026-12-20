@@ -1,0 +1,134 @@
+"""Run unmodified local BrowserBench suites on isolated Merlin copies.
+
+Use scripts/run_e2e_tests.sh probe_browserbench or select a single method.
+The default directory is the pinned Chromium src/third_party checkout.
+These are paired development measurements in the background E2E window,
+not comparable to official full-screen scores. Wait for compilers to stop.
+The memory figures are separate macOS process-tree readings taken alongside
+the suites. A sampled high is a lower bound on peak footprint.
+"""
+from __future__ import annotations
+
+import contextlib
+import functools
+import http.server
+import json
+import os
+import statistics
+import threading
+import time
+from pathlib import Path
+
+from merlin_e2e import Merlin, PageServer, wait_until
+from probe_efficiency import report
+from probe_runtime import Measurements
+
+SUITES = Path(os.environ.get("CHROMIUM_SRC", Path.home() / "chromium/src")) / "third_party"
+
+
+class BenchmarkServer(http.server.ThreadingHTTPServer):
+    # Speedometer loads groups of modules in parallel. The five-connection
+    # default on macOS Python can reset a request and strand the suite.
+    request_queue_size = 128
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
+                      ".mjs": "text/javascript", ".wasm": "application/wasm", ".z": "application/octet-stream"}
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def send_head(self):
+        path = Path(self.translate_path(self.path)).resolve()
+        if not path.is_relative_to(Path(self.directory).resolve()) or ".git" in path.parts:
+            self.send_error(404)
+            return None
+        return super().send_head()
+
+    def list_directory(self, path):
+        self.send_error(404)
+        return None
+
+
+class BrowserBench(Measurements):
+    def measure(self, suite, directory, selector, confidence=None, manual=False):
+        root = SUITES / directory
+        self.assertTrue((root / "index.html").is_file(), f"Missing {root}")
+        factory = functools.partial(Handler, directory=root)
+        with contextlib.ExitStack() as cleanup:
+            server = cleanup.enter_context(BenchmarkServer(("127.0.0.1", 0), factory))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            cleanup.callback(server.shutdown)
+            fixtures = cleanup.enter_context(contextlib.closing(PageServer()))
+            # A Start-only bookmarks bar would resize the viewport on first
+            # paint, after suites have already started measuring.
+            browser = cleanup.enter_context(contextlib.closing(
+                Merlin(fixtures, shell_preferences={"showBookmarks": "off"})))
+            self.m = browser
+            # Settle the initial window and real web viewport before a suite
+            # with automatic start gets a chance to measure the empty view.
+            browser.open("/doc")
+            time.sleep(3)
+            url = f"http://127.0.0.1:{server.server_port}/"
+            if not manual:
+                url += "?startAutomatically=true"
+            answer = browser.browserctl("open", url=url, where="current")
+            self.assertTrue(answer.get("ok"), answer)
+            session = wait_until(lambda: next((browser.cdp.session_for(p["targetId"]) for p in browser.cdp.pages()
+                                               if p["url"].startswith(url)), None), message=suite)
+
+            def evaluate(expression):
+                return browser.eval(expression, session)
+
+            # Target.getTargets can show a pending URL while the initial
+            # 100x100 empty document is still answering DevTools calls.
+            wait_until(lambda: evaluate(f"location.href.startsWith({json.dumps(url)}) && "
+                                        "document.readyState === 'complete' && document.title && innerWidth > 100"),
+                       timeout=90, message="benchmark page")
+            settings = evaluate("[document.title,innerWidth,innerHeight,devicePixelRatio,document.visibilityState]")
+            report(suite=suite, environment=settings)
+            self.assertEqual(settings[-1], "visible")
+            browser.cdp.call("Log.enable", session=session)
+            if manual:
+                wait_until(lambda: evaluate("window.benchmarkController && !document.querySelector('#start-button').disabled"),
+                           message="MotionMark ready")
+                evaluate("benchmarkController.startBenchmark(); true")
+            start = time.monotonic()
+            footprints = []
+            while time.monotonic() - start < 1800:
+                time.sleep(6)
+                score = evaluate(f"document.querySelector('{selector}')?.textContent.trim() || ''")
+                failures = [event["params"]["entry"]["text"] for event in browser.cdp.events
+                            if event.get("method") == "Log.entryAdded" and event.get("sessionId") == session
+                            and "net::ERR_CONNECTION" in event["params"]["entry"]["text"]]
+                self.assertFalse(failures, f"{suite} local asset failed to load")
+                if score:
+                    detail = evaluate(f"document.querySelector('{confidence}')?.textContent.trim()") if confidence else None
+                    # MotionMark appends the measured display cadence.
+                    number, _, cadence = score.partition(" @ ")
+                    value = float(number.replace(",", ""))
+                    self.assertGreater(value, 0)
+                    self.assertEqual(evaluate("[innerWidth,innerHeight,devicePixelRatio,document.visibilityState]"),
+                                     settings[1:], "viewport changed during measurement")
+                    report(suite=suite, score=value, detail=detail, cadence=cadence or None, environment=settings,
+                           sampled_mib=footprints, median_mib=statistics.median(footprints) if footprints else None,
+                           high_mib=max(footprints, default=None), after_mib=self.memory(2))
+                    return
+                # Sample during the existing score poll, outside page JS.
+                processes = self.sample()["processes"]
+                footprints.append(round(sum(p["footprint"] for p in processes) / 2**20, 2))
+                error = evaluate("document.querySelector('#status.error')?.textContent")
+                self.assertFalse(error, error)
+            self.fail(f"{suite} did not finish")
+
+    def test_speedometer(self):
+        self.measure("Speedometer 3.1", "speedometer/v3.1", "#result-number", "#confidence-number")
+
+    def test_jetstream(self):
+        self.measure("JetStream 3.0", "jetstream/v3.0", "#result-summary.done .score")
+
+    def test_motionmark(self):
+        self.measure("MotionMark 1.3.1", "blink/perf_tests/MotionMark", "#results .score",
+                     "#results .confidence", manual=True)
