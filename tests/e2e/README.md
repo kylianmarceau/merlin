@@ -125,6 +125,7 @@ several runs. The runner prints build revisions and binary UUIDs.
 export MERLIN_APP="$PWD/shell/target/assembled/Merlin.app"
 export CHROMIUM_SRC="$HOME/chromium/src"
 scripts/run_e2e_tests.sh probe_runtime probe_workloads probe_previews
+scripts/run_e2e_tests.sh probe_external
 scripts/run_e2e_tests.sh probe_resources probe_gallery probe_frames probe_strip
 scripts/run_e2e_tests.sh probe_navigation probe_overlays probe_history
 scripts/run_e2e_tests.sh probe_list_refresh
@@ -143,6 +144,15 @@ the app's processes on macOS. Timings reported as pairs are the median
 and 95th percentile in milliseconds. Tab presentation comes from
 Chromium feedback. The page visibility measurement waits for two
 animation frames in the document.
+
+`probe_external` launches the same test app four times with fresh profiles
+and a single local URL on its command line. It times the request and load
+from before Launch Services starts the browser. The first launch of the
+test copy can take longer in the macOS loader, so it has its own stage.
+The test harness hides the app, which can postpone
+painting indefinitely. In that case the probe records the load, selects
+the test tab and reports the time from selection to two animation frames
+separately. Only initially visible pages report startup FCP.
 
 The longer local workloads use the bundled filter lists and skip Chromium
 component downloads in their disposable profiles. A fresh profile can

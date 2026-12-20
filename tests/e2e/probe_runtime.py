@@ -46,6 +46,7 @@ class Journal(PageServer):
     def respond(self, host, path):
         if path.startswith("/paper/"):
             index = int(path.split("/")[-1])
+            self.events.setdefault((index, "request"), now())
             script = b"""<script>
             function send(kind, t = performance.now()) {
               fetch('/evt/KEY/' + kind + '/' + (performance.timeOrigin + t), {cache:'no-store'});
