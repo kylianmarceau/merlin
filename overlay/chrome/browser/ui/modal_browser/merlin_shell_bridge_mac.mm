@@ -2048,6 +2048,7 @@ void DisableImplicitAnimations(NSView* page) {
 // hold focus. A text field (the address, the command menu, a panel's field)
 // keeps it.
 NSView* PlacePage(TabStripModel* strip, int index, NSView* container) {
+  TRACE_EVENT("browser", "Merlin.Pages.Place");
   NSView* page = strip->GetWebContentsAt(index)->GetNativeView().GetNativeNSView();
   if (page.window && page.window != container.window) return nil;
   if (page.superview != container) [container addSubview:page];
@@ -2163,6 +2164,7 @@ void MerlinAutoPipWillHide(BrowserWindowInterface* browser,
 }
 
 void RevealActivePage(BrowserWindowInterface* browser, bool start_page) {
+  TRACE_EVENT("browser", "Merlin.Pages.Reveal");
   if (!Enabled() || !browser) return;
   auto* state = FindWindow(WindowId(browser).c_str());
   NSView* container = state ? state->page_container : nil;

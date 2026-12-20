@@ -29,6 +29,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "base/trace_event/trace_event.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
@@ -440,6 +441,7 @@ class ReactBrowserWindow final : public BrowserWindow,
     SetBounds(bounds);
   }
   void OnActiveTabChanged(content::WebContents* old_contents, content::WebContents* new_contents, int index, int) override {
+    TRACE_EVENT("browser", "Merlin.Pages.ActiveTabChanged");
     // One Core Animation transaction for the whole switch. Hiding a page
     // commits a transaction of its own, which would otherwise make AppKit lay
     // out and draw the whole window before the new page is in place; this way
@@ -472,6 +474,7 @@ class ReactBrowserWindow final : public BrowserWindow,
     NSWindow* window = GetNativeWindow().GetNativeNSWindow();
     for (auto* page : before) {
       if (std::find(now.begin(), now.end(), page) != now.end()) continue;
+      TRACE_EVENT("browser", "Merlin.Pages.Hide");
       // A page losing its focus as it hides makes AppKit search the whole
       // window's key-view loop for a replacement; the new page takes the
       // focus straight after (PlacePage), so give it up first.
@@ -483,10 +486,12 @@ class ReactBrowserWindow final : public BrowserWindow,
       MerlinAutoPipWillHide(browser_, page);
       page->WasHidden();
     }
-    for (auto* page : now) page->WasShown();
+    for (auto* page : now) {
+      TRACE_EVENT("browser", "Merlin.Pages.Show");
+      page->WasShown();
+    }
     if (new_contents && std::find(now.begin(), now.end(), new_contents) == now.end()) new_contents->WasShown();
-    // Show the new page now; React re-renders the rest of the window after.
-    // A start page or a crashed page is React's own view, not the page's.
+    // Show the page immediately. The shell draws Start and crashed pages.
     RevealActivePage(browser_, new_contents && (ShowsShellStartPage(browser_, new_contents) || new_contents->IsCrashed()));
   }
   void OnTabDetached(content::WebContents* contents, bool) override {
