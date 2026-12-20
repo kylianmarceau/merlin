@@ -1,0 +1,162 @@
+diff --git a/components/viz/host/host_frame_sink_manager_unittest.cc b/components/viz/host/host_frame_sink_manager_unittest.cc
+--- a/components/viz/host/host_frame_sink_manager_unittest.cc
++++ b/components/viz/host/host_frame_sink_manager_unittest.cc
+@@ -263,6 +263,27 @@
+   EXPECT_FALSE(FrameSinkDataExists(kFrameSinkChild1));
+ }
+
++TEST_F(HostFrameSinkManagerTest, InvalidateRootWithoutSynchronousDestruction) {
++  EXPECT_CALL(impl(), RegisterFrameSinkId(kFrameSinkParent1, true));
++  RegisterFrameSinkIdWithFakeClient(kFrameSinkParent1,
++                                    ReportFirstSurfaceActivation::kYes);
++  RootCompositorFrameSinkData root;
++  auto params = root.BuildParams(kFrameSinkParent1);
++  params->gpu_compositing = true;
++  EXPECT_CALL(impl(), MockCreateRootCompositorFrameSink(kFrameSinkParent1));
++  host().CreateRootCompositorFrameSink(std::move(params),
++                                       /*maybe_wait_on_destruction=*/false);
++  FlushHostAndVerifyExpectations();
++
++  EXPECT_CALL(impl(), MockDestroyCompositorFrameSink(kFrameSinkParent1))
++      .Times(0);
++  EXPECT_CALL(impl(), MockInvalidateFrameSinkId(kFrameSinkParent1));
++  host().InvalidateFrameSinkId(kFrameSinkParent1, &host_client_, {});
++  EXPECT_FALSE(FrameSinkDataExists(kFrameSinkParent1));
++  EXPECT_FALSE(DisplayHitTestQueryExists(kFrameSinkParent1));
++  FlushHostAndVerifyExpectations();
++}
++
+ // Verify that that creating two RootCompositorFrameSinks works.
+ TEST_F(HostFrameSinkManagerTest, CreateRootCompositorFrameSinks) {
+   EXPECT_CALL(impl(), RegisterFrameSinkId(kFrameSinkChild1,
+diff --git a/content/browser/compositor/viz_process_transport_factory.cc b/content/browser/compositor/viz_process_transport_factory.cc
+--- a/content/browser/compositor/viz_process_transport_factory.cc
++++ b/content/browser/compositor/viz_process_transport_factory.cc
+@@ -17,6 +17,7 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/threading/platform_thread.h"
+ #include "base/time/time.h"
++#include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+ #include "cc/mojo_embedder/async_layer_tree_frame_sink.h"
+ #include "cc/raster/single_thread_task_graph_runner.h"
+@@ -60,6 +61,7 @@
+ #endif
+
+ #if BUILDFLAG(IS_MAC)
++#include "ui/accelerated_widget_mac/accelerated_widget_mac.h"
+ #include "ui/compositor/display_link_mac_mojo.h"
+ #include "ui/display/mac/display_link_mac.h"
+ #endif
+@@ -492,6 +494,20 @@
+   // CompositorFrameSink.
+   GetHostFrameSinkManager()->CreateRootCompositorFrameSink(
+       std::move(root_params), !using_direct_composition);
++#elif BUILDFLAG(IS_MAC)
++  // A page widget is a monotonically allocated handle. The GPU returns
++  // CALayer parameters by handle and never draws into the NSView itself.
++  // HostDisplayClient drops updates for vanished widgets. Invalidation on
++  // the ordered Viz pipe also destroys the root sink, so these widgets need
++  // no synchronous DestroyCompositorFrameSink round trip before invalidation.
++  const bool async_release =
++      gpu_compositing &&
++      ui::AcceleratedWidgetMac::AllowsAsyncFrameSinkDestruction(
++          compositor->widget());
++  TRACE_EVENT_INSTANT("browser", "Merlin.PageSinkPolicy", "async_release",
++                      async_release);
++  GetHostFrameSinkManager()->CreateRootCompositorFrameSink(
++      std::move(root_params), !async_release);
+ #elif BUILDFLAG(IS_OZONE)
+   const bool wait_on_destruction =
+       ui::OzonePlatform::GetInstance()
+diff --git a/content/browser/renderer_host/browser_compositor_view_mac.mm b/content/browser/renderer_host/browser_compositor_view_mac.mm
+--- a/content/browser/renderer_host/browser_compositor_view_mac.mm
++++ b/content/browser/renderer_host/browser_compositor_view_mac.mm
+@@ -15,6 +15,7 @@
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/memory_coordinator/memory_consumer.h"
++#include "base/metrics/field_trial_params.h"
+ #include "base/no_destructor.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/time/time.h"
+@@ -55,7 +56,22 @@
+ // can't show a previous page's frame.
+ constexpr base::TimeDelta kCompositorUpkeepDelay = base::Milliseconds(500);
+ BASE_FEATURE(kMerlinRefillPageCompositor, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kMerlinAsyncPageSinkRelease, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE_PARAM(bool,
++                   kMerlinRetirePageImmediately,
++                   &kMerlinAsyncPageSinkRelease,
++                   "immediate",
++                   false);
+ bool g_compositor_recycling_disabled = false;
++
++std::unique_ptr<ui::RecyclableCompositorMac> CreatePageCompositor() {
++  auto compositor =
++      std::make_unique<ui::RecyclableCompositorMac>(GetContextFactory());
++  if (base::FeatureList::IsEnabled(kMerlinAsyncPageSinkRelease)) {
++    compositor->widget()->AllowAsyncFrameSinkDestruction();
++  }
++  return compositor;
++}
+
+ std::unique_ptr<ui::RecyclableCompositorMac>& SpareCompositor() {
+   static base::NoDestructor<std::unique_ptr<ui::RecyclableCompositorMac>>
+@@ -125,8 +141,7 @@
+       SpareCompositor() || GetBrowserCompositors().empty()) {
+     return;
+   }
+-  SpareCompositor() =
+-      std::make_unique<ui::RecyclableCompositorMac>(GetContextFactory());
++  SpareCompositor() = CreatePageCompositor();
+ }
+
+ void ScheduleCompositorUpkeep() {
+@@ -380,7 +395,7 @@
+   if (state_ == HasOwnCompositor) {
+     recyclable_compositor_->widget()->ResetNSView();
+     recyclable_compositor_->compositor()->SetRootLayer(nullptr);
+-    if (g_compositor_recycling_disabled) {
++    if (g_compositor_recycling_disabled || kMerlinRetirePageImmediately.Get()) {
+       recyclable_compositor_.reset();
+     } else {
+       Retirement().Retire(std::move(recyclable_compositor_));
+@@ -411,8 +426,7 @@
+     if (SpareCompositor()) {
+       recyclable_compositor_ = std::move(SpareCompositor());
+     } else {
+-      recyclable_compositor_ = std::make_unique<ui::RecyclableCompositorMac>(
+-          content::GetContextFactory());
++      recyclable_compositor_ = CreatePageCompositor();
+     }
+     ScheduleCompositorUpkeep();
+     display::ScreenInfo current = client_->GetCurrentScreenInfo();
+diff --git a/ui/accelerated_widget_mac/accelerated_widget_mac.h b/ui/accelerated_widget_mac/accelerated_widget_mac.h
+--- a/ui/accelerated_widget_mac/accelerated_widget_mac.h
++++ b/ui/accelerated_widget_mac/accelerated_widget_mac.h
+@@ -44,6 +44,16 @@
+   void SetNSView(AcceleratedWidgetMacNSView* view);
+   void ResetNSView();
+
++  // Only for compositors that detach their NSView before releasing their
++  // frame sink and never attach that widget to a second page.
++  void AllowAsyncFrameSinkDestruction() {
++    allow_async_frame_sink_destruction_ = true;
++  }
++  static bool AllowsAsyncFrameSinkDestruction(gfx::AcceleratedWidget widget) {
++    const auto* helper = Get(widget);
++    return helper && helper->allow_async_frame_sink_destruction_;
++  }
++
+   // Returns the CALayer parameters most recently sent to the CALayerFrameSink
+   // interface, or nullptr if none are available.
+   const gfx::CALayerParams* GetCALayerParams() const;
+@@ -76,6 +86,7 @@
+   // If the output surface is suspended, then updates to the layer parameters
+   // will be ignored.
+   bool is_suspended_ = false;
++  bool allow_async_frame_sink_destruction_ = false;
+
+   // The last CALayer parameter update from the CALayerFrameSink interface.
+   std::optional<gfx::CALayerParams> last_ca_layer_params_;
