@@ -11,7 +11,30 @@ from __future__ import annotations
 import time
 import unittest
 
-from merlin_e2e import MerlinTestCase
+from merlin_e2e import Merlin, MerlinTestCase, PageServer, wait_until
+
+
+class EmptyLaunchTest(unittest.TestCase):
+    def test_default_launch_opens_a_native_start_tab(self) -> None:
+        server = PageServer()
+        self.addCleanup(server.close)
+        browser = Merlin(server, implicit_start=True)
+        self.addCleanup(browser.close)
+        start = wait_until(lambda: browser.snapshot()["tabs"], message="Start tab")
+        self.assertEqual(len(start), 1)
+        self.assertTrue(start[0]["start"])
+        self.assertEqual(start[0]["url"], "about:blank")
+        self.assertFalse(start[0]["canGoBack"])
+        # A process can be ready for the first URL, but no additional
+        # renderer should be needed to display the native Start page.
+        renderers = [p for p in browser.cdp.call("SystemInfo.getProcessInfo")["processInfo"]
+                     if p["type"] == "renderer"]
+        self.assertLessEqual(len(renderers), 1)
+        url = browser.open("/doc?startup", "first.test")
+        wait_until(lambda: not browser.snapshot()["tabs"][0]["start"], message="first page paint")
+        tab = browser.snapshot()["tabs"][0]
+        self.assertEqual((tab["id"], tab["url"]), (start[0]["id"], url))
+        self.assertFalse(tab["canGoBack"])
 
 
 class SessionWarmupCase(MerlinTestCase):

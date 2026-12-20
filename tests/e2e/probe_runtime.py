@@ -136,6 +136,16 @@ class Measurements(unittest.TestCase):
 
 
 class Runtime(Measurements):
+    def test_implicit_start(self):
+        # No explicit URL, a fresh profile with onboarding already complete.
+        env = {"MERLIN_STARTUP_TRACE": str(self.trace)}
+        with contextlib.closing(Journal()) as self.server:
+            with contextlib.closing(Merlin(self.server, extra_env=env, implicit_start=True)) as self.m:
+                report(stage="implicit-start", **self.memory(4))
+                load, fcp = self.load(0, False)
+                report(stage="implicit-navigation", load=load, fcp=fcp, trace=self.trace.read_text())
+                self.assertFalse(self.m.snapshot()["tabs"][0]["canGoBack"])
+
     def test_blank(self):
         with self.launch():
             report(stage="blank", n=1, **self.memory(1.8))

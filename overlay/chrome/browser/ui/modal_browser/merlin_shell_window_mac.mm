@@ -220,9 +220,12 @@ class ReactNativeWidget : public views::NativeWidgetMac {
     // chrome::Show* (patches/0073) from every caller; extensions open the
     // shell's popover here.
     if (command == IDC_MANAGE_EXTENSIONS && OpenShellPanel(browser_, "extensions")) return true;
-    // Command-T and File > New Tab: the shell's pop-up when new tabs are
-    // pop-ups, so no blank tab opens and closes again behind it.
-    if (command == IDC_NEW_TAB && OpenNewTabPopup(browser_)) return true;
+    // File > New Tab follows the shell shortcut. Both the pop-up and an
+    // empty Start tab can wait for a destination before using a renderer.
+    if (command == IDC_NEW_TAB &&
+        (OpenNewTabPopup(browser_) || AddShellStartTab(browser_))) {
+      return true;
+    }
     // Command-W and File > Close Tab preserve a pin and close its page.
     if (command == IDC_CLOSE_TAB && ClosePinnedShellTab(browser_, browser_->GetTabStripModel()->active_index()))
       return true;

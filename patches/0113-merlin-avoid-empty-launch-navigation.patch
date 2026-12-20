@@ -1,0 +1,42 @@
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -80,6 +80,7 @@
+ #if BUILDFLAG(IS_MAC)
+ #include "base/mac/mac_util.h"
+ #include "chrome/browser/app_controller_mac.h"
++#include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
+ #endif  // BUILDFLAG(IS_MAC)
+
+ #if BUILDFLAG(ENABLE_RLZ)
+@@ -435,6 +436,20 @@
+       continue;
+     }
+
++#if BUILDFLAG(IS_MAC)
++    // Only the default blank launch. An explicit URL, a pin, a session,
++    // a configured new-tab page or an external launch still uses Navigate.
++    if (create_new_browser && first_tab && tabs.size() == 1 &&
++        command_line_->GetArgs().empty() && !open_in_background &&
++        !tab.is_untrusted_launch && tab.type == StartupTab::Type::kNormal &&
++        tab.url == chrome::ChromeUINewTabURLAsGURL() &&
++        browser->GetTabStripModel()->empty() &&
++        modal_browser::AddShellStartTab(browser)) {
++      first_tab = false;
++      continue;
++    }
++#endif
++
+     int add_types = first_tab ? AddTabTypes::ADD_ACTIVE : AddTabTypes::ADD_NONE;
+     add_types |= AddTabTypes::ADD_FORCE_INDEX;
+     if (tab.type == StartupTab::Type::kPinned) {
+diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -296,5 +296,6 @@
+       deps += [
+         "//chrome/browser:app_controller_mac",
+         "//chrome/browser/mac",
++        "//chrome/browser/ui/modal_browser:shell_headers",
+       ]
+     }

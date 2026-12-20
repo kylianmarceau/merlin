@@ -833,7 +833,7 @@ class Merlin:
                  shell_api: bool = True, local_state: Optional[dict] = None,
                  extra_env: Optional[dict] = None, preferences: Optional[dict] = None,
                  shell_preferences: Optional[dict[str, str]] = None,
-                 first_run: bool = False, *, throttle_inactive: bool = False) -> None:
+                 first_run: bool = False, *, throttle_inactive: bool = False, implicit_start: bool = False) -> None:
         self.server = server
         self.shell_api = shell_api
         self.app = app_path()
@@ -904,7 +904,7 @@ class Merlin:
         for key, value in {"newTabPopup": "off", **(shell_preferences or {})}.items():
             subprocess.run(["defaults", "write", E2E_BUNDLE_ID, f"MerlinShell.{key}", "-string", value], check=True)
         try:
-            if first_run:
+            if first_run or implicit_start:
                 self._launch()
             else:
                 self._launch("about:blank")
