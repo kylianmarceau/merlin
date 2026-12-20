@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
@@ -122,6 +123,7 @@
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/spare_render_process_host_manager.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/render_widget_host_view.h"
@@ -138,6 +140,8 @@
 #include "services/media_session/public/mojom/media_session.mojom.h"
 
 namespace {
+BASE_FEATURE(kMerlinWarmAddressSpare, base::FEATURE_DISABLED_BY_DEFAULT);
+
 using Dict = base::DictValue;
 using List = base::ListValue;
 namespace shell = modal_browser::shell;
@@ -1105,8 +1109,18 @@ void WindowState::Suggest(const std::string& query, const std::string& text, boo
         base::BindRepeating(&WindowState::OnSuggestions, base::Unretained(this)));
   }
   auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
-  // Keep Start rendererless until navigation. Chromium can take the
-  // unassigned spare then, even if the user never typed a draft.
+  // A launch straight into Start has no renderer at all. Once the draft
+  // resembles a URL, overlap a single unassigned spare with typing. It
+  // expires after ten seconds even if the user never leaves Start.
+  if (contents && text.size() >= 3 && text.find_first_of("./") != std::string::npos &&
+      base::FeatureList::IsEnabled(kMerlinWarmAddressSpare) &&
+      !contents->IsLoading() && !contents->GetPrimaryMainFrame()->IsRenderFrameLive()) {
+    auto* entry = contents->GetController().GetLastCommittedEntry();
+    if (entry && entry->IsInitialEntry() && entry->GetVirtualURL() == GURL("about:blank")) {
+      content::SpareRenderProcessHostManager::MaybeWarmupTemporarySpare(
+          browser_->GetProfile(), base::Seconds(10));
+    }
+  }
   suggestions->SetTarget(contents);
   suggest_query = query;
   suggestions->Query(base::UTF8ToUTF16(text), prevent_inline);

@@ -27,6 +27,7 @@ ENABLED_FEATURES = {
     "MerlinNativeIdentifiers",
     "MerlinReuseSelectorSheets",
     "MerlinSavedFramePolicy",
+    "MerlinWarmAddressSpare",
 }
 
 # Features Merlin turns off at run time (merlin_process_policy.h).

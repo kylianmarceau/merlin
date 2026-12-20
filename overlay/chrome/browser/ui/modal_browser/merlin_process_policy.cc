@@ -29,6 +29,8 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MerlinSavedFramePolicy",
     // Keep an aggressive PartitionAlloc cleanup off foreground renderers.
     "MerlinCoalesceBackgroundReclaim",
+    // The first URL can start an unassigned renderer with a deadline.
+    "MerlinWarmAddressSpare",
     // Observe generic cosmetic selectors without a JavaScript world.
     "MerlinNativeIdentifiers",
     // Reuse a parsed selector sheet in compatible same-origin child frames.

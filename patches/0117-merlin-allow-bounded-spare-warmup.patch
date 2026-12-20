@@ -1,0 +1,45 @@
+diff --git a/content/public/browser/spare_render_process_host_manager.h b/content/public/browser/spare_render_process_host_manager.h
+--- a/content/public/browser/spare_render_process_host_manager.h
++++ b/content/public/browser/spare_render_process_host_manager.h
+@@ -7,6 +7,7 @@
+
+ #include "base/memory/raw_ptr.h"
+ #include "base/observer_list_types.h"
++#include "base/time/time.h"
+ #include "content/common/content_export.h"
+ #include "content/public/common/child_process_id.h"
+
+@@ -29,6 +30,11 @@
+ class CONTENT_EXPORT SpareRenderProcessHostManager {
+  public:
+   static SpareRenderProcessHostManager& Get();
++
++  // For a possible first navigation when no regular spare exists. Never
++  // displace another profile's spare or change an existing spare's lifetime.
++  static void MaybeWarmupTemporarySpare(BrowserContext* browser_context,
++                                        base::TimeDelta lifetime);
+
+   class Observer : public base::CheckedObserver {
+    public:
+diff --git a/content/browser/renderer_host/spare_render_process_host_manager_impl.cc b/content/browser/renderer_host/spare_render_process_host_manager_impl.cc
+--- a/content/browser/renderer_host/spare_render_process_host_manager_impl.cc
++++ b/content/browser/renderer_host/spare_render_process_host_manager_impl.cc
+@@ -390,6 +390,18 @@
+ // static
+ SpareRenderProcessHostManager& SpareRenderProcessHostManager::Get() {
+   return SpareRenderProcessHostManagerImpl::Get();
++}
++
++// static
++void SpareRenderProcessHostManager::MaybeWarmupTemporarySpare(
++    BrowserContext* browser_context,
++    base::TimeDelta lifetime) {
++  auto& manager = SpareRenderProcessHostManagerImpl::Get();
++  if (manager.GetSpares().empty() && lifetime.is_positive() &&
++      !browser_context->ShutdownStarted()) {
++    // Use the ordinary process, memory pressure and BrowserContext checks.
++    manager.WarmupSpare(browser_context, lifetime);
++  }
+ }
+
+ // static

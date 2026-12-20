@@ -15,6 +15,34 @@ from merlin_e2e import Merlin, MerlinTestCase, PageServer, wait_until
 
 
 class EmptyLaunchTest(unittest.TestCase):
+    def test_first_cancelled_url_expires_without_a_navigation(self) -> None:
+        server = PageServer()
+        self.addCleanup(server.close)
+        browser = Merlin(server, implicit_start=True)
+        self.addCleanup(browser.close)
+        start = wait_until(lambda: browser.snapshot()["tabs"], message="Start tab")
+
+        def renderers():
+            return [p for p in browser.cdp.call("SystemInfo.getProcessInfo")["processInfo"]
+                    if p["type"] == "renderer"]
+
+        initial = len(renderers())
+        url = server.url("/doc?abandoned", "abandoned.test")
+        reply = browser.shell_call("omnibox.query", {"queryId": "edit", "text": url, "preventInline": True})
+        self.assertTrue(reply["ok"], reply)
+        time.sleep(.5)
+        self.assertLessEqual(len(renderers()), 1)
+        self.assertTrue(browser.shell_call("omnibox.stop")["ok"])
+        # Memory pressure may decline the spare entirely. Only a temporary
+        # spare may be retired. Normal Chromium spares keep their lifetime.
+        wait_until(lambda: len(renderers()) <= initial, timeout=16, interval=.25,
+                   message="temporary renderer to expire")
+        self.assertFalse(server.requested("/doc?abandoned"))
+        tab = browser.snapshot()["tabs"][0]
+        self.assertEqual((tab["id"], tab["url"]), (start[0]["id"], "about:blank"))
+        self.assertTrue(tab["start"])
+        self.assertFalse(tab["canGoBack"])
+
     def test_default_launch_opens_a_native_start_tab(self) -> None:
         server = PageServer()
         self.addCleanup(server.close)

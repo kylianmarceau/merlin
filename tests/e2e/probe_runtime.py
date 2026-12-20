@@ -146,6 +146,24 @@ class Runtime(Measurements):
                 report(stage="implicit-navigation", load=load, fcp=fcp, trace=self.trace.read_text())
                 self.assertFalse(self.m.snapshot()["tabs"][0]["canGoBack"])
 
+    def test_first_enter(self):
+        # The very first draft on a cold Start page has no previous page
+        # to supply an already running Chromium spare.
+        with contextlib.closing(Journal()) as self.server:
+            with contextlib.closing(Merlin(self.server, implicit_start=True, throttle_inactive=True)) as self.m:
+                time.sleep(2)
+                text = self.server.url("/paper/0", "typed0.test")
+                self.ok(self.m.shell_call("omnibox.query", {"queryId": "first", "text": text, "preventInline": True}))
+                time.sleep(.4)
+                self.assertFalse(self.server.requested("/paper/0"))
+                start = now()
+                self.ok(self.m.shell_call("omnibox.enter", {"queryId": "first", "text": text, "newTab": False}))
+                load = self.server.event(0, "load", start)
+                fcp = self.server.event(0, "fcp", start)
+                report(stage="first-enter", load=load, fcp=fcp)
+                self.assertEqual(self.m.active_tab()["url"], text)
+                self.assertFalse(self.m.snapshot()["tabs"][0]["canGoBack"])
+
     def test_blank(self):
         with self.launch():
             report(stage="blank", n=1, **self.memory(1.8))
