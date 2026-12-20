@@ -1,0 +1,24 @@
+diff --git a/content/browser/renderer_host/render_frame_host_manager.cc b/content/browser/renderer_host/render_frame_host_manager.cc
+--- a/content/browser/renderer_host/render_frame_host_manager.cc
++++ b/content/browser/renderer_host/render_frame_host_manager.cc
+@@ -3707,8 +3707,9 @@
+     // Merlin's native Start page deliberately uses kNoRendererProcess. Its
+     // placeholder SiteInstance cannot take a spare, even on first navigation.
+     // Ask for a normal destination SiteInstance when an unbound spare is
+-    // ready. MaybeTakeSpare still enforces the embedder, partition, process
+-    // and site checks. Never start or reserve a process while editing a URL.
++    // launching or ready. MaybeTakeSpare accepts either and still enforces
++    // the embedder, partition, process and site checks. This lets a rapid
++    // paste and Enter use work in flight without launching a second process.
+     if (!current_instance->CanAssociateWithSpareProcess() &&
+         frame_tree_node_->IsOutermostMainFrame() &&
+         !frame_tree_node_->opener() && !source_instance &&
+@@ -3724,7 +3725,7 @@
+           entry->GetVirtualURL().spec() == "about:blank" &&
+           command_line->HasSwitch("merlin-shell") &&
+           !command_line->HasSwitch("modal-browser-upstream-defaults") &&
+-          !spares.empty() && spares.front()->IsReady() &&
++          !spares.empty() && spares.front()->IsInitializedAndNotDead() &&
+           spares.front()->GetBrowserContext() ==
+               current_instance->GetBrowserContext()) {
+         AppendReason(reason,

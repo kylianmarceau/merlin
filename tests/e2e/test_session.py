@@ -16,6 +16,12 @@ from merlin_e2e import Merlin, MerlinTestCase, PageServer, wait_until
 
 class EmptyLaunchTest(unittest.TestCase):
     def test_submitting_the_first_url_replaces_start(self) -> None:
+        self.submit_first_url(.4)
+
+    def test_immediate_enter_while_the_first_renderer_starts(self) -> None:
+        self.submit_first_url(0)
+
+    def submit_first_url(self, delay: float) -> None:
         server = PageServer()
         self.addCleanup(server.close)
         browser = Merlin(server, implicit_start=True)
@@ -25,7 +31,8 @@ class EmptyLaunchTest(unittest.TestCase):
         query = {"queryId": "edit", "text": url}
         reply = browser.shell_call("omnibox.query", {**query, "preventInline": True})
         self.assertTrue(reply["ok"], reply)
-        time.sleep(.4)
+        if delay:
+            time.sleep(delay)
         self.assertFalse(server.requested("/doc?submitted"))
         reply = browser.shell_call("omnibox.enter", {**query, "newTab": False})
         self.assertTrue(reply["ok"], reply)

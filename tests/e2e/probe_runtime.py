@@ -160,6 +160,12 @@ class Runtime(Measurements):
                        can_go_back=self.m.snapshot()["tabs"][0]["canGoBack"])
 
     def test_first_enter(self):
+        self.first_enter("first-enter", .4)
+
+    def test_paste_enter(self):
+        self.first_enter("paste-enter", 0)
+
+    def first_enter(self, stage, delay):
         # The very first draft on a cold Start page has no previous page
         # to supply an already running Chromium spare.
         with contextlib.closing(Journal()) as self.server:
@@ -167,13 +173,18 @@ class Runtime(Measurements):
                 time.sleep(2)
                 text = self.server.url("/paper/0", "typed0.test")
                 self.ok(self.m.shell_call("omnibox.query", {"queryId": "first", "text": text, "preventInline": True}))
-                time.sleep(.4)
+                if delay:
+                    time.sleep(delay)
                 self.assertFalse(self.server.requested("/paper/0"))
                 start = now()
                 self.ok(self.m.shell_call("omnibox.enter", {"queryId": "first", "text": text, "newTab": False}))
                 load = self.server.event(0, "load", start)
                 fcp = self.server.event(0, "fcp", start)
-                report(stage="first-enter", load=load, fcp=fcp,
+                spares = self.m.cdp.call("Browser.getHistograms", {
+                    "query": "BrowserRenderProcessHost.SpareRendererTaken.IsReady",
+                })["histograms"]
+                report(stage=stage, load=load, fcp=fcp,
+                       taken=sum(h["count"] for h in spares), ready=sum(h["sum"] for h in spares),
                        can_go_back=self.m.snapshot()["tabs"][0]["canGoBack"])
                 self.assertEqual(self.m.active_tab()["url"], text)
 
