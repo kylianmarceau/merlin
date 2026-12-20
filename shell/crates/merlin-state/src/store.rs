@@ -20,7 +20,7 @@ use crate::pinned::PinnedHome;
 use crate::prefs::{CommandBarPlace, ShellPrefs};
 use crate::spaces::{own_spaces, space_view};
 use crate::tab_cycle::TabCycle;
-use crate::tab_drag::{TabDrag, remember_active};
+use crate::tab_drag::{TabDrag, record_activation, remember_active};
 use crate::tab_looks::{TabLooks, dress_snapshot};
 use crate::workspace_theme::WorkspaceTheme;
 
@@ -383,28 +383,54 @@ pub fn expand_tabs(previous: Option<&Snapshot>, next: &mut Snapshot) -> bool {
 /// their rows skip drawing: a snapshot arrives whenever any tab loads, but
 /// usually only one row changed.
 pub fn share_unchanged(previous: &Snapshot, mut next: Snapshot) -> Snapshot {
+    fn match_row<T: PartialEq + HasId>(old: &Arc<T>, new: &mut Arc<T>) -> bool {
+        if Arc::ptr_eq(old, new) {
+            return true;
+        }
+        if old.id() != new.id() {
+            return false;
+        }
+        if **old == **new {
+            *new = Arc::clone(old);
+        }
+        true
+    }
+
     fn reuse<T: PartialEq + HasId>(old: &[Arc<T>], fresh: &mut [Arc<T>]) {
-        // Most snapshots have the same ordering, even during heavy loads.
-        // Allocate an index only on the first insert, removal or move.
-        let mut by_id = None;
-        for (i, item) in fresh.iter_mut().enumerate() {
-            let before = match old.get(i) {
-                Some(before) if before.id() == item.id() => before,
-                None if i == old.len() && by_id.is_none() => break,
-                _ => {
-                    let index = by_id.get_or_insert_with(|| old.iter().map(|t| (t.id(), t)).collect::<HashMap<_, _>>());
-                    let Some(before) = index.get(item.id()) else { continue };
-                    *before
-                }
-            };
-            if !Arc::ptr_eq(before, item) && **before == **item {
-                *item = before.clone();
+        // A single insertion or removal leaves two matching runs. Even in
+        // a long strip, only a reorder or replacement needs an index.
+        let mut first = 0;
+        while first < old.len().min(fresh.len()) && match_row(&old[first], &mut fresh[first]) {
+            first += 1;
+        }
+        let (mut a, mut b) = (old.len(), fresh.len());
+        while a > first && b > first && match_row(&old[a - 1], &mut fresh[b - 1]) {
+            a -= 1;
+            b -= 1;
+        }
+        if a == first || b == first {
+            return;
+        }
+        let by_id: HashMap<_, _> = old[first..a].iter().map(|t| (t.id(), t)).collect();
+        for item in &mut fresh[first..b] {
+            if let Some(before) = by_id.get(item.id()) {
+                match_row(before, item);
             }
         }
     }
     reuse(&previous.tabs, &mut next.tabs);
     reuse(&previous.downloads, &mut next.downloads);
     next
+}
+
+// Only tabs owned by this window enter the activation history and the
+// Control-Tab gesture. A selection change, a load, or extra rows anywhere
+// in the strip cannot invalidate those IDs. Check in a single forward pass.
+fn keeps_owned_tabs(old: &Snapshot, next: &Snapshot) -> bool {
+    let mut remaining = next.tabs.iter();
+    old.tabs.iter().all(|tab| {
+        tab.shared_from.is_some() || remaining.any(|new| Arc::ptr_eq(tab, new) || (new.shared_from.is_none() && new.id == tab.id))
+    })
 }
 
 /// Items kept by ID between snapshots.
@@ -469,19 +495,17 @@ impl BrowserStore {
         if current.as_ref().is_none_or(|old| old.session != engine.session) {
             self.state.recent_tabs.clear();
             self.state.tab_cycle = None;
-        }
-        if current.as_ref().is_none_or(|old| {
-            old.session != engine.session
-                || old.active_tab_id != engine.active_tab_id
-                || self.state.recent_tabs.first() != engine.active_tab_id.as_ref()
-                || old.tabs.len() != engine.tabs.len()
-                || old.tabs.iter().zip(&engine.tabs).any(|(a, b)| a.id != b.id || a.shared_from != b.shared_from)
-        }) {
+        } else if current.as_ref().is_some_and(|old| !keeps_owned_tabs(old, &engine)) {
             let open: HashSet<_> = engine.tabs.iter().filter(|t| t.shared_from.is_none()).map(|t| t.id.as_str()).collect();
             remember_active(&mut self.state.recent_tabs, engine.active_tab_id.as_deref(), &open);
             if self.state.tab_cycle.as_mut().is_some_and(|cycle| !cycle.retain(&open)) {
                 self.state.tab_cycle = None;
             }
+        }
+        if self.state.recent_tabs.first() != engine.active_tab_id.as_ref()
+            && let Some(active) = engine.active_tab().filter(|tab| tab.shared_from.is_none())
+        {
+            record_activation(&mut self.state.recent_tabs, &active.id);
         }
         let (snapshot, all_tabs) = self.present(&engine, prefs);
         if let Some(homes) = remember_pinned_homes(&self.state.pinned_homes, &snapshot.tabs) {
@@ -997,6 +1021,46 @@ mod tests {
         let same = with_tabs(3, vec![tab("a", "A"), tab("b", "B")], None);
         let storage = same.tabs.as_ptr();
         assert_eq!(storage, share_unchanged(&old, same).tabs.as_ptr());
+    }
+
+    #[test]
+    fn tab_edits_share_both_ends_and_preserve_changes_in_shifted_rows() {
+        let old = with_tabs(1, vec![tab("a", "One"), tab("b", "Two"), tab("c", "Three")], Some("b"));
+        let more = with_tabs(2, vec![tab("a", "One"), tab("x", "New"), tab("b", "Loaded"), tab("c", "Three")], Some("x"));
+        let inserted = share_unchanged(&old, more);
+        assert!(Arc::ptr_eq(&old.tabs[0], &inserted.tabs[0]));
+        assert!(Arc::ptr_eq(&old.tabs[2], &inserted.tabs[3]));
+        assert_eq!(inserted.tabs[2].title, "Loaded");
+        let fewer = with_tabs(3, vec![tab("a", "Changed"), tab("b", "Loaded"), tab("c", "Three")], Some("a"));
+        let removed = share_unchanged(&inserted, fewer);
+        assert!(Arc::ptr_eq(&inserted.tabs[2], &removed.tabs[1]));
+        assert!(Arc::ptr_eq(&inserted.tabs[3], &removed.tabs[2]));
+        assert_eq!(removed.tabs[0].title, "Changed");
+    }
+
+    #[test]
+    fn a_tab_becoming_shared_leaves_history_and_the_current_gesture() {
+        let mut store = BrowserStore::new("w");
+        for (i, active) in ["a", "b"].into_iter().enumerate() {
+            let snapshot = with_tabs(i as u32 + 1, vec![tab("a", "One"), tab("b", "Two")], Some(active));
+            store.accept_snapshot(snapshot, &prefs());
+        }
+        let state = &mut store.state;
+        state.tab_cycle = TabCycle::begin(
+            state.engine_snapshot.as_ref().unwrap(),
+            &state.recent_tabs,
+            true,
+            crate::prefs::CtrlTabMode::Immediate,
+        );
+        let inserted = with_tabs(3, vec![tab("a", "One"), tab("x", "New"), tab("b", "Two")], Some("x"));
+        store.accept_snapshot(inserted, &prefs());
+        assert_eq!(store.state.recent_tabs, ["x", "b", "a"]);
+        assert!(store.state.tab_cycle.is_some());
+        let peer = Tab { shared_from: Some("other".into()), ..tab("b", "Two") };
+        let shared = with_tabs(4, vec![tab("a", "One"), tab("x", "New"), peer], Some("a"));
+        store.accept_snapshot(shared, &prefs());
+        assert_eq!(store.state.recent_tabs, ["a", "x"]);
+        assert!(store.state.tab_cycle.is_none());
     }
 
     #[test]
