@@ -32,7 +32,12 @@ pub(super) fn with_unlocked<S, L, R>(
     Some(acquire(prepared))
 }
 
-const MAX_DEFERRED_DRAWABLES: usize = 3;
+// Core Animation may still own the drawable on screen. Pending transaction
+// presents need this thread to release theirs, so never block it waiting
+// for the last slot. Delivery requests another frame after presenting.
+fn can_acquire(pending: usize, in_callback: bool, maximum: impl FnOnce() -> usize) -> bool {
+    pending == 0 || (!in_callback && pending < maximum().saturating_sub(1))
+}
 
 enum DrawableNeed {
     Supplied,
@@ -45,15 +50,14 @@ pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawab
         let state = window_state.lock();
         if state.renderer.is_display_link_attached() {
             DrawableNeed::Supplied
-        } else if state.deferred_presents.len() >= MAX_DEFERRED_DRAWABLES
-            || (state.in_frame_callback && !state.deferred_presents.is_empty())
-        {
-            DrawableNeed::Unavailable
-        } else {
-            match state.renderer.layer() {
-                Some(layer) => DrawableNeed::Acquire(layer.retain()),
-                None => DrawableNeed::Supplied,
+        } else if let Some(layer) = state.renderer.layer() {
+            if can_acquire(state.deferred_presents.len(), state.in_frame_callback, || layer.maximumDrawableCount()) {
+                DrawableNeed::Acquire(layer.retain())
+            } else {
+                DrawableNeed::Unavailable
             }
+        } else {
+            DrawableNeed::Supplied
         }
     };
     match need {
@@ -100,6 +104,17 @@ pub(super) fn flush_transaction() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_transactions_leave_room_for_the_displayed_frame() {
+        assert!(can_acquire(0, true, || unreachable!()));
+        assert!(can_acquire(0, false, || unreachable!()));
+        assert!(!can_acquire(1, true, || unreachable!()));
+        assert!(!can_acquire(1, false, || 2));
+        assert!(can_acquire(1, false, || 3));
+        assert!(!can_acquire(2, false, || 3));
+        assert!(!can_acquire(3, false, || 3));
+    }
 
     #[test]
     fn the_drawable_is_acquired_with_the_lock_released() {
