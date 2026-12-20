@@ -54,6 +54,7 @@ inline constexpr char kDownloadsRetryWebKit[] = "downloads.retryWebKit";
 inline constexpr char kPermissionsAnswer[] = "permissions.answer";
 inline constexpr char kPromptsUpdate[] = "prompts.update";
 inline constexpr char kAppearanceSet[] = "appearance.set";
+inline constexpr char kModalCanStartControlT[] = "modal.canStartControlT";
 inline constexpr char kModalCommand[] = "modal.command";
 inline constexpr char kModalPaletteText[] = "modal.palette.text";
 inline constexpr char kModalPaletteKey[] = "modal.palette.key";
@@ -108,7 +109,7 @@ inline constexpr char kSpacesDeleteData[] = "spaces.deleteData";
 inline constexpr char kApplicationWindows[] = "application.windows";
 inline constexpr char kSetupImportBatch[] = "setup.importBatch";
 inline constexpr char kTestShell[] = "test.shell";
-inline constexpr std::array<std::string_view, 60> kCalls = {
+inline constexpr std::array<std::string_view, 61> kCalls = {
     kWindowSnapshot,
     kFindQuery,
     kFindClose,
@@ -149,6 +150,7 @@ inline constexpr std::array<std::string_view, 60> kCalls = {
     kPermissionsAnswer,
     kPromptsUpdate,
     kAppearanceSet,
+    kModalCanStartControlT,
     kModalCommand,
     kModalPaletteText,
     kModalPaletteKey,

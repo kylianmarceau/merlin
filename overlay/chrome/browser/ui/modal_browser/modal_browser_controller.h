@@ -111,6 +111,11 @@ class ModalBrowserController : public BrowserOps,
   bool TabsInSidebar() const;
   // Presentation-neutral modal state for the React shell.
   base::DictValue ShellModalState() const;
+  // Use the same live mode as ShellModalState. In an editor, Control-T
+  // belongs to the text system, even before the next shell update.
+  bool CanStartControlT() const {
+    return modal_browsing() && status_.mode == ffi::Mode::Normal;
+  }
   bool TabsHidden() const { return tabs_hidden_; }
 
   // Shortcuts the window offers after the page declined them: Cmd-S hides

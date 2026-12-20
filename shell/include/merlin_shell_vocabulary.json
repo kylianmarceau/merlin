@@ -50,6 +50,7 @@
       "permissions.answer",
       "prompts.update",
       "appearance.set",
+      "modal.canStartControlT",
       "modal.command",
       "modal.palette.text",
       "modal.palette.key",

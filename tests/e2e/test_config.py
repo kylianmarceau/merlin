@@ -58,6 +58,7 @@ docs = "open {self.server.url('/doc')}"
 
     def test_disabling_modal_browsing_gives_every_key_to_the_page(self) -> None:
         self.browser.write_config("[options]\nmodal_browsing = false\n")
+        self.assertIs(self.browser.shell_call("modal.canStartControlT")["result"], False)
         self.press("jd")
         self.wait(lambda: self.browser.page_log() == "j d ", "j and d to reach the page")
         self.assertEqual(self.browser.scroll_y(), 0)

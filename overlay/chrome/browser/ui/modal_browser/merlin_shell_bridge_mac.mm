@@ -1562,6 +1562,11 @@ char* Call(const char* window, const char* method, const char* json) {
     if (auto* contents = strip->GetActiveWebContents(); contents && !contents->IsCrashed()) contents->Focus();
     return Ok();
   }
+  if (name == shell::method::kModalCanStartControlT) {
+    auto* controller = modal_browser::ModalBrowserController::From(browser);
+    // A window without a controller reports Normal in its full snapshot.
+    return Ok(base::Value(!controller || controller->CanStartControlT()));
+  }
   if (name == shell::method::kModalCommand) {
     const auto* text = args->FindString("text");
     auto* c = modal_browser::ModalBrowserController::From(browser);

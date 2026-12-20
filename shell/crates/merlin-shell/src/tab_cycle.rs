@@ -16,11 +16,7 @@ impl WindowModel {
     /// field before its Insert-mode notification reaches GPUI. Check the
     /// live mode only when starting the letter shortcut, never while cycling.
     pub fn can_start_control_t(&self) -> bool {
-        let Ok(Answer::Snapshot(current)) = self.engine().call(&Call::WindowSnapshot { tab_updates: false, tab_splices: false })
-        else {
-            return false;
-        };
-        current.modal.mode == "Normal" && current.modal.modal_browsing != Some(false)
+        matches!(self.engine().call(&Call::ModalCanStartControlT {}), Ok(Answer::CanStartControlT(true)))
     }
 
     /// An old search or command field shouldn't cover the destination.

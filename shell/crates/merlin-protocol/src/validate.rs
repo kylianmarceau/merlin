@@ -196,6 +196,7 @@ pub enum Answer {
     /// An acknowledgement with no value.
     Done,
     Snapshot(Box<Snapshot>),
+    CanStartControlT(bool),
     Favicon(Option<Favicon>),
     NavigationHistory(NavigationHistory),
     /// A JPEG data URL, or none yet.
@@ -229,6 +230,7 @@ pub fn decode_call_value(method: &str, value: Value, window_id: &str) -> Result<
     use crate::vocabulary::method::*;
     match method {
         WINDOW_SNAPSHOT => Ok(Answer::Snapshot(Box::new(parse_snapshot(value, window_id)?))),
+        MODAL_CAN_START_CONTROL_T => Ok(Answer::CanStartControlT(typed(value, "Control-T state")?)),
         FAVICONS_GET => {
             let icon: Option<Favicon> =
                 serde_json::from_value(value).map_err(|_| ProtocolError("Invalid icon from the browser".into()))?;

@@ -259,6 +259,20 @@ fn address_suggestions_are_validated_before_they_render() {
 }
 
 #[test]
+fn control_t_requires_an_explicit_live_boolean() {
+    let get = |value: Value| {
+        let (client, _) = client(&json!({ "ok": true, "value": value }).to_string());
+        client.call(&Call::ModalCanStartControlT {})
+    };
+    for allowed in [false, true] {
+        assert_eq!(get(json!(allowed)), Ok(Answer::CanStartControlT(allowed)));
+    }
+    for value in [Value::Null, json!(1), json!("true"), json!({})] {
+        assert!(get(value).is_err());
+    }
+}
+
+#[test]
 fn icons_must_be_png_data_urls() {
     let get = |value: Value| {
         let (client, _) = client(&json!({ "ok": true, "value": value }).to_string());

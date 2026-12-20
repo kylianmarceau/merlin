@@ -142,6 +142,7 @@ class ShortcutsTest(WindowKeysCase):
 
     def test_control_t_arrows_and_return_from_a_page(self) -> None:
         self.open_tabs()
+        self.assertIs(self.browser.shell_call("modal.canStartControlT")["result"], True)
         self.shortcut("ctrl-down t")
         self.highlighted("Alpha")
         self.shortcut("right")
@@ -158,6 +159,7 @@ class ShortcutsTest(WindowKeysCase):
         self.browser.open("/page")
         self.browser.focus("t")
         self.wait(lambda: self.browser.snapshot()["modal"]["mode"] == "Insert", "Insert mode")
+        self.assertIs(self.browser.shell_call("modal.canStartControlT")["result"], False)
         self.shortcut("ctrl-down t ctrl-up")
         self.assertEqual(self.browser.active_tab()["title"], "modal")
         self.assertFalse(self.drawn("Cancel tab switch"))

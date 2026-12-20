@@ -159,6 +159,8 @@ pub enum Call {
     PromptsUpdate { prompt_id: String, text: String },
     #[serde(rename = "appearance.set")]
     AppearanceSet(Appearance),
+    #[serde(rename = "modal.canStartControlT")]
+    ModalCanStartControlT {},
     #[serde(rename = "modal.command")]
     ModalCommand { text: String },
     #[serde(rename = "modal.palette.text")]

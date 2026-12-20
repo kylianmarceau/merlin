@@ -86,6 +86,8 @@ pub mod method {
     pub const PROMPTS_UPDATE: &str = "prompts.update";
     /// `appearance.set` (call).
     pub const APPEARANCE_SET: &str = "appearance.set";
+    /// `modal.canStartControlT` (call).
+    pub const MODAL_CAN_START_CONTROL_T: &str = "modal.canStartControlT";
     /// `modal.command` (call).
     pub const MODAL_COMMAND: &str = "modal.command";
     /// `modal.palette.text` (call).
@@ -191,7 +193,7 @@ pub mod method {
     /// `test.shell` (nativeOnly).
     pub const TEST_SHELL: &str = "test.shell";
     /// Every call method, in the table's order.
-    pub const CALLS: [&str; 60] = [
+    pub const CALLS: [&str; 61] = [
         WINDOW_SNAPSHOT,
         FIND_QUERY,
         FIND_CLOSE,
@@ -232,6 +234,7 @@ pub mod method {
         PERMISSIONS_ANSWER,
         PROMPTS_UPDATE,
         APPEARANCE_SET,
+        MODAL_CAN_START_CONTROL_T,
         MODAL_COMMAND,
         MODAL_PALETTE_TEXT,
         MODAL_PALETTE_KEY,
