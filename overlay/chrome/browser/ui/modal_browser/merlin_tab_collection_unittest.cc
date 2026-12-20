@@ -45,9 +45,31 @@ TEST(MerlinTabCollectionTest, FlatStripAccess) {
     const auto walk_time = walk_timer.Elapsed();
     EXPECT_EQ(indexed, walked);
     const double visits = static_cast<double>(count * rounds);
-    std::printf("Merlin tabs=%zu visits=%.0f indexed_ns=%.3f walk_ns=%.3f\n",
+
+    // Measure both directions of the index mapping. Adjacent lookups occur
+    // during strip updates, repeated ones while observing the selected tab.
+    // Include a full permutation to catch regressions on unrelated lookups.
+    const auto tabs = strip.GetTabsRecursive();
+    auto measure = [&](size_t step) {
+      size_t sum = 0;
+      size_t index = count - 1;
+      base::ElapsedTimer timer;
+      for (size_t n = count * rounds; n > 0; --n) {
+        sum += strip.GetIndexOfTabRecursive(tabs[index]).value();
+        index = (index + step) % count;
+      }
+      const auto elapsed = timer.Elapsed();
+      EXPECT_EQ(count * rounds * (count - 1) / (step ? 2 : 1), sum);
+      return elapsed.InMillisecondsF() * 1e6 / visits;
+    };
+    const double adjacent = measure(1);
+    const double selected = measure(0);
+    const double scattered = measure(197);
+    std::printf("Merlin tabs=%zu visits=%.0f indexed_ns=%.3f walk_ns=%.3f "
+                "adjacent_ns=%.3f selected_ns=%.3f scattered_ns=%.3f\n",
                 count, visits, index_time.InMillisecondsF() * 1e6 / visits,
-                walk_time.InMillisecondsF() * 1e6 / visits);
+                walk_time.InMillisecondsF() * 1e6 / visits, adjacent, selected,
+                scattered);
   }
 }
 
