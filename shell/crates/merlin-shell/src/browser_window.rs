@@ -1015,9 +1015,10 @@ impl BrowserWindow {
         if !self.drew_once {
             self.drew_once = true;
             let window_id = self.window_id.clone();
-            window.on_next_frame(move |_, _| {
+            window.on_next_frame(move |_, cx| {
                 crate::trace::mark("content-appeared");
                 crate::host::content_appeared(&window_id);
+                crate::app_icon::after_appearance(cx);
             });
         }
         if let Some(setup) = &self.onboarding {
