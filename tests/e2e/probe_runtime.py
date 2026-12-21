@@ -157,6 +157,53 @@ class Measurements(unittest.TestCase):
             self.ok(self.m.browserctl("open", url=url, where="current"))
         return self.server.event(i, "load", start), self.server.event(i, "fcp", start)
 
+    @contextlib.contextmanager
+    def presentation_trace(self, count):
+        """Pair Chromium presentation feedback by process and trace ID."""
+        cdp = self.m.cdp
+        cdp.events.clear()
+        readings = []
+        cdp.call("Tracing.start", {"categories": "-*,latency", "transferMode": "ReportEvents"})
+        try:
+            time.sleep(.42)
+            yield readings
+            time.sleep(.4)
+        finally:
+            cdp.call("Tracing.end")
+
+        def collected():
+            cdp.call("Browser.getVersion")
+            return next((e for e in cdp.events if e["method"] == "Tracing.tracingComplete"), None)
+
+        done = wait_until(collected, message="tab presentation trace")
+        self.assertFalse(done["params"].get("dataLossOccurred"))
+        points = [p for e in cdp.events if e["method"] == "Tracing.dataCollected"
+                  for p in e["params"]["value"] if p["name"] == "TabSwitching::Latency"]
+        starts = {}
+        for point in sorted(points, key=lambda p: p["ts"]):
+            key = point["pid"], point["id"]
+            if point["ph"] == "b":
+                self.assertNotIn(key, starts)
+                starts[key] = point
+            elif point["ph"] == "e":
+                self.assertIn(key, starts)
+                start = starts.pop(key)
+                measure = start["args"]["tab_switch_measurement"]
+                readings.append((start["ts"], (point["ts"] - start["ts"]) / 1000,
+                                 measure["result"], measure["tab_state"]))
+        self.assertFalse(starts)
+        self.assertEqual(len(readings), count)
+        readings.sort()
+
+    def presentation_metrics(self, readings):
+        # A canceled switch can produce a very short trace span without
+        # presenting anything. Report its status but exclude it from latency.
+        samples = [duration for _, duration, result, _ in readings if result == "RESULT_SUCCESS"]
+        self.assertTrue(samples, readings)
+        return dict(successes=len(samples), failures=len(readings) - len(samples),
+                    saved=sum(state == "STATE_WITH_SAVED_FRAMES" for _, _, _, state in readings),
+                    ms=timings(samples), samples=samples)
+
 
 class Runtime(Measurements):
     def test_implicit_start(self):
@@ -300,44 +347,14 @@ class Runtime(Measurements):
                 self.load(i, i > 0)
             time.sleep(1.7)
             for count in (4, 7):
-                cdp = self.m.cdp
-                cdp.events.clear()
-                cdp.call("Tracing.start", {"categories": "-*,latency", "transferMode": "ReportEvents"})
-                try:
-                    time.sleep(.42)
+                with self.presentation_trace(28) as readings:
                     for turn in range(28):
                         i = 8 - count + turn % count
                         start = now()
                         self.ok(self.m.browserctl("focus", tab=i + 1))
                         self.server.event(i, "vis", start)
                         time.sleep(.12)
-                    time.sleep(.4)
-                finally:
-                    cdp.call("Tracing.end")
-
-                def collected():
-                    cdp.call("Browser.getVersion")
-                    return any(e["method"] == "Tracing.tracingComplete" for e in cdp.events)
-
-                wait_until(collected, message="tab presentation trace")
-                starts, successes, samples, hits = {}, 0, [], 0
-                for event in cdp.events:
-                    if event["method"] != "Tracing.dataCollected":
-                        continue
-                    for point in event["params"]["value"]:
-                        if point["name"] != "TabSwitching::Latency":
-                            continue
-                        key = point["pid"], point["id"]
-                        if point["ph"] == "b":
-                            measurement = point["args"]["tab_switch_measurement"]
-                            starts[key] = point["ts"]
-                            successes += measurement["result"] == "RESULT_SUCCESS"
-                            hits += measurement["tab_state"] == "STATE_WITH_SAVED_FRAMES"
-                        elif point["ph"] == "e" and key in starts:
-                            samples.append((point["ts"] - starts.pop(key)) / 1000)
-                self.assertEqual(len(samples), 28)
-                report(stage="presentation", n=count, successes=successes, saved=hits,
-                       ms=timings(samples), samples=samples)
+                report(stage="presentation", n=count, **self.presentation_metrics(readings))
 
     def test_drafts(self):
         # Load a real page, then abandon URLs without navigating. Keep

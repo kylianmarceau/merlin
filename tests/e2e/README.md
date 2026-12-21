@@ -132,6 +132,7 @@ scripts/run_e2e_tests.sh probe_list_refresh
 scripts/run_e2e_tests.sh probe_sources probe_sites probe_fonts
 scripts/run_e2e_tests.sh probe_control_t
 scripts/run_e2e_tests.sh probe_strip_scroll
+scripts/run_e2e_tests.sh probe_tab_switching
 scripts/run_e2e_tests.sh probe_page_scroll
 scripts/run_e2e_tests.sh probe_canvas_pools
 scripts/run_e2e_tests.sh probe_canvas_workers
@@ -149,6 +150,12 @@ the app's processes on macOS. Timings reported as pairs are the median
 and 95th percentile in milliseconds. Tab presentation comes from
 Chromium feedback. The page visibility measurement waits for two
 animation frames in the document.
+
+`probe_tab_switching` measures 80 switches among six of eight loaded
+pages at four different pauses between switches. It records successful
+presentations, failures, saved frames, CPU time and process footprint.
+Only successfully presented frames contribute to latency. Afterward it
+compares each page's screenshot to the original and checks for reloads.
 
 `probe_strip_scroll` sends 152 scroll events through AppKit in each of
 the 480-tab layouts. It checks which tabs respond to a pointer at both
