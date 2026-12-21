@@ -1,0 +1,11 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1836,6 +1836,7 @@
+       "//chrome/browser/renderer_host:history_swiper",
+       "//chrome/browser/shortcuts",
+       "//chrome/browser/ui:browser_mac",
++      "//chrome/browser/ui:browser_tabstrip",
+       "//chrome/browser/ui/browser_window:create_browser_window",
+       "//chrome/browser/ui/cocoa",
+       "//chrome/browser/ui/views:color_provider_browser_helper",
