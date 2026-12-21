@@ -304,6 +304,41 @@ mod tests {
         assert_eq!(image_tone(&image), Some(IconTone::Dark));
     }
 
+    #[gpui::test]
+    fn prepared_pixels_are_reused_for_the_first_draw_in_both_themes(cx: &mut gpui::TestAppContext) {
+        use merlin_protocol::Appearance;
+        use merlin_protocol::vocabulary::{AppearanceAccent, AppearanceMode};
+        use merlin_theme::{Theme, chrome::classic_look};
+
+        cx.update(|cx| {
+            for mode in [AppearanceMode::Light, AppearanceMode::Dark] {
+                let appearance = Appearance { mode, accent: AppearanceAccent::Ocean, reduce_motion: false };
+                crate::style::set_theme(Theme::resolve(&appearance, false, false, classic_look()), cx);
+                for (pixel, template) in [
+                    ([12, 72, 254, 192], false),
+                    ([0, 0, 0, 192], mode == AppearanceMode::Dark),
+                    ([255, 255, 255, 192], mode == AppearanceMode::Light),
+                ] {
+                    let mut png = Vec::new();
+                    RgbaImage::from_pixel(32, 32, image::Rgba(pixel))
+                        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                        .expect("encode");
+                    let url = format!("data:image/png;base64,{}", encode(&png));
+                    let prepared = std::thread::spawn(move || PreparedIcon::from_url(&url)).join().unwrap();
+                    let installed = prepared.install(cx);
+                    let data = installed.data.as_deref().unwrap();
+                    let ink = template.then(|| theme(cx).colors.get(Role::IconPrimary));
+                    let frame = cached_image(data, ink, cx, || panic!("decoded twice")).unwrap();
+                    let [r, g, b, a] = pixel;
+                    let expected = ink.map_or([b, g, r, a], |c| [c.b, c.g, c.r, (f32::from(a) * c.a) as u8]);
+                    assert_eq!(frame.as_bytes(0).unwrap(), expected.repeat(32 * 32));
+                    let again = render_image(data, ink, cx).unwrap();
+                    assert!(Arc::ptr_eq(&frame, &again));
+                }
+            }
+        });
+    }
+
     fn encode(bytes: &[u8]) -> String {
         const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::new();
