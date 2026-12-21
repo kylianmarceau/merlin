@@ -133,6 +133,7 @@ scripts/run_e2e_tests.sh probe_sources probe_sites probe_fonts
 scripts/run_e2e_tests.sh probe_control_t
 scripts/run_e2e_tests.sh probe_strip_scroll
 scripts/run_e2e_tests.sh probe_canvas_pools
+scripts/run_e2e_tests.sh probe_canvas_workers
 scripts/run_e2e_tests.sh probe_closed_tabs
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
@@ -158,6 +159,11 @@ and pauses for 11 seconds, three times each for 2D and WebGPU. It checks
 a pixel from each canvas and compares screenshots across each pause.
 The resume interval ends at the second animation callback, after the
 first new draw. A missing WebGPU adapter skips just the WebGPU case.
+
+`probe_canvas_workers` holds transferred images in workers while the page
+is idle. It checks pixels again after drawing new frames with 2D, WebGL,
+WebGL 2, WebGPU and VideoFrame. It also checks that the renderer survives
+worker termination with cleanup pending.
 
 `probe_external` launches the same test app four times with fresh profiles
 and a single local URL on its command line. It times the request and load
