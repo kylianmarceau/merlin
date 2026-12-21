@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -23,11 +24,33 @@ import tempfile
 import unittest
 
 
-STORIES = ["Trivial" + page + "PageSharedPageState" for page in (
+PAGES = {"Trivial" + page + "PageSharedPageState": page for page in (
     "Scrolling", "BlinkingCursor", "Canvas", "WebGL", "BlurAnimation", "Animation"
-)] + ["WebWorker"]
-CANVASES = {f"Trivial{page}PageSharedPageState": page for page in ("WebGL", "Canvas", "BlurAnimation")}
+)}
+PAGES["WebWorker"] = "WebWorker"
+STORIES = list(PAGES)
+CANVASES = {story for story, page in PAGES.items() if page in ("WebGL", "Canvas", "BlurAnimation")}
 MEDIA = {"FullscreenVideo": "road_trip_640_480.mp4", "Gif": "bunny.gif"}
+
+
+def valid_story(story, row):
+    """Apply the same checks to fresh measurements and any resumed logs."""
+    viewport = row.get("viewport")
+    if (row.get("visible") is not True or not isinstance(viewport, list) or len(viewport) != 3 or
+            not all(type(v) in (float, int) and math.isfinite(v) and v > 0 for v in viewport) or
+            min(viewport[:2]) <= 100):
+        return False
+    if story in CANVASES and row.get("pixels") != viewport[:2]:
+        return False
+    if story == "WebWorker":
+        return row.get("complete") is True
+    if story == "TrivialGifPageSharedPageState":
+        return row.get("decoded") is True
+    if story == "TrivialFullscreenVideoPageSharedPageState":
+        return row.get("playing") is True and row.get("fullscreen") is True
+    if PAGES.get(story) == "Animation" and row.get("decoded") is not True:
+        return False
+    return story in PAGES and row.get("animated") is True
 
 
 def run_telemetry():
@@ -53,6 +76,7 @@ def run_telemetry():
         # video can still fail to enter fullscreen in a hidden window.
         result = measure(self, *args, **kwargs)
         state = self.EvaluateJavaScript("""(() => {
+            const view = {viewport: [innerWidth, innerHeight, devicePixelRatio], visible: !document.hidden};
             const page = {
               'trivial_webgl.html': 'WebGL',
               'trivial_canvas.html': 'Canvas',
@@ -63,27 +87,40 @@ def run_telemetry():
                 const pixels = page === 'WebGL'
                     ? gl && !gl.isContextLost() && [gl.drawingBufferWidth, gl.drawingBufferHeight]
                     : c && window.ctx && [c.width, c.height];
-                return {page, pixels: pixels || null, viewport: [innerWidth, innerHeight, devicePixelRatio],
-                        visible: !document.hidden, frame: window.rColor,
+                return {...view, page, pixels: pixels || null, frame: window.rColor,
                         animated: c && c.getAnimations().some(a => a.playState === 'running')};
             }
+            if (location.pathname.endsWith('/trivial_scrolling_page.html'))
+                return {...view, page: 'Scrolling', frame: window.total};
+            if (location.pathname.endsWith('/trivial_animation.html')) {
+                const img = document.getElementById('the_image');
+                return {...view, page: 'Animation', frame: window.offset,
+                        decoded: !!img && img.complete && img.naturalWidth > 0};
+            }
+            if (location.pathname.endsWith('/trivial_blinking_cursor.html'))
+                return {...view, page: 'BlinkingCursor',
+                        animated: document.getAnimations().some(a => a.playState === 'running')};
+            if (new URL(location.href).searchParams.get('workers') === '1000')
+                return {...view, page: 'WebWorker', complete: done && index === 1000};
             if (location.pathname.endsWith('/trivial_fullscreen_video.html')) {
                 const v = document.querySelector('video');
-                return {page: 'FullscreenVideo', fullscreen: !!v && document.fullscreenElement === v,
+                return {...view, page: 'FullscreenVideo', fullscreen: !!v && document.fullscreenElement === v,
                         playing: !!v && !v.paused && !v.error && v.currentTime > 0 && v.readyState >= 2};
             }
             if (location.pathname.endsWith('/trivial_gif.html')) {
                 const img = document.querySelector('img');
-                return {page: 'Gif', decoded: !!img && img.complete && img.naturalWidth > 0};
+                return {...view, page: 'Gif', decoded: !!img && img.complete && img.naturalWidth > 0};
             }
             return null;
         })()""")
         if state:
             frame = state.pop("frame", None)
             if frame is not None:
+                variable = {"Scrolling": "window.total", "Animation": "window.offset"}.get(state["page"], "window.rColor")
+                state.setdefault("animated", False)
                 for _ in range(10):
                     self.Wait(.05)
-                    if self.EvaluateJavaScript("window.rColor") != frame:
+                    if self.EvaluateJavaScript(variable) != frame:
                         state["animated"] = True
                         break
             with open(config["checks"], "a") as stream:
@@ -126,10 +163,9 @@ class MemoryDesktop(unittest.TestCase):
         from probe_efficiency import report
 
         src = Path(os.environ.get("CHROMIUM_SRC", "~/chromium/src")).expanduser().resolve()
-        stories = STORIES.copy()
         media = os.environ.get("MERLIN_TELEMETRY_MEDIA", "0")
         self.assertIn(media, ("0", "gif", "1"))
-        selected = CANVASES.copy()
+        selected = PAGES.copy()
         if media != "0":
             folder = src / "tools/perf/page_sets/trivial_sites"
             for page, file in MEDIA.items():
@@ -140,9 +176,9 @@ class MemoryDesktop(unittest.TestCase):
                 self.assertEqual(hashlib.sha1((folder / file).read_bytes()).hexdigest(),
                                  (folder / (file + ".sha1")).read_text().strip(), file)
                 story = f"Trivial{page}PageSharedPageState"
-                stories.append(story)
                 selected[story] = page
         app = app_path()
+        stories = list(selected)
         # The pinned pages size their canvas once. Older builds can commit
         # while the initial view is still 100x100. Only retry size mismatches,
         # in a fresh profile, without consulting the memory reading.
@@ -151,24 +187,23 @@ class MemoryDesktop(unittest.TestCase):
             retry = []
             for story in stories:
                 self.assertGreater(results[story], 0)
-                state = states.get(selected.get(story), {})
-                if story in selected:
-                    self.assertTrue(state, story)
-                if story in CANVASES:
-                    self.assertTrue(state["visible"] and state["animated"] and state["pixels"], state)
-                    if state["pixels"] != state["viewport"][:2] or min(state["pixels"]) <= 100:
-                        report(stage="memory.desktop-size-mismatch", story=story, attempt=attempt, **state)
-                        retry.append(story)
-                        continue
-                elif state and not all(state.values()):
+                page = selected[story]
+                state = states[page]
+                viewport = state["viewport"][:2]
+                if min(viewport) <= 100 or state.get("pixels", viewport) != viewport:
+                    report(stage="memory.desktop-size-mismatch", story=story, attempt=attempt, **state)
+                    retry.append(story)
+                    continue
+                if page in MEDIA and not valid_story(story, state):
                     report(stage="memory.desktop-excluded", story=story, **state)
                     continue
+                self.assertTrue(valid_story(story, state), (story, state))
                 report(stage="memory.desktop", story=story, private_bytes=results[story],
                        private_mib=round(results[story] / 2**20, 2), processes=breakdown.get(story), **state)
             if not retry:
                 return
             stories = retry
-        self.fail(f"Canvas never matched the final viewport for {stories}")
+        self.fail(f"Invalid viewport or canvas dimensions for {stories}")
 
     def measure(self, src, app, stories):
         from merlin_e2e import background_library, E2E_BUNDLE_ID

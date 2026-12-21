@@ -237,14 +237,21 @@ class PairedBenchmarksTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sampling interval"):
             self.bench.measurements(self.path, "web", settings)
 
-    def write_memory_stories(self, **webgl):
+    def write_memory_stories(self, target="WebGL", **change):
         rows = []
         for key in self.bench.STORIES:
-            row = {"stage": "memory.desktop", "story": key, "private_bytes": 2**20}
+            row = {"stage": "memory.desktop", "story": key, "private_bytes": 2**20,
+                   "viewport": [1080, 844, 2], "visible": True}
             if key in self.bench.CANVASES:
-                row.update(viewport=[1080, 844, 2], pixels=[1080, 844], visible=True, animated=True)
-            if "WebGL" in key:
-                row.update(webgl)
+                row["pixels"] = [1080, 844]
+            if key == "WebWorker":
+                row["complete"] = True
+            else:
+                row["animated"] = True
+            if key == "TrivialAnimationPageSharedPageState":
+                row["decoded"] = True
+            if target in key:
+                row.update(change)
             rows.append(json.dumps(row))
         self.path.write_text(self.header + "\n".join(rows) + "\nOK\n")
 
@@ -261,6 +268,25 @@ class PairedBenchmarksTest(unittest.TestCase):
             self.write_memory_stories(**change)
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "canvas"):
                 self.bench.measurements(self.path, "tm", {})
+
+    def test_requires_matching_views_and_running_stories_outside_canvas(self):
+        for target, change in (("Scrolling", dict(viewport=[100, 100, 2])),
+                               ("Scrolling", dict(animated=False)),
+                               ("BlinkingCursor", dict(visible=False)),
+                               ("BlinkingCursor", dict(viewport=[1080, 844, 1])),
+                               ("TrivialAnimation", dict(decoded=False)),
+                               ("WebWorker", dict(complete=False))):
+            self.write_memory_stories(target, **change)
+            with self.subTest(target=target, change=change), self.assertRaises(ValueError):
+                self.bench.measurements(self.path, "tm", {})
+
+    def test_media_must_be_visible_and_decoded_or_playing_fullscreen(self):
+        view = dict(viewport=[1080, 844, 2], visible=True)
+        gif, video = "TrivialGifPageSharedPageState", "TrivialFullscreenVideoPageSharedPageState"
+        self.assertTrue(self.bench.valid_story(gif, dict(view, decoded=True)))
+        self.assertFalse(self.bench.valid_story(gif, dict(view, decoded=False)))
+        self.assertTrue(self.bench.valid_story(video, dict(view, playing=True, fullscreen=True)))
+        self.assertFalse(self.bench.valid_story(video, dict(view, playing=True, fullscreen=False)))
 
 
 if __name__ == "__main__":

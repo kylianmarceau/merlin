@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 
-from probe_desktop_memory import CANVASES, STORIES
+from probe_desktop_memory import CANVASES, STORIES, valid_story
 
 SUITES = {"JetStream 3.0", "MotionMark 1.3.1", "Speedometer 3.1"}
 PROBES = {"web": "probe_browserbench", "tm": "probe_desktop_memory"}
@@ -62,14 +62,12 @@ def measurements(path, group, settings):
                 raise ValueError(f"{path} changed {key} viewport, visibility, cadence or sampling interval")
         elif group == "tm" and row.get("stage") == "memory.desktop":
             key, value = row["story"], row["private_bytes"] / 2**20
-            if key in CANVASES:
-                viewport = row.get("viewport")
-                if (not isinstance(viewport, list) or len(viewport) != 3 or
-                        not all(type(v) in (float, int) and math.isfinite(v) and v > 0 for v in viewport) or
-                        row.get("pixels") != viewport[:2] or min(viewport[:2]) <= 100 or
-                        row.get("animated") is not True or row.get("visible") is not True or
-                        settings.setdefault("canvas_viewport", viewport) != viewport):
-                    raise ValueError(f"{path} invalid or inconsistent {key} canvas size, scale or animation")
+            # Fullscreen can have its own geometry. Compare its size across
+            # builds and require the same window for every other workload.
+            setting = "fullscreen" if key == "TrivialFullscreenVideoPageSharedPageState" else "viewport"
+            if not valid_story(key, row) or settings.setdefault(setting, row["viewport"]) != row["viewport"]:
+                kind = "canvas" if key in CANVASES else "page"
+                raise ValueError(f"{path} invalid or inconsistent {key} {kind} dimensions or activity")
         else:
             continue
         if key in rows or not math.isfinite(value) or value <= 0:
