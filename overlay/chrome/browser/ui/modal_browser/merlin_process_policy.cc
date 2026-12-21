@@ -22,6 +22,12 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     // Keep the installed CRLSet serials in Chromium's compact representation.
     // The component, update schedule and verification rules stay the same.
     "CRLSetCompactSerials",
+    // Keep Core Text tables read-only in both Blink and the browser UI.
+    "MerlinReadOnlyFontTables",
+    "HarfBuzzZeroCopyFontTable",
+    // Keep the main document cache full-sized. Most workers only intern
+    // a small set of names but would each reserve the entire cache.
+    "MerlinCompactWorkerStrings",
     // Let the network start while Chromium prepares the next frame host.
     // Keep the zero-delay task and the usual initial-frame and WebUI checks.
     "DeferSpeculativeRFHCreation",
@@ -33,6 +39,12 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "SpareRPHUseCriticalMemoryPressure",
     // Limit unused scripts, stylesheets and fonts after a background grace period.
     "MerlinInactiveResourceBudget",
+    // Age out distant prepaint tiles while preserving the visible region
+    // and Chromium's predictive scrolling margin.
+    "ReclaimOldPrepaintTiles:reclaim_delay_s/7",
+    // Let idle V8 heaps start reducing memory earlier. Keep V8's activity
+    // checks and its scheduling of subsequent collections.
+    "V8Flag_gc_memory_reducer_start_delay_ms:V8FlagParam/12000",
     // Wait until Viz actually needs a composited primary plane on macOS.
     "MerlinLazyVizBuffers",
     // Let go of large reusable images returned after the last macOS swap.
@@ -43,6 +55,7 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MerlinCoalesceBackgroundReclaim",
     // The first URL can start an unassigned renderer with a deadline.
     "MerlinWarmAddressSpare",
+    "MerlinEarlyAddressIntent",
     // Observe generic cosmetic selectors without a JavaScript world.
     "MerlinNativeIdentifiers",
     // Reuse a parsed selector sheet in compatible same-origin child frames.
@@ -53,12 +66,16 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MerlinCardSizedPreviews",
 };
 
-base::flat_set<std::string> FeatureNames(std::string_view entries) {
+std::string_view FeatureName(std::string_view entry) {
   // Entries look like "Name", "Name<Trial" or "Name:param/value".
+  return entry.substr(0, entry.find_first_of("<:"));
+}
+
+base::flat_set<std::string> FeatureNames(std::string_view entries) {
   base::flat_set<std::string> names;
   for (std::string_view entry : base::SplitStringPiece(
            entries, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
-    names.emplace(entry.substr(0, entry.find_first_of("<:")));
+    names.emplace(FeatureName(entry));
   }
   return names;
 }
@@ -108,7 +125,8 @@ void AddMerlinDisabledFeatures(base::CommandLine& command_line) {
   const auto explicitly_disabled = FeatureNames(disabled);
   bool changed = false;
   for (const char* feature : kMerlinEnabledFeatures) {
-    if (!enabled.contains(feature) && !explicitly_disabled.contains(feature)) {
+    const auto name = FeatureName(feature);
+    if (!enabled.contains(name) && !explicitly_disabled.contains(name)) {
       base::StrAppend(&enable_list, {enable_list.empty() ? "" : ",", feature});
       changed = true;
     }

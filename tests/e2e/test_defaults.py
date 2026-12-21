@@ -19,17 +19,27 @@ import unittest
 
 from merlin_e2e import MerlinTestCase
 
+FEATURE_PARAMS = {
+    "ReclaimOldPrepaintTiles": "reclaim_delay_s/7",
+    "V8Flag_gc_memory_reducer_start_delay_ms": "V8FlagParam/12000",
+}
+
 ENABLED_FEATURES = {
+    *FEATURE_PARAMS,
     "CRLSetCompactSerials",
     "DeferSpeculativeRFHCreation",
+    "HarfBuzzZeroCopyFontTable",
     "KillSpareRenderOnMemoryPressure",
     "MemorySaverMemoryCoordinatorPolicy",
     "MerlinCardSizedPreviews",
     "MerlinCoalesceBackgroundReclaim",
+    "MerlinCompactWorkerStrings",
+    "MerlinEarlyAddressIntent",
     "MerlinIdleOverlayRelease",
     "MerlinInactiveResourceBudget",
     "MerlinLazyVizBuffers",
     "MerlinNativeIdentifiers",
+    "MerlinReadOnlyFontTables",
     "MerlinReuseSelectorSheets",
     "MerlinReuseTabPreviews",
     "MerlinSavedFramePolicy",
@@ -73,13 +83,16 @@ class DefaultsCase(MerlinTestCase):
     def command_line(self) -> str:
         return self.read_page("chrome://version/", "document.getElementById('command_line')?.textContent")
 
-    def features(self, switch: str) -> set[str]:
+    def feature_entries(self, switch: str) -> list[str]:
         line = self.browser.eval("document.getElementById('command_line').textContent")
-        found: set[str] = set()
+        found = []
         for part in line.split():
             if part.startswith(f"--{switch}-features="):
-                found.update(part.split("=", 1)[1].split(","))
+                found.extend(part.split("=", 1)[1].strip('"').split(","))
         return found
+
+    def features(self, switch: str) -> set[str]:
+        return {entry.partition(":")[0].partition("<")[0] for entry in self.feature_entries(switch)}
 
     def hidden_page_urls(self) -> list[str]:
         return [t["url"] for t in self.browser.cdp.targets()]
@@ -115,12 +128,8 @@ class LeanDefaultsTest(DefaultsCase):
         self.assertFalse(ENABLED_FEATURES - self.features("enable"))
 
     def test_no_field_trials(self) -> None:
-        # disable_fieldtrial_testing_config: none of Chromium's test
-        # experiments, and an unbranded build fetches no variations seed. The
-        # only trials are client-side ones that need no seed: UKM's sampling
-        # rate and, since Chromium 159, the client ID backup fix, which an
-        # unbranded (unknown channel) build always puts in its Default group,
-        # overriding no feature.
+        # Chromium gives command-line parameters local study names. Verify
+        # the exact names and values alongside its two seedless defaults.
         self.read_page("chrome://version/?show-variations-cmd",
                        "document.getElementById('variations-cmd')?.textContent.includes('--')")
         self.assertTrue(self.browser.eval("document.getElementById('variations-seed-section').hidden"),
@@ -129,8 +138,15 @@ class LeanDefaultsTest(DefaultsCase):
         self.assertIn("--disable-field-trial-config", line.split())
         forced = next((p for p in line.split() if p.startswith("--force-fieldtrials=")), "")
         trials = [t for t in forced.split("=", 1)[-1].strip('"').split("/")[::2] if t]
-        self.assertEqual(sorted(trials), ["ClientIdBackupCorrectnessFix", "UkmSamplingRate"], line)
+        expected = ["ClientIdBackupCorrectnessFix", "UkmSamplingRate"]
+        expected.extend("*Study" + name for name in FEATURE_PARAMS)
+        self.assertCountEqual(trials, expected, line)
         self.assertIn("ClientIdBackupCorrectnessFix/Default/", forced, line)
+        params = next(p for p in line.split() if p.startswith("--force-fieldtrial-params="))
+        groups = params.split("=", 1)[1].strip('"').split(",")
+        for name, value in FEATURE_PARAMS.items():
+            self.assertIn(f"*Study{name}/Group{name}/", forced, line)
+            self.assertIn(f"Study{name}.Group{name}:{value}", groups, line)
 
     def test_no_hidden_search_or_tab_search_pages(self) -> None:
         # Switching tabs is what makes Chromium prewarm a search page.
@@ -150,6 +166,19 @@ class CachePolicyOverrideTest(DefaultsCase):
         self.command_line()
         self.assertFalse(ENABLED_FEATURES - self.features("disable"))
         self.assertFalse(ENABLED_FEATURES & self.features("enable"))
+
+
+class FeatureParameterOverrideTest(DefaultsCase):
+    extra_args = ["--enable-features=ReclaimOldPrepaintTiles:reclaim_delay_s/29",
+                  "--disable-features=V8Flag_gc_memory_reducer_start_delay_ms"]
+
+    def test_explicit_parameter_wins_once(self) -> None:
+        self.command_line()
+        entries = self.feature_entries("enable")
+        self.assertEqual([e for e in entries if e.startswith("ReclaimOldPrepaintTiles")],
+                         ["ReclaimOldPrepaintTiles:reclaim_delay_s/29"])
+        self.assertNotIn("V8Flag_gc_memory_reducer_start_delay_ms", self.features("enable"))
+        self.assertIn("V8Flag_gc_memory_reducer_start_delay_ms", self.features("disable"))
 
 
 class UpstreamDefaultsTest(DefaultsCase):
