@@ -694,11 +694,18 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockNativeIdentifiersBrowserTest,
   ASSERT_TRUE(content::NavigateToURL(contents(), Url("/early")));
   // Let the initial scan finish first. A mutation during the initial scan
   // alone would not demonstrate that later changes are observed.
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return content::EvalJs(contents(),
-                           "getComputedStyle(document.querySelector('.sponsor')"
-                           ").display") == "none";
-  }));
+  // A stylesheet change in the renderer need not wake the browser's idle
+  // loop. Wait in the document so completion itself wakes the test.
+  ASSERT_EQ("none", content::EvalJs(contents(), R"JS(
+    (async () => {
+      const sponsor = document.querySelector('.sponsor');
+      const display = () => getComputedStyle(sponsor).display;
+      const deadline = performance.now() + 10000;
+      while (display() !== 'none' && performance.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 25));
+      return display();
+    })()
+  )JS"));
   EXPECT_EQ("undefined",
             content::EvalJs(contents(), "typeof globalThis.__merlinAdblockTick",
                             content::EXECUTE_SCRIPT_DEFAULT_OPTIONS,
@@ -737,12 +744,17 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockNativeIdentifiersBrowserTest,
     host.attachShadow({mode: "open"}).innerHTML = '<div class="live-ad"></div>';
     host.id = "host";
   )JS"));
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return content::EvalJs(contents(), R"JS(
-      [...document.querySelectorAll("section > div")].filter(
-          node => getComputedStyle(node).display === "none").length
-    )JS") == 5;
-  }));
+  ASSERT_EQ(5, content::EvalJs(contents(), R"JS(
+    (async () => {
+      const rows = [...document.querySelectorAll("section > div")];
+      const hidden = () => rows.filter(
+          node => getComputedStyle(node).display === "none").length;
+      const deadline = performance.now() + 10000;
+      while (hidden() !== 5 && performance.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 25));
+      return hidden();
+    })()
+  )JS"));
   EXPECT_EQ(true, content::EvalJs(contents(), R"JS(
     [document.querySelector(".ignored-ad"),
      document.getElementById("host").shadowRoot.firstElementChild]
@@ -1226,6 +1238,15 @@ IN_PROC_BROWSER_TEST_F(MerlinAdblockBrowserTest,
                               ->GetPath()
                               .AppendASCII("MerlinAdblock")
                               .AppendASCII("current");
+#if defined(MERLIN_EMBED_ADBLOCK)
+  // Default rules are read directly from the executable. Populate a real
+  // normal cache so this test can still catch private writes to it.
+  EXPECT_FALSE(base::PathExists(cache_path));
+  auto packaged = LoadBundle({}, cache_path, service()->Groups());
+  TryPackagedEngine(&packaged);
+  ASSERT_FALSE(packaged.embedded_cache.empty());
+  ASSERT_TRUE(SaveBundleCache(packaged));
+#endif
   std::string normal_cache;
   ASSERT_TRUE(base::ReadFileToString(cache_path, &normal_cache));
   auto* private_profile = browser()->GetProfile()->GetPrimaryOTRProfile(true);
