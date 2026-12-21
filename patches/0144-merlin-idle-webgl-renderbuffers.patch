@@ -1,0 +1,196 @@
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc
+--- a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc
++++ b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc
+@@ -159,6 +159,7 @@
+ };
+
+ BASE_FEATURE(kMerlinDelayWebGLTrim, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kMerlinIdleWebGLRenderbuffers, base::FEATURE_DISABLED_BY_DEFAULT);
+
+ bool IsBackgroundBufferDiscardEnabled() {
+   return base::FeatureList::IsEnabled(features::kWebGLDiscardBackBuffer) ||
+@@ -299,6 +300,11 @@
+       want_stencil_(want_stencil),
+       color_space_(PredefinedColorSpaceToGfxColorSpace(color_space)),
+       hdr_metadata_(hdr_metadata),
++      trim_idle_renderbuffers_(
++          !desynchronized && preserve == kDiscard &&
++          base::FeatureList::IsEnabled(kMerlinIdleWebGLRenderbuffers) &&
++          base::FeatureList::IsEnabled(
++              ::features::kWebGLDeleteBuffersInBackground)),
+       opengl_flip_y_extension_(
+           ContextProvider()->GetCapabilities().mesa_framebuffer_flip_y),
+       requested_gpu_(gpu_preference),
+@@ -379,6 +385,9 @@
+   if (is_hidden_ == hidden)
+     return;
+   is_hidden_ = hidden;
++  if (discard_timer_) {
++    discard_timer_->Stop();
++  }
+   if (destruction_in_progress_ || context_loss_pending_) {
+     return;
+   }
+@@ -403,21 +412,22 @@
+       if (base::FeatureList::IsEnabled(kMerlinDelayWebGLTrim)) {
+         // Avoid a full framebuffer rebuild during a short tab switch. Use
+         // one cancellable task on the drawing buffer's own sequence.
+-        if (!hidden_buffer_timer_) {
+-          hidden_buffer_timer_ = std::make_unique<base::OneShotTimer>();
++        if (!discard_timer_) {
++          discard_timer_ = std::make_unique<base::OneShotTimer>();
+         }
+-        hidden_buffer_timer_->Start(FROM_HERE, base::Seconds(2), this,
+-                                    &DrawingBuffer::OnHiddenBufferTimeout);
++        discard_timer_->Start(FROM_HERE, base::Seconds(2), this,
++                              &DrawingBuffer::OnHiddenBufferTimeout);
+       } else {
+         DiscardHiddenBuffers();
+       }
+     }
+   } else {
+-    if (hidden_buffer_timer_) {
+-      hidden_buffer_timer_->Stop();
+-    }
+     if (IsBackgroundBufferDiscardEnabled() && !EnsureBuffers()) {
+       return;
++    }
++    if (trim_idle_renderbuffers_ && !contents_changed_ &&
++        buffer_clear_needed_) {
++      ScheduleIdleRenderbufferCheck();
+     }
+   }
+
+@@ -428,6 +438,40 @@
+
+   gl_->ContextVisibilityHintCHROMIUM(is_hidden_ ? GL_FALSE : GL_TRUE);
+   gl_->Flush();
++}
++
++void DrawingBuffer::ScheduleIdleRenderbufferCheck() {
++  if (is_hidden_ || (!multisample_renderbuffer_ && !depth_stencil_buffer_)) {
++    return;
++  }
++  if (!discard_timer_) {
++    discard_timer_ = std::make_unique<base::OneShotTimer>();
++  }
++  // Avoid reading the clock or replacing a pending task on every frame.
++  if (discard_timer_->IsRunning()) {
++    presented_since_check_ = true;
++    return;
++  }
++  presented_since_check_ = false;
++  discard_timer_->Start(FROM_HERE, base::Seconds(4), this,
++                        &DrawingBuffer::OnIdleRenderbufferCheck);
++}
++
++void DrawingBuffer::OnIdleRenderbufferCheck() {
++  if (is_hidden_ || destruction_in_progress_ || context_loss_pending_ ||
++      contents_changed_ || !contents_change_resolved_ ||
++      !buffer_clear_needed_) {
++    return;
++  }
++  if (presented_since_check_) {
++    ScheduleIdleRenderbufferCheck();
++    return;
++  }
++  // Only transient attachments of a presented discardable frame can go.
++  // Keep both color buffers. The next draw already has to clear, and
++  // EnsureBuffers() recreates the attachments before that clear.
++  ScopedStateRestorer scoped_state_restorer(this);
++  DiscardMSAADepthStencilBuffers();
+ }
+
+ void DrawingBuffer::OnHiddenBufferTimeout() {
+@@ -720,6 +764,9 @@
+   contents_changed_ = false;
+   if (preserve_drawing_buffer_ == kDiscard) {
+     SetBufferClearNeeded(true);
++    if (trim_idle_renderbuffers_) {
++      ScheduleIdleRenderbufferCheck();
++    }
+   }
+
+   return color_buffer_for_mailbox->shared_image;
+@@ -1468,7 +1515,7 @@
+ void DrawingBuffer::BeginDestruction() {
+   DCHECK(!destruction_in_progress_);
+   destruction_in_progress_ = true;
+-  hidden_buffer_timer_.reset();
++  discard_timer_.reset();
+   client_ = nullptr;
+
+   ClearCcLayer();
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h
+--- a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h
++++ b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h
+@@ -476,6 +476,8 @@
+   void DiscardMSAADepthStencilBuffers();
+   void DiscardHiddenBuffers();
+   void OnHiddenBufferTimeout();
++  void ScheduleIdleRenderbufferCheck();
++  void OnIdleRenderbufferCheck();
+
+   [[nodiscard]] bool EnsureBackColorBuffer();
+   [[nodiscard]] bool EnsureMSAADepthStencilBuffers();
+@@ -696,7 +698,9 @@
+   bool context_loss_pending_ = false;
+   bool is_hidden_ = false;
+   bool has_eqaa_support = false;
+-  std::unique_ptr<base::OneShotTimer> hidden_buffer_timer_;
++  const bool trim_idle_renderbuffers_;
++  bool presented_since_check_ = false;
++  std::unique_ptr<base::OneShotTimer> discard_timer_;
+
+   GLenum draw_buffer_ = GL_COLOR_ATTACHMENT0;
+
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
+--- a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
++++ b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
+@@ -1259,6 +1259,46 @@
+   EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
+ }
+
++TEST_F(DrawingBufferDeleteBuffersInBackgroundTest,
++       IdleRenderbuffersKeepBothColorsAndWaitForAQuietInterval) {
++  base::test::ScopedFeatureList trim;
++  trim.InitFromCommandLine("MerlinIdleWebGLRenderbuffers", "");
++  SetupDrawingBuffer(kEnableMultisampling, true, true);
++  task_environment_.FastForwardBy(base::Seconds(3));
++  std::move(release_callback_).Run(gpu::SyncToken(), false);
++  drawing_buffer_->MarkContentsChanged();
++  viz::TransferableResource resource;
++  ASSERT_TRUE(drawing_buffer_->PrepareTransferableResource(&resource,
++                                                           &release_callback_));
++  task_environment_.FastForwardBy(base::Seconds(2));
++  EXPECT_TRUE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasDepthStencilBufferForTesting());
++  task_environment_.FastForwardBy(base::Seconds(4));
++  EXPECT_FALSE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
++  EXPECT_FALSE(drawing_buffer_->HasDepthStencilBufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->BufferClearNeeded());
++  EXPECT_TRUE(drawing_buffer_->EnsureBuffers());
++  EXPECT_TRUE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasDepthStencilBufferForTesting());
++}
++
++TEST_F(DrawingBufferDeleteBuffersInBackgroundTest,
++       IdleRenderbuffersProtectPendingDrawsAndPreservedFrames) {
++  base::test::ScopedFeatureList trim;
++  trim.InitFromCommandLine("MerlinIdleWebGLRenderbuffers", "");
++  SetupDrawingBuffer(kEnableMultisampling, true, true);
++  drawing_buffer_->MarkContentsChanged();
++  task_environment_.FastForwardBy(base::Seconds(9));
++  EXPECT_TRUE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasDepthStencilBufferForTesting());
++  SetupDrawingBuffer(kEnableMultisampling, true, true,
++                     DrawingBuffer::kPreserve);
++  task_environment_.FastForwardBy(base::Seconds(9));
++  EXPECT_TRUE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasDepthStencilBufferForTesting());
++}
++
+ TEST_F(DrawingBufferDeleteBuffersInBackgroundDisabledTest, FeatureDisabled) {
+   SetupDrawingBuffer(kEnableMultisampling, /*want_depth=*/true,
+                      /*want_stencil=*/true);
