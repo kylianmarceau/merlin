@@ -147,10 +147,73 @@ diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h b
 diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
 --- a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
 +++ b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
-@@ -1259,6 +1259,46 @@
-   EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
+@@ -821,6 +821,18 @@
+   testing::Mock::VerifyAndClearExpectations(gl_);
  }
 
++namespace {
++
++// These fixtures exercise immediate eviction, including errors injected
++// on the first reallocation. Timer tests opt into the delay explicitly.
++base::test::ScopedFeatureList ImmediateBackgroundDiscard() {
++  base::test::ScopedFeatureList timing;
++  timing.InitFromCommandLine("", "MerlinDelayWebGLTrim");
++  return timing;
++}
++
++}  // namespace
++
+ class DrawingBufferDiscardBackBufferTestBase : public testing::Test {
+  protected:
+   explicit DrawingBufferDiscardBackBufferTestBase(bool enable_feature)
+@@ -874,6 +886,7 @@
+
+   // Before the task environment because it does not support getting destructed
+   // concurrently to base::Feature accesses.
++  base::test::ScopedFeatureList timing_ = ImmediateBackgroundDiscard();
+   base::test::ScopedFeatureList feature_list_;
+   base::test::TaskEnvironment task_environment_{
+       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+@@ -1178,6 +1191,7 @@
+
+   // Before the task environment because it does not support getting destructed
+   // concurrently to base::Feature accesses.
++  base::test::ScopedFeatureList timing_ = ImmediateBackgroundDiscard();
+   base::test::ScopedFeatureList feature_list_;
+   base::test::TaskEnvironment task_environment_{
+       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+@@ -1237,6 +1251,25 @@
+ }
+
+ TEST_F(DrawingBufferDeleteAndDiscardBuffersInBackgroundTest,
++       TimedDiscardRollsBackOnMultisampleFailure) {
++  base::test::ScopedFeatureList delay;
++  delay.InitFromCommandLine("MerlinDelayWebGLTrim", "");
++  SetupDrawingBuffer(kEnableMultisampling, true, true);
++  drawing_buffer_->SetIsInHiddenPage(true);
++  ASSERT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
++  task_environment_.FastForwardBy(base::Seconds(2));
++  ASSERT_FALSE(drawing_buffer_->HasBackColorBufferForTesting());
++  drawing_buffer_->ContextGLForTests()->SetNextGLError(GL_OUT_OF_MEMORY);
++  drawing_buffer_->SetIsInHiddenPage(false);
++  EXPECT_EQ(1, drawing_buffer_->ContextGLForTests()->ForceLostContextCount());
++  EXPECT_FALSE(drawing_buffer_->HasBackColorBufferForTesting());
++  EXPECT_FALSE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
++  EXPECT_FALSE(drawing_buffer_->HasDepthStencilBufferForTesting());
++  EXPECT_FALSE(drawing_buffer_->EnsureBuffers());
++  EXPECT_EQ(1, drawing_buffer_->ContextGLForTests()->ForceLostContextCount());
++}
++
++TEST_F(DrawingBufferDeleteAndDiscardBuffersInBackgroundTest,
+        IdleTimeoutPreservesHiddenDrawsAndRetainedContexts) {
+   base::test::ScopedFeatureList delay;
+   delay.InitFromCommandLine("MerlinDelayWebGLTrim", "");
+@@ -1257,6 +1290,46 @@
+   SetupDrawingBuffer(kEnableMultisampling, true, true);
+   task_environment_.FastForwardBy(base::Seconds(3));
+   EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
++}
++
 +TEST_F(DrawingBufferDeleteBuffersInBackgroundTest,
 +       IdleRenderbuffersKeepBothColorsAndWaitForAQuietInterval) {
 +  base::test::ScopedFeatureList trim;
@@ -189,8 +252,6 @@ diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_tes
 +  task_environment_.FastForwardBy(base::Seconds(9));
 +  EXPECT_TRUE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
 +  EXPECT_TRUE(drawing_buffer_->HasDepthStencilBufferForTesting());
-+}
-+
+ }
+
  TEST_F(DrawingBufferDeleteBuffersInBackgroundDisabledTest, FeatureDisabled) {
-   SetupDrawingBuffer(kEnableMultisampling, /*want_depth=*/true,
-                      /*want_stencil=*/true);
