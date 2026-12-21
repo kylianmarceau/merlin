@@ -8,6 +8,7 @@ check it before touching it again. Keep GPU and total footprint separate.
 from __future__ import annotations
 
 import contextlib
+import json
 import time
 
 from merlin_e2e import Merlin
@@ -137,7 +138,7 @@ class Canvases(Journal):
         return super().respond(host, path)
 
 
-class Graphics(Measurements):
+class GLPages(Measurements):
     def check_page(self, i, state, returns, visible=True, extra_draws=0):
         self.assertFalse(state["lost"] or state["failures"], state)
         self.assertEqual(state["version"], 1 + i % 2)
@@ -149,7 +150,8 @@ class Graphics(Measurements):
         self.assertTrue(state["attrs"]["depth"] and state["attrs"]["stencil"], state)
         self.assertEqual(state["attrs"]["antialias"], i < 6, state)
 
-    def test_return(self):
+    @contextlib.contextmanager
+    def pages(self):
         with contextlib.ExitStack() as cleanup:
             self.server = cleanup.enter_context(contextlib.closing(Canvases()))
             self.m = cleanup.enter_context(contextlib.closing(Merlin(
@@ -163,6 +165,13 @@ class Graphics(Measurements):
                 self.server.event(i, "ready", begin)
                 self.check_page(i, self.m.eval("canvasState()"), 0)
                 sessions.append(self.m.active_session())
+            yield sessions
+
+
+class Graphics(GLPages):
+    def test_return(self):
+        with self.pages() as sessions:
+            count = len(sessions)
             report(stage="webgl-live", n=count, **self.memory(0))
             report(stage="webgl-settled", n=count, **self.memory(14))
             self.check_page(0, self.m.eval("verify(); canvasState()", sessions[0]), 0, visible=False)
@@ -210,3 +219,97 @@ class Graphics(Measurements):
                 state = self.m.eval("if (keep) verify(); draw(); verify(); canvasState()", session)
                 self.check_page(i, state, 4, visible=i == count - 1, extra_draws=1)
             self.assertEqual(len(self.server.requests_to("/canvas/")), count)
+
+# Only the first command on each hidden canvas tests the discarded state.
+# A framebuffer query or an extra draw here could hide a failed restoration.
+HIDDEN_READ = r"""
+async operation => {
+    const expected = keep ? '0,255,0,255' : '0,0,0,0';
+    const x = canvas.width / 2, y = canvas.height / 2;
+    const pixel = source => {
+        const c = document.createElement('canvas').getContext('2d');
+        c.drawImage(source, x, y, 1, 1, 0, 0, 1, 1);
+        const actual = c.getImageData(0,0,1,1).data.join();
+        check(actual === expected, ['2d copy', actual, expected]);
+    };
+    switch (operation) {
+    case 'read':
+        checkPixel(x, y, expected);
+        break;
+    case 'image':
+        pixel(canvas);
+        break;
+    case 'bitmap': {
+        const bitmap = await createImageBitmap(canvas);
+        pixel(bitmap);
+        bitmap.close();
+        break;
+    }
+    case 'url': {
+        const image = new Image();
+        image.src = canvas.toDataURL();
+        await image.decode();
+        pixel(image);
+        break;
+    }
+    case 'copy': {
+        const texture = gl.createTexture();
+        const target = gl.createFramebuffer();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        if (version === 2) gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target);
+        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, x, y, 1, 1, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        checkPixel(0, 0, expected);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.deleteFramebuffer(target);
+        gl.deleteTexture(texture);
+        break;
+    }
+    case 'clear':
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, 0, 2, 2);
+        gl.clearColor(0, 0, 1, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.disable(gl.SCISSOR_TEST);
+        checkPixel(0, 0, '0,0,255,255');
+        checkPixel(x, y, expected);
+        break;
+    case 'same':
+        // A no-op resize keeps the color of a retained drawing buffer.
+        canvas.width = canvas.width;
+        checkPixel(x, y, expected);
+        break;
+    case 'resize':
+        canvas.width += 10;
+        checkPixel(x, y, '0,0,0,0');
+        canvas.width -= 10;
+        checkPixel(x, y, '0,0,0,0');
+        break;
+    }
+    check(gl.getError() === gl.NO_ERROR, operation + ' GL error');
+    draw();
+    verify();
+    return canvasState();
+}
+"""
+
+
+class Readbacks(GLPages):
+    def test_hidden_readbacks(self):
+        operations = ("read", "copy", "clear", "url", "image", "bitmap", "same", "resize")
+        with self.pages() as sessions:
+            for cycle in range(len(operations)):
+                if cycle:
+                    # Present the next test frame and hide each tab again.
+                    for i in range(len(sessions)):
+                        begin = now()
+                        self.ok(self.m.browserctl("focus", tab=i + 1))
+                        self.server.event(i, "return", begin)
+                time.sleep(2.7)
+                for i, session in enumerate(sessions[:-1]):
+                    operation = operations[(i + cycle) % len(operations)]
+                    with self.subTest(operation=operation, tab=i):
+                        state = self.m.eval(f"({HIDDEN_READ})({json.dumps(operation)})", session)
+                        self.check_page(i, state, cycle, visible=False, extra_draws=cycle + 1)
+            self.assertEqual(len(self.server.requests_to("/canvas/")), len(sessions))
