@@ -132,6 +132,7 @@ scripts/run_e2e_tests.sh probe_list_refresh
 scripts/run_e2e_tests.sh probe_sources probe_sites probe_fonts
 scripts/run_e2e_tests.sh probe_control_t
 scripts/run_e2e_tests.sh probe_strip_scroll
+scripts/run_e2e_tests.sh probe_page_scroll
 scripts/run_e2e_tests.sh probe_canvas_pools
 scripts/run_e2e_tests.sh probe_canvas_workers
 scripts/run_e2e_tests.sh probe_webgl
@@ -154,6 +155,12 @@ the 480-tab layouts. It checks which tabs respond to a pointer at both
 ends of the strip or sidebar and verifies selection and order after the
 scrolls. Compare process CPU time per sweep. Input delivery is paced by
 the harness and does not measure the display's maximum frame rate.
+
+`probe_page_scroll` fills four local article windows, scrolls them, and
+measures process memory after 22 and 72 seconds of rest. It records scroll
+intervals from page callbacks and compares the full screenshot of each
+window after scrolling back. Use a compositor trace to check dropped frames
+or missing tiles between those screenshots.
 
 `probe_canvas_pools` animates four 1280 × 720 canvases in the foreground
 and pauses for 11 seconds, three times each for 2D and WebGPU. It checks
