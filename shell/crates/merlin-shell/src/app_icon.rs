@@ -5,8 +5,6 @@
 //! Adapted in part from Ardia's AppIcons.
 //! Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
-use std::sync::Once;
-
 use merlin_macos::{defaults, services};
 use merlin_state::app_icons::{KEY, file_name, restyles_icons, validated};
 
@@ -20,27 +18,9 @@ pub fn picture(id: &str) -> Option<String> {
     services::resource_path(&file_name(id), "png")
 }
 
-static RESTORE: Once = Once::new();
-
-/// Keep the synchronous path available for comparing first-window latency.
-pub fn at_launch() {
-    if std::env::var("MERLIN_DEFER_DOCK_ICON").as_deref() != Ok("1") {
-        RESTORE.call_once(restore);
-    }
-}
-
-/// The Dock update can wait for the first window. Queue it on the main
-/// thread outside the frame callback, just once even on multiwindow restore.
-pub fn after_appearance(cx: &mut gpui::App) {
-    RESTORE.call_once(|| {
-        cx.spawn(async |_| restore()).detach();
-    });
-}
-
-fn restore() {
-    crate::trace::mark("dock-icon-start");
+/// Shows the saved icon; at launch.
+pub fn restore() {
     apply(current());
-    crate::trace::mark("dock-icon-set");
 }
 
 /// Chooses icon `id`, saved even for the default so the Dock plug-in can
