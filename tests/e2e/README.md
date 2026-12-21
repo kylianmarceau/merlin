@@ -131,6 +131,7 @@ scripts/run_e2e_tests.sh probe_navigation probe_overlays probe_history
 scripts/run_e2e_tests.sh probe_list_refresh
 scripts/run_e2e_tests.sh probe_sources probe_sites probe_fonts
 scripts/run_e2e_tests.sh probe_control_t
+scripts/run_e2e_tests.sh probe_strip_scroll
 scripts/run_e2e_tests.sh probe_closed_tabs
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
@@ -144,6 +145,12 @@ the app's processes on macOS. Timings reported as pairs are the median
 and 95th percentile in milliseconds. Tab presentation comes from
 Chromium feedback. The page visibility measurement waits for two
 animation frames in the document.
+
+`probe_strip_scroll` sends 152 scroll events through AppKit in each of
+the 480-tab layouts. It checks which tabs respond to a pointer at both
+ends of the strip or sidebar and verifies selection and order after the
+scrolls. Compare process CPU time per sweep. Input delivery is paced by
+the harness and does not measure the display's maximum frame rate.
 
 `probe_external` launches the same test app four times with fresh profiles
 and a single local URL on its command line. It times the request and load
