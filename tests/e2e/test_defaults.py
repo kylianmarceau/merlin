@@ -20,6 +20,7 @@ import unittest
 from merlin_e2e import MerlinTestCase
 
 ENABLED_FEATURES = {
+    "CRLSetCompactSerials",
     "DeferSpeculativeRFHCreation",
     "KillSpareRenderOnMemoryPressure",
     "MemorySaverMemoryCoordinatorPolicy",

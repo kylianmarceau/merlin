@@ -19,6 +19,9 @@ namespace modal_browser {
 namespace {
 
 constexpr const char* kMerlinEnabledFeatures[] = {
+    // Keep the installed CRLSet serials in Chromium's compact representation.
+    // The component, update schedule and verification rules stay the same.
+    "CRLSetCompactSerials",
     // Let the network start while Chromium prepares the next frame host.
     // Keep the zero-delay task and the usual initial-frame and WebUI checks.
     "DeferSpeculativeRFHCreation",
