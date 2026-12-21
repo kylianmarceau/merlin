@@ -2,8 +2,8 @@
 //   probe <bundle-path> <root-pid> [<root-pid>...]
 // Covers the process tree under each root plus any live process whose
 // executable sits inside the bundle (helpers launched through launchd/XPC).
-// Reads proc_pid_rusage(RUSAGE_INFO_V6): phys_footprint, CPU time,
-// wakeups, CPU energy (nJ) and disk I/O. Never reads process memory.
+// Reads proc_pid_rusage(RUSAGE_INFO_V6) for footprint, CPU time, instructions,
+// cycles, wakeups, CPU energy (nJ) and disk I/O. Never reads process memory.
 #include <libproc.h>
 #include <mach/mach_time.h>
 #include <stdio.h>
@@ -83,9 +83,11 @@ int main(int argc, char **argv) {
     for (char *c = name; *c; c++) if (*c == '"' || *c == '\\') *c = '_';
     double cpu_ns = (double)(ri.ri_user_time + ri.ri_system_time) * tb.numer / tb.denom;
     printf("%s{\"pid\":%d,\"ppid\":%d,\"name\":\"%s\",\"kind\":\"%s\",\"footprint\":%llu,\"resident\":%llu,\"cpu_ns\":%.0f,"
-           "\"idle_wakeups\":%llu,\"int_wakeups\":%llu,\"energy_nj\":%llu,\"disk_read\":%llu,\"disk_written\":%llu}",
+           "\"idle_wakeups\":%llu,\"int_wakeups\":%llu,\"energy_nj\":%llu,\"disk_read\":%llu,\"disk_written\":%llu,"
+           "\"instructions\":%llu,\"cycles\":%llu,\"pinstructions\":%llu,\"pcycles\":%llu}",
            first ? "" : ",", pids[i], ppid[i], name, kind, ri.ri_phys_footprint, ri.ri_resident_size, cpu_ns,
-           ri.ri_pkg_idle_wkups, ri.ri_interrupt_wkups, ri.ri_energy_nj, ri.ri_diskio_bytesread, ri.ri_diskio_byteswritten);
+           ri.ri_pkg_idle_wkups, ri.ri_interrupt_wkups, ri.ri_energy_nj, ri.ri_diskio_bytesread, ri.ri_diskio_byteswritten,
+           ri.ri_instructions, ri.ri_cycles, ri.ri_pinstructions, ri.ri_pcycles);
     first = 0;
   }
   printf("]}\n");

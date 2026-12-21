@@ -125,12 +125,20 @@ class Measurements(unittest.TestCase):
         def delta(name):
             return sum(after[pid][name] - before[pid][name] for pid in stable)
 
+        # A change in core placement or clock speed can move CPU time and
+        # energy in opposite directions. Count work for the same live PIDs.
+        instructions = delta("instructions")
+        counters = {}
+        if instructions > 0:
+            counters.update(instructions_m=round(instructions / 1e6, 3),
+                            cycles_m=round(delta("cycles") / 1e6, 3),
+                            pcore_instruction_pct=round(100 * delta("pinstructions") / instructions, 2))
         seconds = (b["t"] - a["t"]) / 1000
         report(stage=stage, elapsed_ms=round(seconds * 1000, 2), cpu_ms=round(delta("cpu_ns") / 1e6, 2),
                cpu_mj=round(delta("energy_nj") / 1e6, 2), wakeups=delta("int_wakeups"),
                cpu_percent=round(delta("cpu_ns") / seconds / 1e7, 3), cpu_mw=round(delta("energy_nj") / seconds / 1e6, 3),
                wakeups_s=round(delta("int_wakeups") / seconds, 2), idle_wakeups_s=round(delta("idle_wakeups") / seconds, 2),
-               changed_processes=len(before.keys() ^ after.keys()))
+               changed_processes=len(before.keys() ^ after.keys()), **counters)
 
     def cpu(self, stage, seconds):
         before = self.sample()
