@@ -942,7 +942,19 @@ impl MetalRenderer {
         drawable: Option<Retained<ProtocolObject<dyn CAMetalDrawable>>>,
     ) -> Option<Retained<ProtocolObject<dyn CAMetalDrawable>>> {
         match &mut self.display_link_mode {
-            DisplayLinkMode::Attached { drawable: current } => mem::replace(current, drawable),
+            DisplayLinkMode::Attached { drawable: current } => {
+                static PARK_UNUSED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+                    std::env::var("MERLIN_PARK_UNUSED_DRAWABLES").as_deref() == Ok("1")
+                });
+                if drawable.is_none()
+                    && let Some(unused) = current.as_ref()
+                    && *PARK_UNUSED
+                    && let Some(surface) = unused.texture().iosurface()
+                {
+                    self.drawn_surfaces.skipped(&surface);
+                }
+                mem::replace(current, drawable)
+            }
             DisplayLinkMode::Detached => {
                 // Only a live link hands out drawables, and a link is detached
                 // only after it has been invalidated.
