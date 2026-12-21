@@ -55,23 +55,22 @@ diff --git a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc 
  static hb_blob_t* HarfBuzzSkiaGetTable(hb_face_t* face,
                                         hb_tag_t tag,
                                         void* user_data) {
-@@ -623,10 +654,16 @@
+@@ -623,8 +654,17 @@
    face = HbFaceFromSkTypeface(typeface);
  #endif
 
 -  // Fallback to table copies if there is no in-memory access.
    if (!face) {
--    face = hb::unique_ptr<hb_face_t>(hb_face_create_for_tables(
--        HarfBuzzSkiaGetTable, typeface.get(), nullptr));
-+    auto get_table = HarfBuzzSkiaGetTable;
 +#if BUILDFLAG(IS_MAC)
 +    if (base::FeatureList::IsEnabled(kMerlinReadOnlyFontTables) &&
 +        platform_data->CtFont()) {
-+      get_table = CoreTextTable;
++      // The face can lazily request more tables even after the platform
++      // data has gone away. Give HarfBuzz its own reference to the source.
++      return hb::unique_ptr<hb_face_t>(hb_face_create_for_tables(
++          CoreTextTable, typeface.release(),
++          [](void* owner) { static_cast<SkTypeface*>(owner)->unref(); }));
 +    }
 +#endif
-+    face = hb::unique_ptr<hb_face_t>(
-+        hb_face_create_for_tables(get_table, typeface.get(), nullptr));
+     face = hb::unique_ptr<hb_face_t>(hb_face_create_for_tables(
+         HarfBuzzSkiaGetTable, typeface.get(), nullptr));
    }
-
-   DCHECK(face);

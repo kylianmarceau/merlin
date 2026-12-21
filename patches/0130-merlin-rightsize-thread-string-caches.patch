@@ -31,7 +31,7 @@ diff --git a/third_party/blink/renderer/platform/wtf/text/atomic_string_table.cc
    static constexpr size_t kLogSize = 13;
    static constexpr size_t kSize = 1 << kLogSize;
    static constexpr size_t kHashShift = 64 - kLogSize;
-@@ -57,15 +60,43 @@
+@@ -57,15 +60,37 @@
      uint32_t unused = 0;
    };
 
@@ -60,21 +60,15 @@ diff --git a/third_party/blink/renderer/platform/wtf/text/atomic_string_table.cc
 +
 +#if BUILDFLAG(IS_MAC)
 +BASE_FEATURE(kMerlinCompactWorkerStrings, base::FEATURE_DISABLED_BY_DEFAULT);
-+BASE_FEATURE(kMerlinCompactDocumentStrings, base::FEATURE_DISABLED_BY_DEFAULT);
 +#endif
 +
 +NOINLINE base::span<SmallStringCache::Entry> SmallStringCacheInstance() {
 +#if BUILDFLAG(IS_MAC)
 +  // Choose once on first use. ThreadSpecific still owns the array and
 +  // releases its strong references on worker exit.
-+  if (base::FeatureList::GetInstance()) {
-+    if (!IsMainThread()) {
-+      if (base::FeatureList::IsEnabled(kMerlinCompactWorkerStrings)) {
-+        return CacheForThread<512>();
-+      }
-+    } else if (base::FeatureList::IsEnabled(kMerlinCompactDocumentStrings)) {
-+      return CacheForThread<2048>();
-+    }
++  if (base::FeatureList::GetInstance() && !IsMainThread() &&
++      base::FeatureList::IsEnabled(kMerlinCompactWorkerStrings)) {
++    return CacheForThread<512>();
 +  }
 +#endif
 +  return CacheForThread<SmallStringCache::kSize>();
@@ -84,7 +78,7 @@ diff --git a/third_party/blink/renderer/platform/wtf/text/atomic_string_table.cc
 
  ALWAYS_INLINE SmallStringCache::Entry&
  GetSmallStringCacheEntry(uint64_t sig_low, uint64_t sig_high, uint32_t length) {
-@@ -77,13 +108,14 @@
+@@ -77,13 +102,14 @@
    const size_t index =
        (hash_key * kGoldenRatio64) >> SmallStringCache::kHashShift;
 
