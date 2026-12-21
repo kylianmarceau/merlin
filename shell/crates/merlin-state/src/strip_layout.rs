@@ -3,12 +3,14 @@
 //! window. Every tab takes one cell; a split view's tabs are one item of two
 //! cells, side by side, that shows and moves as one, as in Ardia.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
-use merlin_protocol::{Tab, TabGroup};
+use merlin_protocol::{Snapshot, Tab, TabGroup};
+use smallvec::SmallVec;
 
-use crate::splits::tab_units;
+use crate::splits::tab_slices;
 
 /// A cell's place along the strip.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,7 +32,7 @@ pub struct Chip {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StripItem {
     pub key: String,
-    pub tabs: Vec<Arc<Tab>>,
+    pub tabs: SmallVec<[Arc<Tab>; 2]>,
     pub pinned: bool,
 }
 
@@ -81,20 +83,61 @@ pub struct StripLayout {
     pub lane: f32,
 }
 
+/// One measured strip, shared by drawing and drag hit testing. Keep just
+/// the tab order alive for drops, not the snapshot's other window data.
+#[derive(Debug)]
+pub struct StripFrame {
+    pub layout: StripLayout,
+    pub tabs: Vec<Arc<Tab>>,
+    source: Weak<Snapshot>,
+    room: f32,
+    hold: usize,
+    metrics: &'static StripMetrics,
+}
+
+impl StripFrame {
+    /// Hover, scrolling and animations redraw the same immutable snapshot.
+    /// A lifted tab temporarily leaves the lane and needs its own layout.
+    pub fn measure(
+        previous: Option<&Arc<Self>>,
+        snapshot: &Arc<Snapshot>,
+        room: f32,
+        metrics: &'static StripMetrics,
+        hold: usize,
+        without: Option<&str>,
+    ) -> Arc<Self> {
+        let source = if without.is_none() { Arc::downgrade(snapshot) } else { Weak::new() };
+        if without.is_none()
+            && let Some(previous) = previous
+            && previous.source.ptr_eq(&source)
+            && previous.room == room
+            && previous.hold == hold
+            && std::ptr::eq(previous.metrics, metrics)
+        {
+            return previous.clone();
+        }
+        let layout = layout_strip(
+            &snapshot.tabs,
+            snapshot.groups.as_deref().unwrap_or_default(),
+            snapshot.active_tab_id.as_deref(),
+            room,
+            metrics,
+            without,
+            hold,
+        );
+        Arc::new(Self { layout, tabs: snapshot.tabs.clone(), source, room, hold, metrics })
+    }
+}
+
 /// The tabs as items: a split view's tabs together, every other tab alone.
 pub fn strip_items(tabs: &[Arc<Tab>]) -> Vec<StripItem> {
-    tab_units(tabs)
-        .into_iter()
-        .map(|unit| StripItem {
-            key: if unit.len() > 1 {
-                format!("split:{}", unit[0].split.as_deref().unwrap_or_default())
-            } else {
-                unit[0].id.clone()
-            },
-            pinned: unit[0].pinned,
-            tabs: unit,
-        })
-        .collect()
+    let mut items = Vec::with_capacity(tabs.len());
+    items.extend(tab_slices(tabs).map(|unit| StripItem {
+        key: if unit.len() > 1 { format!("split:{}", unit[0].split.as_deref().unwrap_or_default()) } else { unit[0].id.clone() },
+        pinned: unit[0].pinned,
+        tabs: unit.iter().cloned().collect(),
+    }));
+    items
 }
 
 /// An item's place: from its first cell to the end of its last.
@@ -124,8 +167,11 @@ pub fn layout_strip(
 ) -> StripLayout {
     let mut slots = HashMap::new();
     let mut chips: Vec<Chip> = Vec::new();
-    let items: Vec<StripItem> = strip_items(tabs).into_iter().filter(|i| Some(i.key.as_str()) != without).collect();
-    let (pinned, open): (Vec<StripItem>, Vec<StripItem>) = items.into_iter().partition(|i| i.pinned);
+    let mut open = strip_items(tabs);
+    if let Some(key) = without {
+        open.retain(|i| i.key != key);
+    }
+    let pinned: Vec<_> = open.extract_if(.., |i| i.pinned).collect();
     let mut cursor = 0.0;
     for tab in pinned.iter().flat_map(|i| &i.tabs) {
         slots.insert(tab.id.clone(), Slot { x: cursor, width: m.icon });
@@ -133,27 +179,38 @@ pub fn layout_strip(
     }
     let pinned_end = if cursor > 0.0 { cursor - m.pin_gap } else { 0.0 };
     let start = if pinned_end > 0.0 { pinned_end + m.dock_gap } else { 0.0 };
-    let group_of = |item: &StripItem| -> Option<&TabGroup> {
-        let id = item.tabs[0].group.as_deref()?;
-        groups.iter().find(|g| g.id == id)
-    };
-    let visible: Vec<&StripItem> =
-        open.iter().filter(|i| !group_of(i).is_some_and(|g| g.collapsed) || i.holds(active_id)).collect();
-    let count: usize = visible.iter().map(|i| i.tabs.len()).sum();
-    let lane = (room - m.trailing).max(0.0);
-    let mut leading: Vec<&TabGroup> = Vec::new();
-    for group in open.iter().filter_map(group_of) {
-        if !leading.iter().any(|g| g.id == group.id) {
-            leading.push(group);
-        }
+    let mut by_id = HashMap::with_capacity(groups.len());
+    for group in groups {
+        by_id.entry(group.id.as_str()).or_insert((group, false));
     }
-    let chip_room: f32 = leading.iter().map(|g| (m.chip_width)(g) + m.gap).sum();
+    let mut count = 0;
+    let mut active_cells = 0;
+    let mut chip_room = 0.0;
+    for item in &open {
+        let active = item.holds(active_id);
+        if let Some(id) = item.tabs[0].group.as_deref()
+            && let Some((group, counted)) = by_id.get_mut(id)
+        {
+            if !*counted {
+                chip_room += (m.chip_width)(group) + m.gap;
+                *counted = true;
+            }
+            if group.collapsed && !active {
+                continue;
+            }
+        }
+        if active {
+            active_cells = item.tabs.len();
+        }
+        count += item.tabs.len();
+    }
+    slots.reserve(count);
+    let lane = (room - m.trailing).max(0.0);
     let available = (lane - start - chip_room).max(0.0);
     let shared = count.max(hold);
     let share = |space: f32, n: usize| if n > 0 { ((space - m.gap * (n as f32 - 1.0)) / n as f32).floor() } else { m.tab };
     let mut width = m.tab.min(share(available, shared));
     // The active tab's cells keep their wider minimum; the others share what is left.
-    let active_cells = visible.iter().find(|i| i.holds(active_id)).map_or(0, |i| i.tabs.len());
     let active_width = m.active.max(width);
     if active_cells > 0 && width < active_width && shared > active_cells {
         width = m.tab.min(
@@ -164,8 +221,11 @@ pub fn layout_strip(
     let width = m.floor.max(width);
     cursor = start;
     let mut chip: Option<usize> = None;
-    for item in &open {
-        match group_of(item) {
+    // Visit hidden items for their chips, retaining only the items drawn.
+    // No per-item search through the visible list or second copy of it.
+    open.retain(|item| {
+        let group = item.tabs[0].group.as_deref().and_then(|id| by_id.get(id)).map(|&(group, _)| group);
+        match group {
             Some(group) if chip.is_none_or(|c| chips[c].group.id != group.id) => {
                 let w = (m.chip_width)(group);
                 chips.push(Chip { group: group.clone(), x: cursor, width: w, end: cursor + w });
@@ -175,10 +235,11 @@ pub fn layout_strip(
             Some(_) => {}
             None => chip = None,
         }
-        if !visible.iter().any(|v| v.key == item.key) {
-            continue;
+        let active = item.holds(active_id);
+        if !active && group.is_some_and(|g| g.collapsed) {
+            return false;
         }
-        let w = if item.holds(active_id) { active_width } else { width };
+        let w = if active { active_width } else { width };
         for tab in &item.tabs {
             slots.insert(tab.id.clone(), Slot { x: cursor, width: w });
             cursor += w + m.gap;
@@ -186,9 +247,14 @@ pub fn layout_strip(
         if let Some(c) = chip {
             chips[c].end = cursor - m.gap;
         }
+        true
+    });
+    // A window with only pinned tabs or a large collapsed group can have
+    // very few open items. Avoid retaining the staging space for all tabs.
+    if open.capacity() > 2 * open.len() {
+        open.shrink_to_fit();
     }
     let end = if cursor > start { cursor - m.gap } else { pinned_end };
-    let open: Vec<StripItem> = visible.into_iter().cloned().collect();
     StripLayout { slots, chips, pinned, open, count, cells: shared, end, pinned_end, scrolls: end > lane, lane }
 }
 
@@ -200,15 +266,15 @@ pub fn drop_place(lane: &[StripItem], slots: &HashMap<String, Slot>, key: &str, 
     let first = slots.get(&lane[from].tabs[0].id)?;
     let before: usize = lane[..from].iter().map(|i| i.tabs.len()).sum();
     let wanted = before as f32 + dx / (first.width + gap);
-    let others: Vec<&StripItem> = lane.iter().filter(|i| i.key != key).collect();
+    let mut others = lane.iter().filter(|i| i.key != key);
     let (mut best, mut best_distance, mut at) = (0, f32::INFINITY, 0usize);
-    for place in 0..=others.len() {
+    for place in 0..lane.len() {
         let distance = (at as f32 - wanted).abs();
         if distance < best_distance {
             best = place;
             best_distance = distance;
         }
-        at += others.get(place).map_or(0, |i| i.tabs.len());
+        at += others.next().map_or(0, |i| i.tabs.len());
     }
     Some(best)
 }
@@ -217,14 +283,13 @@ pub fn drop_place(lane: &[StripItem], slots: &HashMap<String, Slot>, key: &str, 
 /// closing up around it.
 pub fn reflow(lane: &[StripItem], slots: &HashMap<String, Slot>, key: &str, place: usize) -> HashMap<String, Slot> {
     let Some(dragged) = lane.iter().find(|i| i.key == key) else { return slots.clone() };
-    let Some(cells) = lane.iter().flat_map(|i| &i.tabs).map(|t| slots.get(&t.id).copied()).collect::<Option<Vec<_>>>() else {
-        return slots.clone();
-    };
-    let mut order: Vec<&StripItem> = lane.iter().filter(|i| i.key != key).collect();
-    order.insert(place.min(order.len()), dragged);
+    let cells = lane.iter().flat_map(|i| &i.tabs);
+    let others = lane.iter().filter(|i| i.key != key);
+    let order = others.clone().take(place).chain(std::iter::once(dragged)).chain(others.skip(place));
     let mut next = slots.clone();
-    for (tab, cell) in order.iter().flat_map(|i| &i.tabs).zip(cells) {
-        next.insert(tab.id.clone(), cell);
+    for (tab, cell) in order.flat_map(|i| &i.tabs).zip(cells) {
+        let (Some(to), Some(from)) = (next.get_mut(&tab.id), slots.get(&cell.id)) else { return slots.clone() };
+        *to = *from;
     }
     next
 }
@@ -233,15 +298,15 @@ pub fn reflow(lane: &[StripItem], slots: &HashMap<String, Slot>, key: &str, plac
 /// end), as Chromium's order counts it.
 pub fn drop_before(tabs: &[Arc<Tab>], lane: &[StripItem], key: &str, place: usize) -> Option<String> {
     let dragged = lane.iter().find(|i| i.key == key)?;
-    let others: Vec<&StripItem> = lane.iter().filter(|i| i.key != key).collect();
-    if let Some(next) = others.get(place) {
+    let mut others = lane.iter().filter(|i| i.key != key);
+    if let Some(next) = others.clone().nth(place) {
         return Some(next.tabs[0].id.clone());
     }
     // Last in its lane: before whatever follows the lane.
-    let rest: Vec<&Arc<Tab>> = tabs.iter().filter(|t| !dragged.tabs.iter().any(|d| d.id == t.id)).collect();
-    let last = others.last()?.tabs.last()?;
-    let at = rest.iter().position(|t| t.id == last.id)?;
-    rest.get(at + 1).map(|t| t.id.clone())
+    let mut rest = tabs.iter().filter(|t| !dragged.tabs.iter().any(|d| d.id == t.id));
+    let last = others.next_back()?.tabs.last()?;
+    rest.find(|t| t.id == last.id)?;
+    rest.next().map(|t| t.id.clone())
 }
 
 /// A strip item being dragged (`TabStrip.tsx`'s `Drag`): `dx` along the
@@ -274,27 +339,27 @@ impl StripDrag {
 /// Where each tab is drawn while `drag` goes on, by tab ID, with the place
 /// the dragged item would drop at among its lane's others. `full` is the
 /// strip with every tab, `layout` without a lifted one.
-pub fn drag_slots(
+pub fn drag_slots<'a>(
     full: &StripLayout,
-    layout: &StripLayout,
+    layout: &'a StripLayout,
     drag: Option<&StripDrag>,
     m: &StripMetrics,
-) -> (HashMap<String, Slot>, Option<usize>) {
-    let Some(drag) = drag else { return (layout.slots.clone(), None) };
+) -> (Cow<'a, HashMap<String, Slot>>, Option<usize>) {
+    let mut slots = Cow::Borrowed(&layout.slots);
+    let Some(drag) = drag else { return (slots, None) };
     let moving = (!drag.out).then(|| layout.pinned.iter().chain(&layout.open).find(|i| i.key == drag.key)).flatten();
     let mut place = None;
-    let mut slots = layout.slots.clone();
     if let Some(item) = moving {
         let lane = if item.pinned { &layout.pinned } else { &layout.open };
         place = drop_place(lane, &layout.slots, &drag.key, drag.dx, if item.pinned { m.pin_gap } else { m.gap });
         if let Some(place) = place {
-            slots = reflow(lane, &layout.slots, &drag.key, place);
+            slots = Cow::Owned(reflow(lane, &layout.slots, &drag.key, place));
         }
         // Under the pointer while it follows it.
         if drag.following() {
             for tab in &item.tabs {
-                if let Some(home) = layout.slots.get(&tab.id) {
-                    slots.insert(tab.id.clone(), Slot { x: home.x + drag.dx, ..*home });
+                if let (Some(home), Some(slot)) = (layout.slots.get(&tab.id), slots.to_mut().get_mut(&tab.id)) {
+                    *slot = Slot { x: home.x + drag.dx, ..*home };
                 }
             }
         }
@@ -302,7 +367,7 @@ pub fn drag_slots(
     if let Some(item) = drag.lifted(full) {
         for tab in &item.tabs {
             if let Some(home) = full.slots.get(&tab.id) {
-                slots.insert(tab.id.clone(), *home);
+                slots.to_mut().insert(tab.id.clone(), *home);
             }
         }
     }
@@ -318,7 +383,7 @@ mod tests {
 
     const TITLE_MIN: f32 = 80.0;
 
-    fn m() -> StripMetrics {
+    const fn m() -> StripMetrics {
         StripMetrics {
             tab: 173.0,
             floor: 64.0,
@@ -356,6 +421,33 @@ mod tests {
 
     fn layout(tabs: &[Arc<Tab>], active: &str, room: f32) -> StripLayout {
         layout_strip(tabs, &[], Some(active), room, &m(), None, 0)
+    }
+
+    #[test]
+    fn redraws_share_geometry_only_while_all_the_layout_inputs_match() {
+        static METRICS: StripMetrics = m();
+        let mut snapshot = testing::snapshot_value();
+        snapshot.tabs = vec![tab("a"), tab("b"), tab("c")];
+        snapshot.active_tab_id = Some("b".into());
+        let snapshot = Arc::new(snapshot);
+        let first = StripFrame::measure(None, &snapshot, 400.0, &METRICS, 0, None);
+        let again = |snapshot: &Arc<Snapshot>, room, hold, without| {
+            StripFrame::measure(Some(&first), snapshot, room, &METRICS, hold, without)
+        };
+        assert!(Arc::ptr_eq(&again(&snapshot, 400.0, 0, None), &first));
+        assert_ne!(again(&snapshot, 800.0, 0, None).layout, first.layout);
+        assert_ne!(again(&snapshot, 400.0, 6, None).layout, first.layout);
+        let lifted = again(&snapshot, 400.0, 0, Some("c"));
+        assert!(!lifted.layout.slots.contains_key("c"));
+        let back = StripFrame::measure(Some(&lifted), &snapshot, 400.0, &METRICS, 0, None);
+        assert_eq!(back.layout, first.layout);
+        let mut switched = (*snapshot).clone();
+        switched.active_tab_id = Some("c".into());
+        assert_ne!(again(&Arc::new(switched), 400.0, 0, None).layout, first.layout);
+        let (slots, place) = drag_slots(&first.layout, &first.layout, None, &METRICS);
+        assert!(matches!(slots, Cow::Borrowed(_)));
+        assert_eq!(place, None);
+        assert_eq!(Arc::strong_count(&snapshot), 1);
     }
 
     #[test]
@@ -460,6 +552,19 @@ mod tests {
         assert_eq!(moved["b"].x, l.slots["a"].x);
         assert_eq!(moved["c"].x, l.slots["b"].x);
         assert_eq!(moved["a"].x, l.slots["c"].x);
+    }
+
+    #[test]
+    fn a_followed_tab_keeps_its_own_width_over_a_wider_active_cell() {
+        let m = m();
+        let tabs = [tab("a"), tab("b"), tab("c"), tab("d")];
+        let full = layout(&tabs, "a", 300.0);
+        assert!(full.slots["a"].width > full.slots["b"].width);
+        let drag = StripDrag { key: "b".into(), tab_id: "b".into(), dx: -90.0, out: false, released: false };
+        let (slots, place) = drag_slots(&full, &full, Some(&drag), &m);
+        assert_eq!(place, Some(0));
+        assert_eq!(slots["b"].width, full.slots["b"].width);
+        assert_eq!(slots["b"].x, full.slots["b"].x + drag.dx);
     }
 
     #[test]

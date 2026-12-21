@@ -13,11 +13,12 @@ use gpui::{AnyElement, App, Context, Entity, Window};
 use merlin_macos::system::{Haptic, haptic};
 use merlin_protocol::{Call, Tab};
 use merlin_state::drags::{DragEnd, Tick};
-use merlin_state::strip_layout::{StripDrag, StripLayout, StripMetrics, drop_before, drop_place};
+use merlin_state::strip_layout::{StripDrag, StripFrame, drop_before, drop_place};
 use merlin_theme::motion::duration;
 use merlin_theme::tokens::{geometry, space};
 
 use crate::model::WindowModel;
+use crate::strip::METRICS;
 
 /// A tab pressed, not yet dragged far enough to lift.
 #[derive(Clone, Debug)]
@@ -34,11 +35,11 @@ pub(crate) struct StripDrags {
     press: Option<Press>,
     pub drag: Option<StripDrag>,
     /// Let go, and the order then: it ends when the order changes, or after a while.
-    released: Option<(Instant, String)>,
+    released: Option<(Instant, Vec<Arc<Tab>>)>,
     /// The place it would drop at, for a tick at each new one.
     place: Option<usize>,
     /// The strip as last drawn, and its tabs.
-    layout: Option<(StripLayout, StripMetrics, Vec<Arc<Tab>>)>,
+    pub frame: Option<Arc<StripFrame>>,
 }
 
 fn tick(kind: Option<Tick>) {
@@ -50,17 +51,25 @@ fn tick(kind: Option<Tick>) {
 }
 
 /// The order a drop waits for: the tabs, and which split each is in.
-fn order_of(tabs: &[Arc<Tab>]) -> String {
-    tabs.iter().map(|t| format!("{}:{} ", t.id, t.split.as_deref().unwrap_or_default())).collect()
+fn order_of(tabs: &[Arc<Tab>]) -> impl Iterator<Item = (&str, Option<&str>)> {
+    tabs.iter().map(|t| (t.id.as_str(), t.split.as_deref()))
+}
+
+/// A strip that's no longer drawn should not keep closed tabs alive. Keep
+/// the pointer's drop target until a press ends.
+pub(crate) fn hide_strip(model: &Entity<WindowModel>, cx: &mut App) {
+    let strip = &model.read(cx).strip_drags;
+    if strip.frame.is_some() && strip.press.is_none() {
+        model.update(cx, |model, _| model.strip_drags = StripDrags::default());
+    }
 }
 
 impl WindowModel {
     /// The strip as drawn, for working out where a dragged tab goes; ends
     /// a drop's wait once the order has caught up or waited long enough.
-    pub(crate) fn strip_drawn(&mut self, layout: StripLayout, metrics: StripMetrics, place: Option<usize>) {
-        let Some(tabs) = self.snapshot().map(|s| s.tabs.clone()) else { return };
+    pub(crate) fn strip_drawn(&mut self, frame: Arc<StripFrame>, place: Option<usize>) {
         if let Some((at, order)) = &self.strip_drags.released
-            && (*order != order_of(&tabs) || at.elapsed() >= duration::DROP_SETTLE)
+            && (at.elapsed() >= duration::DROP_SETTLE || order_of(order).ne(order_of(&frame.tabs)))
         {
             self.strip_drags.released = None;
             self.strip_drags.drag = None;
@@ -71,7 +80,7 @@ impl WindowModel {
             haptic(Haptic::Alignment);
         }
         self.strip_drags.place = if following { place } else { None };
-        self.strip_drags.layout = Some((layout, metrics, tabs));
+        self.strip_drags.frame = Some(frame);
     }
 
     /// Whether a drop is waiting on the browser, so the strip redraws to see it end.
@@ -113,26 +122,26 @@ impl WindowModel {
         let mut end = DragEnd::Stayed;
         self.update_state(cx, |state| end = state.tab_drag_end());
         cx.notify();
-        let order = self.snapshot().map(|s| order_of(&s.tabs)).unwrap_or_default();
         match end {
             // Gone to a split or a window: it stays out of the tabs until the browser says where it went.
             DragEnd::Moved(call) => {
                 self.strip_drags.drag = Some(StripDrag { released: true, ..drag });
-                self.strip_drags.released = Some((Instant::now(), order));
+                self.wait_for_strip_order();
                 self.run(call, cx);
             }
             DragEnd::Stayed => self.strip_drags.drag = None,
             DragEnd::Reorder => {
-                let Some((layout, metrics, tabs)) = self.strip_drags.layout.clone() else {
+                let Some(frame) = self.strip_drags.frame.clone() else {
                     self.strip_drags.drag = None;
                     return;
                 };
-                let Some(item) = layout.pinned.iter().chain(&layout.open).find(|i| i.key == press.key).cloned() else {
+                let layout = &frame.layout;
+                let Some(item) = layout.pinned.iter().chain(&layout.open).find(|i| i.key == press.key) else {
                     self.strip_drags.drag = None;
                     return;
                 };
                 let lane = if item.pinned { &layout.pinned } else { &layout.open };
-                let gap = if item.pinned { metrics.pin_gap } else { metrics.gap };
+                let gap = if item.pinned { METRICS.pin_gap } else { METRICS.gap };
                 let to = drop_place(lane, &layout.slots, &press.key, drag.dx, gap);
                 let from = lane.iter().position(|i| i.key == press.key);
                 let Some(to) = to.filter(|to| Some(*to) != from) else {
@@ -140,11 +149,16 @@ impl WindowModel {
                     return;
                 };
                 self.strip_drags.drag = Some(StripDrag { out: false, released: true, ..drag });
-                self.strip_drags.released = Some((Instant::now(), order));
-                let before_id = drop_before(&tabs, lane, &press.key, to);
+                self.wait_for_strip_order();
+                let before_id = drop_before(&frame.tabs, lane, &press.key, to);
                 self.run(Call::TabsMove { tab_id: item.tabs[0].id.clone(), before_id }, cx);
             }
         }
+    }
+
+    fn wait_for_strip_order(&mut self) {
+        let order = self.snapshot().map(|s| s.tabs.clone()).unwrap_or_default();
+        self.strip_drags.released = Some((Instant::now(), order));
     }
 }
 

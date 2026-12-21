@@ -20,7 +20,7 @@ use merlin_protocol::{Tab, TabGroup};
 use merlin_state::format::tab_title;
 use merlin_state::store::CardSide;
 use merlin_state::strip_layout::{
-    Chip, Slot, StripDrag, StripItem, StripLayout, StripMetrics, drag_slots, item_slot, layout_strip,
+    Chip, Slot, StripDrag, StripFrame, StripItem, StripLayout, StripMetrics, drag_slots, item_slot,
 };
 use merlin_state::tab_groups::group_title;
 use merlin_theme::chrome::{GlassState, SiteChrome, glass_tab_edges, tab_wash};
@@ -61,7 +61,7 @@ pub fn chip_width(group: &TabGroup) -> f32 {
         .min(geometry::GROUP_CHIP_MAX)
 }
 
-pub const METRICS: StripMetrics = StripMetrics {
+pub static METRICS: StripMetrics = StripMetrics {
     tab: geometry::STRIP_TAB,
     floor: geometry::STRIP_TAB_FLOOR,
     active: geometry::STRIP_TAB_ACTIVE,
@@ -125,8 +125,7 @@ pub fn tab_strip(
     let theme = theme(cx);
     let state = model.read(cx);
     let Some(snapshot) = state.snapshot().cloned() else { return div().into_any_element() };
-    let active_id = snapshot.active_tab_id.clone();
-    let groups = snapshot.groups.clone().unwrap_or_default();
+    let active_id = &snapshot.active_tab_id;
     let private = snapshot.private;
     let has_spaces = state.state().active_space.is_some();
     let memory = window.use_keyed_state("strip-memory", cx, |_, _| Memory::default());
@@ -137,36 +136,37 @@ pub fn tab_strip(
     let room =
         (width - LEFT - RIGHT - geometry::CONTROL - chip_room - if private { geometry::ICON_SMALL + space::SM } else { 0.0 })
             .max(0.0);
-    let mut layout = layout_strip(&snapshot.tabs, &groups, active_id.as_deref(), room, &METRICS, None, remembered.hold);
+    let previous = model.read(cx).strip_drags.frame.as_ref();
+    let mut full = StripFrame::measure(previous, &snapshot, room, &METRICS, remembered.hold, None);
     // A tab closed under the pointer: the others keep their widths until it leaves the strip.
     let mut hold = remembered.hold;
-    if layout.count < remembered.count && remembered.inside && remembered.cells > hold {
+    if full.layout.count < remembered.count && remembered.inside && remembered.cells > hold {
         hold = remembered.cells;
-        layout = layout_strip(&snapshot.tabs, &groups, active_id.as_deref(), room, &METRICS, None, hold);
+        full = StripFrame::measure(previous, &snapshot, room, &METRICS, hold, None);
     }
     memory.update(cx, |memory, _| {
         memory.hold = hold;
-        memory.count = layout.count;
-        memory.cells = layout.cells;
+        memory.count = full.layout.count;
+        memory.cells = full.layout.cells;
     });
 
     // A tab pulled out of the tabs leaves its place and the others close up;
     // a split's side stays in its split, faded, until it lands.
     let drag = model.read(cx).strip_drags.drag.clone();
-    let full = layout;
-    let lifted = drag.as_ref().and_then(|d| d.lifted(&full)).cloned();
-    let layout = match &lifted {
-        Some(item) => layout_strip(&snapshot.tabs, &groups, active_id.as_deref(), room, &METRICS, Some(&item.key), hold),
+    let lifted = drag.as_ref().and_then(|d| d.lifted(&full.layout));
+    let frame = match lifted {
+        Some(item) => StripFrame::measure(None, &snapshot, room, &METRICS, hold, Some(&item.key)),
         None => full.clone(),
     };
-    let (slots, place) = drag_slots(&full, &layout, drag.as_ref(), &METRICS);
-    model.update(cx, |model, _| model.strip_drawn(layout.clone(), METRICS, place));
+    let layout = &frame.layout;
+    let (slots, place) = drag_slots(&full.layout, layout, drag.as_ref(), &METRICS);
+    model.update(cx, |model, _| model.strip_drawn(frame.clone(), place));
     let joined_item = layout.open.iter().find(|i| !floating && i.holds(active_id.as_deref()));
     let joined = joined_item.and_then(|i| item_slot(i, &slots));
     let drawn = Drawn {
         slots: &slots,
         drag: drag.as_ref(),
-        lifted: lifted.as_ref(),
+        lifted,
         joined_key: joined_item.map(|i| i.key.as_str()),
         floating,
         shown: (f32::MIN, f32::MAX),
@@ -202,7 +202,7 @@ pub fn tab_strip(
         (f32::MIN, f32::MAX)
     };
     let drawn = Drawn { shown, ..drawn };
-    let tabs = tabs_drawn(model, &layout, &drawn, active_id.as_deref(), joined, chrome, &site, &theme, window, cx);
+    let tabs = tabs_drawn(model, layout, &drawn, active_id.as_deref(), joined, chrome, &site, &theme, window, cx);
     let plus_x = if layout.scrolls { layout.lane } else { layout.end } + METRICS.gap;
     let new_tab = model.clone();
     let plus = div().absolute().left(pt(plus_x)).top(pt(ROW_TOP)).h(pt(geometry::STRIP_TAB_HEIGHT)).flex().items_center().child(

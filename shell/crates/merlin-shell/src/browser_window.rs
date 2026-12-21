@@ -1096,6 +1096,9 @@ impl BrowserWindow {
         // with them when they peek in; they sit on the toolbar's line.
         let peeking = state.state().peeking;
         let peekable = hidden && !fullscreen;
+        if !top || fullscreen {
+            crate::strip_drag::hide_strip(&self.model, cx);
+        }
         let peek_inset = Space::Xs.value() + Space::Hair.value();
         let peek_center = (peek_inset + geometry::TITLEBAR / 2.0).min(window_buttons_max_center);
         let buttons_center = if fullscreen {
@@ -1557,6 +1560,9 @@ fn tabs_peek(
         );
     }
     if !peeking && progress <= 0.002 {
+        if top {
+            crate::strip_drag::hide_strip(model, cx);
+        }
         return layer.into_any_element();
     }
     let watch = model.clone();
