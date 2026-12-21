@@ -56,17 +56,25 @@ source_set("suggestion_order") {
   ]
 }
 
+source_set("closed_tab_batch") {
+  sources = [
+    "merlin_closed_tab_batch.cc",
+    "merlin_closed_tab_batch.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 # Unit tests of the parts that need no browser:
 #   autoninja -C out/Release chrome/browser/ui/modal_browser:modal_browser_unittests
 #   out/Release/modal_browser_unittests
 test("modal_browser_unittests") {
   sources = [
     "config_file_unittest.cc",
-    "merlin_closed_tab_batch.h",
     "merlin_closed_tab_batch_unittest.cc",
     "merlin_suggestion_order_unittest.cc",
   ]
   deps = [
+    ":closed_tab_batch",
     ":config_file",
     ":suggestion_order",
     "//base",
@@ -220,7 +228,6 @@ source_set("modal_browser") {
     # Merlin's React shell: the engine API, its window and Chromium's
     # questions presented by the shell.
     sources += [ "merlin_shell_bridge_mac.mm", "merlin_shell_api.h",
-      "merlin_closed_tab_batch.h",
       "merlin_shell_bridge.h",
       "merlin_shell_host_api.h",
       "merlin_shell_window.h",
@@ -374,6 +381,7 @@ source_set("modal_browser") {
   ]
   if (is_mac) {
     deps += [
+      ":closed_tab_batch",
       "//base/allocator/partition_allocator/src/partition_alloc",
       "//chrome/browser/tab_list",
       "//chrome/browser/performance_manager",

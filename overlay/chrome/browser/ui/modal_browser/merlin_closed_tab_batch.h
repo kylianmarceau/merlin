@@ -6,7 +6,6 @@
 #define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_CLOSED_TAB_BATCH_H_
 
 #include <cstddef>
-#include <utility>
 
 #include "base/functional/callback.h"
 #include "base/time/time.h"
@@ -19,47 +18,15 @@ namespace modal_browser {
 // the freed pages. No timer or allocator call for ordinary individual closes.
 class ClosedTabBatch {
  public:
-  explicit ClosedTabBatch(base::RepeatingClosure reclaim)
-      : reclaim_(std::move(reclaim)) {}
+  explicit ClosedTabBatch(base::RepeatingClosure reclaim);
+  ~ClosedTabBatch();
 
-  void Closed(size_t count) {
-    if (!count) {
-      return;
-    }
-    const auto now = base::TimeTicks::Now();
-    if (now < next_allowed_) {
-      return;
-    }
-    if (!timer_.IsRunning() &&
-        (!pending_ || now - first_ > base::Seconds(10))) {
-      first_ = now;
-      pending_ = 0;
-    }
-    pending_ += count;
-    last_ = now;
-    if (pending_ >= 12 && !timer_.IsRunning()) {
-      timer_.Start(FROM_HERE, kQuiet, this, &ClosedTabBatch::Check);
-    }
-  }
-
-  void Cancel() {
-    pending_ = 0;
-    timer_.Stop();
-  }
+  void Closed(size_t count);
+  void Cancel();
 
  private:
   static constexpr auto kQuiet = base::Seconds(2);
-  void Check() {
-    const auto now = base::TimeTicks::Now();
-    if (now - last_ < kQuiet) {
-      timer_.Start(FROM_HERE, kQuiet - (now - last_), this,
-                   &ClosedTabBatch::Check);
-      return;
-    }
-    pending_ = 0;
-    next_allowed_ = now + base::Seconds(30);
-    reclaim_.Run();
-  }
+  void Check();
 
   size_t pending_ = 0;
   base::TimeTicks first_;
