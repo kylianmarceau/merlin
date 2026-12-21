@@ -4,7 +4,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -164,21 +163,38 @@ class ProcessLedgerTest(unittest.TestCase):
             subprocess.run(["xcrun", "clang", "-O2", "-Wall", "-Wextra", "-Werror",
                             ROOT / "scripts/final_bench/probe.c", "-o", meter], check=True)
 
-            def sleeper(path):
+            # Finish the entire bundle before launching any part of it.
+            # macOS may reject a write into an already running app. Use a
+            # small local executable so we can also wait for actual startup.
+            paths = [app / "Merlin", app / "Helpers/chrome_crashpad_handler", root / "Merlin.app-backup/Merlin"]
+            source = b"""#include <stdio.h>
+#include <unistd.h>
+int main(void) {
+    puts("ready");
+    fflush(stdout);
+    sleep(30);
+    return 0;
+}
+"""
+            for path in paths:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy("/bin/sleep", path)
-                child = cleanup.enter_context(subprocess.Popen([path, "30"]))
+                subprocess.run(["xcrun", "clang", "-x", "c", "-", "-o", path], input=source, check=True)
+
+            def sleeper(path):
+                child = cleanup.enter_context(subprocess.Popen([path], stdout=subprocess.PIPE))
                 cleanup.callback(child.terminate)
+                self.assertEqual(child.stdout.readline(), b"ready\n", path)
                 return child.pid
 
-            browser = sleeper(app / "Merlin")
-            crashpad = sleeper(app / "Helpers/chrome_crashpad_handler")
-            other = sleeper(root / "Merlin.app-backup/Merlin")
+            browser, crashpad, other = map(sleeper, paths)
             report = json.loads(subprocess.check_output([meter, app, str(browser)]))
             found = {row["pid"]: row["kind"] for row in report["processes"]}
             self.assertEqual(found[browser], "browser")
             self.assertEqual(found[crashpad], "crashpad")
             self.assertNotIn(other, found)
+            for row in report["processes"]:
+                for counter in ("instructions", "cycles", "pinstructions", "pcycles"):
+                    self.assertGreaterEqual(row[counter], 0)
 
 
 class PairedBenchmarksTest(unittest.TestCase):
