@@ -101,6 +101,15 @@ test("merlin_tab_collection_unittests") {
 }
 
 if (is_mac) {
+  # Keep the allocator's upstream tests independently runnable for the
+  # opt-in idle sweep, including slot reuse and page boundary tests.
+  test("merlin_partition_alloc_unittests") {
+    deps = [
+      "//base/allocator/partition_allocator/src/partition_alloc:unittests",
+      "//base/test:run_all_unittests",
+    ]
+  }
+
   # Include the upstream model, observer, chip and controller tests for
   # the per-tab page action storage changes.
   test("merlin_page_action_unittests") {
