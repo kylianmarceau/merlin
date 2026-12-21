@@ -3,8 +3,8 @@
 //! black mark) is drawn in the ink colour on the dark shell, and an
 //! all-white one on the light shell, so neither vanishes.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::hash::BuildHasher;
+use std::sync::{Arc, LazyLock};
 
 use base64::engine::general_purpose::{GeneralPurpose, PAD_INDIFFERENT};
 use base64::{Engine as _, alphabet};
@@ -26,10 +26,11 @@ pub struct IconData {
 
 impl IconData {
     pub fn from_url(url: &str) -> Option<Self> {
+        // The decoded image cache is shared across windows. Use the same
+        // per-process seed for all producers, including background workers.
+        static HASHER: LazyLock<foldhash::fast::RandomState> = LazyLock::new(Default::default);
         let bytes = data_url_bytes(url).filter(|bytes| !bytes.is_empty())?;
-        let mut hasher = DefaultHasher::new();
-        bytes.hash(&mut hasher);
-        Some(Self { key: hasher.finish(), bytes })
+        Some(Self { key: HASHER.hash_one(&bytes), bytes })
     }
 
     pub fn cache_key(&self) -> u64 {
@@ -162,7 +163,7 @@ mod tests {
     #[test]
     fn image_keys_follow_the_bytes_in_any_supported_spelling() {
         let icon = IconData::from_url("data:image/png;base64,aGk=").unwrap();
-        let other = IconData::from_url("data:image/png;base64,aGk").unwrap();
+        let other = std::thread::spawn(|| IconData::from_url("data:image/png;base64,aGk").unwrap()).join().unwrap();
         assert_eq!(icon.cache_key(), other.cache_key());
         assert_eq!(icon.bytes(), b"hi");
         assert_eq!(IconData::from_url("data:image/png;base64,"), None);

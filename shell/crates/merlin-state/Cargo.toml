@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 base64 = "0.23.1"
+foldhash = "0.2"
 merlin-protocol.workspace = true
 log.workspace = true
 regex.workspace = true
