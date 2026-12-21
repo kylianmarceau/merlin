@@ -57,11 +57,42 @@ diff --git a/components/viz/service/display_embedder/buffer_queue_unittest.cc b/
  #include "build/build_config.h"
  #include "components/viz/test/fake_skia_output_surface.h"
  #include "gpu/command_buffer/common/mailbox.h"
-@@ -182,6 +183,35 @@
+@@ -85,6 +86,19 @@
+     if (!current_buffer().IsZero())
+       n++;
+     return n;
++  }
++
++  // On macOS delegated frames need no primary plane. Verify the empty
++  // state and explicitly request a plane before checking its queue.
++  void RequestPrimaryPlaneIfDeferred() {
++#if BUILDFLAG(IS_MAC)
++    if (buffer_queue_->buffers_destroyed_) {
++      EXPECT_EQ(0, CountBuffers());
++      EXPECT_TRUE(buffer_queue_->GetLastSwappedBuffer().IsZero());
++      EXPECT_EQ(screen_rect, buffer_queue_->CurrentBufferDamage());
++      EXPECT_FALSE(buffer_queue_->GetCurrentBuffer().IsZero());
++    }
++#endif
+   }
+
+   // Check that each buffer is unique if present.
+@@ -182,6 +196,46 @@
    EXPECT_EQ(expected_mailbox, buffer_queue->GetCurrentBuffer());
  }
 
 +#if BUILDFLAG(IS_MAC)
++TEST_F(BufferQueueTest, EagerInitialBuffers) {
++  base::test::ScopedFeatureList features;
++  features.InitFromCommandLine("", "MerlinLazyVizBuffers");
++  ASSERT_TRUE(buffer_queue_->Reshape(screen_size, kBufferQueueColorSpace,
++                                     RenderPassAlphaType::kPremul,
++                                     kBufferQueueFormat));
++  EXPECT_EQ(3, CountBuffers());
++  EXPECT_FALSE(buffer_queue_->GetLastSwappedBuffer().IsZero());
++  EXPECT_TRUE(current_buffer().IsZero());
++}
++
 +TEST_F(BufferQueueTest, DeferredUntilFirstPrimaryPlane) {
 +  base::test::ScopedFeatureList features;
 +  features.InitFromCommandLine("MerlinLazyVizBuffers", "");
@@ -93,3 +124,42 @@ diff --git a/components/viz/service/display_embedder/buffer_queue_unittest.cc b/
  TEST_F(BufferQueueTest, PartialSwapReuse) {
    EXPECT_TRUE(buffer_queue_->Reshape(screen_size, kBufferQueueColorSpace,
                                       RenderPassAlphaType::kPremul,
+@@ -212,6 +266,7 @@
+   EXPECT_TRUE(buffer_queue_->Reshape(screen_size, kBufferQueueColorSpace,
+                                      RenderPassAlphaType::kPremul,
+                                      kBufferQueueFormat));
++  RequestPrimaryPlaneIfDeferred();
+   EXPECT_EQ(3, CountBuffers());
+
+   SendFullFrame();
+@@ -272,6 +327,7 @@
+   EXPECT_TRUE(buffer_queue_->Reshape(screen_size, kBufferQueueColorSpace,
+                                      RenderPassAlphaType::kPremul,
+                                      kBufferQueueFormat));
++  RequestPrimaryPlaneIfDeferred();
+   EXPECT_EQ(2, CountBuffers());
+
+   EXPECT_FALSE(buffer_queue_->GetCurrentBuffer().IsZero());
+@@ -312,6 +368,7 @@
+   EXPECT_TRUE(buffer_queue_->Reshape(screen_size, kBufferQueueColorSpace,
+                                      RenderPassAlphaType::kPremul,
+                                      kBufferQueueFormat));
++  RequestPrimaryPlaneIfDeferred();
+   EXPECT_EQ(3, CountBuffers());
+
+   // This bit is the same sequence tested in the doublebuffering case.
+@@ -536,6 +593,7 @@
+   EXPECT_TRUE(buffer_queue_->Reshape(screen_size, kBufferQueueColorSpace,
+                                      RenderPassAlphaType::kPremul,
+                                      kBufferQueueFormat));
++  RequestPrimaryPlaneIfDeferred();
+
+   EXPECT_EQ(CountBuffers(), 4);
+
+@@ -582,5 +640,6 @@
+   EXPECT_TRUE(buffer_queue_->Reshape(screen_size, kBufferQueueColorSpace,
+                                      RenderPassAlphaType::kPremul,
+                                      kBufferQueueFormat));
++  RequestPrimaryPlaneIfDeferred();
+   gpu::Mailbox last_swapped1 = buffer_queue_->GetLastSwappedBuffer();
+   EXPECT_FALSE(last_swapped1.IsZero());
