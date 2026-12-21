@@ -166,7 +166,8 @@ void MaybeWarmStart(content::WebContents* contents, base::TimeDelta lifetime) {
       !manager.GetSpares().empty()) {
     // The first view consults the hardware and profile synchronously. Use
     // this page's cache and invalidations once, never on every keystroke.
-    content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
+    // Startup can block best-effort work until after the first page loads.
+    content::GetUIThreadTaskRunner({base::TaskPriority::USER_VISIBLE})
         ->PostTask(FROM_HERE, base::BindOnce(
             [](base::WeakPtr<content::WebContents> page) {
               if (IsUncommittedStart(page.get())) {
@@ -366,8 +367,9 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   void MaybeWarmLaunch() {
     if (!launch_start || !shell_ready) return;
     // The first snapshot has been drawn. Yield to input, then make sure
-    // it's still the only tab and the user hasn't already navigated.
-    content::GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
+    // it's still the only tab and the user hasn't already navigated. Avoid
+    // the best-effort queue which waits for a web page on a native Start.
+    content::GetUIThreadTaskRunner({base::TaskPriority::USER_VISIBLE})
         ->PostTask(FROM_HERE, base::BindOnce(
             [](base::WeakPtr<WindowState> state,
                base::WeakPtr<content::WebContents> page) {
@@ -375,7 +377,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
               auto* strip = state->browser()->GetTabStripModel();
               if (strip->count() == 1 && strip->GetActiveWebContents() == page.get()) {
                 TRACE_EVENT("browser", "Merlin.WarmLaunchSpare");
-                MaybeWarmStart(page.get(), base::Seconds(8));
+                MaybeWarmStart(page.get(), base::Seconds(4));
               }
             },
             weak_factory_.GetWeakPtr(), std::move(launch_start)));
