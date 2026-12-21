@@ -85,14 +85,20 @@ class DefaultsCase(MerlinTestCase):
 
     def feature_entries(self, switch: str) -> list[str]:
         line = self.browser.eval("document.getElementById('command_line').textContent")
-        found = []
-        for part in line.split():
+        # Chromium preserves the launcher's original argv when it appends a
+        # combined list. GetSwitchValueASCII reads the last occurrence.
+        for part in reversed(line.split()):
             if part.startswith(f"--{switch}-features="):
-                found.extend(part.split("=", 1)[1].strip('"').split(","))
-        return found
+                return part.split("=", 1)[1].strip('"').split(",")
+        return []
 
     def features(self, switch: str) -> set[str]:
         return {entry.partition(":")[0].partition("<")[0] for entry in self.feature_entries(switch)}
+
+    def variations(self) -> str:
+        self.read_page("chrome://version/?show-variations-cmd",
+                       "document.getElementById('variations-cmd')?.textContent.includes('--')")
+        return self.browser.eval("document.getElementById('variations-cmd').textContent")
 
     def hidden_page_urls(self) -> list[str]:
         return [t["url"] for t in self.browser.cdp.targets()]
@@ -130,11 +136,9 @@ class LeanDefaultsTest(DefaultsCase):
     def test_no_field_trials(self) -> None:
         # Chromium gives command-line parameters local study names. Verify
         # the exact names and values alongside its two seedless defaults.
-        self.read_page("chrome://version/?show-variations-cmd",
-                       "document.getElementById('variations-cmd')?.textContent.includes('--')")
+        line = self.variations()
         self.assertTrue(self.browser.eval("document.getElementById('variations-seed-section').hidden"),
                         "a variations seed")
-        line = self.browser.eval("document.getElementById('variations-cmd').textContent")
         self.assertIn("--disable-field-trial-config", line.split())
         forced = next((p for p in line.split() if p.startswith("--force-fieldtrials=")), "")
         trials = [t for t in forced.split("=", 1)[-1].strip('"').split("/")[::2] if t]
@@ -179,6 +183,10 @@ class FeatureParameterOverrideTest(DefaultsCase):
                          ["ReclaimOldPrepaintTiles:reclaim_delay_s/29"])
         self.assertNotIn("V8Flag_gc_memory_reducer_start_delay_ms", self.features("enable"))
         self.assertIn("V8Flag_gc_memory_reducer_start_delay_ms", self.features("disable"))
+        line = self.variations()
+        self.assertIn("StudyReclaimOldPrepaintTiles.GroupReclaimOldPrepaintTiles:reclaim_delay_s/29", line)
+        self.assertNotIn("reclaim_delay_s/7", line)
+        self.assertNotIn("StudyV8Flag_gc_memory_reducer_start_delay_ms", line)
 
 
 class UpstreamDefaultsTest(DefaultsCase):
