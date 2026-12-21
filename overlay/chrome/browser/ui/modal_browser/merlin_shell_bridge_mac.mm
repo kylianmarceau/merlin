@@ -144,6 +144,7 @@ BASE_FEATURE(kMerlinWarmAddressSpare, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMerlinWarmLaunchSpare, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMerlinEarlyAddressIntent, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kMerlinPrepareFirstWebPreferences, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMerlinNativeStartIdle, base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool IsUncommittedStart(content::WebContents* contents) {
   if (!contents || contents->IsBeingDestroyed() || contents->IsLoading() ||
@@ -2474,6 +2475,11 @@ void KeepSharedTabsOnWindowClose(BrowserWindowInterface* browser) {
     if (current >= 0)
       target->InsertDetachedTabAt(target->count(), source->DetachTabAtForInsertion(current), 0);
   }
+}
+
+bool IsIdleShellStartTab(content::WebContents* contents) {
+  return base::FeatureList::IsEnabled(kMerlinNativeStartIdle) && Enabled() &&
+         IsUncommittedStart(contents) && !contents->GetController().GetPendingEntry();
 }
 
 bool AddShellStartTab(BrowserWindowInterface* browser, bool launch) {

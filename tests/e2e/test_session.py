@@ -101,6 +101,30 @@ class EmptyLaunchTest(unittest.TestCase):
         self.assertTrue(tab["start"])
         self.assertFalse(tab["canGoBack"])
 
+    def test_native_start_releases_startup_work(self) -> None:
+        server = PageServer()
+        self.addCleanup(server.close)
+        browser = Merlin(server, implicit_start=True, extra_args=[
+            "--enable-features=MerlinNativeStartIdle",
+            "--disable-features=MerlinWarmLaunchSpare",
+        ])
+        self.addCleanup(browser.close)
+        start, = wait_until(lambda: browser.snapshot()["tabs"], message="Start tab")
+        self.assertTrue(start["start"])
+        # A rendererless page will never report a paint. Give the usual
+        # no-visible-page timer time to fire without any user navigation.
+        completed, = wait_until(lambda: browser.cdp.call("Browser.getHistograms", {
+            "query": "Startup.BrowserStartupCompleteReason",
+        })["histograms"], timeout=15, interval=.25, message="startup to finish on native Start")
+        self.assertEqual(completed["count"], 1)
+        self.assertNotEqual(completed["sum"], 0, "startup hit the failsafe timeout")
+        tab, = browser.snapshot()["tabs"]
+        self.assertEqual((tab["id"], tab["start"], tab["url"]), (start["id"], True, "about:blank"))
+        url = browser.open("/doc?after-idle", "first.test")
+        wait_until(lambda: not browser.snapshot()["tabs"][0]["start"], message="page after idle")
+        tab, = browser.snapshot()["tabs"]
+        self.assertEqual((tab["id"], tab["url"], tab["canGoBack"]), (start["id"], url, False))
+
     def test_default_launch_opens_a_native_start_tab(self) -> None:
         server = PageServer()
         self.addCleanup(server.close)

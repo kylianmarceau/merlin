@@ -1,0 +1,32 @@
+diff --git a/chrome/browser/after_startup_task_utils.cc b/chrome/browser/after_startup_task_utils.cc
+--- a/chrome/browser/after_startup_task_utils.cc
++++ b/chrome/browser/after_startup_task_utils.cc
+@@ -36,6 +36,11 @@
+ #include "content/public/browser/browser_thread.h"
+ #include "url/gurl.h"
+
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
++#include "content/public/browser/web_contents.h"
++#endif
++
+ #if BUILDFLAG(IS_CHROMEOS)
+ #include "ash/constants/ash_switches.h"
+ #include "chrome/browser/ui/ash/login/login_display_host.h"
+@@ -230,5 +235,16 @@
+             features::kImprovedStartupBestEffortDelay)) {
+       return false;
+     }
++#if BUILDFLAG(IS_MAC)
++    // The native Start page has no renderer and cannot reach kLoadedIdle.
++    // Use the ordinary no-visible-page grace period. A navigation during
++    // that period triggers OnLoadingStateChanged and stops the timer.
++    if (page_node->GetLoadingState() == LoadingState::kLoadingNotStarted &&
++        base::FeatureList::IsEnabled(
++            features::kImprovedStartupBestEffortDelay) &&
++        modal_browser::IsIdleShellStartTab(page_node->GetWebContents().get())) {
++      return false;
++    }
++#endif
+     return true;
+   }

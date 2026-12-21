@@ -62,6 +62,8 @@ bool OpenNewTabPopup(BrowserWindowInterface* browser);
 // A new tab requested by the shell, without a destination or web opener.
 // Only the default blank tab created at process startup is a launch tab.
 bool AddShellStartTab(BrowserWindowInterface* browser, bool launch = false);
+// True only while the native Start page has no web document to load.
+bool IsIdleShellStartTab(content::WebContents* contents);
 bool ReopenTabWithUndo(BrowserWindowInterface* browser);
 bool PeekShellOptionDownload(BrowserWindowInterface* browser,
                              content::WebContents* source, const GURL& url);
