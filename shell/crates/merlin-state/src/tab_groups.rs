@@ -1,29 +1,47 @@
 //! Tab groups in the sidebar and strip (`tabs/TabGroups.tsx`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use merlin_protocol::{Tab, TabGroup};
 
-/// A run of tabs: one group's (in strip order), or tabs in no group.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TabBlock {
-    pub group: Option<TabGroup>,
-    pub tabs: Vec<Arc<Tab>>,
+/// Favourites live above the scrolling list. Chromium keeps them at the
+/// front, so the remaining tabs can usually be drawn in place.
+pub fn open_tabs(tabs: &[Arc<Tab>]) -> Cow<'_, [Arc<Tab>]> {
+    let first = tabs.iter().position(|tab| !tab.pinned).unwrap_or(tabs.len());
+    let open = &tabs[first..];
+    if open.iter().any(|tab| tab.pinned) {
+        Cow::Owned(open.iter().filter(|tab| !tab.pinned).cloned().collect())
+    } else {
+        Cow::Borrowed(open)
+    }
 }
 
-/// Splits tabs into runs by group, as Chromium keeps a group's tabs together.
-pub fn tab_blocks(tabs: &[Arc<Tab>], groups: &[TabGroup]) -> Vec<TabBlock> {
+/// A run of tabs in strip order, either one group or consecutive loose tabs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabBlock<'a> {
+    pub group: Option<&'a TabGroup>,
+    pub tabs: &'a [Arc<Tab>],
+}
+
+/// Borrow each run directly from the snapshot. Unknown group IDs are loose.
+pub fn tab_blocks<'a>(mut tabs: &'a [Arc<Tab>], groups: &'a [TabGroup]) -> impl Iterator<Item = TabBlock<'a>> {
     let by_id: HashMap<&str, &TabGroup> = groups.iter().map(|g| (g.id.as_str(), g)).collect();
-    let mut blocks: Vec<TabBlock> = Vec::new();
-    for tab in tabs {
-        let group = tab.group.as_deref().and_then(|id| by_id.get(id)).copied();
-        match blocks.last_mut() {
-            Some(last) if last.group.as_ref().map(|g| &g.id) == group.map(|g| &g.id) => last.tabs.push(tab.clone()),
-            _ => blocks.push(TabBlock { group: group.cloned(), tabs: vec![tab.clone()] }),
-        }
-    }
-    blocks
+    std::iter::from_fn(move || {
+        let first = tabs.first()?;
+        let group_of = |tab: &Tab| tab.group.as_deref().and_then(|id| by_id.get(id)).copied();
+        let group = group_of(first);
+        let len = if by_id.is_empty() {
+            tabs.len()
+        } else {
+            let id = group.map(|g| &g.id);
+            1 + tabs[1..].iter().take_while(|tab| group_of(tab).map(|g| &g.id) == id).count()
+        };
+        let (block, rest) = tabs.split_at(len);
+        tabs = rest;
+        Some(TabBlock { group, tabs: block })
+    })
 }
 
 /// A group's name as the shell shows it.
@@ -59,12 +77,23 @@ mod tests {
     #[test]
     fn tabs_run_by_group() {
         let tabs = [tab("1", None), tab("2", Some("g")), tab("3", Some("g")), tab("4", None), tab("5", Some("gone"))];
-        let blocks = tab_blocks(&tabs, &[group("g")]);
-        let shape: Vec<(Option<&str>, Vec<&str>)> = blocks
-            .iter()
-            .map(|b| (b.group.as_ref().map(|g| g.id.as_str()), b.tabs.iter().map(|t| t.id.as_str()).collect()))
-            .collect();
+        let groups = [group("g")];
+        let blocks = tab_blocks(&tabs, &groups);
+        let shape: Vec<(Option<&str>, Vec<&str>)> =
+            blocks.map(|b| (b.group.map(|g| g.id.as_str()), b.tabs.iter().map(|t| t.id.as_str()).collect())).collect();
         assert_eq!(shape, vec![(None, vec!["1"]), (Some("g"), vec!["2", "3"]), (None, vec!["4", "5"])]);
+    }
+
+    #[test]
+    fn favourites_need_no_copy_unless_mixed_into_the_list() {
+        let mut favourite = tab("1", None);
+        Arc::make_mut(&mut favourite).pinned = true;
+        let ordinary = tab("2", None);
+        let mut tabs = [favourite, ordinary];
+        assert!(matches!(open_tabs(&tabs), Cow::Borrowed([t]) if t.id == "2"));
+        assert!(open_tabs(&tabs[..1]).is_empty());
+        tabs.swap(0, 1);
+        assert!(matches!(open_tabs(&tabs), Cow::Owned(v) if v.len() == 1 && v[0].id == "2"));
     }
 
     #[test]

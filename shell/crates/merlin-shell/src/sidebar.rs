@@ -11,9 +11,9 @@ use merlin_protocol::vocabulary::GroupColor;
 use merlin_protocol::{Tab, TabGroup};
 use merlin_state::format::tab_title;
 use merlin_state::prefs::TabGlow;
-use merlin_state::splits::tab_units;
+use merlin_state::splits::tab_slices;
 use merlin_state::store::CardSide;
-use merlin_state::tab_groups::{group_open, group_title, tab_blocks};
+use merlin_state::tab_groups::{group_open, group_title, open_tabs, tab_blocks};
 use merlin_state::visible_rows::{Slot, visible_rows};
 use merlin_theme::chrome::{SidebarSelection, sidebar_selection, tab_wash};
 use merlin_theme::tokens::{geometry, opacity, radius, shadow};
@@ -380,7 +380,7 @@ pub fn tab_list(
     let Some(snapshot) = model.read(cx).snapshot().cloned() else { return div().into_any_element() };
     let active = snapshot.active_tab_id.as_deref();
     let selection = active.map(|id| (id, sidebar_selection(&theme(cx), tint)));
-    let open: Vec<_> = snapshot.tabs.iter().filter(|t| !t.pinned).cloned().collect();
+    let open = open_tabs(&snapshot.tabs);
     let groups = snapshot.groups.as_deref().unwrap_or_default();
     let (places, follow) = crate::row_drag::row_places(model, window, cx);
     let place = |id: &str| places.get(id).cloned().unwrap_or_default();
@@ -396,51 +396,34 @@ pub fn tab_list(
             ..frame
         }));
     }
-    // Ordinary tabs already have the right order. Let the same culling code
-    // draw them without allocating a group and a separate vector per tab.
-    if open.iter().all(|t| t.group.is_none() && t.split.is_none()) {
-        let units: Vec<&[Arc<Tab>]> = open.chunks(1).collect();
-        let (rows, _) = unit_rows(model, units, 0.0, band, selection, &place, scroll, window, cx);
-        return list.children(rows).into_any_element();
-    }
-    // Where the next row starts, down the list.
     let mut y = 0.0;
-    // Units in a row outside any group, drawn or not together.
-    let mut loose: Vec<Vec<Arc<Tab>>> = Vec::new();
-    let flush = |loose: &mut Vec<Vec<Arc<Tab>>>, y: &mut f32, list: gpui::Div, window: &mut Window, cx: &mut App| {
-        let (rows, end) = unit_rows(model, std::mem::take(loose), *y, band, selection, &place, scroll, window, cx);
-        if end > *y {
-            *y = end + geometry::TAB_ROW_GAP;
-        }
-        list.children(rows)
-    };
     for block in tab_blocks(&open, groups) {
         let Some(group) = block.group else {
-            loose.extend(tab_units(&block.tabs));
+            let (rows, end) = unit_rows(model, block.tabs, y, band, selection, &place, scroll, window, cx);
+            y = end + geometry::TAB_ROW_GAP;
+            list = list.children(rows);
             continue;
         };
-        list = flush(&mut loose, &mut y, list, window, cx);
         let holds_active = block.tabs.iter().any(|t| active == Some(t.id.as_str()));
         let inner = y + geometry::ROW + geometry::TAB_ROW_GAP;
-        let (rows, end) = if group_open(&group, holds_active) {
-            unit_rows(model, tab_units(&block.tabs), inner, band, selection, &place, scroll, window, cx)
+        let (rows, end) = if group_open(group, holds_active) {
+            unit_rows(model, block.tabs, inner, band, selection, &place, scroll, window, cx)
         } else {
             (Vec::new(), y + geometry::ROW)
         };
         y = end + geometry::TAB_ROW_GAP;
-        list = list.child(sidebar_group(model, &group, block.tabs.len(), holds_active, rows, window, cx));
+        list = list.child(sidebar_group(model, group, block.tabs.len(), holds_active, rows, window, cx));
     }
-    list = flush(&mut loose, &mut y, list, window, cx);
     list.into_any_element()
 }
 
-/// The rows of `units` laid from `start`: drawn where they cross `band`, or
+/// The rows of `tabs` laid from `start`: drawn where they cross `band`, or
 /// when active or dragged, and spaces of their height elsewhere. Returns
 /// the rows and where the last one ends.
 #[allow(clippy::too_many_arguments)]
 fn unit_rows(
     model: &Entity<WindowModel>,
-    units: Vec<impl AsRef<[Arc<Tab>]>>,
+    tabs: &[Arc<Tab>],
     start: f32,
     band: (f32, f32),
     selection: Option<(&str, SidebarSelection)>,
@@ -450,23 +433,20 @@ fn unit_rows(
     cx: &mut App,
 ) -> (Vec<AnyElement>, f32) {
     // A split view's rows sit a hairline apart on their pill.
-    let heights: Vec<f32> = units
-        .iter()
-        .map(|unit| {
-            let count = unit.as_ref().len();
-            count as f32 * geometry::TAB_ROW + (count - 1) as f32 * geometry::HAIRLINE
-        })
-        .collect();
+    let units = tab_slices(tabs).map(|unit| {
+        let count = unit.len();
+        let height = count as f32 * geometry::TAB_ROW + (count - 1) as f32 * geometry::HAIRLINE;
+        (unit, height)
+    });
     let selected = |tab: &Tab| selection.filter(|(id, _)| *id == tab.id).map(|(_, paint)| paint);
-    let keep =
-        |index: usize| units[index].as_ref().iter().any(|tab| selected(tab).is_some() || place(&tab.id) != RowPlace::default());
-    let (slots, end) = visible_rows(&heights, geometry::TAB_ROW_GAP, start, band, keep);
+    let (slots, end) = visible_rows(units, geometry::TAB_ROW_GAP, start, band, |unit| {
+        unit.iter().any(|tab| selected(tab).is_some() || place(&tab.id) != RowPlace::default())
+    });
     let rows = slots
         .into_iter()
         .map(|slot| match slot {
             Slot::Space(height) => div().flex_shrink_0().h(pt(height)).into_any_element(),
-            Slot::Row(index) => {
-                let unit = units[index].as_ref();
+            Slot::Row(unit) => {
                 if let [tab] = unit {
                     return tab_row(model, tab, selected(tab), &place(&tab.id), scroll, window, cx);
                 }

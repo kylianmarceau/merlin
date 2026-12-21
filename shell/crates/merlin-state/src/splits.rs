@@ -10,8 +10,7 @@ pub fn tab_units(tabs: &[Arc<Tab>]) -> Vec<Vec<Arc<Tab>>> {
     tab_slices(tabs).map(<[_]>::to_vec).collect()
 }
 
-/// Let the strip keep single tabs and pairs inline, without first allocating
-/// a separate vector for every item.
-pub(crate) fn tab_slices(tabs: &[Arc<Tab>]) -> impl Iterator<Item = &[Arc<Tab>]> {
+/// Each split in one slice, without allocating a vector for every regular tab.
+pub fn tab_slices(tabs: &[Arc<Tab>]) -> impl Iterator<Item = &[Arc<Tab>]> {
     tabs.chunk_by(|a, b| a.split.is_some() && a.split == b.split && a.pinned == b.pinned)
 }
