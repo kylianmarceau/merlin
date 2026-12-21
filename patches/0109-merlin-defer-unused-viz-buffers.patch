@@ -70,7 +70,7 @@ diff --git a/components/viz/service/display_embedder/buffer_queue_unittest.cc b/
 +    if (buffer_queue_->buffers_destroyed_) {
 +      EXPECT_EQ(0, CountBuffers());
 +      EXPECT_TRUE(buffer_queue_->GetLastSwappedBuffer().IsZero());
-+      EXPECT_EQ(screen_rect, buffer_queue_->CurrentBufferDamage());
++      EXPECT_EQ(gfx::Rect(size()), buffer_queue_->CurrentBufferDamage());
 +      EXPECT_FALSE(buffer_queue_->GetCurrentBuffer().IsZero());
 +    }
 +#endif
