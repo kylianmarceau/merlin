@@ -18,16 +18,10 @@ use objc2_io_surface::{IOSurfaceID, IOSurfacePurgeabilityState, IOSurfaceRef};
 /// How many surface IDs are remembered, the latest last.
 const REMEMBERED: usize = 16;
 
-#[derive(Clone, Copy)]
-struct Surface {
-    id: IOSurfaceID,
-    presented: bool,
-}
-
 #[derive(Default)]
 pub(crate) struct DrawnSurfaces {
     /// The latest last; the last is on screen.
-    drawn: Vec<Surface>,
+    drawn: Vec<IOSurfaceID>,
     volatile: Vec<CFRetained<IOSurfaceRef>>,
     /// How many surfaces the system refused to make volatile.
     refused: usize,
@@ -37,26 +31,12 @@ pub(crate) struct DrawnSurfaces {
 
 impl DrawnSurfaces {
     pub(crate) fn drew(&mut self, surface: &IOSurfaceRef) {
-        self.remember(surface.id(), true);
-    }
-
-    pub(crate) fn skipped(&mut self, surface: &IOSurfaceRef) {
-        self.remember(surface.id(), false);
-    }
-
-    fn remember(&mut self, id: IOSurfaceID, presented: bool) {
-        if presented {
-            self.drawn.retain(|drawn| drawn.id != id);
-        } else if self.drawn.is_empty() || self.drawn.iter().any(|drawn| drawn.id == id) {
-            return;
-        }
+        let id = surface.id();
+        self.drawn.retain(|drawn| *drawn != id);
         if self.drawn.len() == REMEMBERED {
             self.drawn.remove(0);
         }
-        // A display link can deliver one more drawable after the last
-        // present. An unused drawable must never displace the screen.
-        let index = self.drawn.len() - usize::from(!presented);
-        self.drawn.insert(index, Surface { id, presented });
+        self.drawn.push(id);
     }
 
     /// Marks every surface the window drew into that is still alive, but the
@@ -72,19 +52,15 @@ impl DrawnSurfaces {
             return;
         };
         let mut alive = Vec::with_capacity(self.drawn.len());
-        for &entry in &self.drawn {
-            let id = entry.id;
-            if id == on_screen.id {
-                alive.push(entry);
+        for &id in &self.drawn {
+            if id == on_screen {
+                alive.push(id);
                 continue;
             }
             let Some(surface) = IOSurfaceRef::lookup(id) else {
                 continue;
             };
-            alive.push(entry);
-            if !entry.presented && surface.is_in_use() {
-                continue;
-            }
+            alive.push(id);
             if self.volatile.iter().any(|held| held.id() == id) {
                 continue;
             }
@@ -129,29 +105,4 @@ fn set(surface: &IOSurfaceRef, state: IOSurfacePurgeabilityState) -> bool {
         log::debug!("IOSurfaceSetPurgeable({}) returned {result}", state.bits());
     }
     result == 0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unused_frames_never_replace_the_last_drawn_frame() {
-        let mut surfaces = DrawnSurfaces::default();
-        surfaces.remember(1, false);
-        assert!(surfaces.drawn.is_empty());
-        surfaces.remember(2, true);
-        for id in 1..=64 {
-            surfaces.remember(id, false);
-            surfaces.remember(id, false);
-            assert_eq!(surfaces.drawn.last().unwrap().id, 2);
-            assert!(surfaces.drawn.last().unwrap().presented);
-        }
-        assert_eq!(surfaces.drawn.len(), REMEMBERED);
-        assert_eq!(surfaces.drawn.iter().filter(|s| s.id == 64).count(), 1);
-        surfaces.remember(64, true);
-        assert_eq!(surfaces.drawn.len(), REMEMBERED);
-        assert_eq!(surfaces.drawn.last().unwrap().id, 64);
-        assert!(surfaces.drawn.last().unwrap().presented);
-    }
 }
