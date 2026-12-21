@@ -1,0 +1,169 @@
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc
+--- a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc
++++ b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc
+@@ -158,6 +158,8 @@
+   GLenum new_draw_buffer_;
+ };
+
++BASE_FEATURE(kMerlinDelayWebGLTrim, base::FEATURE_DISABLED_BY_DEFAULT);
++
+ bool IsBackgroundBufferDiscardEnabled() {
+   return base::FeatureList::IsEnabled(features::kWebGLDiscardBackBuffer) ||
+          base::FeatureList::IsEnabled(
+@@ -397,18 +399,23 @@
+     bool nothing_to_preserve =
+         preserve_drawing_buffer_ == kDiscard && !contents_changed_;
+
+-    if (nothing_to_preserve) {
+-      if (base::FeatureList::IsEnabled(
+-              blink::features::kWebGLDiscardBackBuffer)) {
+-        DiscardBackBuffer();
++    if (nothing_to_preserve && IsBackgroundBufferDiscardEnabled()) {
++      if (base::FeatureList::IsEnabled(kMerlinDelayWebGLTrim)) {
++        // Avoid a full framebuffer rebuild during a short tab switch. Use
++        // one cancellable task on the drawing buffer's own sequence.
++        if (!hidden_buffer_timer_) {
++          hidden_buffer_timer_ = std::make_unique<base::OneShotTimer>();
++        }
++        hidden_buffer_timer_->Start(FROM_HERE, base::Seconds(2), this,
++                                    &DrawingBuffer::OnHiddenBufferTimeout);
++      } else {
++        DiscardHiddenBuffers();
+       }
+-      if (base::FeatureList::IsEnabled(
+-              ::features::kWebGLDeleteBuffersInBackground)) {
+-        CHECK(contents_change_resolved_);
+-        DiscardMSAADepthStencilBuffers();
+-      }
+     }
+   } else {
++    if (hidden_buffer_timer_) {
++      hidden_buffer_timer_->Stop();
++    }
+     if (IsBackgroundBufferDiscardEnabled() && !EnsureBuffers()) {
+       return;
+     }
+@@ -421,6 +428,30 @@
+
+   gl_->ContextVisibilityHintCHROMIUM(is_hidden_ ? GL_FALSE : GL_TRUE);
+   gl_->Flush();
++}
++
++void DrawingBuffer::OnHiddenBufferTimeout() {
++  // Hidden contexts can still draw. Never discard work that has not been
++  // presented, even if the buffer was eligible when the tab was hidden.
++  if (!is_hidden_ || destruction_in_progress_ || context_loss_pending_ ||
++      preserve_drawing_buffer_ != kDiscard || contents_changed_ ||
++      !contents_change_resolved_ || !buffer_clear_needed_) {
++    return;
++  }
++  ScopedStateRestorer scoped_state_restorer(this);
++  DiscardHiddenBuffers();
++  gl_->Flush();
++}
++
++void DrawingBuffer::DiscardHiddenBuffers() {
++  if (base::FeatureList::IsEnabled(blink::features::kWebGLDiscardBackBuffer)) {
++    DiscardBackBuffer();
++  }
++  if (base::FeatureList::IsEnabled(
++          ::features::kWebGLDeleteBuffersInBackground)) {
++    CHECK(contents_change_resolved_);
++    DiscardMSAADepthStencilBuffers();
++  }
+ }
+
+ bool DrawingBuffer::RequiresAlphaChannelToBePreserved() {
+@@ -1437,6 +1468,7 @@
+ void DrawingBuffer::BeginDestruction() {
+   DCHECK(!destruction_in_progress_);
+   destruction_in_progress_ = true;
++  hidden_buffer_timer_.reset();
+   client_ = nullptr;
+
+   ClearCcLayer();
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h
+--- a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h
++++ b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.h
+@@ -39,6 +39,7 @@
+ #include "base/containers/span.h"
+ #include "base/functional/function_ref.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/timer/timer.h"
+ #include "base/trace_event/memory_dump_provider.h"
+ #include "cc/layers/texture_layer_client.h"
+ #include "components/viz/common/resources/shared_image_format.h"
+@@ -473,6 +474,8 @@
+   // entering the background.
+   void DiscardBackBuffer();
+   void DiscardMSAADepthStencilBuffers();
++  void DiscardHiddenBuffers();
++  void OnHiddenBufferTimeout();
+
+   [[nodiscard]] bool EnsureBackColorBuffer();
+   [[nodiscard]] bool EnsureMSAADepthStencilBuffers();
+@@ -693,6 +696,7 @@
+   bool context_loss_pending_ = false;
+   bool is_hidden_ = false;
+   bool has_eqaa_support = false;
++  std::unique_ptr<base::OneShotTimer> hidden_buffer_timer_;
+
+   GLenum draw_buffer_ = GL_COLOR_ATTACHMENT0;
+
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
+--- a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
++++ b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
+@@ -1212,6 +1212,53 @@
+             /*enable_discard_back_buffer=*/true) {}
+ };
+
++TEST_F(DrawingBufferDeleteAndDiscardBuffersInBackgroundTest,
++       IdleTimeoutRestartsWhenHiddenAgain) {
++  base::test::ScopedFeatureList delay;
++  delay.InitFromCommandLine("MerlinDelayWebGLTrim", "");
++  SetupDrawingBuffer(kEnableMultisampling, true, true);
++  drawing_buffer_->SetIsInHiddenPage(true);
++  task_environment_.FastForwardBy(base::Seconds(1));
++  EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasDepthStencilBufferForTesting());
++  drawing_buffer_->SetIsInHiddenPage(false);
++  drawing_buffer_->SetIsInHiddenPage(true);
++  task_environment_.FastForwardBy(base::Milliseconds(1500));
++  EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
++  task_environment_.FastForwardBy(base::Seconds(1));
++  EXPECT_FALSE(drawing_buffer_->HasBackColorBufferForTesting());
++  EXPECT_FALSE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
++  EXPECT_FALSE(drawing_buffer_->HasDepthStencilBufferForTesting());
++  drawing_buffer_->SetIsInHiddenPage(false);
++  EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasMultisampleRenderbufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasDepthStencilBufferForTesting());
++}
++
++TEST_F(DrawingBufferDeleteAndDiscardBuffersInBackgroundTest,
++       IdleTimeoutPreservesHiddenDrawsAndRetainedContexts) {
++  base::test::ScopedFeatureList delay;
++  delay.InitFromCommandLine("MerlinDelayWebGLTrim", "");
++  SetupDrawingBuffer(kEnableMultisampling, true, true);
++  drawing_buffer_->SetIsInHiddenPage(true);
++  drawing_buffer_->MarkContentsChanged();
++  task_environment_.FastForwardBy(base::Seconds(3));
++  EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasDepthStencilBufferForTesting());
++  SetupDrawingBuffer(kEnableMultisampling, true, true,
++                     DrawingBuffer::kPreserve);
++  drawing_buffer_->SetIsInHiddenPage(true);
++  task_environment_.FastForwardBy(base::Seconds(3));
++  EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
++  EXPECT_TRUE(drawing_buffer_->HasDepthStencilBufferForTesting());
++  SetupDrawingBuffer(kEnableMultisampling, true, true);
++  drawing_buffer_->SetIsInHiddenPage(true);
++  SetupDrawingBuffer(kEnableMultisampling, true, true);
++  task_environment_.FastForwardBy(base::Seconds(3));
++  EXPECT_TRUE(drawing_buffer_->HasBackColorBufferForTesting());
++}
++
+ TEST_F(DrawingBufferDeleteBuffersInBackgroundDisabledTest, FeatureDisabled) {
+   SetupDrawingBuffer(kEnableMultisampling, /*want_depth=*/true,
+                      /*want_stencil=*/true);
