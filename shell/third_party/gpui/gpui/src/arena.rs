@@ -85,6 +85,8 @@ pub struct Arena {
     current_chunk_index: usize,
     chunk_size: NonZeroUsize,
     scope_depth: usize,
+    unused_tail_frames: u8,
+    recent_chunks: usize,
 }
 
 impl Drop for Arena {
@@ -103,6 +105,8 @@ impl Arena {
             current_chunk_index: 0,
             chunk_size,
             scope_depth: 0,
+            unused_tail_frames: 0,
+            recent_chunks: 0,
         }
     }
 
@@ -153,6 +157,23 @@ impl Arena {
         self.elements.clear();
         for chunk_index in 0..=self.current_chunk_index {
             self.chunks[chunk_index].reset();
+        }
+        // A temporary large view should not keep its arena chunks for the
+        // lifetime of the app. Retain the largest demand over a run of
+        // smaller frames, so alternating small and large views still reuse
+        // all their storage. Only the outermost clear can reach this point.
+        let used = self.current_chunk_index + 1;
+        if used < self.chunks.len() {
+            self.recent_chunks = self.recent_chunks.max(used);
+            self.unused_tail_frames += 1;
+            if self.unused_tail_frames == 16 {
+                self.chunks.truncate(self.recent_chunks);
+                self.unused_tail_frames = 0;
+                self.recent_chunks = 0;
+            }
+        } else {
+            self.unused_tail_frames = 0;
+            self.recent_chunks = 0;
         }
         self.current_chunk_index = 0;
     }
@@ -309,6 +330,42 @@ mod tests {
         arena.alloc(|| 4u32);
 
         assert_eq!(arena.capacity(), 24);
+    }
+
+    #[test]
+    fn spare_chunks_follow_recent_peak_only_after_outer_clear() {
+        let mut arena = Arena::new(8);
+        for size in [4, 1, 4] {
+            for _ in 0..size {
+                arena.alloc(|| 1u64);
+            }
+            arena.clear();
+        }
+        for i in 0..15 {
+            if i == 1 {
+                arena.alloc(|| 1u64);
+            }
+            arena.alloc(|| 2u64);
+            arena.clear();
+        }
+        assert_eq!(arena.capacity(), 32);
+        arena.begin_scope();
+        let held = arena.alloc(|| 5u64);
+        arena.clear();
+        assert_eq!(*held, 5);
+        assert_eq!(arena.capacity(), 32);
+        arena.end_scope();
+        arena.clear();
+        assert_eq!(arena.capacity(), 16);
+        for _ in 0..16 {
+            arena.alloc(|| 6u64);
+            arena.clear();
+        }
+        assert_eq!(arena.capacity(), 8);
+        for _ in 0..4 {
+            arena.alloc(|| 7u64);
+        }
+        assert_eq!(arena.capacity(), 32);
     }
 
     #[test]

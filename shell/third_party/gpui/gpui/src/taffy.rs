@@ -146,6 +146,8 @@ pub struct TaffyLayoutEngine {
     layout_bounds_scratch_space: Vec<LayoutId>,
     requested_this_frame: usize,
     requested_last_frame: usize,
+    peak_nodes: usize,
+    small_frames: u8,
 }
 
 /// Layout nodes requested by elements under one element ID path, in request order.
@@ -202,6 +204,8 @@ impl TaffyLayoutEngine {
             layout_bounds_scratch_space: Vec::new(),
             requested_this_frame: 0,
             requested_last_frame: 0,
+            peak_nodes: 0,
+            small_frames: 0,
         }
     }
 
@@ -244,6 +248,25 @@ impl TaffyLayoutEngine {
         self.requested_last_frame = std::mem::take(&mut self.requested_this_frame);
         self.cache
             .evict_unrequested(&mut self.taffy, &mut self.contexts);
+        // Eviction reuses node slots, but their backing arrays never shrink.
+        // Rebuild a much smaller tree only after the working set has stayed
+        // small for several frames. Count retained nodes too, so normal
+        // churn in element IDs does not cause repeated rebuilds.
+        let nodes = self.taffy.total_node_count();
+        self.peak_nodes = self.peak_nodes.max(nodes);
+        if self.peak_nodes >= 512 && nodes <= self.peak_nodes / 3 {
+            self.small_frames += 1;
+            if self.small_frames == 8 {
+                // Grow along the same capacity steps as a fresh window.
+                *self = Self {
+                    requested_last_frame: self.requested_last_frame,
+                    ..Self::new()
+                };
+                return;
+            }
+        } else {
+            self.small_frames = 0;
+        }
         self.absolute_layout_bounds.clear();
         self.absolute_outer_origins.clear();
         self.computed_layouts.clear();
@@ -1610,6 +1633,30 @@ mod tests {
             [false, true, false],
             "text measurements per frame: {measurements:?}"
         );
+    }
+
+    #[crate::test]
+    fn layout_matches_after_a_sustained_drop_in_node_count(cx: &mut TestAppContext) {
+        let frames = [600, 4, 4, 600]
+            .into_iter()
+            .chain(std::iter::repeat_n(4, 15))
+            .chain([600])
+            .map(|count| {
+                frame(move |_| {
+                    div()
+                        .debug_selector(|| "rows".into())
+                        .flex()
+                        .flex_col()
+                        .children((0..count).map(|_| div().size(px(1.))))
+                        .into_any_element()
+                })
+            })
+            .collect();
+        let counts =
+            assert_frames_match_uncached_with(cx, frames, |_| {}, |w| w.layout_node_count());
+        assert!(counts[2] > 0);
+        assert!(counts[4..19].contains(&0));
+        assert!(counts.last().copied().unwrap() >= 600);
     }
 
     #[crate::test]
