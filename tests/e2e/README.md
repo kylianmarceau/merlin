@@ -134,6 +134,7 @@ scripts/run_e2e_tests.sh probe_control_t
 scripts/run_e2e_tests.sh probe_strip_scroll
 scripts/run_e2e_tests.sh probe_canvas_pools
 scripts/run_e2e_tests.sh probe_canvas_workers
+scripts/run_e2e_tests.sh probe_webgl
 scripts/run_e2e_tests.sh probe_closed_tabs
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
@@ -164,6 +165,13 @@ first new draw. A missing WebGPU adapter skips just the WebGPU case.
 is idle. It checks pixels again after drawing new frames with 2D, WebGL,
 WebGL 2, WebGPU and VideoFrame. It also checks that the renderer survives
 worker termination with cleanup pending.
+
+`probe_webgl` draws a depth- and stencil-tested triangle in eight tabs
+using WebGL 1 and 2. Compare the process footprint after 14 seconds
+with the CPU time and second animation frame across 24 tab switches.
+An untimed cycle checks the first frame after returning and verifies
+that a preserved drawing buffer kept its pixels. The probe also draws
+while hidden and checks that the GPU process stayed alive.
 
 `probe_external` launches the same test app four times with fresh profiles
 and a single local URL on its command line. It times the request and load

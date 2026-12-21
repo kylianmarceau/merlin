@@ -1,0 +1,87 @@
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -59,6 +59,7 @@
+ #include "gpu/command_buffer/common/sync_token.h"
+ #include "gpu/config/gpu_driver_bug_workaround_type.h"
+ #include "gpu/config/gpu_feature_info.h"
++#include "gpu/config/gpu_finch_features.h"
+ #include "media/base/format_utils.h"
+ #include "media/base/video_frame.h"
+ #include "media/gfx/paint_canvas_video_renderer.h"
+@@ -207,6 +208,12 @@
+
+ namespace {
+
++bool MayDiscardWebGLAttachments() {
++  return base::FeatureList::IsEnabled(features::kWebGLDiscardBackBuffer) ||
++         base::FeatureList::IsEnabled(
++             ::features::kWebGLDeleteBuffersInBackground);
++}
++
+ // LINT.IfChange(WebGLANGLEImplementation)
+ enum class WebGLANGLEImplementation {
+   // These values are persisted to logs. Entries should not be renumbered and
+@@ -982,7 +989,7 @@
+   ScopedPixelLocalStorageInterrupt scoped_pls_interrupt(this);
+   ScopedFramebufferRestorer fbo_restorer(this);
+
+-  if (base::FeatureList::IsEnabled(features::kWebGLDiscardBackBuffer)) {
++  if (MayDiscardWebGLAttachments()) {
+     // Conceptually, getting an image from an uninitialized canvas or one that
+     // has completed its draw should get a cleared one. See the WebGL spec,
+     // section 2.2 (https://registry.khronos.org/webgl/specs/latest/1.0/#2.2):
+@@ -1899,8 +1906,7 @@
+     return kSkipped;
+
+   if (!framebuffer_binding_ ||
+-      (caller != kClearCallerDrawOrClear &&
+-       base::FeatureList::IsEnabled(features::kWebGLDiscardBackBuffer))) {
++      (caller != kClearCallerDrawOrClear && MayDiscardWebGLAttachments())) {
+     // EnsureBuffers() must be called before checking
+     // BufferClearNeeded() and returning early below. If buffers were
+     // discarded when the page was hidden, they must be recreated even if no
+@@ -3048,6 +3054,9 @@
+       EmitGLWarning("checkFramebufferStatus", reason);
+       return status;
+     }
++  } else if (MayDiscardWebGLAttachments() &&
++             !GetDrawingBuffer()->EnsureBuffers()) {
++    return GL_FRAMEBUFFER_UNSUPPORTED;
+   }
+   return ContextGL()->CheckFramebufferStatus(target);
+ }
+@@ -8134,6 +8143,33 @@
+     GLenum pname) {
+   GLint value = 0;
+   if (!isContextLost()) {
++    // A hidden page can ask about the default framebuffer before issuing
++    // another draw. Don't expose the temporary lack of attachments, or
++    // replace an application's own framebuffer. WebGL 2 can bind separate
++    // read and draw targets.
++    bool queries_default = false;
++    switch (pname) {
++      case GL_RED_BITS:
++      case GL_GREEN_BITS:
++      case GL_BLUE_BITS:
++      case GL_ALPHA_BITS:
++      case GL_DEPTH_BITS:
++      case GL_STENCIL_BITS:
++      case GL_SAMPLES:
++      case GL_SAMPLE_BUFFERS:
++        queries_default = !framebuffer_binding_;
++        break;
++      case GL_IMPLEMENTATION_COLOR_READ_FORMAT:
++      case GL_IMPLEMENTATION_COLOR_READ_TYPE:
++        queries_default = !GetReadFramebufferBinding();
++        break;
++      default:
++        break;
++    }
++    if (queries_default && MayDiscardWebGLAttachments() &&
++        !GetDrawingBuffer()->EnsureBuffers()) {
++      return ScriptValue::CreateNull(script_state->GetIsolate());
++    }
+     ContextGL()->GetIntegerv(pname, &value);
+     switch (pname) {
+       case GL_IMPLEMENTATION_COLOR_READ_FORMAT:
