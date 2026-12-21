@@ -1,0 +1,122 @@
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/webgpu_swap_buffer_provider.cc b/third_party/blink/renderer/platform/graphics/gpu/webgpu_swap_buffer_provider.cc
+--- a/third_party/blink/renderer/platform/graphics/gpu/webgpu_swap_buffer_provider.cc
++++ b/third_party/blink/renderer/platform/graphics/gpu/webgpu_swap_buffer_provider.cc
+@@ -4,8 +4,11 @@
+
+ #include "third_party/blink/renderer/platform/graphics/gpu/webgpu_swap_buffer_provider.h"
+
++#include <optional>
++
+ #include "base/feature_list.h"
+ #include "base/logging.h"
++#include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "gpu/GLES2/gl2extchromium.h"
+ #include "gpu/command_buffer/client/client_shared_image.h"
+@@ -19,6 +22,11 @@
+ namespace blink {
+
+ namespace {
++
++#if BUILDFLAG(IS_MAC)
++BASE_FEATURE(kMerlinIdleWebGPUImages, base::FEATURE_DISABLED_BY_DEFAULT);
++#endif
++
+ viz::SharedImageFormat WGPUFormatToViz(wgpu::TextureFormat format) {
+   switch (format) {
+     case wgpu::TextureFormat::BGRA8Unorm:
+@@ -219,9 +227,17 @@
+   // advantage of the temporal information the pool might have from its previous
+   // use.
+   if (!swap_buffer_pool_) {
++    // Only expire images returned by the compositor. Keep the current
++    // drawing and the presented image as long as their owners need them.
++    std::optional<base::TimeDelta> expiration;
++#if BUILDFLAG(IS_MAC)
++    if (base::FeatureList::IsEnabled(kMerlinIdleWebGPUImages)) {
++      expiration = base::Seconds(4);
++    }
++#endif
+     swap_buffer_pool_ = gpu::SharedImagePool<SwapBuffer>::Create(
+         info, context_provider->ContextProvider().SharedImageInterface(),
+-        "WebGPUSwapBufferProvider", /*max_pool_size=*/4);
++        "WebGPUSwapBufferProvider", /*max_pool_size=*/4, expiration);
+   } else if (swap_buffer_pool_->GetImageInfo() != info) {
+     swap_buffer_pool_->Reconfigure(info);
+   }
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/webgpu_swap_buffer_provider_test.cc b/third_party/blink/renderer/platform/graphics/gpu/webgpu_swap_buffer_provider_test.cc
+--- a/third_party/blink/renderer/platform/graphics/gpu/webgpu_swap_buffer_provider_test.cc
++++ b/third_party/blink/renderer/platform/graphics/gpu/webgpu_swap_buffer_provider_test.cc
+@@ -12,7 +12,10 @@
+
+ #include "base/compiler_specific.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/test/scoped_feature_list.h"
+ #include "base/test/task_environment.h"
++#include "base/time/time.h"
++#include "build/build_config.h"
+ #include "gpu/command_buffer/client/webgpu_interface_stub.h"
+ #include "gpu/config/gpu_finch_features.h"
+ #include "testing/gmock/include/gmock/gmock.h"
+@@ -170,8 +173,11 @@
+
+ class WebGPUSwapBufferProviderTest : public testing::Test {
+  public:
+-  WebGPUSwapBufferProviderTest()
+-      : client_(MakeGarbageCollected<FakeProviderClient>()) {}
++  explicit WebGPUSwapBufferProviderTest(
++      base::test::TaskEnvironment::TimeSource time_source =
++          base::test::TaskEnvironment::TimeSource::DEFAULT)
++      : task_environment_(time_source),
++        client_(MakeGarbageCollected<FakeProviderClient>()) {}
+
+  protected:
+   static constexpr wgpu::TextureFormat kFormat =
+@@ -420,7 +426,47 @@
+
+ // Ensures swap buffers will be recycled.
+ // Creates two swap buffers, destroys them, then creates them again.
++#if BUILDFLAG(IS_MAC)
++class IdleWebGPUSwapBufferProviderTest : public WebGPUSwapBufferProviderTest {
++ public:
++  IdleWebGPUSwapBufferProviderTest()
++      : WebGPUSwapBufferProviderTest(
++            base::test::TaskEnvironment::TimeSource::MOCK_TIME) {}
++};
++
++TEST_F(IdleWebGPUSwapBufferProviderTest, ReclaimsOnlyIdleReturnedBuffers) {
++  base::test::ScopedFeatureList features;
++  features.InitFromCommandLine("MerlinIdleWebGPUImages", "");
++  EXPECT_CALL(*webgpu_, ReserveTexture(device_.Get(), _))
++      .Times(3)
++      .WillRepeatedly([&](WGPUDevice device, const WGPUTextureDescriptor* desc) {
++        return ReserveTextureImpl(device, desc);
++      });
++  const gfx::Size size(16, 16);
++  viz::TransferableResource resource;
++  viz::ReleaseCallback release;
++  provider_->GetNewTexture(size);
++  const auto mailbox = provider_->GetCurrentMailboxForTesting();
++  ASSERT_TRUE(provider_->PrepareTransferableResource(&resource, &release));
++  task_environment_.FastForwardBy(base::Seconds(9));
++  EXPECT_EQ(resource.mailbox(), mailbox);
++  std::move(release).Run(gpu::SyncToken(), false);
++  resource = viz::TransferableResource();
++  task_environment_.FastForwardBy(base::Seconds(2));
++  provider_->GetNewTexture(size);
++  EXPECT_EQ(provider_->GetCurrentMailboxForTesting(), mailbox);
++  ASSERT_TRUE(provider_->PrepareTransferableResource(&resource, &release));
++  std::move(release).Run(gpu::SyncToken(), false);
++  resource = viz::TransferableResource();
++  task_environment_.FastForwardBy(base::Seconds(9));
++  provider_->GetNewTexture(size);
++  EXPECT_NE(provider_->GetCurrentMailboxForTesting(), mailbox);
++  ASSERT_TRUE(provider_->PrepareTransferableResource(&resource, &release));
++  std::move(release).Run(gpu::SyncToken(), false);
++}
++#endif
++
+ TEST_F(WebGPUSwapBufferProviderTest, ReuseSwapBuffers) {
+   const gfx::Size kSize(10, 10);
+
+   base::flat_set<gpu::Mailbox> shared_images = {};
