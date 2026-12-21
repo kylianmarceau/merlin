@@ -91,4 +91,17 @@ class Sources(Measurements):
                 read.append(result["read"])
             report(stage="sources-return", n=TABS, switch=timings(visible), restore=timings(elapsed),
                    read=timings(read), **self.memory(3))
+            self.verify_sources()
             self.assertEqual(len(self.server.requests_to("/bundle/")), TABS * len(SCRIPTS))
+
+    def verify_sources(self):
+        # Inspect the actual source after every timing and footprint sample.
+        # Transferring megabytes over DevTools would affect both measurements.
+        pages = {p["url"]: p["targetId"] for p in self.m.cdp.pages()}
+        expected = [gzip.decompress(body).removeprefix(b"chunks.push(").removesuffix(b");").decode()
+                    for body in self.server.scripts.values()]
+        for i in range(TABS):
+            url = self.server.url(f"/paper/{i}", f"loaded{i}.test")
+            session = self.m.cdp.session_for(pages[url])
+            actual = self.m.eval("chunks.map(fn => Function.prototype.toString.call(fn))", session)
+            self.assertTrue(actual == expected, f"source changed on tab {i + 1}")
