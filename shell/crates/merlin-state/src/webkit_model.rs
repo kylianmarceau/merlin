@@ -6,12 +6,55 @@
 //! address, in the tab's place.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use merlin_protocol::{Snapshot, Tab, TabEngine};
 
-use crate::engines::{PageEngine, site_of};
+use crate::ShellPrefs;
+use crate::engines::{PageEngine, engine_for_sites, site_of};
 use crate::format::is_start_url;
+use crate::private_site_prefs::{private_session, site_engines};
+
+/// Which engine shows a URL in this window.
+pub fn routing<'a>(snapshot: &Snapshot, prefs: &'a ShellPrefs) -> impl Fn(&str) -> PageEngine + use<'a> {
+    let sites = site_engines(prefs, private_session(Some(snapshot)).as_deref());
+    move |url| engine_for_sites(url, sites, prefs.protected_video_in_webkit)
+}
+
+/// Remember a strip whose tabs all belong to Chromium. The store already
+/// shares unchanged rows. Borrow its old snapshot while it is available,
+/// without holding any tabs or private site preferences open.
+#[derive(Debug, Default)]
+pub struct ChromiumRoutes {
+    snapshot: Weak<Snapshot>,
+    prefs: Weak<ShellPrefs>,
+}
+
+impl ChromiumRoutes {
+    /// Only useful when the app has no WebKit pages to reconcile. A restore
+    /// always needs a decision, even if the answer is to decline it.
+    pub fn all_chromium(&mut self, snapshot: &Arc<Snapshot>, prefs: &Arc<ShellPrefs>) -> bool {
+        let choices = Arc::downgrade(prefs);
+        let previous = self.snapshot.upgrade().filter(|old| {
+            self.prefs.ptr_eq(&choices)
+                && old.private == snapshot.private
+                && old.private_data == snapshot.private_data
+                && old.window_id == snapshot.window_id
+        });
+        let engine_of = routing(snapshot, prefs);
+        for (i, tab) in snapshot.tabs.iter().enumerate() {
+            if previous.as_ref().and_then(|s| s.tabs.get(i)).is_some_and(|prior| Arc::ptr_eq(tab, prior)) {
+                continue;
+            }
+            if tab.restore_in_web_kit.is_some() || engine_of(&tab.url) == PageEngine::Webkit {
+                return false;
+            }
+        }
+        self.snapshot = Arc::downgrade(snapshot);
+        self.prefs = choices;
+        true
+    }
+}
 
 /// The shell's WebKit page for one of Chromium's tabs.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -369,6 +412,43 @@ mod tests {
 
     fn chromium(url: &str) -> PageEngine {
         engine_for(url, &EnginePrefs { protected_video_in_webkit: false, site_engines: SiteEngines::new() })
+    }
+
+    #[test]
+    fn chromium_routes_recheck_changed_rows_restores_and_preferences() {
+        let mut routes = ChromiumRoutes::default();
+        let mut prefs = Arc::new(ShellPrefs::default());
+        let mut original = snapshot_value();
+        original.tabs = vec![Arc::new(tab("https://a.test/")), Arc::new(crate::testing::tab("b"))];
+        let original = Arc::new(original);
+        assert!(routes.all_chromium(&original, &prefs));
+        let mut changed = original.clone();
+        Arc::make_mut(&mut Arc::make_mut(&mut changed).tabs[1]).url = "https://www.netflix.com/watch/1".into();
+        assert!(!routes.all_chromium(&changed, &prefs));
+        let mut restored = original.clone();
+        Arc::make_mut(&mut Arc::make_mut(&mut restored).tabs[0]).restore_in_web_kit =
+            Some(RestoreInWebKit { url: "https://a.test/".into(), title: "Chromium".into() });
+        assert!(!routes.all_chromium(&restored, &prefs));
+        Arc::make_mut(&mut prefs).site_engines.insert("https://a.test".into(), PageEngine::Webkit);
+        assert!(!routes.all_chromium(&original, &prefs));
+        drop(original);
+        assert!(routes.snapshot.upgrade().is_none());
+    }
+
+    #[test]
+    fn sharing_rows_does_not_share_private_engine_choices() {
+        let mut routes = ChromiumRoutes::default();
+        let mut prefs = ShellPrefs::default();
+        prefs.private_sessions.entry("other".into()).or_default().site_engines =
+            Some(SiteEngines::from([("https://a.test".into(), PageEngine::Webkit)]));
+        let prefs = Arc::new(prefs);
+        let mut first = snapshot_value();
+        first.tabs = vec![Arc::new(tab("https://a.test/"))];
+        first.private = true;
+        let first = Arc::new(first);
+        assert!(routes.all_chromium(&first, &prefs));
+        let other = Arc::new(Snapshot { private_data: Some("other".into()), ..(*first).clone() });
+        assert!(!routes.all_chromium(&other, &prefs));
     }
 
     fn tab(url: &str) -> Tab {

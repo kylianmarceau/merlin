@@ -15,11 +15,11 @@ use merlin_macos::webkit as native;
 use merlin_protocol::calls::{Call, EngineOverlay};
 use merlin_protocol::validate::Answer;
 use merlin_protocol::{Request, Snapshot};
-use merlin_state::engines::{PageEngine, engine_for_sites, site_of};
-use merlin_state::private_site_prefs::{private_session, site_engines};
+use merlin_state::engines::{PageEngine, site_of};
+use merlin_state::private_site_prefs::private_session;
 use merlin_state::webkit_model::{
     BackgroundAge, LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_page, decide_visible,
-    engine_overlay, icon_key, overlay_snapshot,
+    engine_overlay, icon_key, overlay_snapshot, routing,
 };
 
 use merlin_ui::menu::{MenuItem, show_menu};
@@ -103,12 +103,6 @@ pub fn follow_auto_pip(on: Option<bool>) {
     if let Some(on) = on {
         native::auto_pip(on);
     }
-}
-
-/// Which engine shows `url` in this window.
-fn routing<'a>(snapshot: &Snapshot, prefs: &'a merlin_state::ShellPrefs) -> impl Fn(&str) -> PageEngine + use<'a> {
-    let sites = site_engines(prefs, private_session(Some(snapshot)).as_deref());
-    move |url| engine_for_sites(url, sites, prefs.protected_video_in_webkit)
 }
 
 /// The space data a window's WebKit pages keep their sign-ins in.
@@ -236,6 +230,9 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
     let Some(snapshot) = model.state().engine_snapshot.clone() else { return };
     follow_private_window(model, &snapshot, cx);
     let prefs = prefs::get(cx);
+    if cx.global::<WebKit>().pages.borrow().is_empty() && model.chromium_routes.all_chromium(&snapshot, &prefs) {
+        return;
+    }
     let engine_of = routing(&snapshot, &prefs);
     let window_id = model.window_id().to_owned();
     let now = crate::settings::now_ms();

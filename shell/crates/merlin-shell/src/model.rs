@@ -36,6 +36,7 @@ pub struct WindowModel {
     pub(crate) bar_bookmarks: Option<Rc<[merlin_protocol::BookmarkItem]>>,
     pub(crate) bar_marks: Option<crate::sidebar_bookmarks::BookmarkVersion>,
     pub(crate) media_player: merlin_state::media_player::Player,
+    pub(crate) chromium_routes: merlin_state::webkit_model::ChromiumRoutes,
     /// Numbers the address field's queries.
     pub(crate) query_counter: u64,
     /// Which space shows, and the tabs that join it.
@@ -80,6 +81,7 @@ impl WindowModel {
                 bar_bookmarks: None,
                 bar_marks: None,
                 media_player: Default::default(),
+                chromium_routes: Default::default(),
                 query_counter: 0,
                 spaces: SpaceManager::default(),
                 row_drags: crate::row_drag::RowDrags::default(),
