@@ -11,9 +11,9 @@ diff --git a/cc/tiles/picture_layer_tiling_unittest.cc b/cc/tiles/picture_layer_
 +  const gfx::Size layer_size(900, 600);
 +  InitializeActive(tile_size, 1.f, layer_size);
 +  // One visible tile, a one-tile margin, and two more predicted tiles.
-+  tiling_->ComputeTilePriorityRects(
-+      gfx::Rect(80, 80), gfx::Rect(380, 80), gfx::Rect(180, 180),
-+      gfx::Rect(layer_size), 1.f, Occlusion());
++  tiling_->ComputeTilePriorityRects(gfx::Rect(80, 80), gfx::Rect(380, 80),
++                                    gfx::Rect(180, 180), gfx::Rect(layer_size),
++                                    1.f, Occlusion());
 +  const auto tiles = tiling_->UpdateAndGetAllPrioritizedTilesForTesting();
 +  ASSERT_TRUE(tiling_->TileAt(0, 0));
 +  ASSERT_TRUE(tiling_->TileAt(1, 0));
@@ -96,7 +96,7 @@ diff --git a/cc/tiles/tile_manager.cc b/cc/tiles/tile_manager.cc
 
  perfetto::NamedTrack GetTracingTrack(const TileManager* tile_manager) {
    return perfetto::NamedTrack::FromPointer("cc::TileManager", tile_manager);
-@@ -519,6 +521,18 @@
+@@ -519,6 +521,17 @@
  void TileManager::TrimPrepaintTiles() {
    has_pending_tile_trimming_task_ = false;
 
@@ -108,14 +108,13 @@ diff --git a/cc/tiles/tile_manager.cc b/cc/tiles/tile_manager.cc
 +  const bool trim_predictions =
 +      global_state_.memory_limit_policy == ALLOW_PREPAINT_ONLY &&
 +      base::FeatureList::IsEnabled(kMerlinTrimIdleSkewport);
-+  const bool idle =
-+      trim_predictions &&
-+      NowWithOverride() - last_active_time_ >= GetTrimPrepaintTilesDelay();
++  const bool idle = trim_predictions && NowWithOverride() - last_active_time_ >=
++                                            GetTrimPrepaintTilesDelay();
 +
    std::unique_ptr<EvictionTilePriorityQueue> eviction_priority_queue =
        client_->BuildEvictionQueue();
    bool has_eligible_used_tiles = false;
-@@ -538,11 +552,16 @@
+@@ -538,11 +551,16 @@
      bool eligible =
          prioritized_tile.priority().priority_bin > TilePriority::SOON &&
          TilePriorityViolatesMemoryPolicy(prioritized_tile.priority());
@@ -134,7 +133,7 @@ diff --git a/cc/tiles/tile_manager.cc b/cc/tiles/tile_manager.cc
        // Note: we may want to add `DCHECK(!tile->required_for_draw())` but it is
        // not possible, as some tiles in the EVENTUALLY priority bin are marked
        // as required for draw.
-@@ -554,10 +573,8 @@
+@@ -554,10 +572,8 @@
        freed_required_for_draw_tile |=
            FreeResourcesForTileAndNotifyClientIfTileWasReadyToDraw(tile);
      } else {
@@ -150,7 +149,21 @@ diff --git a/cc/tiles/tile_manager.cc b/cc/tiles/tile_manager.cc
 diff --git a/cc/tiles/tile_manager_unittest.cc b/cc/tiles/tile_manager_unittest.cc
 --- a/cc/tiles/tile_manager_unittest.cc
 +++ b/cc/tiles/tile_manager_unittest.cc
-@@ -4353,6 +4353,51 @@
+@@ -3042,8 +3042,11 @@
+   };
+
+   base::test::ScopedFeatureList scoped_feature_list;
+-  scoped_feature_list.InitAndDisableFeature(
+-      features::kReclaimPrepaintTilesWhenIdle);
++  // This case verifies the absence of a task when both independent
++  // reclamation timers are off. Old-tile trimming has its own tests below.
++  scoped_feature_list.InitWithFeatures({},
++                                       {features::kReclaimPrepaintTilesWhenIdle,
++                                        features::kReclaimOldPrepaintTiles});
+
+   auto task_runner = base::MakeRefCounted<base::TestMockTimeTaskRunner>();
+   host_impl()->tile_manager()->SetOverridesForTesting(
+@@ -4353,6 +4356,61 @@
    scoped_refptr<base::TestMockTimeTaskRunner> task_runner_;
  };
 
@@ -163,23 +176,33 @@ diff --git a/cc/tiles/tile_manager_unittest.cc b/cc/tiles/tile_manager_unittest.
 +  UpdateDrawProperties(host_impl()->active_tree());
 +  auto* tiling = active_layer()->HighResTiling();
 +  ASSERT_TRUE(tiling);
-+  tiling->ComputeTilePriorityRects(
-+      gfx::Rect(100, 100), gfx::Rect(1000, 100), gfx::Rect(400, 400),
-+      gfx::Rect(1000, 1000), 1.f, Occlusion());
 +  auto state = host_impl()->global_tile_state();
 +  state.memory_limit_policy = TileMemoryLimitPolicy::ALLOW_PREPAINT_ONLY;
 +  auto prepare = [&] {
 +    base::RunLoop run_loop;
-+    EXPECT_CALL(MockHostImpl(), NotifyAllTileTasksCompleted())
-+        .WillOnce([&] { run_loop.Quit(); });
++    EXPECT_CALL(MockHostImpl(), NotifyAllTileTasksCompleted()).WillOnce([&] {
++      run_loop.Quit();
++    });
 +    host_impl()->tile_manager()->PrepareTiles(state);
 +    run_loop.Run();
 +  };
++  // Raster the row before it scrolls out of view. A distant prediction
++  // alone can be prioritized for image decoding without a raster task.
++  const gfx::Rect row(1000, 100);
++  tiling->ComputeTilePriorityRects(row, row, row, gfx::Rect(1000, 1000), 1.f,
++                                   Occlusion());
++  prepare();
++  tiling->ComputeTilePriorityRects(gfx::Rect(100, 100), row,
++                                   gfx::Rect(400, 400), gfx::Rect(1000, 1000),
++                                   1.f, Occlusion());
 +  prepare();
 +  Tile* visible = tiling->TileAt(0, 0);
 +  Tile* near = tiling->TileAt(1, 0);
 +  Tile* far = tiling->TileAt(3, 0);
 +  ASSERT_TRUE(visible && near && far);
++  const auto tiles = tiling->UpdateAndGetAllPrioritizedTilesForTesting();
++  EXPECT_TRUE(tiles.at(far).IsOnlyInSkewport());
++  EXPECT_FALSE(tiles.at(near).IsOnlyInSkewport());
 +  EXPECT_TRUE(far->draw_info().IsReadyToDraw());
 +  const auto delay = TileManager::GetTrimPrepaintTilesDelay();
 +  task_runner()->FastForwardBy(delay);
