@@ -3,6 +3,9 @@
 //! black mark) is drawn in the ink colour on the dark shell, and an
 //! all-white one on the light shell, so neither vanishes.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+
 use base64::engine::general_purpose::{GeneralPurpose, PAD_INDIFFERENT};
 use base64::{Engine as _, alphabet};
 use merlin_protocol::Tab;
@@ -12,6 +15,38 @@ use crate::store::IconTone;
 
 /// The side the tone is judged at, in pixels.
 pub const TONE_SIDE: u32 = 16;
+
+/// The encoded image, shared by the window, the tone worker and any
+/// number of drawn rows. Hash once when the data URL arrives.
+#[derive(Debug, PartialEq, Eq)]
+pub struct IconData {
+    key: u64,
+    bytes: Vec<u8>,
+}
+
+impl IconData {
+    pub fn from_url(url: &str) -> Option<Self> {
+        let bytes = data_url_bytes(url).filter(|bytes| !bytes.is_empty())?;
+        let mut hasher = DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        Some(Self { key: hasher.finish(), bytes })
+    }
+
+    pub fn cache_key(&self) -> u64 {
+        self.key
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// An entry with no data records a lookup that returned no icon.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CachedIcon {
+    pub data: Option<Arc<IconData>>,
+    pub tone: Option<IconTone>,
+}
 
 /// A `data:` URL's bytes, if it is base64 encoded.
 pub fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
@@ -122,6 +157,16 @@ mod tests {
         assert_eq!(data_url_bytes("data:text/plain,hello"), None);
         assert_eq!(data_url_bytes("https://a.test/x.png"), None);
         assert_eq!(data_url_bytes("data:image/png;base64,a$=="), None);
+    }
+
+    #[test]
+    fn image_keys_follow_the_bytes_in_any_supported_spelling() {
+        let icon = IconData::from_url("data:image/png;base64,aGk=").unwrap();
+        let other = IconData::from_url("data:image/png;base64,aGk").unwrap();
+        assert_eq!(icon.cache_key(), other.cache_key());
+        assert_eq!(icon.bytes(), b"hi");
+        assert_eq!(IconData::from_url("data:image/png;base64,"), None);
+        assert_eq!(IconData::from_url("data:image/png;base64,?"), None);
     }
 
     fn pixels(colour: [u8; 4], n: usize) -> Vec<u8> {

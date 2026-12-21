@@ -13,6 +13,7 @@ use std::sync::Arc;
 use merlin_protocol::vocabulary::{PaletteKey, Panel as NativePanel};
 use merlin_protocol::{Call, Download, EngineEvent, Snapshot, Tab, TabSplice, TabUpdate};
 
+use crate::favicon::{CachedIcon, IconData};
 use crate::favourite_grid::GridZone;
 use crate::geometry::{Panes, Rect};
 use crate::omnibox::{Omnibox, accept_results};
@@ -153,11 +154,10 @@ pub struct BrowserState {
     pub address_focus: u64,
     pub address_revert: u64,
     pub omnibox: Option<Omnibox>,
-    /// Icon data URLs by favicon key, oldest first.
-    pub favicons: HashMap<String, String>,
+    /// Icons and cached misses by favicon key.
+    pub favicons: HashMap<String, CachedIcon>,
     favicon_order: VecDeque<String>,
     page_icon_order: VecDeque<String>,
-    pub icon_tones: HashMap<String, IconTone>,
     pub anchors: BTreeMap<AnchorName, Rect>,
     pub window_size: (f64, f64),
     /// Counts new downloads' icons reaching the downloads button.
@@ -218,7 +218,6 @@ impl Default for BrowserState {
             favicons: HashMap::new(),
             favicon_order: VecDeque::new(),
             page_icon_order: VecDeque::new(),
-            icon_tones: HashMap::new(),
             anchors: BTreeMap::new(),
             window_size: (0.0, 0.0),
             download_landings: 0,
@@ -620,22 +619,35 @@ impl BrowserStore {
     }
 
     /// Keeps an icon, forgetting the oldest past the limit.
-    pub fn remember_favicon(&mut self, key: &str, url: &str) {
-        if self.state.favicons.get(key).is_some_and(|known| known == url) {
-            return;
+    pub fn remember_favicon(&mut self, key: &str, url: &str) -> Option<Arc<IconData>> {
+        let data = IconData::from_url(url).map(Arc::new);
+        if let Some(known) = self.state.favicons.get_mut(key) {
+            if known.data != data {
+                *known = CachedIcon { data, tone: None };
+            }
+            return known.data.clone();
         }
         // Browsing a long history must not evict the live tab strip,
         // and a large tab session must not evict visible bookmark misses.
         let order = if key.starts_with("page:") { &mut self.state.page_icon_order } else { &mut self.state.favicon_order };
-        if self.state.favicons.insert(key.to_owned(), url.to_owned()).is_none() {
-            order.push_back(key.to_owned());
-        }
+        self.state.favicons.insert(key.to_owned(), CachedIcon { data: data.clone(), tone: None });
+        order.push_back(key.to_owned());
         if order.len() > FAVICON_LIMIT
             && let Some(oldest) = order.pop_front()
         {
             self.state.favicons.remove(&oldest);
-            self.state.icon_tones.remove(&oldest);
         }
+        data
+    }
+
+    /// A background read can finish after an eviction or a replacement.
+    pub fn set_favicon_tone(&mut self, key: &str, data: &Arc<IconData>, tone: IconTone) -> bool {
+        let Some(icon) = self.state.favicons.get_mut(key) else { return false };
+        if icon.tone == Some(tone) || !icon.data.as_ref().is_some_and(|current| Arc::ptr_eq(current, data)) {
+            return false;
+        }
+        icon.tone = Some(tone);
+        true
     }
 
     fn native_panel(panel: NativePanel) -> Panel {
@@ -1220,15 +1232,36 @@ mod tests {
         let mut store = BrowserStore::new("w");
         store.remember_favicon("page:missing", "");
         for i in 0..=FAVICON_LIMIT {
-            store.remember_favicon(&i.to_string(), "icon");
+            store.remember_favicon(&i.to_string(), "data:image/png;base64,aWNvbg==");
         }
-        assert_eq!(store.state.favicons["page:missing"], "");
+        assert!(store.state.favicons["page:missing"].data.is_none());
         for i in 0..FAVICON_LIMIT {
             store.remember_favicon(&format!("page:{i}"), "");
         }
         assert!(!store.state.favicons.contains_key("page:missing"));
-        assert_eq!(store.state.favicons["1"], "icon");
+        assert_eq!(store.state.favicons["1"].data.as_ref().unwrap().bytes(), b"icon");
         assert_eq!(store.state.favicons.len(), 2 * FAVICON_LIMIT);
+    }
+
+    #[test]
+    fn icons_share_bytes_and_only_accept_the_current_tone() {
+        let mut store = BrowserStore::new("w");
+        let old = store.remember_favicon("a", "data:image/png;base64,QQ==").unwrap();
+        assert!(store.set_favicon_tone("a", &old, IconTone::Dark));
+        let same = store.remember_favicon("a", "data:image/png;base64,QQ").unwrap();
+        assert!(Arc::ptr_eq(&old, &same));
+        assert_eq!(store.state.favicons["a"].tone, Some(IconTone::Dark));
+        assert!(!store.set_favicon_tone("a", &old, IconTone::Dark));
+        let new = store.remember_favicon("a", "data:image/png;base64,Qg==").unwrap();
+        assert_eq!(store.state.favicons["a"].tone, None);
+        assert!(!store.set_favicon_tone("a", &old, IconTone::Light));
+        assert!(store.set_favicon_tone("a", &new, IconTone::Light));
+        assert_eq!(store.state.favicon_order.len(), 1);
+        for i in 0..FAVICON_LIMIT {
+            store.remember_favicon(&i.to_string(), "");
+        }
+        assert!(!store.set_favicon_tone("a", &new, IconTone::Colour));
+        assert_eq!(new.bytes(), b"B");
     }
 
     #[test]

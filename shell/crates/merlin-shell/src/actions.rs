@@ -262,9 +262,9 @@ pub(crate) fn tab_icon(
 ) -> merlin_ui::favicon::Favicon {
     let state = model.read(cx).state();
     let key = tab.favicon.as_deref().unwrap_or_default();
-    let url = state.favicons.get(key);
-    let icon = merlin_ui::favicon::Favicon::new(tab.clone(), url.cloned(), state.icon_tones.get(key).copied());
-    if url.is_some() || !merlin_state::favicon::loads_from_chromium(key) {
+    let cached = state.favicons.get(key);
+    let icon = merlin_ui::favicon::Favicon::new(tab.clone(), cached);
+    if cached.is_some() || !merlin_state::favicon::loads_from_chromium(key) {
         return icon;
     }
     let (model, tab, key) = (model.downgrade(), tab.id.clone(), key.to_owned());
@@ -300,22 +300,15 @@ impl WindowModel {
             // The tab navigated between snapshot and lookup.
             return;
         }
-        self.remember_favicon(&icon.key, &icon.url, cx);
-        let (key, url) = (icon.key, icon.url);
+        let Some(data) = self.remember_favicon(&icon.key, &icon.url, cx) else { return };
+        let key = icon.key;
         let tone = cx.background_executor().spawn({
-            let url = url.clone();
-            async move { merlin_ui::favicon::image_tone(&url) }
+            let data = data.clone();
+            async move { merlin_ui::favicon::image_tone(&data) }
         });
         cx.spawn(async move |this, cx| {
             let Some(tone) = tone.await else { return };
-            let _ = this.update(cx, |this, cx| {
-                let state = this.state();
-                if state.favicons.get(&key) == Some(&url) && state.icon_tones.get(&key) != Some(&tone) {
-                    this.update_state(cx, |state| {
-                        state.icon_tones.insert(key, tone);
-                    });
-                }
-            });
+            let _ = this.update(cx, |this, cx| this.set_favicon_tone(&key, &data, tone, cx));
         })
         .detach();
     }

@@ -35,8 +35,9 @@ use crate::tab_menu::menu_item;
 pub(crate) fn page_icon(model: &Entity<WindowModel>, url: &str, cx: &mut App) -> AnyElement {
     let key = page_icon_key(url);
     let state = model.read(cx).state();
-    let mut icon = PageIcon::new(state.favicons.get(&key).cloned(), state.icon_tones.get(&key).copied());
-    if !state.favicons.contains_key(&key) && page_icon_loads(url) {
+    let cached = state.favicons.get(&key);
+    let mut icon = PageIcon::new(cached);
+    if cached.is_none() && page_icon_loads(url) {
         let model = model.downgrade();
         let url = url.to_owned();
         icon = icon.on_visible(move |cx| {

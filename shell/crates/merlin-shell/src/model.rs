@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Entity, Subscription};
 use merlin_protocol::{Answer, Call, EngineEvent, Snapshot, Tab};
+use merlin_state::favicon::IconData;
 use merlin_state::space_manager::{SpaceEffect, SpaceFacts, SpaceManager};
-use merlin_state::store::{BrowserState, BrowserStore, Effect, SpaceMove};
+use merlin_state::store::{BrowserState, BrowserStore, Effect, IconTone, SpaceMove};
 
 use crate::engine::Engine;
 use crate::prefs::{self, Prefs};
@@ -141,9 +142,16 @@ impl WindowModel {
     }
 
     /// Keeps an icon, forgetting the oldest past the cache's limit.
-    pub fn remember_favicon(&mut self, key: &str, url: &str, cx: &mut Context<Self>) {
-        self.store.remember_favicon(key, url);
+    pub fn remember_favicon(&mut self, key: &str, url: &str, cx: &mut Context<Self>) -> Option<Arc<IconData>> {
+        let data = self.store.remember_favicon(key, url);
         cx.notify();
+        data
+    }
+
+    pub(crate) fn set_favicon_tone(&mut self, key: &str, data: &Arc<IconData>, tone: IconTone, cx: &mut Context<Self>) {
+        if self.store.set_favicon_tone(key, data, tone) {
+            cx.notify();
+        }
     }
 
     /// Asks Chromium for the window's snapshot now (at start, and after a

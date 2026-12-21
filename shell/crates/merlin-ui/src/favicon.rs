@@ -5,7 +5,6 @@
 //! badge.
 
 use crate::image_cache::{ImageCache, retire};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use gpui::{
@@ -14,7 +13,7 @@ use gpui::{
 };
 use image::{Frame, RgbaImage, imageops};
 use merlin_protocol::{Tab, TabEngine};
-use merlin_state::favicon::{TONE_SIDE, data_url_bytes, fallback_symbol, icon_tone, is_template, sound_badge};
+use merlin_state::favicon::{CachedIcon, IconData, TONE_SIDE, fallback_symbol, icon_tone, is_template, sound_badge};
 use merlin_state::store::IconTone;
 use merlin_theme::tokens::{geometry, opacity};
 use merlin_theme::{Mode, Rgba, Role};
@@ -25,7 +24,7 @@ use crate::style::{Radius, Space, Tokens, pt, theme};
 
 const CACHE_LIMIT: usize = 600;
 
-/// A data URL's hash, and the ink a template is drawn in.
+/// An image's hash, and the ink a template is drawn in.
 type ImageKey = (u64, Option<[u8; 4]>);
 
 #[derive(Default)]
@@ -36,27 +35,25 @@ struct Decoded {
 impl Global for Decoded {}
 
 fn decode(bytes: &[u8]) -> Option<RgbaImage> {
-    image::load_from_memory(bytes).ok().map(|image| image.to_rgba8())
+    image::load_from_memory(bytes).ok().map(|image| image.into_rgba8())
 }
 
-/// What one colour the icon at `url` is, judged at 16 px. Slow enough to
+/// What one colour the icon is, judged at 16 px. Slow enough to
 /// run off the main thread.
-pub fn image_tone(url: &str) -> Option<IconTone> {
-    let image = decode(&data_url_bytes(url)?)?;
+pub fn image_tone(data: &IconData) -> Option<IconTone> {
+    let image = decode(data.bytes())?;
     let small = imageops::resize(&image, TONE_SIDE, TONE_SIDE, imageops::FilterType::Triangle);
     icon_tone(small.as_raw())
 }
 
-/// The icon at `url` ready to draw, in `ink` when it is a template.
-fn render_image(url: &str, ink: Option<Rgba>, cx: &mut App) -> Option<Arc<RenderImage>> {
-    let mut hasher = DefaultHasher::new();
-    url.hash(&mut hasher);
-    let key = (hasher.finish(), ink.map(|c| [c.r, c.g, c.b, (c.a * 255.0) as u8]));
+/// The icon ready to draw, in `ink` when it is a template.
+fn render_image(data: &IconData, ink: Option<Rgba>, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let key = (data.cache_key(), ink.map(|c| [c.r, c.g, c.b, (c.a * 255.0) as u8]));
     let decoded = cx.default_global::<Decoded>();
     if let Some(image) = decoded.images.get(&key) {
         return image.clone();
     }
-    let image = data_url_bytes(url).and_then(|bytes| decode(&bytes)).map(|mut pixels| {
+    let image = decode(data.bytes()).map(|mut pixels| {
         for pixel in pixels.pixels_mut() {
             let [r, g, b, a] = pixel.0;
             pixel.0 = match ink {
@@ -76,9 +73,7 @@ fn render_image(url: &str, ink: Option<Rgba>, cx: &mut App) -> Option<Arc<Render
 #[derive(IntoElement)]
 pub struct Favicon {
     tab: Arc<Tab>,
-    /// The icon's data URL, once Chromium has sent it.
-    url: Option<String>,
-    tone: Option<IconTone>,
+    icon: CachedIcon,
     large: bool,
     busy: bool,
     badges: bool,
@@ -95,8 +90,8 @@ impl std::fmt::Debug for Favicon {
 }
 
 impl Favicon {
-    pub fn new(tab: Arc<Tab>, url: Option<String>, tone: Option<IconTone>) -> Self {
-        Self { tab, url, tone, large: false, busy: false, badges: false, on_visible: None }
+    pub fn new(tab: Arc<Tab>, cached: Option<&CachedIcon>) -> Self {
+        Self { tab, icon: cached.cloned().unwrap_or_default(), large: false, busy: false, badges: false, on_visible: None }
     }
 
     pub fn on_visible(mut self, load: impl Fn(&Window, &mut App) + 'static) -> Self {
@@ -146,8 +141,8 @@ impl RenderOnce for Favicon {
         } else if let Some(symbol) = tab.symbol.clone() {
             slot.child(icon(symbol, Role::IconPrimary, symbol_size, IconWeight::Medium, &theme, window, cx)).into_any_element()
         } else {
-            let ink = is_template(self.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
-            match self.url.as_deref().and_then(|url| render_image(url, ink, cx)) {
+            let ink = is_template(self.icon.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
+            match self.icon.data.as_deref().and_then(|data| render_image(data, ink, cx)) {
                 Some(image) => {
                     slot.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)).into_any_element()
                 }
@@ -191,20 +186,19 @@ impl RenderOnce for Favicon {
 /// (`PageFavicon`): the globe until one comes, or when there is none.
 #[derive(IntoElement)]
 pub struct PageIcon {
-    url: Option<String>,
-    tone: Option<IconTone>,
+    icon: CachedIcon,
     on_visible: Option<PageRequest>,
 }
 
 impl std::fmt::Debug for PageIcon {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PageIcon").field("tone", &self.tone).finish_non_exhaustive()
+        f.debug_struct("PageIcon").field("tone", &self.icon.tone).finish_non_exhaustive()
     }
 }
 
 impl PageIcon {
-    pub fn new(url: Option<String>, tone: Option<IconTone>) -> Self {
-        Self { url, tone, on_visible: None }
+    pub fn new(cached: Option<&CachedIcon>) -> Self {
+        Self { icon: cached.cloned().unwrap_or_default(), on_visible: None }
     }
 
     /// The slot always has the same size, so its child's actual bounds
@@ -228,8 +222,8 @@ impl RenderOnce for PageIcon {
                 }
             });
         }
-        let ink = is_template(self.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
-        match self.url.as_deref().filter(|url| !url.is_empty()).and_then(|url| render_image(url, ink, cx)) {
+        let ink = is_template(self.icon.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
+        match self.icon.data.as_deref().and_then(|data| render_image(data, ink, cx)) {
             Some(image) => slot.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),
             None => slot.child(icon("globe", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx)),
         }
@@ -246,8 +240,8 @@ mod tests {
         let black = RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 0, 255]));
         black.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).expect("encode");
         let url = format!("data:image/png;base64,{}", encode(&png));
-        assert_eq!(image_tone(&url), Some(IconTone::Dark));
-        assert_eq!(image_tone("data:image/png;base64,AAAA"), None);
+        assert_eq!(image_tone(&IconData::from_url(&url).unwrap()), Some(IconTone::Dark));
+        assert_eq!(image_tone(&IconData::from_url("data:image/png;base64,AAAA").unwrap()), None);
     }
 
     fn encode(bytes: &[u8]) -> String {

@@ -258,7 +258,7 @@ fn tab_switcher_shows_the_highlight_and_clicks_use_absolute_indices(cx: &mut Tes
             &switcher,
             grid,
             &Default::default(),
-            |tab| merlin_ui::favicon::Favicon::new(tab.clone(), None, None),
+            |tab| merlin_ui::favicon::Favicon::new(tab.clone(), None),
             move |index, _| *picked.borrow_mut() = index,
             &Theme::default(),
         )
