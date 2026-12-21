@@ -100,6 +100,23 @@ test("merlin_tab_collection_unittests") {
   ]
 }
 
+if (is_mac) {
+  # Include the upstream model, observer, chip and controller tests for
+  # the per-tab page action storage changes.
+  test("merlin_page_action_unittests") {
+    deps = [
+      "//chrome:packed_resources",
+      "//chrome/browser/ui/page_action:unit_tests",
+      "//chrome/test:test_support_unit",
+    ]
+    data_deps = [
+      "//chrome",
+      "//chrome:browser_tests_pak",
+      "//chrome:chrome_framework",
+    ]
+  }
+}
+
 # Exercise Chromium's normal and compact certificate revocation storage
 # using the upstream tests and fixtures, independently of the browser link.
 test("merlin_crl_storage_unittests") {

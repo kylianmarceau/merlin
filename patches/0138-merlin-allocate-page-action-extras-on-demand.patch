@@ -1,0 +1,352 @@
+diff --git a/chrome/browser/ui/page_action/page_action_model.cc b/chrome/browser/ui/page_action/page_action_model.cc
+--- a/chrome/browser/ui/page_action/page_action_model.cc
++++ b/chrome/browser/ui/page_action/page_action_model.cc
+@@ -4,6 +4,7 @@
+
+ #include "chrome/browser/ui/page_action/page_action_model.h"
+
++#include "base/no_destructor.h"
+ #include "base/types/pass_key.h"
+ #include "chrome/browser/ui/page_action/page_action_controller.h"
+ #include "chrome/browser/ui/page_action/page_action_model_observer.h"
+@@ -16,6 +17,36 @@
+ using ::actions::ActionItem;
+ }  // namespace
+
++struct PageActionModel::Extras {
++  // Overrides take precedence over the values from the ActionItem.
++  std::optional<std::u16string> override_text;
++  std::optional<std::u16string> override_accessible_name;
++  std::optional<std::u16string> override_tooltip;
++  std::optional<ui::ImageModel> override_image;
++  std::optional<PageActionAnimationParams> image_animation_parameters;
++  std::optional<ui::ImageModel> trailing_image;
++
++  std::u16string anchored_message_text;
++  std::optional<ui::ImageModel> anchored_message_icon;
++  std::optional<AnchoredMessageExpandableContent> expandable_content;
++};
++
++const PageActionModel::Extras& PageActionModel::GetExtras() const {
++  if (extras_) {
++    return *extras_;
++  }
++  // Reference-returning getters must work before the first override, too.
++  static const base::NoDestructor<Extras> empty;
++  return *empty;
++}
++
++PageActionModel::Extras& PageActionModel::EnsureExtras() {
++  if (!extras_) {
++    extras_ = std::make_unique<Extras>();
++  }
++  return *extras_;
++}
++
+ PageActionModel::PageActionModel(actions::ActionId action_id, bool is_ephemeral)
+     : action_id_(action_id), is_ephemeral_(is_ephemeral) {}
+
+@@ -135,7 +166,8 @@
+ }
+
+ bool PageActionModel::GetShouldAnimateImage() const {
+-  return image_animation_parameters_.has_value() && !did_animate_image_;
++  return GetExtras().image_animation_parameters.has_value() &&
++         !did_animate_image_;
+ }
+
+ bool PageActionModel::GetShouldAnnounceChip() const {
+@@ -143,30 +175,31 @@
+ }
+
+ const ui::ImageModel& PageActionModel::GetImage() const {
+-  return override_image_.has_value() ? override_image_.value()
+-                                     : action_item_image_;
++  const auto& image = GetExtras().override_image;
++  return image ? *image : action_item_image_;
+ }
+
+ std::optional<PageActionAnimationParams>
+ PageActionModel::GetImageAnimationParameters() const {
+-  return image_animation_parameters_;
++  return GetExtras().image_animation_parameters;
+ }
+
+ const std::u16string& PageActionModel::GetText() const {
+-  return override_text_.has_value() ? override_text_.value() : text_;
++  const auto& text = GetExtras().override_text;
++  return text ? *text : text_;
+ }
+
+ const std::u16string& PageActionModel::GetAccessibleName() const {
+-  const std::u16string& from_name_or_text =
+-      override_accessible_name_.has_value() ? override_accessible_name_.value()
+-                                            : text_;
++  const auto& name = GetExtras().override_accessible_name;
++  const std::u16string& from_name_or_text = name ? *name : text_;
+   // If nothing useful is in explicitly set accessible name or the text,
+   // match Button::GetAlternativeAccessibleName() and use the tooltip.
+   return from_name_or_text.empty() ? GetTooltipText() : from_name_or_text;
+ }
+
+ const std::u16string& PageActionModel::GetTooltipText() const {
+-  return override_tooltip_.has_value() ? override_tooltip_.value() : tooltip_;
++  const auto& tooltip = GetExtras().override_tooltip;
++  return tooltip ? *tooltip : tooltip_;
+ }
+
+ bool PageActionModel::GetActionItemIsShowingBubble() const {
+@@ -185,20 +218,20 @@
+ void PageActionModel::SetOverrideText(
+     PageActionPassKey,
+     const std::optional<std::u16string>& override_text) {
+-  if (override_text_ == override_text) {
+-    return;
+-  }
+-  override_text_ = override_text;
++  if (GetExtras().override_text == override_text) {
++    return;
++  }
++  EnsureExtras().override_text = override_text;
+   NotifyChange(Property::kOverrideText);
+ }
+
+ void PageActionModel::SetOverrideAccessibleName(
+     PageActionPassKey,
+     const std::optional<std::u16string>& override_accessible_name) {
+-  if (override_accessible_name_ == override_accessible_name) {
+-    return;
+-  }
+-  override_accessible_name_ = override_accessible_name;
++  if (GetExtras().override_accessible_name == override_accessible_name) {
++    return;
++  }
++  EnsureExtras().override_accessible_name = override_accessible_name;
+   NotifyChange(Property::kOverrideAccessibleName);
+ }
+
+@@ -207,13 +240,18 @@
+     const std::optional<ui::ImageModel>& override_image,
+     PageActionColorSource color_source,
+     std::optional<PageActionAnimationParams> animation_parameters) {
+-  if (override_image_ == override_image && color_source == color_source_ &&
+-      image_animation_parameters_ == animation_parameters) {
+-    return;
+-  }
+-  override_image_ = override_image;
++  const auto& current = GetExtras();
++  if (current.override_image == override_image &&
++      color_source == color_source_ &&
++      current.image_animation_parameters == animation_parameters) {
++    return;
++  }
++  if (extras_ || override_image || animation_parameters) {
++    auto& extras = EnsureExtras();
++    extras.override_image = override_image;
++    extras.image_animation_parameters = animation_parameters;
++  }
+   color_source_ = color_source;
+-  image_animation_parameters_ = animation_parameters;
+   did_animate_image_ = false;
+   NotifyChange(Property::kOverrideImage);
+ }
+@@ -221,10 +259,10 @@
+ void PageActionModel::SetOverrideTooltip(
+     PageActionPassKey,
+     const std::optional<std::u16string>& override_tooltip) {
+-  if (override_tooltip_ == override_tooltip) {
+-    return;
+-  }
+-  override_tooltip_ = override_tooltip;
++  if (GetExtras().override_tooltip == override_tooltip) {
++    return;
++  }
++  EnsureExtras().override_tooltip = override_tooltip;
+   NotifyChange(Property::kOverrideTooltip);
+ }
+
+@@ -282,10 +320,10 @@
+ void PageActionModel::SetTrailingImage(
+     PageActionPassKey,
+     const std::optional<ui::ImageModel>& image) {
+-  if (trailing_image_ == image) {
+-    return;
+-  }
+-  trailing_image_ = image;
++  if (GetExtras().trailing_image == image) {
++    return;
++  }
++  EnsureExtras().trailing_image = image;
+   NotifyChange(Property::kTrailingImage);
+ }
+
+@@ -340,10 +378,10 @@
+ void PageActionModel::SetAnchoredMessageText(
+     PageActionPassKey,
+     const std::u16string& anchored_message) {
+-  if (anchored_message_text_ == anchored_message) {
+-    return;
+-  }
+-  anchored_message_text_ = anchored_message;
++  if (GetExtras().anchored_message_text == anchored_message) {
++    return;
++  }
++  EnsureExtras().anchored_message_text = anchored_message;
+   NotifyChange(Property::kAnchoredMessageText);
+ }
+
+@@ -361,17 +399,19 @@
+ void PageActionModel::SetAnchoredMessageIcon(
+     PageActionPassKey,
+     const std::optional<ui::ImageModel>& icon) {
+-  anchored_message_icon_ = icon;
++  if (extras_ || icon) {
++    EnsureExtras().anchored_message_icon = icon;
++  }
+   NotifyChange(Property::kAnchoredMessageIcon);
+ }
+
+ void PageActionModel::SetAnchoredMessageExpandableContent(
+     PageActionPassKey,
+     std::optional<AnchoredMessageExpandableContent> expandable_content) {
+-  if (expandable_content_ == expandable_content) {
+-    return;
+-  }
+-  expandable_content_ = std::move(expandable_content);
++  if (GetExtras().expandable_content == expandable_content) {
++    return;
++  }
++  EnsureExtras().expandable_content = std::move(expandable_content);
+   NotifyChange(Property::kAnchoredMessageExpandableContent);
+ }
+
+@@ -398,7 +438,7 @@
+ }
+
+ const std::u16string& PageActionModel::GetAnchoredMessageText() const {
+-  return anchored_message_text_;
++  return GetExtras().anchored_message_text;
+ }
+
+ AnchoredMessageActionIconType
+@@ -412,12 +452,12 @@
+
+ const std::optional<ui::ImageModel>& PageActionModel::GetAnchoredMessageIcon()
+     const {
+-  return anchored_message_icon_;
++  return GetExtras().anchored_message_icon;
+ }
+
+ const std::optional<AnchoredMessageExpandableContent>&
+ PageActionModel::GetAnchoredMessageExpandableContent() const {
+-  return expandable_content_;
++  return GetExtras().expandable_content;
+ }
+
+ PageActionAnimationStyle PageActionModel::GetAnimationStyle() const {
+@@ -425,7 +465,7 @@
+ }
+
+ std::optional<ui::ImageModel> PageActionModel::GetTrailingImage() const {
+-  return trailing_image_;
++  return GetExtras().trailing_image;
+ }
+
+ bool PageActionModel::GetShowTrailingIcon() const {
+diff --git a/chrome/browser/ui/page_action/page_action_model.h b/chrome/browser/ui/page_action/page_action_model.h
+--- a/chrome/browser/ui/page_action/page_action_model.h
++++ b/chrome/browser/ui/page_action/page_action_model.h
+@@ -361,30 +361,15 @@
+   bool action_item_is_showing_bubble_ = false;
+   std::u16string text_;
+   std::u16string tooltip_;
+-  // When set, it will always take precedence over `tooltip_`.
+-  std::optional<std::u16string> override_tooltip_;
+   ui::ImageModel action_item_image_;
+-  // When set, it will always take precedence over `action_item_image_`.
+-  std::optional<ui::ImageModel> override_image_;
+   std::optional<PageActionColorSource> color_source_;
+-  std::optional<PageActionAnimationParams> image_animation_parameters_;
+-
+-  // When set, it will always take precedence over `text_`.
+-  std::optional<std::u16string> override_text_;
+-
+-  // The text to be shown on anchored messages.
+-  std::u16string anchored_message_text_;
+-  // Special anchored message icon. If set, the normal page action icon will not
+-  // show on the anchored message.
+-  std::optional<ui::ImageModel> anchored_message_icon_;
+-
+-  // Optional content that resides on an expandable area of the anchored
+-  // message.
+-  std::optional<AnchoredMessageExpandableContent> expandable_content_;
+-
+-  // When set, it will always take precedence over `text_` because by default
+-  // `text_` will be used.
+-  std::optional<std::u16string> override_accessible_name_;
++
++  // Each tab has a model for every registered action. Keep the optional
++  // overrides and expanded presentation out of the common icon-only case.
++  struct Extras;
++  const Extras& GetExtras() const;
++  Extras& EnsureExtras();
++  std::unique_ptr<Extras> extras_;
+
+   // Represents whether the action is currently active (e.g. showing dialog).
+   bool action_active_ = false;
+@@ -399,7 +384,6 @@
+
+   PageActionAnimationStyle animation_style_ =
+       PageActionAnimationStyle::kStandard;
+-  std::optional<ui::ImageModel> trailing_image_;
+   bool show_trailing_icon_ = false;
+   std::optional<ui::ColorId> override_background_color_id_;
+   std::optional<ui::ColorId> override_foreground_color_id_;
+diff --git a/chrome/browser/ui/page_action/page_action_model_unittest.cc b/chrome/browser/ui/page_action/page_action_model_unittest.cc
+--- a/chrome/browser/ui/page_action/page_action_model_unittest.cc
++++ b/chrome/browser/ui/page_action/page_action_model_unittest.cc
+@@ -81,6 +81,44 @@
+   testing::NiceMock<MockPageActionModelObserver> observer_;
+ };
+
++TEST_F(PageActionModelTest, OptionalPresentationIsLocalToEachAction) {
++  PageActionModel other(1);
++  EXPECT_TRUE(model_.GetAnchoredMessageText().empty());
++  EXPECT_FALSE(model_.GetAnchoredMessageIcon());
++  EXPECT_FALSE(model_.GetAnchoredMessageExpandableContent());
++  EXPECT_FALSE(model_.GetTrailingImage());
++  // Clearing an empty override is a no-op, even before the first write.
++  EXPECT_CALL(observer_, OnPageActionModelChanged).Times(0);
++  model_.SetTrailingImage(PassKey(), std::nullopt);
++  model_.SetOverrideAccessibleName(PassKey(), std::nullopt);
++  model_.SetOverrideTooltip(PassKey(), std::nullopt);
++  model_.SetAnchoredMessageExpandableContent(PassKey(), std::nullopt);
++  testing::Mock::VerifyAndClearExpectations(&observer_);
++
++  EXPECT_CALL(observer_, OnPageActionModelChanged).Times(6);
++  model_.SetAnchoredMessageText(PassKey(), kTestText);
++  model_.SetAnchoredMessageIcon(PassKey(), kTestImage);
++  model_.SetAnchoredMessageExpandableContent(
++      PassKey(), AnchoredMessageExpandableContent{.heading = kOverrideName});
++  model_.SetTrailingImage(PassKey(), kTestImage);
++  EXPECT_EQ(model_.GetAnchoredMessageText(), kTestText);
++  EXPECT_EQ(model_.GetAnchoredMessageIcon(), kTestImage);
++  ASSERT_TRUE(model_.GetAnchoredMessageExpandableContent());
++  EXPECT_EQ(model_.GetAnchoredMessageExpandableContent()->heading,
++            kOverrideName);
++  EXPECT_EQ(model_.GetTrailingImage(), kTestImage);
++  EXPECT_TRUE(other.GetAnchoredMessageText().empty());
++  EXPECT_FALSE(other.GetAnchoredMessageIcon());
++  EXPECT_FALSE(other.GetAnchoredMessageExpandableContent());
++  EXPECT_FALSE(other.GetTrailingImage());
++
++  model_.SetAnchoredMessageExpandableContent(PassKey(), std::nullopt);
++  model_.SetAnchoredMessageIcon(PassKey(), std::nullopt);
++  EXPECT_FALSE(model_.GetAnchoredMessageIcon());
++  EXPECT_FALSE(model_.GetAnchoredMessageExpandableContent());
++  EXPECT_EQ(model_.GetTrailingImage(), kTestImage);
++}
++
+ TEST_F(PageActionModelTest, DefaultVisibility) {
+   EXPECT_FALSE(model_.GetVisible());
+ }
