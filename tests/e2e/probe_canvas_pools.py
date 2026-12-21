@@ -3,6 +3,7 @@
 Four 1280x720 canvases change color, pause in the foreground
 and resume twice. Keep both the displayed frame (whole screenshot) and the
 drawing contents (a known pixel per canvas) intact across idle periods.
+WebGL alternates versions and explicitly preserves the first canvas.
 """
 from __future__ import annotations
 
@@ -21,13 +22,14 @@ DOCUMENT = r"""<!doctype html><meta charset="utf-8"><title>Canvas graphs</title>
 <body><script>
 const nextFrame = () => new Promise(requestAnimationFrame);
 const contexts = [], errors = [];
-let sample = 0, device, format, bgra;
+let sample = 0, device, format, bgra, webgl;
 function color(i) { return [(sample * 3 + i * 23) % 256, 64 + i * 32, 127, 255]; }
 function verify(i, pixel) {
     if (pixel.length !== 4 || color(i).some((c, j) => Math.abs(c - pixel[j]) > 1))
         errors.push([sample, i, ...pixel]);
 }
 async function setup(mode) {
+    webgl = mode === "webgl";
     if (mode === "webgpu") {
         const adapter = await navigator.gpu?.requestAdapter();
         if (!adapter) return "no adapter";
@@ -44,8 +46,16 @@ async function setup(mode) {
         canvas.height = 720;
         canvas.addEventListener("contextlost", () => errors.push("lost context"));
         // Do not let the verification reads switch the original surface to software.
-        const ctx = canvas.getContext(mode, {willReadFrequently: false});
+        const ctx = webgl
+            ? canvas.getContext(i % 2 ? "webgl2" : "webgl", {preserveDrawingBuffer: i === 0})
+            : canvas.getContext(mode, {willReadFrequently: false});
         if (!ctx) return "no context";
+        if (webgl) {
+            canvas.addEventListener("webglcontextlost", () => errors.push("lost WebGL context"));
+            const attrs = ctx.getContextAttributes();
+            if (!attrs.antialias || !attrs.depth || attrs.preserveDrawingBuffer !== (i === 0))
+                return "missing WebGL attachments";
+        }
         if (device) {
             ctx.configure({device, format, alphaMode: "opaque",
                 usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
@@ -92,17 +102,31 @@ async function drawGPU(readback) {
 function verify2d() {
     contexts.forEach((ctx, i) => verify(i, ctx.getImageData(0, 0, 1, 1).data));
 }
+function drawGL(gl, i) {
+    const [r, g, b] = color(i);
+    gl.clearColor(r / 255, g / 255, b / 255, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+}
+function verifyGL(gl, i) {
+    const data = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    verify(i, data);
+    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) errors.push(["GL error", i]);
+}
 async function animate(steps) {
-    if (sample && !device) verify2d();
+    if (sample && webgl) verifyGL(contexts[0], 0);
+    else if (sample && !device) verify2d();
     const start = performance.now(), frames = [];
     for (let i = 0; i < steps; i++) {
         await nextFrame();
         frames.push(performance.now());
         sample++;
         if (device) await drawGPU(i + 1 === steps);
+        else if (webgl) contexts.forEach(drawGL);
         else contexts.forEach(draw2d);
     }
-    if (!device) verify2d();
+    if (webgl) contexts.forEach(verifyGL);
+    else if (!device) verify2d();
     await nextFrame();
     await nextFrame();
     return {start: frames[1] - start, frames, errors, sample,
@@ -130,6 +154,9 @@ class CanvasPools(Measurements):
 
     def test_webgpu(self):
         self.measure_graphs("webgpu")
+
+    def test_webgl(self):
+        self.measure_graphs("webgl")
 
     def measure_graphs(self, mode):
         with contextlib.ExitStack() as stack:
