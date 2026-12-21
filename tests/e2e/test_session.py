@@ -118,6 +118,12 @@ class EmptyLaunchTest(unittest.TestCase):
         })["histograms"], timeout=15, interval=.25, message="startup to finish on native Start")
         self.assertEqual(completed["count"], 1)
         self.assertNotEqual(completed["sum"], 0, "startup hit the failsafe timeout")
+        # Native Start has no renderer paint to time. The first-page profiler
+        # must also release its startup reference before the first navigation.
+        reason = "Startup.FirstWebContents.FinishReason"
+        finish, = (h for h in browser.cdp.call("Browser.getHistograms", {"query": reason})["histograms"]
+                   if h["name"] == reason)
+        self.assertEqual((finish["count"], finish["sum"]), (1, 6))  # kAbandonNoInitiallyVisibleContent
         tab, = browser.snapshot()["tabs"]
         self.assertEqual((tab["id"], tab["start"], tab["url"]), (start["id"], True, "about:blank"))
         url = browser.open("/doc?after-idle", "first.test")

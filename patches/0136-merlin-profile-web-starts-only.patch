@@ -1,0 +1,48 @@
+diff --git a/chrome/browser/metrics/BUILD.gn b/chrome/browser/metrics/BUILD.gn
+--- a/chrome/browser/metrics/BUILD.gn
++++ b/chrome/browser/metrics/BUILD.gn
+@@ -495,6 +495,7 @@
+       "task_info_metrics_provider_mac.cc",
+     ]
+     deps += [
++      "//chrome/browser/ui/modal_browser:shell_headers",
+       "//chrome/browser/updater",
+       "//chrome/updater:public_sources",
+     ]
+diff --git a/chrome/browser/metrics/first_web_contents_profiler.cc b/chrome/browser/metrics/first_web_contents_profiler.cc
+--- a/chrome/browser/metrics/first_web_contents_profiler.cc
++++ b/chrome/browser/metrics/first_web_contents_profiler.cc
+@@ -13,6 +13,7 @@
+ #include "base/location.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/time/time.h"
++#include "build/build_config.h"
+ #include "chrome/browser/after_startup_task_utils.h"
+ #include "chrome/browser/metrics/first_web_contents_profiler_base.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -26,6 +27,10 @@
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/web_contents.h"
+ #include "pdf/buildflags.h"
++
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
++#endif
+
+ namespace metrics {
+ namespace {
+@@ -179,6 +184,14 @@
+           visible_contents =
+               FirstWebContentsProfilerBase::GetVisibleContents(browser);
+         }
++#if BUILDFLAG(IS_MAC)
++        // The shell paints native Start. Waiting for a first renderer paint
++        // here would keep a second startup reference until the first URL,
++        // even after StartupObserver's no-visible-page grace period elapsed.
++        if (modal_browser::IsIdleShellStartTab(visible_contents)) {
++          visible_contents = nullptr;
++        }
++#endif
+         if (visible_contents) {
+           return false;  // stop iterating
+         }
