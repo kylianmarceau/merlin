@@ -132,6 +132,7 @@ scripts/run_e2e_tests.sh probe_list_refresh
 scripts/run_e2e_tests.sh probe_sources probe_sites probe_fonts
 scripts/run_e2e_tests.sh probe_control_t
 scripts/run_e2e_tests.sh probe_strip_scroll
+scripts/run_e2e_tests.sh probe_canvas_pools
 scripts/run_e2e_tests.sh probe_closed_tabs
 scripts/run_e2e_tests.sh probe_browserbench
 scripts/run_e2e_tests.sh probe_desktop_memory
@@ -151,6 +152,12 @@ the 480-tab layouts. It checks which tabs respond to a pointer at both
 ends of the strip or sidebar and verifies selection and order after the
 scrolls. Compare process CPU time per sweep. Input delivery is paced by
 the harness and does not measure the display's maximum frame rate.
+
+`probe_canvas_pools` animates four 1280 × 720 canvases in the foreground
+and pauses for 11 seconds, three times each for 2D and WebGPU. It checks
+a pixel from each canvas and compares screenshots across each pause.
+The resume interval ends at the second animation callback, after the
+first new draw. A missing WebGPU adapter skips just the WebGPU case.
 
 `probe_external` launches the same test app four times with fresh profiles
 and a single local URL on its command line. It times the request and load
@@ -229,6 +236,10 @@ rate. The accompanying process-tree samples are spaced one second apart
 for Speedometer and six seconds apart for JetStream and MotionMark.
 They exclude the last interval when the suite may already have finished
 and can miss short peaks. Only the six-second score poll runs page JS.
+CPU time, CPU energy estimates and wakeups cover the interval between
+the first and last retained samples. Check the duration and process
+changes before comparing these values. They exclude the beginning and
+end of the run and do not measure total device energy.
 
 With depot_tools on `PATH`, the desktop memory probe runs Chromium's
 `memory.desktop` benchmark through Telemetry. It uses six local rendering

@@ -106,6 +106,7 @@ class BrowserBench(Measurements):
                 evaluate("benchmarkController.startBenchmark(); true")
             start = time.monotonic()
             footprints = []
+            first_active = last_active = None
             # A six-second interval yielded only two samples on Speedometer.
             # Read the kernel ledgers between polls without waking page JS.
             # Keep only intervals for which the score was still pending.
@@ -115,7 +116,10 @@ class BrowserBench(Measurements):
                 batch = []
                 for elapsed in range(period, 7, period):
                     time.sleep(max(0, interval + elapsed - time.monotonic()))
-                    sample = self.sample(root_pid)["processes"]
+                    reading = self.sample(root_pid)
+                    if first_active is None:
+                        first_active = reading
+                    sample = reading["processes"]
                     self.assertTrue(any(p["pid"] == root_pid for p in sample))
                     batch.append(round(sum(p["footprint"] for p in sample) / 2**20, 2))
                 score = evaluate(f"document.querySelector('{selector}')?.textContent.trim() || ''")
@@ -131,11 +135,18 @@ class BrowserBench(Measurements):
                     self.assertGreater(value, 0)
                     self.assertEqual(evaluate("[innerWidth,innerHeight,devicePixelRatio,document.visibilityState]"),
                                      settings[1:], "viewport changed during measurement")
+                    if last_active is not None and first_active is not last_active:
+                        # Reuse the footprint samples without making a single
+                        # extra call to DevTools or the macOS process meter.
+                        # Exclude the last interval, which can include idle time.
+                        stage = suite.split()[0].lower() + "-active"
+                        self.resources(stage, first_active, last_active)
                     report(suite=suite, score=value, detail=detail, cadence=cadence or None, environment=settings,
                            sample_seconds=period, sampled_mib=footprints,
                            median_mib=statistics.median(footprints) if footprints else None,
                            high_mib=max(footprints, default=None), after_mib=self.memory(2))
                     return
+                last_active = reading
                 footprints.extend(batch)
                 error = evaluate("document.querySelector('#status.error')?.textContent")
                 self.assertFalse(error, error)
