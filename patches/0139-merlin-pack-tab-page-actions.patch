@@ -1,0 +1,249 @@
+diff --git a/chrome/browser/ui/page_action/page_action_controller.cc b/chrome/browser/ui/page_action/page_action_controller.cc
+--- a/chrome/browser/ui/page_action/page_action_controller.cc
++++ b/chrome/browser/ui/page_action/page_action_controller.cc
+@@ -131,14 +131,17 @@
+           &PageActionControllerImpl::GetVisibleEphemeralPageActionsCount,
+           base::Unretained(this)));
+
++  page_actions_.reserve(action_ids.size());
+   for (actions::ActionId id : action_ids) {
+     const PageActionProperties& properties =
+         properties_provider.GetProperties(id);
+-    Register(id, tab_interface.IsActivated(), properties.is_ephemeral,
+-             properties.exempt_from_omnibox_suppression);
+-    default_priorities_[id] = properties.priority;
+-
+-    metrics_recorder_->Observe(FindPageActionModel(id), properties);
++    auto model = CreateModel(id, properties.is_ephemeral);
++    model->SetTabActive(PageActionPassKey(), tab_interface.IsActivated());
++    model->SetExemptFromOmniboxSuppression(
++        PageActionPassKey(), properties.exempt_from_omnibox_suppression);
++    auto entry = page_actions_.emplace(
++        id, ActionState{std::move(model), properties.priority});
++    metrics_recorder_->Observe(*entry.first->second.model, properties);
+   }
+   if (pinned_actions_observation_.GetSource()) {
+     PinnedActionsModelChanged();
+@@ -147,21 +150,6 @@
+
+ PageActionControllerImpl::~PageActionControllerImpl() {
+   on_will_destroy_callback_list_.Notify(*this);
+-}
+-
+-void PageActionControllerImpl::Register(
+-    actions::ActionId action_id,
+-    bool is_tab_active,
+-    bool is_ephemeral,
+-    bool is_exempt_from_omnibox_suppression) {
+-  std::unique_ptr<PageActionModelInterface> model =
+-      CreateModel(action_id, is_ephemeral);
+-  model->SetTabActive(PageActionPassKey(), is_tab_active);
+-  model->SetExemptFromOmniboxSuppression(PageActionPassKey(),
+-                                         is_exempt_from_omnibox_suppression);
+-  page_actions_.emplace(action_id, std::move(model));
+-  // Initialize counter to 0
+-  activity_counters_[action_id] = 0;
+ }
+
+ void PageActionControllerImpl::Show(actions::ActionId action_id) {
+@@ -181,12 +169,13 @@
+ void PageActionControllerImpl::ShowSuggestionChip(
+     actions::ActionId action_id,
+     const SuggestionChipConfig& config) {
+-  if (config.priority == PageActionPriorityCategory::kUnknown &&
+-      default_priorities_.contains(action_id)) {
++  if (auto it = page_actions_.find(action_id);
++      config.priority == PageActionPriorityCategory::kUnknown &&
++      it != page_actions_.end()) {
+     // If the config does not specify the priority level, we fall back to the
+     // default one.
+     SuggestionChipConfig new_config = config;
+-    new_config.priority = default_priorities_[action_id];
++    new_config.priority = it->second.priority;
+     chip_selector_->RequestChipShow(action_id, new_config);
+   } else {
+     chip_selector_->RequestChipShow(action_id, config);
+@@ -220,12 +209,13 @@
+     ShowSuggestionChip(action_id, {.priority = config.priority});
+     return;
+   }
+-  if (config.priority == PageActionPriorityCategory::kUnknown &&
+-      default_priorities_.contains(action_id)) {
++  if (auto it = page_actions_.find(action_id);
++      config.priority == PageActionPriorityCategory::kUnknown &&
++      it != page_actions_.end()) {
+     // If the config does not specify the priority level, we fall back to the
+     // default one.
+     AnchoredMessageConfig new_config = config;
+-    new_config.priority = default_priorities_[action_id];
++    new_config.priority = it->second.priority;
+     chip_selector_->RequestAnchoredMessageShow(action_id, new_config);
+   } else {
+     chip_selector_->RequestAnchoredMessageShow(action_id, config);
+@@ -305,8 +295,8 @@
+
+ bool PageActionControllerImpl::IsAnyPageActionBubbleShowing() const {
+   return std::ranges::any_of(page_actions_, [](const auto& pair) {
+-    return pair.second->GetActionItemIsShowingBubble() ||
+-           pair.second->GetActionActive();
++    return pair.second.model->GetActionItemIsShowingBubble() ||
++           pair.second.model->GetActionActive();
+   });
+ }
+
+@@ -329,10 +319,10 @@
+
+ ScopedPageActionActivity PageActionControllerImpl::AddActivity(
+     actions::ActionId action_id) {
+-  auto& counter = activity_counters_[action_id];
+-  const bool was_active = (counter > 0);
+-  ++counter;
+-  FindPageActionModel(action_id).SetActionActive(PageActionPassKey(), true);
++  auto& action = page_actions_.at(action_id);
++  const bool was_active = action.activity_count > 0;
++  ++action.activity_count;
++  action.model->SetActionActive(PageActionPassKey(), true);
+   if (!was_active) {
+     OnPageActionAnchoredUiShown();
+   }
+@@ -346,12 +336,10 @@
+
+ void PageActionControllerImpl::DecrementActivityCounter(
+     actions::ActionId action_id) {
+-  auto it = activity_counters_.find(action_id);
+-  CHECK(it != activity_counters_.end());
+-  --it->second;
+-  CHECK_GE(it->second, 0);
+-  if (it->second == 0) {
+-    FindPageActionModel(action_id).SetActionActive(PageActionPassKey(), false);
++  auto& action = page_actions_.at(action_id);
++  CHECK_GT(action.activity_count, 0);
++  if (--action.activity_count == 0) {
++    action.model->SetActionActive(PageActionPassKey(), false);
+   }
+ }
+
+@@ -379,8 +367,8 @@
+ }
+
+ void PageActionControllerImpl::SetModelsTabActive(bool is_active) {
+-  for (auto& [id, model] : page_actions_) {
+-    model->SetTabActive(PageActionPassKey(), is_active);
++  for (auto& [id, action] : page_actions_) {
++    action.model->SetTabActive(PageActionPassKey(), is_active);
+   }
+ }
+
+@@ -555,9 +543,9 @@
+
+ void PageActionControllerImpl::SetShouldHidePageActions(
+     bool should_hide_page_actions) {
+-  for (auto& [id, model] : page_actions_) {
+-    model->SetIsSuppressedByOmnibox(PageActionPassKey(),
+-                                    should_hide_page_actions);
++  for (auto& [id, action] : page_actions_) {
++    action.model->SetIsSuppressedByOmnibox(PageActionPassKey(),
++                                           should_hide_page_actions);
+   }
+   chip_selector_->ReevaluateAfterSuppressionChange();
+ }
+@@ -570,18 +558,15 @@
+   PinnedToolbarActionsModel* pinned_actions_model =
+       pinned_actions_observation_.GetSource();
+   CHECK(pinned_actions_model);
+-  for (auto& [id, model] : page_actions_) {
++  for (auto& [id, action] : page_actions_) {
+     const bool is_pinned = pinned_actions_model->Contains(id);
+-    model->SetHasPinnedIcon(PageActionPassKey(), is_pinned);
++    action.model->SetHasPinnedIcon(PageActionPassKey(), is_pinned);
+   }
+ }
+
+ PageActionModelInterface& PageActionControllerImpl::FindPageActionModel(
+     actions::ActionId action_id) const {
+-  auto id_to_model = page_actions_.find(action_id);
+-  CHECK(id_to_model != page_actions_.end());
+-  CHECK(id_to_model->second.get());
+-  return *id_to_model->second.get();
++  return *page_actions_.at(action_id).model;
+ }
+
+ std::unique_ptr<PageActionModelInterface> PageActionControllerImpl::CreateModel(
+@@ -645,8 +630,8 @@
+
+ int PageActionControllerImpl::GetVisibleEphemeralPageActionsCount() const {
+   int visible_ephemeral_page_actions_count = 0;
+-  for (auto& [id, model] : page_actions_) {
+-    if (model->GetVisible() && model->IsEphemeral()) {
++  for (auto& [id, action] : page_actions_) {
++    if (action.model->GetVisible() && action.model->IsEphemeral()) {
+       ++visible_ephemeral_page_actions_count;
+     }
+   }
+diff --git a/chrome/browser/ui/page_action/page_action_controller.h b/chrome/browser/ui/page_action/page_action_controller.h
+--- a/chrome/browser/ui/page_action/page_action_controller.h
++++ b/chrome/browser/ui/page_action/page_action_controller.h
+@@ -5,7 +5,6 @@
+ #ifndef CHROME_BROWSER_UI_PAGE_ACTION_PAGE_ACTION_CONTROLLER_H_
+ #define CHROME_BROWSER_UI_PAGE_ACTION_PAGE_ACTION_CONTROLLER_H_
+
+-#include <map>
+ #include <memory>
+ #include <optional>
+ #include <ostream>
+@@ -14,6 +13,7 @@
+ #include <vector>
+
+ #include "base/callback_list.h"
++#include "base/containers/flat_map.h"
+ #include "base/functional/callback_forward.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -486,19 +486,16 @@
+   void OnActionsChanged() override;
+
+  private:
+-  using PageActionModelsMap =
+-      std::map<actions::ActionId, std::unique_ptr<PageActionModelInterface>>;
++  struct ActionState {
++    std::unique_ptr<PageActionModelInterface> model;
++    PageActionPriorityCategory priority;
++    int activity_count = 0;
++  };
+
+   bool IsPageActionSuppressedByOmnibox(actions::ActionId page_action_id);
+
+   // Called by ScopedPageActionActivity when it's destroyed.
+   void DecrementActivityCounter(actions::ActionId action_id) override;
+-
+-  // Creates a page action model for the given id, and initializes it's values.
+-  void Register(actions::ActionId action_id,
+-                bool is_tab_active,
+-                bool is_ephemeral,
+-                bool is_exempt_from_omnibox_suppression);
+
+   // Triggered when `page_action_view` chip state visibility has changed and
+   // completed animation to the new state.
+@@ -554,10 +551,9 @@
+   const raw_ptr<PageActionMetricsRecorderFactory>
+       page_action_metrics_recorder_factory_ = nullptr;
+
+-  PageActionModelsMap page_actions_;
+-
+-  // Tracks the number of active scopes for each action.
+-  std::map<actions::ActionId, int> activity_counters_;
++  // Registered once at construction. Keep lookup data together and the
++  // observed models at stable addresses independent of the container.
++  base::flat_map<actions::ActionId, ActionState> page_actions_;
+
+   // Metrics recorder.
+   // Handles logging UMA metrics for all actions in this tab.
+@@ -577,8 +573,7 @@
+   int anchored_message_timeout_pause_count_ = 0;
+   bool anchored_message_has_timeout_ = false;
+   std::optional<actions::ActionId> active_anchored_message_;
+-  std::map<actions::ActionId, PageActionPriorityCategory> default_priorities_;
+
+   ui::ScopedUnownedUserData<PageActionController> scoped_unowned_user_data_;
+
+   base::WeakPtrFactory<PageActionControllerImpl> weak_factory_{this};
