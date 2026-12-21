@@ -3,6 +3,8 @@
 //! black mark) is drawn in the ink colour on the dark shell, and an
 //! all-white one on the light shell, so neither vanishes.
 
+use base64::engine::general_purpose::{GeneralPurpose, PAD_INDIFFERENT};
+use base64::{Engine as _, alphabet};
 use merlin_protocol::Tab;
 
 use crate::format::is_start_url;
@@ -15,34 +17,26 @@ pub const TONE_SIDE: u32 = 16;
 pub fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
     let rest = url.strip_prefix("data:")?;
     let (header, body) = rest.split_once(',')?;
-    header.ends_with(";base64").then(|| base64(body)).flatten()
-}
-
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let value = |c: u8| -> Option<u32> {
-        Some(match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            _ => return None,
-        } as u32)
-    };
-    let digits: Vec<u8> = text.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=').collect();
-    let mut out = Vec::with_capacity(digits.len() * 3 / 4);
-    for chunk in digits.chunks(4) {
-        if chunk.len() == 1 {
-            return None;
-        }
-        let mut bits = 0u32;
-        for (i, c) in chunk.iter().enumerate() {
-            bits |= value(*c)? << (18 - 6 * i);
-        }
-        let bytes = bits.to_be_bytes();
-        out.extend_from_slice(&bytes[1..chunk.len()]);
+    if !header.ends_with(";base64") {
+        return None;
     }
-    Some(out)
+    // Chromium's PNGs and JPEGs decode straight into the result buffer.
+    // Only nonstandard forms need a temporary copy for normalization.
+    const DECODER: GeneralPurpose =
+        GeneralPurpose::new(&alphabet::STANDARD, PAD_INDIFFERENT.with_decode_allow_trailing_bits(true));
+    if let Ok(bytes) = DECODER.decode(body) {
+        return Some(bytes);
+    }
+    let digits: Vec<u8> = body
+        .bytes()
+        .filter(|c| !c.is_ascii_whitespace() && *c != b'=')
+        .map(|c| match c {
+            b'-' => b'+',
+            b'_' => b'/',
+            _ => c,
+        })
+        .collect();
+    DECODER.decode(digits).ok()
 }
 
 /// What one colour an icon is, from its pixels as straight (not
@@ -121,6 +115,10 @@ mod tests {
     fn data_urls_decode() {
         assert_eq!(data_url_bytes("data:image/png;base64,aGVsbG8="), Some(b"hello".to_vec()));
         assert_eq!(data_url_bytes("data:image/png;base64,aGk"), Some(b"hi".to_vec()));
+        assert_eq!(data_url_bytes("data:image/jpeg;base64,\n -/\t_+ "), Some(vec![251, 255, 254]));
+        assert_eq!(data_url_bytes("data:image/png;base64,YQ==="), Some(b"a".to_vec()));
+        assert_eq!(data_url_bytes("data:image/png;base64,YR"), Some(b"a".to_vec()));
+        assert_eq!(data_url_bytes("data:image/png;base64,QQQQB"), None);
         assert_eq!(data_url_bytes("data:text/plain,hello"), None);
         assert_eq!(data_url_bytes("https://a.test/x.png"), None);
         assert_eq!(data_url_bytes("data:image/png;base64,a$=="), None);
