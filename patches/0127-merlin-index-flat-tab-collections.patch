@@ -1,0 +1,274 @@
+diff --git a/components/tabs/impl/tab_collection.cc b/components/tabs/impl/tab_collection.cc
+--- a/components/tabs/impl/tab_collection.cc
++++ b/components/tabs/impl/tab_collection.cc
+@@ -4,6 +4,7 @@
+
+ #include "components/tabs/public/tab_collection.h"
+
++#include <algorithm>
+ #include <memory>
+ #include <optional>
+ #include <set>
+@@ -34,7 +35,6 @@
+   // corresponds to an iterator to the current tab.
+   cur_ = tab;
+
+-  std::vector<Frame> tmp_stack;
+   ChildPtr last_child_ptr{tab};
+   const TabCollection* current_parent = tab->GetParentCollection();
+
+@@ -72,13 +72,13 @@
+     CHECK(it != frame_children.cend());
+
+     // The index should point to the item *after* the one we just found.
+-    tmp_stack.emplace_back(current_parent, found_index + 1);
++    stack_.push_back({current_parent, found_index + 1});
+
+     last_child_ptr = const_cast<TabCollection*>(current_parent);
+     current_parent = current_parent->GetParentCollection();
+   } while (current_parent != nullptr);
+
+-  stack_ = {tmp_stack.rbegin(), tmp_stack.rend()};
++  std::ranges::reverse(stack_);
+   // Store the root collection (the topmost frame in stack_) so that
+   // bidirectional operations like decrementing end() back to the last tab can
+   // find the root tree.
+@@ -96,7 +96,6 @@
+                                         bool is_end)
+     : cur_(nullptr), root_(root) {
+   if (!is_end && root) {
+-    stack_.reserve(10);
+     stack_.push_back({root, 0});
+     Next();
+   }
+@@ -225,6 +224,9 @@
+
+ std::optional<size_t> TabCollection::GetIndexOfTabRecursive(
+     const TabInterface* tab) const {
++  if (!impl_->HasChildCollections()) {
++    return impl_->GetIndexOfTab(tab);
++  }
+   CHECK(tab);
+   size_t current_index = 0;
+
+@@ -258,6 +260,12 @@
+ }
+
+ TabInterface* TabCollection::GetTabAtIndexRecursive(size_t index) const {
++  // In a strip with no groups or splits, the pinned and unpinned collections
++  // store only tabs. A recursive index there is already a vector index.
++  if (!impl_->HasChildCollections()) {
++    return impl_->GetTabAtIndex(index);
++  }
++
+   size_t curr_index = 0;
+
+   for (auto& child : impl_->GetChildren()) {
+@@ -316,6 +324,9 @@
+
+ size_t TabCollection::ToDirectIndex(size_t index) {
+   CHECK(index <= TabCountRecursive());
++  if (!impl_->HasChildCollections()) {
++    return index;
++  }
+
+   size_t curr_index = 0;
+   size_t direct_child_index = 0;
+diff --git a/components/tabs/impl/tab_collection_storage.cc b/components/tabs/impl/tab_collection_storage.cc
+--- a/components/tabs/impl/tab_collection_storage.cc
++++ b/components/tabs/impl/tab_collection_storage.cc
+@@ -63,19 +63,12 @@
+ }
+
+ ScopedTab TabCollectionStorage::RemoveTab(TabInterface* tab) {
+-  CHECK(tab);
+-  for (size_t i = 0; i < children_.size(); ++i) {
+-    if (std::holds_alternative<ScopedTab>(children_[i])) {
+-      ScopedTab& stored_tab = std::get<ScopedTab>(children_[i]);
+-      if (stored_tab.get() == tab) {
+-        auto removed_tab = std::move(stored_tab);
+-        children_.erase(children_.begin() + i);
+-        owning_collection_->OnTabRemovedFromTree();
+-        return removed_tab;
+-      }
+-    }
+-  }
+-  NOTREACHED();
++  const auto index = GetIndexOfTab(tab);
++  CHECK(index);
++  auto removed_tab = std::move(std::get<ScopedTab>(children_[*index]));
++  children_.erase(children_.begin() + *index);
++  owning_collection_->OnTabRemovedFromTree();
++  return removed_tab;
+ }
+
+ TabCollection* TabCollectionStorage::AddCollection(
+@@ -86,6 +79,7 @@
+
+   TabCollection* collection_ptr = collection.get();
+   children_.insert(children_.begin() + index, std::move(collection));
++  ++child_collections_;
+   owning_collection_->OnCollectionAddedToTree(collection_ptr);
+   return collection_ptr;
+ }
+@@ -110,6 +104,8 @@
+       if (stored_tab_collection.get() == collection) {
+         auto removed_tab_collection = std::move(stored_tab_collection);
+         children_.erase(children_.begin() + i);
++        CHECK(child_collections_);
++        --child_collections_;
+         owning_collection_->OnCollectionRemovedFromTree(
+             removed_tab_collection.get());
+         return removed_tab_collection;
+@@ -122,13 +118,30 @@
+ std::optional<size_t> TabCollectionStorage::GetIndexOfTab(
+     const TabInterface* const tab) const {
+   CHECK(tab);
+-  const auto it = std::find_if(
+-      children_.begin(), children_.end(), [tab](const auto& child) {
+-        return std::holds_alternative<ScopedTab>(child) &&
+-               std::get<ScopedTab>(child).get() == tab;
+-      });
+-  return it == children_.end() ? std::nullopt
+-                               : std::optional<size_t>(it - children_.begin());
++  const auto matches = [tab](const auto& child) {
++    return std::holds_alternative<ScopedTab>(child) &&
++           std::get<ScopedTab>(child).get() == tab;
++  };
++  // Observers commonly ask about the selected tab several times, or step
++  // through the strip in order. Never retain a tab pointer across edits.
++  const size_t last = last_tab_index_;
++  if (last < children_.size() && matches(children_[last])) {
++    return last;
++  }
++  if (last + 1 < children_.size() && matches(children_[last + 1])) {
++    last_tab_index_ = last + 1;
++    return last_tab_index_;
++  }
++  if (last && last <= children_.size() && matches(children_[last - 1])) {
++    last_tab_index_ = last - 1;
++    return last_tab_index_;
++  }
++  const auto it = std::find_if(children_.begin(), children_.end(), matches);
++  if (it == children_.end()) {
++    return std::nullopt;
++  }
++  last_tab_index_ = it - children_.begin();
++  return last_tab_index_;
+ }
+
+ std::optional<size_t> TabCollectionStorage::GetIndexOfCollection(
+diff --git a/components/tabs/public/tab_collection.h b/components/tabs/public/tab_collection.h
+--- a/components/tabs/public/tab_collection.h
++++ b/components/tabs/public/tab_collection.h
+@@ -24,6 +24,7 @@
+ #include "components/tabs/public/supports_handles.h"
+ #include "components/tabs/public/tab_collection_storage.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "third_party/abseil-cpp/absl/container/inlined_vector.h"
+
+ namespace tabs_api {
+ class MojoTreeBuilder;
+@@ -113,9 +114,9 @@
+     // A stack used to maintain the traversal state for inorder traversal
+     // of tabs within the TabCollection hierarchy. Each Frame on the stack
+     // is a TabCollection in the current path of traversal, along
+-    // with the index of the next child to be visited. This is implemented as a
+-    // vector to take advantage of reserving memory for performance reasons.
+-    std::vector<Frame> stack_;
++    // with the index of the next child to be visited. The strip, pinned or
++    // unpinned collection, group and split fit inline. Deeper trees can grow.
++    absl::InlinedVector<Frame, 4> stack_;
+
+     // Points to the currently accessed tab during iteration.
+     raw_ptr<tabs::TabInterface> cur_;
+diff --git a/components/tabs/public/tab_collection_storage.h b/components/tabs/public/tab_collection_storage.h
+--- a/components/tabs/public/tab_collection_storage.h
++++ b/components/tabs/public/tab_collection_storage.h
+@@ -90,6 +90,10 @@
+   // `children_`.
+   size_t GetChildrenCount() const;
+
++  // Empty and single-tab collections are still indirect children. Comparing
++  // the recursive tab count to the child count cannot identify a flat list.
++  bool HasChildCollections() const { return child_collections_ != 0; }
++
+   // Returns read only version of `children_` for clients to query
+   // information about the individual elements.
+   const ChildrenVector& GetChildren() const { return children_; }
+@@ -99,6 +103,10 @@
+   // either a `TabInterface`or a `TabCollection` and has ownership of the
+   // elements.
+   ChildrenVector children_;
++  size_t child_collections_ = 0;
++  // UI-thread lookup locality. This offset may go stale on any edit. Always
++  // check both the bounds and the child at that offset before using it.
++  mutable size_t last_tab_index_ = 0;
+
+   // The collection that owns this TabCollectionStorage.
+   const raw_ref<TabCollection> owning_collection_;
+diff --git a/components/tabs/public/tab_collection_storage_unittest.cc b/components/tabs/public/tab_collection_storage_unittest.cc
+--- a/components/tabs/public/tab_collection_storage_unittest.cc
++++ b/components/tabs/public/tab_collection_storage_unittest.cc
+@@ -213,6 +213,61 @@
+   EXPECT_DEATH_IF_SUPPORTED(collection_storage->MoveTab(nullptr, 10ul), "");
+ }
+
++TEST_F(TabCollectionStorageTest, LookupOffsetIsRecheckedAfterEdits) {
++  UnpinnedTabCollection owner;
++  auto* storage = owner.GetTabCollectionStorageForTesting();
++  auto* first = storage->AddTab(CreateMockTab(), 0);
++  auto* second = storage->AddTab(CreateMockTab(), 1);
++  auto* last = storage->AddTab(CreateMockTab(), 2);
++  EXPECT_EQ(2u, owner.GetIndexOfTabRecursive(last));
++  storage->MoveTab(last, 0);
++  EXPECT_EQ(0u, owner.GetIndexOfTabRecursive(last));
++  EXPECT_EQ(1u, owner.GetIndexOfTabRecursive(first));
++  auto removed = storage->RemoveTab(second);
++  EXPECT_FALSE(owner.GetIndexOfTabRecursive(removed.get()));
++  EXPECT_EQ(1u, owner.GetIndexOfTabRecursive(first));
++  auto* empty =
++      storage->AddCollection(std::make_unique<UnpinnedTabCollection>(), 1);
++  EXPECT_EQ(2u, storage->GetIndexOfTab(first));
++  EXPECT_EQ(1u, owner.GetIndexOfTabRecursive(first));
++  auto nested = storage->RemoveCollection(empty);
++  auto other = storage->RemoveTab(first);
++  EXPECT_FALSE(storage->GetIndexOfTab(other.get()));
++  EXPECT_EQ(0u, owner.GetIndexOfTabRecursive(last));
++}
++
++TEST_F(TabCollectionStorageTest, FlatAfterLastCollectionLeaves) {
++  UnpinnedTabCollection owner;
++  auto* storage = owner.GetTabCollectionStorageForTesting();
++  EXPECT_FALSE(storage->HasChildCollections());
++  auto* first = storage->AddTab(CreateMockTab(), 0);
++  auto* last = storage->AddTab(CreateMockTab(), 1);
++  EXPECT_EQ(last, owner.GetTabAtIndexRecursive(1));
++  EXPECT_EQ(2u, owner.ToDirectIndex(2));
++  EXPECT_FALSE(storage->HasChildCollections());
++
++  auto children = std::make_unique<UnpinnedTabCollection>();
++  auto* inner = children->GetTabCollectionStorageForTesting();
++  auto* left = inner->AddTab(CreateMockTab(), 0);
++  auto* right = inner->AddTab(CreateMockTab(), 1);
++  auto* empty =
++      storage->AddCollection(std::make_unique<UnpinnedTabCollection>(), 1);
++  auto* pair = storage->AddCollection(std::move(children), 2);
++  ASSERT_EQ(owner.ChildCount(), owner.TabCountRecursive());
++  EXPECT_TRUE(storage->HasChildCollections());
++  EXPECT_EQ(left, owner.GetTabAtIndexRecursive(1));
++  EXPECT_EQ(right, owner.GetTabAtIndexRecursive(2));
++  EXPECT_EQ(3u, owner.ToDirectIndex(3));
++  storage->MoveCollection(empty, 0);
++  auto removed = storage->RemoveCollection(pair);
++  EXPECT_TRUE(storage->HasChildCollections());
++  EXPECT_EQ(first, owner.GetTabAtIndexRecursive(0));
++  auto remaining = storage->RemoveCollection(empty);
++  EXPECT_FALSE(storage->HasChildCollections());
++  EXPECT_EQ(last, owner.GetTabAtIndexRecursive(1));
++  EXPECT_EQ(1u, owner.ToDirectIndex(1));
++}
++
+ TEST_F(TabCollectionStorageTest, AddMixedTabAndCollectionOperation) {
+   auto tab_collection_one = std::make_unique<UnpinnedTabCollection>();
+   auto tab_collection_two = std::make_unique<UnpinnedTabCollection>();
