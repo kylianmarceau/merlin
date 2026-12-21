@@ -1,0 +1,72 @@
+diff --git a/chrome/browser/ui/page_action/page_action_metrics_recorder_unittest.cc b/chrome/browser/ui/page_action/page_action_metrics_recorder_unittest.cc
+--- a/chrome/browser/ui/page_action/page_action_metrics_recorder_unittest.cc
++++ b/chrome/browser/ui/page_action/page_action_metrics_recorder_unittest.cc
+@@ -5,7 +5,9 @@
+ #include "chrome/browser/ui/page_action/page_action_metrics_recorder.h"
+
+ #include <memory>
+-
++#include <utility>
++
++#include "base/functional/bind.h"
+ #include "base/strings/strcat.h"
+ #include "base/test/metrics/histogram_tester.h"
+ #include "chrome/browser/ui/page_action/page_action_controller.h"
+@@ -16,10 +18,15 @@
+ #include "chrome/browser/ui/page_action/test_support/fake_tab_interface.h"
+ #include "chrome/browser/ui/page_action/test_support/mock_page_action_model.h"
+ #include "chrome/test/base/testing_profile.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents_observer.h"
+ #include "content/public/test/browser_task_environment.h"
+ #include "content/public/test/test_renderer_host.h"
+ #include "content/public/test/web_contents_tester.h"
++#include "mojo/public/cpp/bindings/scoped_interface_endpoint_handle.h"
+ #include "testing/gtest/include/gtest/gtest.h"
++#include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+ #include "url/gurl.h"
+
+ namespace page_actions {
+@@ -47,7 +54,8 @@
+ using ::testing::_;
+ using ::testing::Return;
+
+-class PageActionMetricsRecorderTest : public testing::Test {
++class PageActionMetricsRecorderTest : public testing::Test,
++                                      public content::WebContentsObserver {
+  protected:
+   PageActionMetricsRecorderTest() : tab_(&profile_) {}
+
+@@ -56,6 +64,7 @@
+   }
+
+   void SetUp() override {
++    Observe(tab_.GetContents());
+     ON_CALL(mock_model_, GetActionId()).WillByDefault(Return(0));
+     // By default, let the page action be "not visible". Tests can override.
+     ON_CALL(mock_model_, GetVisible()).WillByDefault(Return(false));
+@@ -66,6 +75,23 @@
+     ON_CALL(mock_model_2_, GetActionId()).WillByDefault(Return(1));
+     ON_CALL(mock_model_2_, GetVisible()).WillByDefault(Return(false));
+     ON_CALL(mock_model_2_, IsEphemeral()).WillByDefault(Return(true));
++  }
++
++  void ReadyToCommitNavigation(content::NavigationHandle* navigation) override {
++    // FakeTabInterface has no renderer channel. The macOS run loop can
++    // deliver the resulting disconnect while NavigationSimulator is still
++    // waiting to commit. Keep the simulated client's endpoint alive on the
++    // destination frame until the test commits or replaces the navigation.
++    navigation->GetRenderFrameHost()
++        ->GetRemoteAssociatedInterfaces()
++        ->OverrideBinderForTesting(
++            "content.mojom.NavigationClient",
++            base::BindRepeating(
++                [](mojo::ScopedInterfaceEndpointHandle& client,
++                   mojo::ScopedInterfaceEndpointHandle receiver) {
++                  client = std::move(receiver);
++                },
++                base::OwnedRef(mojo::ScopedInterfaceEndpointHandle())));
+   }
+
+   void CreateRecorder() {
