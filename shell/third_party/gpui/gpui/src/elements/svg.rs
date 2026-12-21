@@ -17,7 +17,7 @@ use gpui_util::ResultExt;
 
 /// An SVG element.
 pub struct Svg {
-    interactivity: Interactivity,
+    interactivity: Box<Interactivity>,
     transformation: Option<TimedTransformation>,
     path: Option<SharedString>,
     external_path: Option<SharedString>,
@@ -29,7 +29,7 @@ pub struct Svg {
 #[track_caller]
 pub fn svg() -> Svg {
     Svg {
-        interactivity: Interactivity::new(),
+        interactivity: Box::new(Interactivity::new()),
         transformation: None,
         path: None,
         external_path: None,

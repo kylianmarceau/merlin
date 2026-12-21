@@ -186,7 +186,7 @@ impl StyledImage for Stateful<Img> {
 
 /// An image element.
 pub struct Img {
-    interactivity: Interactivity,
+    interactivity: Box<Interactivity>,
     source: ImageSource,
     style: ImageStyle,
     image_cache: Option<AnyImageCache>,
@@ -196,7 +196,7 @@ pub struct Img {
 #[track_caller]
 pub fn img(source: impl Into<ImageSource>) -> Img {
     Img {
-        interactivity: Interactivity::new(),
+        interactivity: Box::new(Interactivity::new()),
         source: source.into(),
         style: ImageStyle::default(),
         image_cache: None,

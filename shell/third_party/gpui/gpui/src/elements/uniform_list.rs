@@ -43,11 +43,11 @@ where
         item_to_measure_index: 0,
         render_items: Box::new(render_range),
         decorations: Vec::new(),
-        interactivity: Interactivity {
+        interactivity: Box::new(Interactivity {
             element_id: Some(id),
-            base_style: Box::new(base_style),
+            base_style,
             ..Interactivity::new()
-        },
+        }),
         scroll_handle: None,
         sizing_behavior: ListSizingBehavior::default(),
         horizontal_sizing_behavior: ListHorizontalSizingBehavior::default(),
@@ -62,7 +62,7 @@ pub struct UniformList {
         dyn for<'a> Fn(Range<usize>, &'a mut Window, &'a mut App) -> SmallVec<[AnyElement; 64]>,
     >,
     decorations: Vec<Box<dyn UniformListDecoration>>,
-    interactivity: Interactivity,
+    interactivity: Box<Interactivity>,
     scroll_handle: Option<UniformListScrollHandle>,
     sizing_behavior: ListSizingBehavior,
     horizontal_sizing_behavior: ListHorizontalSizingBehavior,
