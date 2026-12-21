@@ -1,0 +1,116 @@
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc
+--- a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc
++++ b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer.cc
+@@ -33,6 +33,7 @@
+ #include <algorithm>
+ #include <cstddef>
+ #include <memory>
++#include <optional>
+ #include <tuple>
+ #include <utility>
+
+@@ -45,6 +46,7 @@
+ #include "base/numerics/checked_math.h"
+ #include "base/numerics/ostream_operators.h"
+ #include "base/strings/stringprintf.h"
++#include "base/time/time.h"
+ #include "base/trace_event/memory_allocator_dump.h"
+ #include "base/trace_event/process_memory_dump.h"
+ #include "build/build_config.h"
+@@ -92,6 +94,10 @@
+ namespace blink {
+
+ namespace {
++
++#if BUILDFLAG(IS_MAC)
++BASE_FEATURE(kMerlinIdleWebGLImages, base::FEATURE_DISABLED_BY_DEFAULT);
++#endif
+
+ const float kResourceAdjustedRatio = 0.5;
+
+@@ -1481,8 +1487,17 @@
+     if (info.usage.Has(gpu::SHARED_IMAGE_USAGE_SCANOUT)) {
+       max_pool_size = 4;
+     }
++    // The pool contains only images already returned by the compositor.
++    // Its expiration timer leaves the front and back buffers alone, even
++    // for a canvas that preserves its last drawing while idle.
++    std::optional<base::TimeDelta> expiration;
++#if BUILDFLAG(IS_MAC)
++    if (base::FeatureList::IsEnabled(kMerlinIdleWebGLImages)) {
++      expiration = base::Seconds(4);
++    }
++#endif
+     color_buffer_pool_ = gpu::SharedImagePool<ColorBuffer>::Create(
+-        info, sii, "WebGLDrawingBuffer", max_pool_size);
++        info, sii, "WebGLDrawingBuffer", max_pool_size, expiration);
+   } else {
+     color_buffer_pool_->Reconfigure(info);
+   }
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
+--- a/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
++++ b/third_party/blink/renderer/platform/graphics/gpu/drawing_buffer_test.cc
+@@ -37,6 +37,8 @@
+ #include "base/memory/scoped_refptr.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "base/test/task_environment.h"
++#include "base/time/time.h"
++#include "build/build_config.h"
+ #include "cc/layers/layer.h"
+ #include "components/viz/common/resources/release_callback.h"
+ #include "components/viz/common/resources/transferable_resource.h"
+@@ -267,6 +269,54 @@
+   drawing_buffer_->BeginDestruction();
+ }
+
++#if BUILDFLAG(IS_MAC)
++class DrawingBufferIdleImagesTest : public DrawingBufferTest {
++ protected:
++  void SetUp() override {
++    features_.InitFromCommandLine("MerlinIdleWebGLImages", "");
++    DrawingBufferTest::SetUp();
++  }
++
++ private:
++  base::test::ScopedFeatureList features_;
++};
++
++TEST_F(DrawingBufferIdleImagesTest, OnlyReturnedImagesExpire) {
++  auto* sii = drawing_buffer_->SharedImageInterfaceForTests();
++  viz::TransferableResource shown;
++  viz::ReleaseCallback release;
++  ASSERT_TRUE(drawing_buffer_->PrepareTransferableResource(&shown, &release));
++  const auto mailbox = shown.mailbox();
++  task_environment_.FastForwardBy(base::Seconds(10));
++  EXPECT_EQ(sii->shared_image_count(), 2u);
++
++  std::move(release).Run(gpu::SyncToken(), false);
++  shown = viz::TransferableResource();
++  task_environment_.FastForwardBy(base::Seconds(2));
++  drawing_buffer_->MarkContentsChanged();
++  ASSERT_TRUE(drawing_buffer_->PrepareTransferableResource(&shown, &release));
++  EXPECT_EQ(shown.mailbox(), mailbox);
++  std::move(release).Run(gpu::SyncToken(), false);
++  shown = viz::TransferableResource();
++  // The original deadline must respect the subsequent reuse.
++  task_environment_.FastForwardBy(base::Seconds(3));
++  EXPECT_EQ(sii->shared_image_count(), 2u);
++  task_environment_.FastForwardBy(base::Seconds(5));
++  EXPECT_EQ(sii->shared_image_count(), 1u);
++
++  drawing_buffer_->MarkContentsChanged();
++  ASSERT_TRUE(drawing_buffer_->PrepareTransferableResource(&shown, &release));
++  EXPECT_NE(shown.mailbox(), mailbox);
++  EXPECT_EQ(sii->shared_image_count(), 2u);
++  std::move(release).Run(gpu::SyncToken(), false);
++  shown = viz::TransferableResource();
++  VerifyStateWasRestored();
++  drawing_buffer_->BeginDestruction();
++  task_environment_.FastForwardBy(base::Seconds(10));
++  EXPECT_EQ(sii->shared_image_count(), 0u);
++}
++#endif
++
+ TEST_F(DrawingBufferTest, VerifyCachedRecycledResourcesAreKept) {
+   const size_t kNumResources = DrawingBuffer::kDefaultColorBufferCacheLimit + 1;
+   std::vector<viz::TransferableResource> resources(kNumResources);
