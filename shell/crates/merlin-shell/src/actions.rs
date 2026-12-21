@@ -236,22 +236,25 @@ impl WindowModel {
     }
 }
 
-/// Cap synchronous PNG reads. A successful lookup redraws the visible
-/// rows, which put the next batch in line. Scrolling past hundreds of
-/// tabs therefore never creates a backlog of off-screen work.
+/// One batch per window. Its completion redraws the visible rows, which
+/// request the next batch. Scrolling past hundreds of tabs never queues
+/// a backlog of decodes for rows that have already scrolled away.
 const ICONS_PER_FRAME: usize = 6;
 
 #[derive(Default)]
-pub(crate) struct VisibleIcons(Vec<(String, String)>);
+pub(crate) struct VisibleIcons {
+    requests: Vec<(String, String)>,
+    decoding: bool,
+}
 
 impl VisibleIcons {
     /// True only when this window needs to schedule its first callback.
     fn request(&mut self, tab: &str, key: &str) -> bool {
-        if self.0.len() >= ICONS_PER_FRAME || self.0.iter().any(|(_, k)| k == key) {
+        if self.decoding || self.requests.len() >= ICONS_PER_FRAME || self.requests.iter().any(|(_, k)| k == key) {
             return false;
         }
-        self.0.push((tab.into(), key.into()));
-        self.0.len() == 1
+        self.requests.push((tab.into(), key.into()));
+        self.requests.len() == 1
     }
 }
 
@@ -260,11 +263,12 @@ pub(crate) fn tab_icon(
     tab: &std::sync::Arc<merlin_protocol::Tab>,
     cx: &gpui::App,
 ) -> merlin_ui::favicon::Favicon {
-    let state = model.read(cx).state();
+    let window_model = model.read(cx);
+    let state = window_model.state();
     let key = tab.favicon.as_deref().unwrap_or_default();
     let cached = state.favicons.get(key);
     let icon = merlin_ui::favicon::Favicon::new(tab.clone(), cached);
-    if cached.is_some() || !merlin_state::favicon::loads_from_chromium(key) {
+    if cached.is_some() || window_model.visible_icons.decoding || !merlin_state::favicon::loads_from_chromium(key) {
         return icon;
     }
     let (model, tab, key) = (model.downgrade(), tab.id.clone(), key.to_owned());
@@ -272,43 +276,40 @@ pub(crate) fn tab_icon(
         if model.update(cx, |m, _| m.visible_icons.request(&tab, &key)).unwrap_or(false) {
             let model = model.clone();
             window.on_next_frame(move |_, cx| {
-                let _ = model.update(cx, |model, cx| {
-                    for (id, key) in std::mem::take(&mut model.visible_icons.0) {
-                        model.load_favicon(&id, &key, cx);
-                    }
-                });
+                let _ = model.update(cx, WindowModel::load_visible_icons);
             });
         }
     })
 }
 
 impl WindowModel {
-    /// Asks Chromium for a tab's icon once, and learns whether it is all
-    /// one dark or light colour.
-    pub fn load_favicon(&mut self, tab_id: &str, key: &str, cx: &mut Context<Self>) {
-        let state = self.state();
-        if !merlin_state::favicon::loads_from_chromium(key)
-            || state.favicons.contains_key(key)
-            || !self.favicon_loads.insert(key.to_owned())
-        {
+    fn load_visible_icons(&mut self, cx: &mut Context<Self>) {
+        let icons: Vec<_> = std::mem::take(&mut self.visible_icons.requests)
+            .into_iter()
+            .filter_map(|(tab_id, key)| {
+                if self.state().favicons.contains_key(&key) {
+                    return None;
+                }
+                let Ok(Answer::Favicon(Some(icon))) = self.engine().call(&Call::FaviconsGet { tab_id }) else {
+                    return None;
+                };
+                // Ignore a tab that navigated between the snapshot and lookup.
+                (icon.key == key).then_some(icon)
+            })
+            .collect();
+        if icons.is_empty() {
             return;
         }
-        let answer = self.engine().call(&Call::FaviconsGet { tab_id: tab_id.to_owned() });
-        self.favicon_loads.remove(key);
-        let Ok(Answer::Favicon(Some(icon))) = answer else { return };
-        if icon.key != key {
-            // The tab navigated between snapshot and lookup.
-            return;
-        }
-        let Some(data) = self.remember_favicon(&icon.key, &icon.url, cx) else { return };
-        let key = icon.key;
-        let tone = cx.background_executor().spawn({
-            let data = data.clone();
-            async move { merlin_ui::favicon::image_tone(&data) }
+        self.visible_icons.decoding = true;
+        let decoded = cx.background_executor().spawn(async move {
+            icons.into_iter().map(|icon| (icon.key, merlin_ui::favicon::PreparedIcon::from_url(&icon.url))).collect::<Vec<_>>()
         });
         cx.spawn(async move |this, cx| {
-            let Some(tone) = tone.await else { return };
-            let _ = this.update(cx, |this, cx| this.set_favicon_tone(&key, &data, tone, cx));
+            let icons = decoded.await;
+            let _ = this.update(cx, |this, cx| {
+                this.visible_icons.decoding = false;
+                this.install_tab_icons(icons, cx);
+            });
         })
         .detach();
     }
@@ -337,9 +338,13 @@ mod icon_tests {
         for i in 0..500 {
             assert!(!batch.request("3", &i.to_string()));
         }
-        assert_eq!(batch.0.len(), ICONS_PER_FRAME);
-        assert_eq!(batch.0[1].1, "0");
-        batch.0.clear();
+        assert_eq!(batch.requests.len(), ICONS_PER_FRAME);
+        assert_eq!(batch.requests[1].1, "0");
+        batch.requests.clear();
+        batch.decoding = true;
+        assert!(!batch.request("3", "next"));
+        assert!(batch.requests.is_empty());
+        batch.decoding = false;
         assert!(batch.request("3", "next"));
     }
 }

@@ -619,35 +619,36 @@ impl BrowserStore {
     }
 
     /// Keeps an icon, forgetting the oldest past the limit.
-    pub fn remember_favicon(&mut self, key: &str, url: &str) -> Option<Arc<IconData>> {
+    pub fn remember_favicon(&mut self, key: &str, url: &str) {
         let data = IconData::from_url(url).map(Arc::new);
         if let Some(known) = self.state.favicons.get_mut(key) {
             if known.data != data {
                 *known = CachedIcon { data, tone: None };
             }
-            return known.data.clone();
+            return;
         }
+        self.insert_favicon(key.to_owned(), CachedIcon { data, tone: None });
+    }
+
+    /// A later lookup may already have supplied an icon while the worker
+    /// was decoding. Do not overwrite it or populate the image cache twice.
+    pub fn finish_tab_icon(&mut self, key: String, load: impl FnOnce() -> CachedIcon) {
+        if !self.state.favicons.contains_key(&key) {
+            self.insert_favicon(key, load());
+        }
+    }
+
+    fn insert_favicon(&mut self, key: String, icon: CachedIcon) {
         // Browsing a long history must not evict the live tab strip,
         // and a large tab session must not evict visible bookmark misses.
         let order = if key.starts_with("page:") { &mut self.state.page_icon_order } else { &mut self.state.favicon_order };
-        self.state.favicons.insert(key.to_owned(), CachedIcon { data: data.clone(), tone: None });
-        order.push_back(key.to_owned());
+        self.state.favicons.insert(key.clone(), icon);
+        order.push_back(key);
         if order.len() > FAVICON_LIMIT
             && let Some(oldest) = order.pop_front()
         {
             self.state.favicons.remove(&oldest);
         }
-        data
-    }
-
-    /// A background read can finish after an eviction or a replacement.
-    pub fn set_favicon_tone(&mut self, key: &str, data: &Arc<IconData>, tone: IconTone) -> bool {
-        let Some(icon) = self.state.favicons.get_mut(key) else { return false };
-        if icon.tone == Some(tone) || !icon.data.as_ref().is_some_and(|current| Arc::ptr_eq(current, data)) {
-            return false;
-        }
-        icon.tone = Some(tone);
-        true
     }
 
     fn native_panel(panel: NativePanel) -> Panel {
@@ -1244,23 +1245,22 @@ mod tests {
     }
 
     #[test]
-    fn icons_share_bytes_and_only_accept_the_current_tone() {
+    fn icons_share_bytes_and_ignore_late_replacements() {
         let mut store = BrowserStore::new("w");
-        let old = store.remember_favicon("a", "data:image/png;base64,QQ==").unwrap();
-        assert!(store.set_favicon_tone("a", &old, IconTone::Dark));
-        let same = store.remember_favicon("a", "data:image/png;base64,QQ").unwrap();
-        assert!(Arc::ptr_eq(&old, &same));
+        let old = Arc::new(IconData::from_url("data:image/png;base64,QQ==").unwrap());
+        store.finish_tab_icon("a".into(), || CachedIcon { data: Some(old.clone()), tone: Some(IconTone::Dark) });
+        store.remember_favicon("a", "data:image/png;base64,QQ");
+        assert!(Arc::ptr_eq(&old, store.state.favicons["a"].data.as_ref().unwrap()));
         assert_eq!(store.state.favicons["a"].tone, Some(IconTone::Dark));
-        assert!(!store.set_favicon_tone("a", &old, IconTone::Dark));
-        let new = store.remember_favicon("a", "data:image/png;base64,Qg==").unwrap();
+        store.remember_favicon("a", "data:image/png;base64,Qg==");
+        store.finish_tab_icon("a".into(), || panic!("installing a superseded icon"));
         assert_eq!(store.state.favicons["a"].tone, None);
-        assert!(!store.set_favicon_tone("a", &old, IconTone::Light));
-        assert!(store.set_favicon_tone("a", &new, IconTone::Light));
+        let new = store.state.favicons["a"].data.clone().unwrap();
         assert_eq!(store.state.favicon_order.len(), 1);
         for i in 0..FAVICON_LIMIT {
             store.remember_favicon(&i.to_string(), "");
         }
-        assert!(!store.set_favicon_tone("a", &new, IconTone::Colour));
+        assert!(!store.state.favicons.contains_key("a"));
         assert_eq!(new.bytes(), b"B");
     }
 

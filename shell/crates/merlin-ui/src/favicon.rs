@@ -38,22 +38,66 @@ fn decode(bytes: &[u8]) -> Option<RgbaImage> {
     image::load_from_memory(bytes).ok().map(|image| image.into_rgba8())
 }
 
-/// What one colour the icon is, judged at 16 px. Slow enough to
-/// run off the main thread.
-pub fn image_tone(data: &IconData) -> Option<IconTone> {
-    let image = decode(data.bytes())?;
-    let small = imageops::resize(&image, TONE_SIDE, TONE_SIDE, imageops::FilterType::Triangle);
+fn image_tone(image: &RgbaImage) -> Option<IconTone> {
+    if image.dimensions() == (TONE_SIDE, TONE_SIDE) {
+        return icon_tone(image.as_raw());
+    }
+    let small = imageops::resize(image, TONE_SIDE, TONE_SIDE, imageops::FilterType::Triangle);
     icon_tone(small.as_raw())
+}
+
+/// Decode a visible tab's icon on a worker. The pixels used to identify
+/// template icons become the first frame in the existing image cache.
+pub struct PreparedIcon {
+    icon: CachedIcon,
+    pixels: Option<RgbaImage>,
+}
+
+impl std::fmt::Debug for PreparedIcon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedIcon")
+            .field("dimensions", &self.pixels.as_ref().map(RgbaImage::dimensions))
+            .field("tone", &self.icon.tone)
+            .finish()
+    }
+}
+
+impl PreparedIcon {
+    pub fn from_url(url: &str) -> Self {
+        let data = IconData::from_url(url).map(Arc::new);
+        let pixels = data.as_deref().and_then(|d| decode(d.bytes()));
+        let tone = pixels.as_ref().and_then(image_tone);
+        Self { icon: CachedIcon { data, tone }, pixels }
+    }
+
+    pub fn install(self, cx: &mut App) -> CachedIcon {
+        let Self { icon, pixels } = self;
+        if let Some(data) = icon.data.as_deref() {
+            let theme = theme(cx);
+            let ink = is_template(icon.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
+            let _ = cached_image(data, ink, cx, || pixels);
+        }
+        icon
+    }
 }
 
 /// The icon ready to draw, in `ink` when it is a template.
 fn render_image(data: &IconData, ink: Option<Rgba>, cx: &mut App) -> Option<Arc<RenderImage>> {
+    cached_image(data, ink, cx, || decode(data.bytes()))
+}
+
+fn cached_image(
+    data: &IconData,
+    ink: Option<Rgba>,
+    cx: &mut App,
+    load: impl FnOnce() -> Option<RgbaImage>,
+) -> Option<Arc<RenderImage>> {
     let key = (data.cache_key(), ink.map(|c| [c.r, c.g, c.b, (c.a * 255.0) as u8]));
     let decoded = cx.default_global::<Decoded>();
     if let Some(image) = decoded.images.get(&key) {
         return image.clone();
     }
-    let image = decode(data.bytes()).map(|mut pixels| {
+    let image = load().map(|mut pixels| {
         for pixel in pixels.pixels_mut() {
             let [r, g, b, a] = pixel.0;
             pixel.0 = match ink {
@@ -240,8 +284,24 @@ mod tests {
         let black = RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 0, 255]));
         black.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).expect("encode");
         let url = format!("data:image/png;base64,{}", encode(&png));
-        assert_eq!(image_tone(&IconData::from_url(&url).unwrap()), Some(IconTone::Dark));
-        assert_eq!(image_tone(&IconData::from_url("data:image/png;base64,AAAA").unwrap()), None);
+        let loaded = PreparedIcon::from_url(&url);
+        assert_eq!(loaded.icon.tone, Some(IconTone::Dark));
+        assert_eq!(loaded.icon.data.unwrap().bytes(), png);
+        assert_eq!(loaded.pixels.unwrap(), black);
+        let invalid = PreparedIcon::from_url("data:image/png;base64,AAAA");
+        assert!(invalid.icon.data.is_some());
+        assert!(invalid.icon.tone.is_none());
+        assert!(invalid.pixels.is_none());
+    }
+
+    #[test]
+    fn native_size_tone_uses_the_same_rgba_as_the_resizer() {
+        let image = RgbaImage::from_fn(TONE_SIDE, TONE_SIDE, |x, _| {
+            if x < 3 { image::Rgba([250, 0, 0, 0]) } else { image::Rgba([0, 0, 0, 255]) }
+        });
+        let previous = imageops::resize(&image, TONE_SIDE, TONE_SIDE, imageops::FilterType::Triangle);
+        assert_eq!(image_tone(&image), icon_tone(previous.as_raw()));
+        assert_eq!(image_tone(&image), Some(IconTone::Dark));
     }
 
     fn encode(bytes: &[u8]) -> String {
