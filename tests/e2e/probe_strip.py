@@ -11,7 +11,7 @@ import time
 
 from merlin_e2e import Merlin, PageServer, wait_until
 from probe_efficiency import report, timings
-from probe_runtime import Measurements
+from probe_runtime import Journal, Measurements
 
 
 class Bulk(Measurements):
@@ -35,7 +35,7 @@ class Bulk(Measurements):
         self.assertFalse(done["params"].get("dataLossOccurred"))
         points.extend(p for e in cdp.events if e["method"] == "Tracing.dataCollected" for p in e["params"]["value"])
 
-    def batch(self, stage, method, ids):
+    def batch(self, stage, method, ids, *, burst=False):
         with self.trace_delivery() as points:
             before = self.sample()
             durations = []
@@ -43,8 +43,9 @@ class Bulk(Measurements):
                 start = time.perf_counter()
                 self.ok(self.m.shell_call(method, {"tabId": key} if key else {}))
                 durations.append((time.perf_counter() - start) * 1000)
-                # Let Chromium flush the change to the shell before the next request.
-                time.sleep(.045)
+                if not burst:
+                    # Let Chromium deliver the change before the next request.
+                    time.sleep(.045)
             time.sleep(.2)
             after = self.sample()
         snapshots = [p for p in points if p["name"] == "Merlin.Shell.Snapshot" and p["ph"] in ("B", "X")]
@@ -52,7 +53,8 @@ class Bulk(Measurements):
         self.assertGreater(len(snapshots), 0)
         self.assertGreater(len(notifications), 0)
         self.resources(stage + "-resources", before, after)
-        report(stage=stage, n=len(durations), rpc_ms=timings(durations), snapshots=len(snapshots),
+        report(stage=stage, n=len(durations), rpc_ms=timings(durations), rpc_total_ms=round(sum(durations), 3),
+               snapshots=len(snapshots),
                rows=sum(s["args"]["rows"] for s in snapshots), bytes=sum(n["args"]["bytes"] for n in notifications),
                snapshot_ms=round(sum(p.get("dur", 0) for p in snapshots) / 1000, 3), **self.memory(.3))
 
@@ -108,6 +110,32 @@ class Bulk(Measurements):
                                        for t in self.m.snapshot()["tabs"]), message="tab to settle")
             time.sleep(1)
             self.full_read("strip-read-web", 24)
+
+    def test_burst(self):
+        """Send consecutive edits within a frame with one live document beside them."""
+        with contextlib.ExitStack() as cleanup:
+            self.server = cleanup.enter_context(contextlib.closing(Journal()))
+            self.m = cleanup.enter_context(contextlib.closing(
+                Merlin(self.server, **self.local_profile, implicit_start=True, throttle_inactive=True)))
+            self.load(0, False)
+            initial = self.m.snapshot()["activeTabId"]
+            token = self.m.eval("window.burstToken = performance.timeOrigin")
+            self.assertGreater(token, 0)
+            self.batch("strip-burst-add", "tabs.create", [None] * 320, burst=True)
+            state = self.m.snapshot()
+            ids = [row["id"] for row in state["tabs"]]
+            self.assertEqual(len(ids), 321)
+            self.assertEqual(len(set(ids)), len(ids))
+            self.assertEqual(ids[0], initial)
+            self.assertEqual(state["activeTabId"], ids[-1])
+
+            self.ok(self.m.shell_call("tabs.activate", {"tabId": initial}))
+            self.batch("strip-burst-close", "tabs.close", ids[:0:-1], burst=True)
+            final = self.m.snapshot()
+            self.assertEqual([row["id"] for row in final["tabs"]], [initial])
+            self.assertEqual(final["activeTabId"], initial)
+            self.assertEqual(self.m.eval("window.burstToken"), token)
+            self.assertEqual(self.m.eval("document.querySelectorAll('article').length"), 64)
 
     def test_tabs(self):
         with contextlib.ExitStack() as cleanup:
