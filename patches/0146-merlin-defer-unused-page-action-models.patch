@@ -1,0 +1,359 @@
+diff --git a/chrome/browser/ui/page_action/page_action_controller.cc b/chrome/browser/ui/page_action/page_action_controller.cc
+--- a/chrome/browser/ui/page_action/page_action_controller.cc
++++ b/chrome/browser/ui/page_action/page_action_controller.cc
+@@ -9,6 +9,7 @@
+ #include <optional>
+ #include <utility>
+
++#include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_forward.h"
+ #include "base/timer/timer.h"
+@@ -31,6 +32,10 @@
+
+ namespace page_actions {
+
++namespace {
++BASE_FEATURE(kMerlinLazyPageActions, base::FEATURE_DISABLED_BY_DEFAULT);
++}  // namespace
++
+ // static
+ PageActionController* PageActionController::From(tabs::TabInterface* tab) {
+   return Get(tab->GetUnownedUserDataHost());
+@@ -131,17 +136,22 @@
+           &PageActionControllerImpl::GetVisibleEphemeralPageActionsCount,
+           base::Unretained(this)));
+
++  const bool defer_builtin =
++      !page_action_model_factory_ && !page_action_metrics_recorder_factory_ &&
++      base::FeatureList::IsEnabled(kMerlinLazyPageActions);
++  models_tab_active_ = tab_interface.IsActivated();
+   page_actions_.reserve(action_ids.size());
+   for (actions::ActionId id : action_ids) {
+     const PageActionProperties& properties =
+         properties_provider.GetProperties(id);
+-    auto model = CreateModel(id, properties.is_ephemeral);
+-    model->SetTabActive(PageActionPassKey(), tab_interface.IsActivated());
+-    model->SetExemptFromOmniboxSuppression(
+-        PageActionPassKey(), properties.exempt_from_omnibox_suppression);
+-    auto entry = page_actions_.emplace(
+-        id, ActionState{std::move(model), properties.priority});
+-    metrics_recorder_->Observe(*entry.first->second.model, properties);
++    auto entry =
++        page_actions_.emplace(id, ActionState{nullptr, properties.priority});
++    // The provider itself can be temporary. Only defer entries we can
++    // retrieve from the immutable table without retaining the provider.
++    if (!defer_builtin ||
++        &properties != PageActionPropertiesProvider::FindBuiltIn(id)) {
++      InitializeModel(id, entry.first->second, properties);
++    }
+   }
+   if (pinned_actions_observation_.GetSource()) {
+     PinnedActionsModelChanged();
+@@ -158,8 +168,11 @@
+ }
+
+ void PageActionControllerImpl::Hide(actions::ActionId action_id) {
+-  FindPageActionModel(action_id).SetShowRequested(PageActionPassKey(),
+-                                                  /*requested=*/false);
++  // Navigation can reset actions that were never shown. A deferred model
++  // already has the default show_requested value and no observers.
++  if (auto& model = page_actions_.at(action_id).model) {
++    model->SetShowRequested(PageActionPassKey(), /*requested=*/false);
++  }
+ }
+
+ void PageActionControllerImpl::ShowSuggestionChip(actions::ActionId action_id) {
+@@ -295,8 +308,9 @@
+
+ bool PageActionControllerImpl::IsAnyPageActionBubbleShowing() const {
+   return std::ranges::any_of(page_actions_, [](const auto& pair) {
+-    return pair.second.model->GetActionItemIsShowingBubble() ||
+-           pair.second.model->GetActionActive();
++    const auto& model = pair.second.model;
++    return model &&
++           (model->GetActionItemIsShowingBubble() || model->GetActionActive());
+   });
+ }
+
+@@ -320,9 +334,10 @@
+ ScopedPageActionActivity PageActionControllerImpl::AddActivity(
+     actions::ActionId action_id) {
+   auto& action = page_actions_.at(action_id);
++  auto& model = FindPageActionModel(action_id);
+   const bool was_active = action.activity_count > 0;
+   ++action.activity_count;
+-  action.model->SetActionActive(PageActionPassKey(), true);
++  model.SetActionActive(PageActionPassKey(), true);
+   if (!was_active) {
+     OnPageActionAnchoredUiShown();
+   }
+@@ -367,8 +382,11 @@
+ }
+
+ void PageActionControllerImpl::SetModelsTabActive(bool is_active) {
++  models_tab_active_ = is_active;
+   for (auto& [id, action] : page_actions_) {
+-    action.model->SetTabActive(PageActionPassKey(), is_active);
++    if (action.model) {
++      action.model->SetTabActive(PageActionPassKey(), is_active);
++    }
+   }
+ }
+
+@@ -543,9 +561,12 @@
+
+ void PageActionControllerImpl::SetShouldHidePageActions(
+     bool should_hide_page_actions) {
++  models_suppressed_ = should_hide_page_actions;
+   for (auto& [id, action] : page_actions_) {
+-    action.model->SetIsSuppressedByOmnibox(PageActionPassKey(),
+-                                           should_hide_page_actions);
++    if (action.model) {
++      action.model->SetIsSuppressedByOmnibox(PageActionPassKey(),
++                                             should_hide_page_actions);
++    }
+   }
+   chip_selector_->ReevaluateAfterSuppressionChange();
+ }
+@@ -559,14 +580,45 @@
+       pinned_actions_observation_.GetSource();
+   CHECK(pinned_actions_model);
+   for (auto& [id, action] : page_actions_) {
+-    const bool is_pinned = pinned_actions_model->Contains(id);
+-    action.model->SetHasPinnedIcon(PageActionPassKey(), is_pinned);
+-  }
++    if (action.model) {
++      action.model->SetHasPinnedIcon(PageActionPassKey(),
++                                     pinned_actions_model->Contains(id));
++    }
++  }
++}
++
++bool PageActionControllerImpl::HasModelForTesting(actions::ActionId id) const {
++  return page_actions_.at(id).model != nullptr;
++}
++
++void PageActionControllerImpl::InitializeModel(
++    actions::ActionId id,
++    ActionState& action,
++    const PageActionProperties& properties) {
++  action.model = CreateModel(id, properties.is_ephemeral);
++  action.model->SetTabActive(PageActionPassKey(), models_tab_active_);
++  action.model->SetExemptFromOmniboxSuppression(
++      PageActionPassKey(), properties.exempt_from_omnibox_suppression);
++  metrics_recorder_->Observe(*action.model, properties);
+ }
+
+ PageActionModelInterface& PageActionControllerImpl::FindPageActionModel(
+-    actions::ActionId action_id) const {
+-  return *page_actions_.at(action_id).model;
++    actions::ActionId action_id) {
++  auto& action = page_actions_.at(action_id);
++  if (!action.model) {
++    const auto* properties =
++        PageActionPropertiesProvider::FindBuiltIn(action_id);
++    CHECK(properties);
++    InitializeModel(action_id, action, *properties);
++    if (auto* pinned = pinned_actions_observation_.GetSource()) {
++      action.model->SetHasPinnedIcon(PageActionPassKey(),
++                                     pinned->Contains(action_id));
++    }
++    if (models_suppressed_) {
++      action.model->SetIsSuppressedByOmnibox(PageActionPassKey(), true);
++    }
++  }
++  return *action.model;
+ }
+
+ std::unique_ptr<PageActionModelInterface> PageActionControllerImpl::CreateModel(
+@@ -631,7 +683,8 @@
+ int PageActionControllerImpl::GetVisibleEphemeralPageActionsCount() const {
+   int visible_ephemeral_page_actions_count = 0;
+   for (auto& [id, action] : page_actions_) {
+-    if (action.model->GetVisible() && action.model->IsEphemeral()) {
++    if (action.model && action.model->GetVisible() &&
++        action.model->IsEphemeral()) {
+       ++visible_ephemeral_page_actions_count;
+     }
+   }
+diff --git a/chrome/browser/ui/page_action/page_action_controller.h b/chrome/browser/ui/page_action/page_action_controller.h
+--- a/chrome/browser/ui/page_action/page_action_controller.h
++++ b/chrome/browser/ui/page_action/page_action_controller.h
+@@ -55,6 +55,7 @@
+ class PageActionMetricsRecorderInterface;
+ class ChipSelector;
+ class PageActionController;
++struct PageActionProperties;
+ class PageActionPropertiesProviderInterface;
+
+ // Indicates the source used to color the page action icon.
+@@ -485,8 +486,11 @@
+   // PinnedToolbarActionsModel::Observer
+   void OnActionsChanged() override;
+
++  bool HasModelForTesting(actions::ActionId id) const;
++
+  private:
+   struct ActionState {
++    // Built-in actions may remain unobserved until first use.
+     std::unique_ptr<PageActionModelInterface> model;
+     PageActionPriorityCategory priority;
+     int activity_count = 0;
+@@ -505,8 +509,10 @@
+   // prior to updating to the new image.
+   void OnImageAnimationStarted(actions::ActionId id);
+
+-  PageActionModelInterface& FindPageActionModel(
+-      actions::ActionId action_id) const;
++  PageActionModelInterface& FindPageActionModel(actions::ActionId action_id);
++  void InitializeModel(actions::ActionId id,
++                       ActionState& action,
++                       const PageActionProperties& properties);
+
+   void OnTabActivated(tabs::TabInterface* tab);
+   void OnTabWillDeactivate(tabs::TabInterface* tab);
+@@ -554,6 +560,8 @@
+   // Registered once at construction. Keep lookup data together and the
+   // observed models at stable addresses independent of the container.
+   base::flat_map<actions::ActionId, ActionState> page_actions_;
++  bool models_tab_active_ = false;
++  bool models_suppressed_ = false;
+
+   // Metrics recorder.
+   // Handles logging UMA metrics for all actions in this tab.
+diff --git a/chrome/browser/ui/page_action/page_action_controller_unittest.cc b/chrome/browser/ui/page_action/page_action_controller_unittest.cc
+--- a/chrome/browser/ui/page_action/page_action_controller_unittest.cc
++++ b/chrome/browser/ui/page_action/page_action_controller_unittest.cc
+@@ -14,10 +14,12 @@
+ #include "base/strings/strcat.h"
+ #include "base/test/metrics/histogram_tester.h"
+ #include "base/test/scoped_feature_list.h"
++#include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/page_action/page_action_enums.h"
+ #include "chrome/browser/ui/page_action/page_action_model.h"
+ #include "chrome/browser/ui/page_action/page_action_model_observer.h"
+ #include "chrome/browser/ui/page_action/page_action_pass_key.h"
++#include "chrome/browser/ui/page_action/page_action_properties_provider.h"
+ #include "chrome/browser/ui/page_action/test_support/fake_tab_interface.h"
+ #include "chrome/browser/ui/page_action/test_support/mock_page_action_model.h"
+ #include "chrome/browser/ui/page_action/test_support/test_page_action_properties_provider.h"
+@@ -214,6 +216,75 @@
+   EXPECT_EQ(PageActionController::From(tab_interface()), nullptr);
+ }
+
++TEST_F(PageActionControllerTest, DeferredModelsInheritTabAndToolbarState) {
++  ResetController();
++  base::test::ScopedFeatureList features;
++  features.InitFromCommandLine("MerlinLazyPageActions", "");
++  constexpr auto id = kActionShowTranslate;
++  PageActionControllerImpl deferred(
++      *tab_interface(), {id, kActionShowMemorySaverChip},
++      PageActionPropertiesProvider(), pinned_actions_model());
++  EXPECT_TRUE(deferred.ActionExists(id));
++  tab_interface()->Deactivate();
++  deferred.Hide(id);
++  deferred.SetShouldHidePageActions(true);
++  pinned_actions_model()->UpdatePinnedState(id, true);
++  EXPECT_FALSE(deferred.HasModelForTesting(id));
++
++  PageActionTestObserver observer;
++  TestPageActionModelObservation observation(&observer);
++  deferred.AddObserver(id, observation);
++  ASSERT_TRUE(deferred.HasModelForTesting(id));
++  auto* model = observation.GetSource();
++  ASSERT_TRUE(model);
++  EXPECT_TRUE(model->IsAffectedByOmniboxSuppression());
++  auto item = BuildActionItem(id);
++  auto subscription = deferred.CreateActionItemSubscription(item.get());
++  deferred.Show(id);
++  deferred.SetShouldHidePageActions(false);
++  EXPECT_FALSE(model->GetVisible());
++  tab_interface()->Activate();
++  EXPECT_FALSE(model->GetVisible());
++  pinned_actions_model()->UpdatePinnedState(id, false);
++  EXPECT_TRUE(model->GetVisible());
++  EXPECT_TRUE(observer.visible());
++  EXPECT_FALSE(deferred.HasModelForTesting(kActionShowMemorySaverChip));
++}
++
++TEST_F(PageActionControllerTest, ScopedActivityCanBeFirstUse) {
++  ResetController();
++  base::test::ScopedFeatureList features;
++  features.InitFromCommandLine("MerlinLazyPageActions", "");
++  constexpr auto id = kActionShowTranslate;
++  PageActionControllerImpl deferred(*tab_interface(), {id},
++                                    PageActionPropertiesProvider(), nullptr);
++  PageActionTestObserver observer;
++  TestPageActionModelObservation observation(&observer);
++  EXPECT_FALSE(deferred.HasModelForTesting(id));
++  {
++    auto first = deferred.AddActivity(id);
++    deferred.AddObserver(id, observation);
++    ASSERT_TRUE(observation.GetSource());
++    {
++      auto second = deferred.AddActivity(id);
++      EXPECT_TRUE(observation.GetSource()->GetActionActive());
++    }
++    EXPECT_TRUE(observation.GetSource()->GetActionActive());
++  }
++  EXPECT_FALSE(observation.GetSource()->GetActionActive());
++}
++
++TEST_F(PageActionControllerTest, NeverDefersTemporaryConfiguration) {
++  ResetController();
++  base::test::ScopedFeatureList features;
++  features.InitFromCommandLine("MerlinLazyPageActions", "");
++  PageActionControllerImpl custom(
++      *tab_interface(), {kFirstActionItemId, kSecondActionItemId},
++      TestPageActionPropertiesProvider(kTestProperties), nullptr);
++  EXPECT_TRUE(custom.HasModelForTesting(kFirstActionItemId));
++  EXPECT_TRUE(custom.HasModelForTesting(kSecondActionItemId));
++}
++
+ // Tests adding/removing observers.
+ TEST_F(PageActionControllerTest, AddAndRemoveObserver) {
+   auto observer = PageActionTestObserver();
+diff --git a/chrome/browser/ui/page_action/page_action_properties_provider.cc b/chrome/browser/ui/page_action/page_action_properties_provider.cc
+--- a/chrome/browser/ui/page_action/page_action_properties_provider.cc
++++ b/chrome/browser/ui/page_action/page_action_properties_provider.cc
+@@ -386,7 +386,14 @@
+ PageActionPropertiesProvider::~PageActionPropertiesProvider() = default;
+
+ bool PageActionPropertiesProvider::Contains(actions::ActionId action_id) const {
+-  return kPageActionProperties.contains(action_id);
++  return FindBuiltIn(action_id) != nullptr;
++}
++
++// static
++const PageActionProperties* PageActionPropertiesProvider::FindBuiltIn(
++    actions::ActionId action_id) {
++  auto it = kPageActionProperties.find(action_id);
++  return it == kPageActionProperties.end() ? nullptr : &it->second;
+ }
+
+ // static
+@@ -411,8 +418,9 @@
+
+ const PageActionProperties& PageActionPropertiesProvider::GetProperties(
+     actions::ActionId action_id) const {
+-  CHECK(Contains(action_id));
+-  return kPageActionProperties.at(action_id);
++  const auto* properties = FindBuiltIn(action_id);
++  CHECK(properties);
++  return *properties;
+ }
+
+ }  // namespace page_actions
+diff --git a/chrome/browser/ui/page_action/page_action_properties_provider.h b/chrome/browser/ui/page_action/page_action_properties_provider.h
+--- a/chrome/browser/ui/page_action/page_action_properties_provider.h
++++ b/chrome/browser/ui/page_action/page_action_properties_provider.h
+@@ -56,5 +56,8 @@
+
+   bool Contains(actions::ActionId action_id) const;
+
++  // Returns the process-lifetime entry from the built-in table, or null.
++  static const PageActionProperties* FindBuiltIn(actions::ActionId action_id);
++
+   // Returns element identifiers for all configured page actions.
+   static base::span<const ui::ElementIdentifier> GetAllElementIdentifiers();
