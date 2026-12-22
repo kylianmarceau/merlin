@@ -325,28 +325,44 @@ pub fn remember_pinned_homes(homes: &BTreeMap<String, PinnedHome>, tabs: &[Arc<T
 /// Copy the two unchanged runs of tabs into their final positions. Never
 /// splice a shared strip, which has its own ordering across windows.
 fn splice_tabs(last: &Snapshot, next: &Snapshot, update: &TabUpdate, edit: &TabSplice) -> Option<Vec<Arc<Tab>>> {
-    if edit.id.is_empty() || last.tabs.iter().any(|tab| tab.shared_from.is_some()) {
+    let width = edit.following.len() + 1;
+    if update.count.abs_diff(last.tabs.len()) != width || last.tabs.iter().any(|tab| tab.shared_from.is_some()) {
+        return None;
+    }
+    let ids = std::iter::once(&edit.id).chain(&edit.following);
+    if ids.clone().any(String::is_empty) {
         return None;
     }
     let (left, right) = last.tabs.split_at_checked(edit.index)?;
-    let mut tabs = Vec::with_capacity(last.tabs.len() + 1);
+    let mut tabs = Vec::with_capacity(update.count);
     tabs.extend_from_slice(left);
-    if update.count == last.tabs.len() + 1 {
-        let row = update.indices.iter().position(|&i| i == edit.index)?;
-        let inserted = next.tabs.get(row)?;
-        if inserted.id != edit.id || inserted.shared_from.is_some() || last.tabs.iter().any(|tab| tab.id == edit.id) {
-            return None;
+    if update.count > last.tabs.len() {
+        // Avoid allocating an index for the common single-tab case.
+        if width == 1 {
+            if last.tabs.iter().any(|tab| tab.id == edit.id) {
+                return None;
+            }
+        } else {
+            let added: HashSet<_> = ids.clone().collect();
+            if added.len() != width || last.tabs.iter().any(|tab| added.contains(&tab.id)) {
+                return None;
+            }
         }
-        tabs.push(Arc::clone(inserted));
+        for (offset, id) in ids.enumerate() {
+            let row = update.indices.iter().position(|&i| i == edit.index + offset)?;
+            let inserted = next.tabs.get(row)?;
+            if &inserted.id != id || inserted.shared_from.is_some() {
+                return None;
+            }
+            tabs.push(Arc::clone(inserted));
+        }
         tabs.extend_from_slice(right);
-    } else if update.count.checked_add(1) == Some(last.tabs.len()) {
-        let (removed, rest) = right.split_first()?;
-        if removed.id != edit.id || next.active_tab_id.as_ref() == Some(&edit.id) {
+    } else {
+        let (removed, rest) = right.split_at_checked(width)?;
+        if removed.iter().zip(ids).any(|(tab, id)| &tab.id != id || next.active_tab_id.as_ref() == Some(id)) {
             return None;
         }
         tabs.extend_from_slice(rest);
-    } else {
-        return None;
     }
     Some(tabs)
 }
@@ -824,7 +840,7 @@ mod tests {
     fn tab_splices_apply_changes_in_the_final_order_and_keep_untouched_rows() {
         let last = with_tabs(1, vec![tab("a", "Page"), tab("b", "Old")], Some("b"));
         let mut next = with_tabs(2, vec![tab("b", "Loaded"), tab("c", "New")], Some("c"));
-        let edit = TabSplice { index: 1, id: "c".into() };
+        let edit = TabSplice { index: 1, id: "c".into(), following: vec![] };
         next.tab_update = Some(TabUpdate { base_revision: 1.0, count: 3, indices: vec![2, 1], splice: Some(edit.clone()) });
         assert!(expand_tabs(Some(&last), &mut next));
         assert!(Arc::ptr_eq(&last.tabs[0], &next.tabs[0]));
@@ -844,11 +860,54 @@ mod tests {
             base_revision: 3.0,
             count: 1,
             indices: vec![],
-            splice: Some(TabSplice { index: 0, id: "a".into() }),
+            splice: Some(TabSplice { index: 0, id: "a".into(), following: vec![] }),
         });
         assert!(expand_tabs(Some(&closed), &mut background));
         assert_eq!(background.tabs.len(), 1);
         assert!(Arc::ptr_eq(&closed.tabs[1], &background.tabs[0]));
+    }
+
+    #[test]
+    fn tab_ranges_reuse_the_unchanged_ends_and_apply_updates_in_final_order() {
+        let last = with_tabs(1, vec![tab("a", "Page"), tab("b", "Old"), tab("z", "End")], Some("b"));
+        let mut next = with_tabs(2, vec![tab("d", "Two"), tab("b", "Loaded"), tab("c", "One")], Some("d"));
+        let splice = TabSplice { index: 1, id: "c".into(), following: vec!["d".into()] };
+        next.tab_update = Some(TabUpdate { base_revision: 1.0, count: 5, indices: vec![2, 3, 1], splice: Some(splice.clone()) });
+        assert!(expand_tabs(Some(&last), &mut next));
+        assert!(Arc::ptr_eq(&last.tabs[0], &next.tabs[0]));
+        assert_eq!(next.tabs[1].title, "One");
+        assert_eq!(next.tabs[2].title, "Two");
+        assert_eq!(next.tabs[3].title, "Loaded");
+        assert!(Arc::ptr_eq(&last.tabs[2], &next.tabs[4]));
+
+        let mut closed = with_tabs(3, vec![tab("b", "Active")], Some("b"));
+        closed.tab_update = Some(TabUpdate { base_revision: 2.0, count: 3, indices: vec![1], splice: Some(splice) });
+        assert!(expand_tabs(Some(&next), &mut closed));
+        assert!(Arc::ptr_eq(&last.tabs[0], &closed.tabs[0]));
+        assert_eq!(closed.tabs[1].title, "Active");
+        assert!(Arc::ptr_eq(&last.tabs[2], &closed.tabs[2]));
+    }
+
+    #[test]
+    fn tab_ranges_reject_partial_rows_duplicates_and_stale_removals() {
+        let last = with_tabs(1, vec![tab("a", "Page"), tab("b", "Old"), tab("c", "End")], Some("a"));
+        for (first, second, count, rows, indices) in [
+            ("x", "y", 5, vec![tab("x", "One")], vec![1]),
+            ("x", "y", 5, vec![tab("y", "Two"), tab("x", "One")], vec![1, 2]),
+            ("x", "x", 5, vec![tab("x", "One"), tab("x", "Two")], vec![1, 2]),
+            ("x", "b", 5, vec![tab("x", "One"), tab("b", "Duplicate")], vec![1, 2]),
+            ("x", "", 5, vec![tab("x", "One"), tab("", "Missing")], vec![1, 2]),
+            ("b", "x", 1, vec![], vec![]),
+            ("c", "b", 1, vec![], vec![]),
+            ("b", "c", 2, vec![], vec![]),
+        ] {
+            let mut next = with_tabs(2, rows, Some("a"));
+            let splice = Some(TabSplice { index: 1, id: first.into(), following: vec![second.into()] });
+            next.tab_update = Some(TabUpdate { base_revision: 1.0, count, indices, splice });
+            let unchanged = next.clone();
+            assert!(!expand_tabs(Some(&last), &mut next));
+            assert_eq!(next, unchanged);
+        }
     }
 
     #[test]
@@ -870,7 +929,7 @@ mod tests {
             (2, "c", 1, vec![], vec![]),
         ] {
             let mut next = with_tabs(3, rows, Some("a"));
-            let splice = Some(TabSplice { index, id: id.into() });
+            let splice = Some(TabSplice { index, id: id.into(), following: vec![] });
             next.tab_update = Some(TabUpdate { base_revision: 2.0, count, indices, splice });
             let unchanged = next.clone();
             assert!(!expand_tabs(Some(&last), &mut next));
@@ -882,7 +941,7 @@ mod tests {
             base_revision: 2.0,
             count: 1,
             indices: vec![],
-            splice: Some(TabSplice { index: 1, id: "c".into() }),
+            splice: Some(TabSplice { index: 1, id: "c".into(), following: vec![] }),
         });
         assert!(!expand_tabs(Some(&peer), &mut next));
     }

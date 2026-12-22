@@ -35,7 +35,7 @@ impl EngineOverlay {
 #[serde(tag = "method", content = "args", rename_all_fields = "camelCase")]
 pub enum Call {
     #[serde(rename = "window.snapshot")]
-    WindowSnapshot { tab_updates: bool, tab_splices: bool },
+    WindowSnapshot { tab_updates: bool, tab_splices: bool, tab_ranges: bool },
     #[serde(rename = "setup.finish")]
     SetupFinish {},
     #[serde(rename = "find.query")]

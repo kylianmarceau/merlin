@@ -12,6 +12,7 @@
 #include "chrome/browser/ui/modal_browser/merlin_shell_window.h"
 #include "chrome/browser/ui/modal_browser/merlin_page_identity.h"
 #include "chrome/browser/ui/modal_browser/merlin_tab_space.h"
+#include "chrome/browser/ui/modal_browser/merlin_tab_splice.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include <cstdlib>
@@ -465,6 +466,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   void ActiveChanged() { TabChanged(browser_->GetTabStripModel()->GetActiveTab()); }
   bool tab_updates = false;
   bool tab_splices = false;
+  bool tab_ranges = false;
   // Only defer updates from other windows. This window's own navigation
   // events still drive WebKit routing, crash handling and session state.
   bool peer_refresh_pending = false;
@@ -528,7 +530,7 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   int delivered_revision_ = -1;
   bool all_tabs_dirty_ = true;
   std::set<tabs::TabHandle> dirty_tabs_;
-  std::optional<Dict> pending_splice_;
+  modal_browser::PendingTabSplice pending_splice_;
   bool delivery_pending_ = false;
   bool propagate_shared_ = false;
   base::TimeTicks last_delivery_;
@@ -692,7 +694,8 @@ void WindowState::TabChanged(tabs::TabInterface* tab) {
   // cheaper as one full pass than repeated handle-to-index lookups.
   if (!all_tabs_dirty_ && tab) {
     dirty_tabs_.insert(tab->GetHandle());
-    if (dirty_tabs_.size() > 16) all_tabs_dirty_ = true;
+    // New rows must be sent anyway. Limit unrelated updates separately.
+    if (dirty_tabs_.size() > 16 + pending_splice_.insertions()) all_tabs_dirty_ = true;
   }
   propagate_shared_ = true;
   ScheduleSnapshot();
@@ -723,6 +726,7 @@ void WindowState::Deliver() {
   auto* strip = browser_->GetTabStripModel();
   std::vector<int> changed;
   if (incremental) {
+    changed.reserve(dirty_tabs_.size());
     for (const auto& handle : dirty_tabs_) {
       const int i = strip->GetIndexOfTab(handle.Get());
       if (!strip->ContainsIndex(i)) {
@@ -733,15 +737,16 @@ void WindowState::Deliver() {
     }
   }
   dirty_tabs_.clear();
-  auto splice = std::exchange(pending_splice_, std::nullopt);
+  auto splice = std::exchange(pending_splice_, {});
   all_tabs_dirty_ = false;
   auto snapshot = Snapshot(incremental ? &changed : nullptr);
   if (incremental) {
     List indices;
+    indices.reserve(changed.size());
     for (int i : changed) indices.Append(i);
     auto update = Dict().Set("baseRevision", delivered_revision_)
         .Set("count", strip->count()).Set("indices", std::move(indices));
-    if (splice) update.Set("splice", std::move(*splice));
+    if (!splice.empty()) update.Set("splice", std::move(splice).ToValue());
     snapshot.Set("tabUpdate", std::move(update));
   }
   delivered_revision_ = shared ? -1 : revision_;
@@ -960,14 +965,16 @@ void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripMod
     ActiveChanged();
     return;
   }
-  // Keep the tab handle and its position, never a pointer into a changing
-  // strip. Deliver resolves dirty rows in final order. A second edit in the
-  // same frame, a move or a group change falls back to one full snapshot.
-  if (tab_splices && !all_tabs_dirty_ && !pending_splice_) {
+  // Deliver resolves dirty rows in final order. Only consecutive edits
+  // within a single range can be represented as one splice. Other edits,
+  // moves and group changes still fall back to a full snapshot.
+  if (tab_splices && !all_tabs_dirty_) {
+    using Kind = modal_browser::PendingTabSplice::Kind;
     if (change.type() == TabStripModelChange::kInserted &&
         change.GetInsert()->contents.size() == 1) {
       const auto& row = change.GetInsert()->contents.front();
-      pending_splice_ = Dict().Set("index", row.index).Set("id", TabId(row.tab.get()));
+      if (!pending_splice_.Record(Kind::kInsert, row.index, TabId(row.tab.get()), tab_ranges))
+        return Changed();
       TabChanged(row.tab.get());
       if (active_changed && selection.old_tab) TabChanged(selection.old_tab.get());
       return;
@@ -975,7 +982,8 @@ void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripMod
     if (change.type() == TabStripModelChange::kRemoved &&
         change.GetRemove()->contents.size() == 1) {
       const auto& row = change.GetRemove()->contents.front();
-      pending_splice_ = Dict().Set("index", row.index).Set("id", TabId(row.tab.get()));
+      if (!pending_splice_.Record(Kind::kRemove, row.index, TabId(row.tab.get()), tab_ranges))
+        return Changed();
       dirty_tabs_.erase(row.tab->GetHandle());
       TabChanged(active_changed ? model->GetActiveTab() : nullptr);
       return;
@@ -1352,6 +1360,7 @@ char* Call(const char* window, const char* method, const char* json) {
     if (args->FindBool("tabUpdates").value_or(false)) {
       state->tab_updates = true;
       state->tab_splices = args->FindBool("tabSplices").value_or(false);
+      state->tab_ranges = args->FindBool("tabRanges").value_or(false);
     }
     return Ok(base::Value(state->Snapshot()));
   }

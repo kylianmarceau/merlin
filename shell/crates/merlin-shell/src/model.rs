@@ -156,7 +156,7 @@ impl WindowModel {
     /// Asks Chromium for the window's snapshot now (at start, and after a
     /// rebuild). True when one was accepted.
     pub fn read_snapshot(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.engine.call(&Call::WindowSnapshot { tab_updates: true, tab_splices: true }) {
+        match self.engine.call(&Call::WindowSnapshot { tab_updates: true, tab_splices: true, tab_ranges: true }) {
             Ok(Answer::Snapshot(snapshot)) => {
                 let accepted = self.store.accept_snapshot(*snapshot, &prefs::get(cx));
                 cx.notify();

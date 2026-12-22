@@ -408,12 +408,15 @@ pub struct Modal {
     pub hint_prefix: Option<String>,
 }
 
-/// A single insertion or removal. The new count determines the direction.
-/// The index belongs to the longer of the two strips.
+/// One contiguous insertion or removal. The new count determines the
+/// direction. The index and IDs describe the longer of the two strips.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TabSplice {
     pub index: usize,
     pub id: String,
+    /// Omitted for a single edit and by engines without range support.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub following: Vec<String>,
 }
 
 /// A sparse snapshot has the complete window state but only changed tab

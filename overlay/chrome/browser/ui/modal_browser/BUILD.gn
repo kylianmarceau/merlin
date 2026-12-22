@@ -56,6 +56,14 @@ source_set("suggestion_order") {
   ]
 }
 
+source_set("tab_splice") {
+  sources = [
+    "merlin_tab_splice.cc",
+    "merlin_tab_splice.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 source_set("closed_tab_batch") {
   sources = [
     "merlin_closed_tab_batch.cc",
@@ -73,12 +81,14 @@ test("modal_browser_unittests") {
     "merlin_closed_tab_batch_unittest.cc",
     "merlin_edge_palette_unittest.cc",
     "merlin_suggestion_order_unittest.cc",
+    "merlin_tab_splice_unittest.cc",
   ]
   deps = [
     ":closed_tab_batch",
     ":config_file",
     ":edge_palette",
     ":suggestion_order",
+    ":tab_splice",
     "//base",
     "//base/test:run_all_unittests",
     "//base/test:test_support",
@@ -325,6 +335,7 @@ source_set("modal_browser") {
     ":process_policy",
     ":router",
     ":suggestion_order",
+    ":tab_splice",
     ":theme",
     "//base",
     "//chrome/browser/ui/tabs:tab_strip",

@@ -129,10 +129,26 @@ fn a_snapshot_key_is_not_a_type_tag() {
 }
 
 #[test]
+fn tab_ranges_are_negotiated_and_single_edits_keep_their_original_shape() {
+    let request = Call::WindowSnapshot { tab_updates: true, tab_splices: true, tab_ranges: true };
+    assert_eq!(
+        serde_json::to_value(request).unwrap(),
+        json!({"method":"window.snapshot","args":{"tabUpdates":true,"tabSplices":true,"tabRanges":true}})
+    );
+    for (wire, following) in
+        [(json!({"index":2,"id":"b"}), vec![]), (json!({"index":2,"id":"b","following":["c","d"]}), vec!["c", "d"])]
+    {
+        let splice: merlin_protocol::TabSplice = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(splice.following, following);
+        assert_eq!(serde_json::to_value(splice).unwrap(), wire);
+    }
+}
+
+#[test]
 fn direct_window_replies_keep_validation_and_engine_errors() {
     let read = |response: Value| {
         let (client, _) = client(&response.to_string());
-        client.call(&Call::WindowSnapshot { tab_updates: true, tab_splices: true })
+        client.call(&Call::WindowSnapshot { tab_updates: true, tab_splices: true, tab_ranges: true })
     };
     let good = snapshot(1);
     assert_eq!(read(json!({"ok":true,"value":good})), Ok(Answer::Snapshot(Box::new(valid(good.clone()).unwrap()))));
