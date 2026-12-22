@@ -165,6 +165,7 @@ test("merlin_crl_storage_unittests") {
     "//net/cert/crl_set_unittest.cc",
     "//net/test/run_all_unittests.cc",
   ]
+  fuzztests = [ "CRLSetTest.ParseDoesNotCrash" ]
   deps = [
     "//base",
     "//base:build_time",
@@ -173,7 +174,6 @@ test("merlin_crl_storage_unittests") {
     "//net",
     "//net:test_support",
     "//testing/gtest",
-    "//third_party/fuzztest",
     "//url",
     "//url:buildflags",
   ]
