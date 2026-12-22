@@ -93,6 +93,64 @@ fn routes_requests_to_the_owning_native_window_and_propagates_rejection() {
 }
 
 #[test]
+fn direct_deliveries_match_tagged_events_including_partial_tab_updates() {
+    let rows = vec![with(tab("t"), json!({"title": "Snow ☃ and \"rain\""}))];
+    let full = with(snapshot(42), json!({"tabs":rows,"activeTabId":"t"}));
+    let partial = with(
+        full.clone(),
+        json!({
+            "tabUpdate":{"count":32,"indices":[7],"baseRevision":41}
+        }),
+    );
+    for data in [full, partial] {
+        for raw in [
+            format!(r#"{{"snapshot":{data},"type":"snapshot"}}"#),
+            format!(r#"{{"type":"snapshot","snapshot":{data}}}"#),
+            format!(r#" {{ "type": "snapshot", "extra": 1, "snapshot": {data} }}"#),
+        ] {
+            assert_eq!(EngineEvent::from_browser_json(&raw).unwrap(), serde_json::from_str::<EngineEvent>(&raw).unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_snapshot_key_is_not_a_type_tag() {
+    let data = snapshot(1);
+    for raw in [
+        format!(r#"{{"snapshot":{data}}}"#),
+        format!(r#"{{"snapshot":{data},"type":"bogus"}}"#),
+        format!(r#"{{"snapshot":{data},"type":"snapshot","type":"snapshot"}}"#),
+        r#"{"type":"snapshot","snapshot":{"windowId":"window-one"}}"#.into(),
+    ] {
+        assert!(EngineEvent::from_browser_json(&raw).is_err());
+    }
+    let raw = format!(r#"{{"snapshot":{data},"type":"address.focus","windowId":"two"}}"#);
+    assert_eq!(EngineEvent::from_browser_json(&raw).unwrap(), EngineEvent::AddressFocus { window_id: "two".into() });
+}
+
+#[test]
+fn direct_window_replies_keep_validation_and_engine_errors() {
+    let read = |response: Value| {
+        let (client, _) = client(&response.to_string());
+        client.call(&Call::WindowSnapshot { tab_updates: true, tab_splices: true })
+    };
+    let good = snapshot(1);
+    assert_eq!(read(json!({"ok":true,"value":good})), Ok(Answer::Snapshot(Box::new(valid(good.clone()).unwrap()))));
+    for bad in [
+        json!({"windowId":"other"}),
+        json!({"activeTabId":"missing"}),
+        json!({"tabs":[tab("t"),tab("t")]}),
+        json!({"tabUpdate":{"baseRevision":0,"count":3,"indices":[]}}),
+    ] {
+        let value = with(good.clone(), bad);
+        assert_eq!(read(json!({"ok":true,"value":value})).unwrap_err(), valid(value).unwrap_err());
+    }
+    assert_eq!(read(json!({"ok":false,"error":"Closed","value":good})).unwrap_err().0, "Closed");
+    assert_eq!(read(json!({"ok":true})).unwrap_err().0, "Missing engine response value");
+    assert_eq!(merlin_protocol::validate::decode_reply(r#"{"ok":true,"value":null}"#).unwrap(), Value::Null);
+}
+
+#[test]
 fn malformed_native_events_cannot_bypass_snapshot_validation() {
     assert!(parse_engine_event(r#"{"type":"snapshot","snapshot":{"windowId":"window-one"}}"#).is_err());
     assert!(parse_engine_event(r#"{"type":"tabs.delete","windowId":"window-one"}"#).is_err());

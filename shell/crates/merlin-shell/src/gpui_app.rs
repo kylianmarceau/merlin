@@ -129,7 +129,7 @@ struct EventQueue {
 
 /// Takes an engine event's JSON from Chromium's callback.
 pub fn receive(json: &str) {
-    let event = match serde_json::from_str::<EngineEvent>(json) {
+    let event = match EngineEvent::from_browser_json(json) {
         Ok(event) => event,
         Err(error) => {
             log::warn!("an engine event didn't parse: {error}");

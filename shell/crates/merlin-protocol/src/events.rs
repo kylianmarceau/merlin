@@ -59,6 +59,27 @@ pub enum ThrowSite {
 }
 
 impl EngineEvent {
+    /// Decode a delivery, including partial tab lists that the window must
+    /// expand against its last revision before checking references.
+    pub fn from_browser_json(json: &str) -> serde_json::Result<Self> {
+        // The internally tagged enum buffers every nested field while it
+        // looks for "type". Chromium normally puts "snapshot" first. Let
+        // Serde build those rows directly and still check the actual tag.
+        #[derive(Deserialize)]
+        struct Delivery<'a> {
+            #[serde(rename = "type")]
+            kind: &'a str,
+            snapshot: Box<Snapshot>,
+        }
+
+        if (json.starts_with(r#"{"snapshot":"#) || json.starts_with(r#"{"type":"snapshot","#))
+            && let Ok(Delivery { kind: "snapshot", snapshot }) = serde_json::from_str(json)
+        {
+            return Ok(Self::Snapshot { snapshot });
+        }
+        serde_json::from_str(json)
+    }
+
     /// The window the event is for.
     pub fn window_id(&self) -> &str {
         match self {

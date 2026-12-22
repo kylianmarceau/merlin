@@ -100,7 +100,7 @@ pub fn validate_snapshot(s: &Snapshot, window_id: &str) -> Result<(), ProtocolEr
     if let Some(hints) = &s.modal.hints {
         ensure(hints.iter().all(|h| h.x.is_finite() && h.y.is_finite()), "Invalid link hints")?;
     }
-    let mut ids = HashSet::new();
+    let mut ids = HashSet::with_capacity(s.tabs.len());
     for tab in &s.tabs {
         let ok = !tab.id.is_empty()
             && ids.insert(tab.id.as_str())
@@ -167,7 +167,7 @@ pub fn parse_snapshot(value: Value, window_id: &str) -> Result<Snapshot, Protoco
 
 /// `parseEngineEvent`.
 pub fn parse_engine_event(json: &str) -> Result<EngineEvent, ProtocolError> {
-    let value: Value = serde_json::from_str(json).map_err(|_| ProtocolError("Invalid engine event".into()))?;
+    let mut value: Value = serde_json::from_str(json).map_err(|_| ProtocolError("Invalid engine event".into()))?;
     if value.get("type").and_then(Value::as_str) == Some("snapshot") {
         let window = value
             .get("snapshot")
@@ -175,7 +175,7 @@ pub fn parse_engine_event(json: &str) -> Result<EngineEvent, ProtocolError> {
             .and_then(Value::as_str)
             .ok_or_else(|| ProtocolError("Missing event window".into()))?
             .to_owned();
-        let snapshot = parse_snapshot(value["snapshot"].clone(), &window)?;
+        let snapshot = parse_snapshot(value["snapshot"].take(), &window)?;
         return Ok(EngineEvent::Snapshot { snapshot: Box::new(snapshot) });
     }
     let event: EngineEvent = serde_json::from_value(value).map_err(|_| ProtocolError("Unknown engine event".into()))?;
@@ -303,9 +303,26 @@ pub fn decode_request_value(method: &str, value: Value) -> Result<Answer, Protoc
     })
 }
 
+/// A full window reply can contain hundreds of tabs. Read the typed rows
+/// directly on success. Use the usual error path for everything else.
+pub(crate) fn decode_call_reply(method: &str, raw: &str, window_id: &str) -> Result<Answer, ProtocolError> {
+    #[derive(serde::Deserialize)]
+    struct WindowReply {
+        ok: bool,
+        value: Box<Snapshot>,
+    }
+    if method == crate::vocabulary::method::WINDOW_SNAPSHOT
+        && let Ok(WindowReply { ok: true, value }) = serde_json::from_str(raw)
+    {
+        validate_snapshot(&value, window_id)?;
+        return Ok(Answer::Snapshot(value));
+    }
+    decode_call_value(method, decode_reply(raw)?, window_id)
+}
+
 /// A call's immediate reply: `{"ok": true, "value": …}` or `{"ok": false, "error": …}`.
 pub fn decode_reply(raw: &str) -> Result<Value, ProtocolError> {
-    let reply: Value = serde_json::from_str(raw).map_err(|_| ProtocolError("Invalid engine response".into()))?;
+    let mut reply: Value = serde_json::from_str(raw).map_err(|_| ProtocolError("Invalid engine response".into()))?;
     let Some(ok) = reply.as_object().and_then(|o| o.get("ok")) else {
         return fail("Invalid engine response");
     };
@@ -313,5 +330,5 @@ pub fn decode_reply(raw: &str) -> Result<Value, ProtocolError> {
         let error = reply.get("error").and_then(Value::as_str).unwrap_or("Browser operation failed");
         return Err(ProtocolError(error.to_owned()));
     }
-    reply.get("value").cloned().ok_or_else(|| ProtocolError("Missing engine response value".into()))
+    reply.get_mut("value").map(Value::take).ok_or_else(|| ProtocolError("Missing engine response value".into()))
 }

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::calls::{Call, Request};
 use crate::events::EngineEvent;
-use crate::validate::{Answer, ProtocolError, decode_call_value, decode_reply, decode_request_value};
+use crate::validate::{Answer, ProtocolError, decode_call_reply, decode_reply, decode_request_value};
 
 /// How the client reaches Chromium: `MerlinEngineAPI.call`.
 pub trait Transport {
@@ -109,8 +109,7 @@ impl<T: Transport> EngineClient<T> {
         let (method, args) = call.encode();
         self.sent.set(self.sent.get() + 1);
         let raw = self.transport.call(&self.window_id, &method, &args)?;
-        let value = decode_reply(&raw)?;
-        decode_call_value(&method, value, &self.window_id)
+        decode_call_reply(&method, &raw, &self.window_id)
     }
 
     /// Makes a call whose answer is only an acknowledgement, logging a failure.
