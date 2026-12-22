@@ -656,11 +656,7 @@ impl MetalRenderer {
         // Support direct-to-display rendering if the window is not transparent
         // https://developer.apple.com/documentation/metal/managing-your-game-window-for-metal-in-macos
         layer.setOpaque(!transparent);
-        // A/B the main window layer independently of the composited groups.
-        // Only a new layer can change its drawable limit.
-        let double_buffer = cfg!(target_os = "macos")
-            && std::env::var("MERLIN_METAL_DRAWABLES").as_deref() == Ok("2");
-        layer.setMaximumDrawableCount(if double_buffer { 2 } else { 3 });
+        layer.setMaximumDrawableCount(3);
         // Allow texture reading for visual tests and UI automation screenshots
         // (captures without ScreenCaptureKit). Only debug builds pay the
         // presentation cost, even when `test-support` is compiled in.

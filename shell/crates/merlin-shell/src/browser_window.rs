@@ -34,13 +34,6 @@ use crate::page_area::page_area;
 use crate::status_line::status_line;
 use crate::toolbar::{ToolbarLayout, toolbar};
 
-// Independent opt-ins for new keyboard targets and tab previews.
-fn key_frames() -> u8 {
-    static TRIAL: std::sync::LazyLock<u8> =
-        std::sync::LazyLock::new(|| std::env::var("MERLIN_KEY_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or_default());
-    *TRIAL
-}
-
 pub struct BrowserWindow {
     window_id: String,
     pub(crate) model: Entity<WindowModel>,
@@ -280,7 +273,7 @@ impl BrowserWindow {
             _ => false,
         };
         self.model.update(cx, |model, cx| model.handle_event(event, cx));
-        if opening && (key_frames() & 1) != 0 {
+        if opening {
             window.draw_this_turn();
         }
     }
@@ -331,10 +324,7 @@ impl BrowserWindow {
                 model.command("palette menu", cx);
             }
         });
-        if matches!(key, Shortcut::Cycle { .. } | Shortcut::Move { .. })
-            && (key_frames() & 2) != 0
-            && self.model.read(cx).tab_switcher().is_some()
-        {
+        if matches!(key, Shortcut::Cycle { .. } | Shortcut::Move { .. }) && self.model.read(cx).tab_switcher().is_some() {
             window.draw_this_turn();
         }
         true
