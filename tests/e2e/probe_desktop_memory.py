@@ -12,6 +12,7 @@ probe_runtime, which uses the macOS process ledger during normal browsing.
 """
 from __future__ import annotations
 
+from collections import Counter
 import csv
 import hashlib
 import json
@@ -38,6 +39,20 @@ def attach_view_requested():
     if choice not in ("0", "1"):
         raise ValueError("Choose 0 or 1 for MERLIN_TELEMETRY_ATTACH.")
     return choice == "1"
+
+
+def regular_viewport(states):
+    """Choose the most frequent window geometry without reading any scores."""
+    sizes = Counter(tuple(state["viewport"]) for page, state in states.items()
+                    if page != "FullscreenVideo" and min(state["viewport"][:2]) > 100)
+    return list(sizes.most_common(1)[0][0]) if sizes else None
+
+
+def size_mismatch(page, state, expected):
+    viewport = state["viewport"]
+    return (min(viewport[:2]) <= 100 or
+            state.get("pixels", viewport[:2]) != viewport[:2] or
+            (page != "FullscreenVideo" and expected is not None and viewport != expected))
 
 
 def valid_story(story, row):
@@ -207,20 +222,24 @@ class MemoryDesktop(unittest.TestCase):
                 selected[story] = page
         app = app_path()
         stories = list(selected)
+        expected = None
         # The pinned pages size their canvas once. Older builds can commit
         # while the initial view is still 100x100. Only retry size mismatches,
         # in a fresh profile, without consulting the memory reading.
         for attempt in range(1, 6):
             results, breakdown, states = self.measure(src, app, stories)
+            # A single story can also launch in a different window size.
+            # Keep the original target when retrying that story alone.
+            expected = expected or regular_viewport(states)
             retry = []
             for story in stories:
                 self.assertGreater(results[story], 0)
                 page = selected[story]
                 state = states[page]
                 self.assertIs(state["view_attached"], attach_view_requested(), story)
-                viewport = state["viewport"][:2]
-                if min(viewport) <= 100 or state.get("pixels", viewport) != viewport:
-                    report(stage="memory.desktop-size-mismatch", story=story, attempt=attempt, **state)
+                if size_mismatch(page, state, expected):
+                    report(stage="memory.desktop-size-mismatch", story=story, attempt=attempt,
+                           expected_viewport=expected, **state)
                     retry.append(story)
                     continue
                 if page in MEDIA and not valid_story(story, state):

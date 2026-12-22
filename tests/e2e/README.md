@@ -294,7 +294,10 @@ story. It verifies movement on the animated pages, completion of all
 Both builds draw while hidden through the shell test switch. An old
 build can size the canvas before layout finishes. The probe logs each
 size mismatch and retries only those stories in fresh profiles, up to
-five attempts. A mismatched canvas never contributes a memory score.
+five attempts. It uses the most frequent regular window size and scale
+as the target for retries, even when the first story was the outlier.
+Fullscreen video can have its own geometry. A mismatched canvas never
+contributes a memory score.
 Each result includes the available process breakdown in MiB. Start a
 fresh comparison if older logs lack viewport or activity data.
 

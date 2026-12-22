@@ -201,7 +201,9 @@ class PairedBenchmarksTest(unittest.TestCase):
     def setUp(self):
         with mock.patch.object(sys, "path", [str(ROOT / "tests/e2e"), *sys.path]):
             import compare_standard
+            import probe_desktop_memory
         self.bench = compare_standard
+        self.memory = probe_desktop_memory
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "base-1-web.log"
@@ -291,6 +293,22 @@ class PairedBenchmarksTest(unittest.TestCase):
         self.write_memory_stories(view_attached=True)
         with self.assertRaisesRegex(ValueError, "initial page"):
             self.bench.measurements(self.path, "tm", {})
+
+    def test_retry_uses_the_common_viewport_even_if_the_first_page_is_an_outlier(self):
+        sizes = {
+            "WebGL": {"viewport": [1000, 744, 2], "pixels": [1000, 744]},
+            "Canvas": {"viewport": [1080, 844, 2], "pixels": [1080, 844]},
+            "Animation": {"viewport": [1080, 844, 2]},
+            "Scrolling": {"viewport": [1080, 844, 1]},
+            "BlurAnimation": {"viewport": [1080, 844, 2], "pixels": [100, 100]},
+            "FullscreenVideo": {"viewport": [1600, 1000, 2]},
+        }
+        expected = self.memory.regular_viewport(sizes)
+        self.assertEqual(expected, [1080, 844, 2])
+        mismatches = [k for k, v in sizes.items() if self.memory.size_mismatch(k, v, expected)]
+        self.assertEqual(mismatches, ["WebGL", "Scrolling", "BlurAnimation"])
+        self.assertIsNone(self.memory.regular_viewport({"WebGL": {"viewport": [100, 100, 2]}}))
+        self.assertFalse(self.memory.size_mismatch("WebGL", sizes["Canvas"], expected))
 
     def test_cannot_compare_partial_or_inactive_canvases(self):
         for change in (dict(pixels=[100, 100]), dict(viewport=[1080, 844, 1]), dict(visible=False),
