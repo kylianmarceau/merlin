@@ -298,6 +298,14 @@ five attempts. A mismatched canvas never contributes a memory score.
 Each result includes the available process breakdown in MiB. Start a
 fresh comparison if older logs lack viewport or activity data.
 
+If one build repeatedly creates 100 × 100 drawing buffers while leaving
+Start, set `MERLIN_TELEMETRY_ATTACH=1` for **both builds**. Each tab first
+opens a small, local HTML document and waits for a visible page view
+larger than 100 × 100. Telemetry then navigates to the original story.
+This measures memory after an initial navigation and does not measure
+cold startup. The same size and activity checks still apply. The paired
+driver rejects a mix of direct and prepared runs, including on resume.
+
 To include the GIF story, download the Chromium fixtures once. The
 probe checks the file against the pinned source tree and verifies that
 the image loaded. Set `MERLIN_TELEMETRY_MEDIA=1` to also try the fullscreen

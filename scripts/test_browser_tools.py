@@ -277,6 +277,21 @@ class PairedBenchmarksTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.bench.measurements(self.path, "tm", {"stories": self.bench.WITH_GIF})
 
+    def test_compare_keeps_the_same_initial_page(self):
+        settings = {}
+        self.write_memory_stories(target="", view_attached=True)
+        self.assertTrue(self.bench.measurements(self.path, "tm", settings))
+        for value in (False, 1, None):
+            self.write_memory_stories(target="", view_attached=value)
+            with self.assertRaisesRegex(ValueError, "initial page"):
+                self.bench.measurements(self.path, "tm", settings)
+        self.write_memory_stories()
+        with self.assertRaisesRegex(ValueError, "initial page"):
+            self.bench.measurements(self.path, "tm", settings)
+        self.write_memory_stories(view_attached=True)
+        with self.assertRaisesRegex(ValueError, "initial page"):
+            self.bench.measurements(self.path, "tm", {})
+
     def test_cannot_compare_partial_or_inactive_canvases(self):
         for change in (dict(pixels=[100, 100]), dict(viewport=[1080, 844, 1]), dict(visible=False),
                        dict(animated=False), dict(pixels=None), dict(viewport=None),

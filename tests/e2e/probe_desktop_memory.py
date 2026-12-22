@@ -33,6 +33,13 @@ CANVASES = {story for story, page in PAGES.items() if page in ("WebGL", "Canvas"
 MEDIA = {"FullscreenVideo": "road_trip_640_480.mp4", "Gif": "bunny.gif"}
 
 
+def attach_view_requested():
+    choice = os.environ.get("MERLIN_TELEMETRY_ATTACH", "0")
+    if choice not in ("0", "1"):
+        raise ValueError("Choose 0 or 1 for MERLIN_TELEMETRY_ATTACH.")
+    return choice == "1"
+
+
 def valid_story(story, row):
     """Apply the same checks to fresh measurements and any resumed logs."""
     viewport = row.get("viewport")
@@ -68,6 +75,25 @@ def run_telemetry():
     config = json.loads(os.environ["MERLIN_TELEMETRY_LAUNCH"])
     app = Path(config["app"])
     binary = str(app / "Contents/MacOS/Merlin")
+
+    # Older builds attach the page view only after the first real document
+    # commits. Sleeping on Start cannot make those canvases full size.
+    # Optionally give each tab a neutral document before the original
+    # navigation. Leave the benchmark pages and their measurements intact.
+    attached = set()
+    if config["attach"]:
+        navigate = ActionRunner.Navigate
+
+        def navigate_from_page(self, url, *args, **kwargs):
+            if id(self.tab) not in attached:
+                navigate(self, "data:text/html,<!doctype html><title>Viewport</title>")
+                self.WaitForJavaScriptCondition(
+                    "document.title === 'Viewport' && innerWidth > 100 && innerHeight > 100 && !document.hidden",
+                    timeout=10)
+                attached.add(id(self.tab))
+            return navigate(self, url, *args, **kwargs)
+
+        ActionRunner.Navigate = navigate_from_page
 
     measure = ActionRunner.MeasureMemory
 
@@ -114,6 +140,8 @@ def run_telemetry():
             return null;
         })()""")
         if state:
+            state["view_attached"] = id(self.tab) in attached
+            attached.discard(id(self.tab))
             frame = state.pop("frame", None)
             if frame is not None:
                 variable = {"Scrolling": "window.total", "Animation": "window.offset"}.get(state["page"], "window.rColor")
@@ -189,6 +217,7 @@ class MemoryDesktop(unittest.TestCase):
                 self.assertGreater(results[story], 0)
                 page = selected[story]
                 state = states[page]
+                self.assertIs(state["view_attached"], attach_view_requested(), story)
                 viewport = state["viewport"][:2]
                 if min(viewport) <= 100 or state.get("pixels", viewport) != viewport:
                     report(stage="memory.desktop-size-mismatch", story=story, attempt=attempt, **state)
@@ -211,7 +240,7 @@ class MemoryDesktop(unittest.TestCase):
         binary = app / "Contents/MacOS/Merlin"
         with tempfile.TemporaryDirectory(prefix="merlin-tm-", dir="/tmp") as directory:
             root = Path(directory).resolve()
-            config = {"app": str(app), "domain": E2E_BUNDLE_ID, "env": {
+            config = {"app": str(app), "domain": E2E_BUNDLE_ID, "attach": attach_view_requested(), "env": {
                 "XDG_CONFIG_HOME": str(root / "config"),
                 "XDG_DATA_HOME": str(root / "data"),
                 "MERLIN_WEBKIT_TEST_FOLDER": str(root / "webkit"),

@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 
-from probe_desktop_memory import CANVASES, STORIES, valid_story
+from probe_desktop_memory import CANVASES, STORIES, attach_view_requested, valid_story
 
 SUITES = {"JetStream 3.0", "MotionMark 1.3.1", "Speedometer 3.1"}
 PROBES = {"web": "probe_browserbench", "tm": "probe_desktop_memory"}
@@ -62,6 +62,9 @@ def measurements(path, group, settings):
                 raise ValueError(f"{path} changed {key} viewport, visibility, cadence or sampling interval")
         elif group == "tm" and row.get("stage") == "memory.desktop":
             key, value = row["story"], row["private_bytes"] / 2**20
+            attached = row.get("view_attached", False)
+            if not isinstance(attached, bool) or settings.setdefault("view_attached", attached) is not attached:
+                raise ValueError(f"{path} changed the initial page for {key}")
             # Fullscreen can have its own geometry. Compare its size across
             # builds and require the same window for every other workload.
             setting = "fullscreen" if key == "TrivialFullscreenVideoPageSharedPageState" else "viewport"
@@ -148,6 +151,10 @@ def main():
     groups = [args.only] if args.only else list(PROBES)
     settings = {}
     if "tm" in groups:
+        try:
+            settings["view_attached"] = attach_view_requested()
+        except ValueError as error:
+            parser.error(str(error))
         media = os.environ.get("MERLIN_TELEMETRY_MEDIA", "0")
         if media not in ("0", "gif", "1"):
             parser.error("Choose 0, gif or 1 for MERLIN_TELEMETRY_MEDIA.")
