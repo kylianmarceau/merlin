@@ -157,11 +157,20 @@ presentations, failures, saved frames, CPU time and process footprint.
 Only successfully presented frames contribute to latency. Afterward it
 compares each page's screenshot to the original and checks for reloads.
 
+`probe_strip.Bulk.test_burst` adds 320 Start tabs and closes them in
+reverse order beside one live document. It checks the original document
+survived and counts tab rows and encoded bytes in Chromium's delivery
+trace. The command timings end at the reply. Use `probe_tab_switching`
+for the delay until a page reaches the screen.
+
 `probe_strip_scroll` sends 152 scroll events through AppKit in each of
 the 480-tab layouts. It checks which tabs respond to a pointer at both
 ends of the strip or sidebar and verifies selection and order after the
 scrolls. Compare process CPU time per sweep. Input delivery is paced by
 the harness and does not measure the display's maximum frame rate.
+The `Icons` case uses a sidebar of 96 pages with different 32-pixel PNGs.
+It measures the first pass and four later sweeps separately and checks
+that scrolling never fetches an icon again.
 
 `probe_page_scroll` fills four local article windows, scrolls them, and
 measures process memory after 22 and 72 seconds of rest. It records scroll
@@ -186,6 +195,9 @@ with the CPU time and second animation frame across 24 tab switches.
 An untimed cycle checks the first frame after returning and verifies
 that a preserved drawing buffer kept its pixels. The probe also draws
 while hidden and checks that the GPU process stayed alive.
+The `Readbacks` case performs the first read, copy, resize or partial
+draw in a hidden page so that showing the tab cannot mask an error in
+restoring its buffers.
 
 `probe_external` launches the same test app four times with fresh profiles
 and a single local URL on its command line. It times the request and load
