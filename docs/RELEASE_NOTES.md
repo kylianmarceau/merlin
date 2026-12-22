@@ -1,3 +1,35 @@
+## Merlin 0.6.12
+
+**Faster keyboard previews and less memory held by idle pages.** Merlin
+shows the selected tab sooner as you move through the switcher. It also
+prepares newly opened command and address fields for the next screen update.
+
+* **Large tab strips.** Opening or closing neighboring tabs together sends
+  the changed rows to the interface in one update. Unchanged rows and
+  favicon data can be reused.
+* **Graphics.** Paused 2D and WebGPU canvases can release spare images.
+  Hidden WebGL tabs keep their buffers during quick switches and can
+  release unused ones after two seconds. A page may need an extra moment
+  to redraw when you return.
+* **Memory.** Merlin uses read-only font data where available and smaller
+  caches for web workers. It also releases distant offscreen tiles after
+  scrolling stops.
+
+See the [measurements and tradeoffs](https://github.com/kylianmarceau/merlin/blob/v0.6.12/docs/gpui/efficiency-trials.md)
+for the development builds used to test these changes.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.11, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.12/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.11
 
 **Open more tabs with less memory.** New Start tabs use Merlin’s native

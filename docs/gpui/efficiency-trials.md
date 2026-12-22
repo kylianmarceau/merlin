@@ -45,6 +45,27 @@ enabled only for their own experiments. The process-tree measurements
 here include the browser, GPU, renderer and utility processes during
 ordinary operation without Telemetry's forced collection.
 
+* **Keyboard.** Four alternating pairs on `f728c4e` with three Metal
+  drawables compared the display clock with drawing keyboard changes
+  at the next Core Animation commit. Median time to highlight a Control-T
+  selection went from 25.75 to 13.70 ms with 164 tabs and from 19.50 to
+  7.95 ms with four tabs. Time from pressing `:` to the command field
+  accepting input went from 29.36 to 24.36 ms. These are medians of
+  per-run medians from AppKit input and accessibility probes. They
+  measure the selected control, not physical display latency. The probe
+  waited for Start to release its input client before timing each run.
+* **Tab updates.** On the same Chromium engine, directly decoding the
+  changed rows reduced time in the shell notification from 5.46 to
+  2.86 ms for a 320-tab opening burst and from 4.14 to 2.29 ms for
+  closing. The complete sequence of requests took 229 to 238 ms on
+  opening and 173 to 179 ms on closing, a slowdown. These four pairs
+  compared `5f37f17` with `f728c4e` before adjacent edits were batched.
+* **Image reuse.** In six alternating pairs, retrieving and returning a
+  shared image on Chromium's client thread took 219 ns before and 21 ns
+  after removing ID formatting and redundant reference counts. With an
+  expiry timer, the measurements were 218 and 31 ns. The test reuses
+  a fake backing and measures CPU work only. It excludes drawing and
+  allocation of new GPU textures.
 * **Fonts.** In two alternating pairs on `d3ae1ec`, using read-only
   Core Text font tables reduced idle footprint from 466 to 418 MiB
   across ten font-heavy documents and from 548 to 519 MiB across sixteen
