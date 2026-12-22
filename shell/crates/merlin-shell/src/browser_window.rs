@@ -34,6 +34,13 @@ use crate::page_area::page_area;
 use crate::status_line::status_line;
 use crate::toolbar::{ToolbarLayout, toolbar};
 
+// Independent opt-ins for new keyboard targets and tab previews.
+fn key_frames() -> u8 {
+    static TRIAL: std::sync::LazyLock<u8> =
+        std::sync::LazyLock::new(|| std::env::var("MERLIN_KEY_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or_default());
+    *TRIAL
+}
+
 pub struct BrowserWindow {
     window_id: String,
     pub(crate) model: Entity<WindowModel>,
@@ -262,8 +269,20 @@ impl BrowserWindow {
         cx.notify();
     }
 
-    pub fn handle_event(&mut self, event: EngineEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn handle_event(&mut self, event: EngineEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A newly focused command field needs its input client by the
+        // next Core Animation commit. Keep text edits on the frame clock.
+        let opening = match &event {
+            EngineEvent::Snapshot { snapshot } => {
+                snapshot.modal.palette.is_some() && self.model.read(cx).snapshot().is_none_or(|s| s.modal.palette.is_none())
+            }
+            EngineEvent::AddressFocus { .. } => true,
+            _ => false,
+        };
         self.model.update(cx, |model, cx| model.handle_event(event, cx));
+        if opening && (key_frames() & 1) != 0 {
+            window.draw_this_turn();
+        }
     }
 
     fn shortcut(&mut self, key: Shortcut, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -312,6 +331,12 @@ impl BrowserWindow {
                 model.command("palette menu", cx);
             }
         });
+        if matches!(key, Shortcut::Cycle { .. } | Shortcut::Move { .. })
+            && (key_frames() & 2) != 0
+            && self.model.read(cx).tab_switcher().is_some()
+        {
+            window.draw_this_turn();
+        }
         true
     }
 
