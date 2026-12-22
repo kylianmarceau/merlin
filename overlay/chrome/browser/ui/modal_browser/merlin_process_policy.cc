@@ -54,6 +54,11 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     // texture currently displayed or the one being drawn into.
     "Canvas2DReclaimUnusedResources",
     "MerlinIdleWebGPUImages",
+    // Keep WebGL attachments through quick switches. After two seconds
+    // hidden, release only buffers Blink can restore on demand.
+    "WebGLDiscardBackBuffer",
+    "WebGLDeleteBuffersInBackground",
+    "MerlinDelayWebGLTrim",
     // Reclaim older hidden surfaces under Memory Saver.
     "MerlinSavedFramePolicy",
     // Keep an aggressive PartitionAlloc cleanup off foreground renderers.

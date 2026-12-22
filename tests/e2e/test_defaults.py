@@ -35,6 +35,7 @@ ENABLED_FEATURES = {
     "MerlinCardSizedPreviews",
     "MerlinCoalesceBackgroundReclaim",
     "MerlinCompactWorkerStrings",
+    "MerlinDelayWebGLTrim",
     "MerlinEarlyAddressIntent",
     "MerlinIdleOverlayRelease",
     "MerlinIdleWebGPUImages",
@@ -47,6 +48,8 @@ ENABLED_FEATURES = {
     "MerlinSavedFramePolicy",
     "MerlinWarmAddressSpare",
     "SpareRPHUseCriticalMemoryPressure",
+    "WebGLDeleteBuffersInBackground",
+    "WebGLDiscardBackBuffer",
 }
 
 # Features Merlin turns off at run time (merlin_process_policy.h).
