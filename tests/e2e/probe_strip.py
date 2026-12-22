@@ -56,7 +56,12 @@ class Bulk(Measurements):
         report(stage=stage, n=len(durations), rpc_ms=timings(durations), rpc_total_ms=round(sum(durations), 3),
                snapshots=len(snapshots),
                rows=sum(s["args"]["rows"] for s in snapshots), bytes=sum(n["args"]["bytes"] for n in notifications),
-               snapshot_ms=round(sum(p.get("dur", 0) for p in snapshots) / 1000, 3), **self.memory(.3))
+               snapshot_ms=round(sum(p.get("dur", 0) for p in snapshots) / 1000, 3),
+               # The host calls the Rust listener synchronously. Separate
+               # decode and queue time from building the rows in Chromium.
+               notify_ms=(round(sum(n["dur"] for n in notifications) / 1000, 3)
+                          if all("dur" in n for n in notifications) else None),
+               **self.memory(.3))
 
     def test_full_snapshots(self):
         with contextlib.ExitStack() as cleanup:
