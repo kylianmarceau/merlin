@@ -17,19 +17,29 @@ diff --git a/components/viz/service/display/surface_aggregator.cc b/components/v
  #include "cc/base/math_util.h"
  #include "components/viz/common/features.h"
  #include "components/viz/common/quads/aggregated_render_pass.h"
-@@ -149,6 +151,45 @@
+@@ -36,6 +38,7 @@
+ #include "components/viz/common/quads/solid_color_draw_quad.h"
+ #include "components/viz/common/quads/surface_draw_quad.h"
+ #include "components/viz/common/quads/texture_draw_quad.h"
++#include "components/viz/common/resources/transferable_resource.h"
+ #include "components/viz/common/surfaces/surface_range.h"
+ #include "components/viz/common/viz_utils.h"
+ #include "components/viz/service/debugger/viz_debugger.h"
+@@ -148,6 +151,70 @@
+ };
 
  namespace {
-
++
 +#if BUILDFLAG(IS_MAC)
 +BASE_FEATURE(kMerlinCompactEdgeReadback, base::FEATURE_DISABLED_BY_DEFAULT);
 +
 +// A small top-edge sample needs its own backing for readback, but it does
 +// not need to replace an otherwise mergeable surface on screen. Only copy
-+// a flat list of plain tiles and fills. Nested surfaces, effects and video
-+// must keep their usual aggregation, protection and damage handling.
++// a flat list of plain tiles, fills and simple scrollbar UI resources.
++// Nested surfaces, effects and video keep their usual aggregation.
 +bool CanCompactEdgeReadback(const CompositorRenderPass& source,
-+                            const AggregatedRenderPass& pass) {
++                            const AggregatedRenderPass& pass,
++                            const CompositorFrame& frame) {
 +  if (pass.copy_requests.size() != 1 || pass.video_capture_enabled ||
 +      pass.cache_render_pass || pass.generate_mipmap ||
 +      pass.output_rect != source.output_rect ||
@@ -53,17 +63,40 @@ diff --git a/components/viz/service/display/surface_aggregator.cc b/components/v
 +      request.scale_to() != gfx::Vector2d(64, 8)) {
 +    return false;
 +  }
-+  return std::ranges::all_of(source.quad_list, [](const DrawQuad* quad) {
-+    return quad->material == DrawQuad::Material::kSolidColor ||
-+           quad->material == DrawQuad::Material::kTiledContent;
-+  });
++  // The macOS compositor supplies one UI texture for the scrollbar
++  // track and another for its thumb. Limit the number of lookups to
++  // two per axis, so even a frame with many textures takes linear time.
++  int ui_count = 0;
++  for (const DrawQuad* quad : source.quad_list) {
++    if (quad->material == DrawQuad::Material::kSolidColor ||
++        quad->material == DrawQuad::Material::kTiledContent) {
++      continue;
++    }
++    const auto* texture = quad->DynamicCast<TextureDrawQuad>();
++    if (!texture || ++ui_count > 4 ||
++        std::min(texture->rect.width(), texture->rect.height()) > 64 ||
++        texture->secure_output_only || texture->is_video_frame ||
++        texture->protected_video_type != gfx::ProtectedVideoType::kClear ||
++        texture->overlay_priority_hint == OverlayPriority::kRequired) {
++      return false;
++    }
++    // Query the original frame. These are child resource IDs, before
++    // remapping for display. A narrow web canvas is not a scrollbar.
++    const auto resource = std::ranges::find(
++        frame.resource_list, texture->resource_id, &TransferableResource::id);
++    if (resource == frame.resource_list.end() || resource->needs_detiling ||
++        resource->resource_source !=
++            TransferableResource::ResourceSource::kUI) {
++      return false;
++    }
++  }
++  return true;
 +}
 +#endif
-+
+
  // Enum used for UMA histogram. These enum values must not be changed or
  // reused.
- enum class RenderPassDamage {
-@@ -1041,10 +1082,29 @@
+@@ -1041,10 +1108,30 @@
    // in a copy of the render pass quads in the intermediate pass and a copy in
    // the dest pass. Since we are not copying the copy request itself to the dest
    // pass, the quads that require overlay can still be promoted to overlay.
@@ -78,7 +111,8 @@ diff --git a/components/viz/service/display/surface_aggregator.cc b/components/v
 +      num_render_passes == 1 && !surface->IsVideoCaptureOnFromClient() &&
 +      base::FeatureList::IsEnabled(kMerlinCompactEdgeReadback)) {
 +    auto& pass = *dest_pass_list_->back();
-+    if (CanCompactEdgeReadback(resolved_root_pass.render_pass(), pass)) {
++    if (CanCompactEdgeReadback(resolved_root_pass.render_pass(), pass,
++                               surface->GetActiveFrame())) {
 +      TRACE_EVENT_INSTANT("viz", "Merlin.CompactEdgeReadback");
 +      // Draw the full surface into the parent as in an ordinary frame.
 +      // Give the independent copy a fresh ID so another embedding of the
@@ -97,7 +131,15 @@ diff --git a/components/viz/service/display/surface_aggregator.cc b/components/v
 diff --git a/components/viz/service/display/surface_aggregator_unittest.cc b/components/viz/service/display/surface_aggregator_unittest.cc
 --- a/components/viz/service/display/surface_aggregator_unittest.cc
 +++ b/components/viz/service/display/surface_aggregator_unittest.cc
-@@ -23,6 +23,7 @@
+@@ -10,6 +10,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <map>
++#include <optional>
+ #include <set>
+ #include <string>
+ #include <utility>
+@@ -23,6 +24,7 @@
  #include "base/strings/stringprintf.h"
  #include "base/test/scoped_feature_list.h"
  #include "base/time/time.h"
@@ -105,7 +147,15 @@ diff --git a/components/viz/service/display/surface_aggregator_unittest.cc b/com
  #include "cc/base/math_util.h"
  #include "cc/test/render_pass_test_utils.h"
  #include "components/viz/common/features.h"
-@@ -2060,6 +2061,75 @@
+@@ -38,6 +40,7 @@
+ #include "components/viz/common/quads/texture_draw_quad.h"
+ #include "components/viz/common/resources/resource_id.h"
+ #include "components/viz/common/resources/shared_image_format.h"
++#include "components/viz/common/resources/transferable_resource.h"
+ #include "components/viz/common/surfaces/parent_local_surface_id_allocator.h"
+ #include "components/viz/common/surfaces/subtree_capture_id.h"
+ #include "components/viz/service/display/aggregated_frame.h"
+@@ -2060,6 +2063,111 @@
 
    testing::Mock::VerifyAndClearExpectations(&aggregated_damage_callback);
  }
@@ -117,14 +167,26 @@ diff --git a/components/viz/service/display/surface_aggregator_unittest.cc b/com
 +  TestSurfaceIdAllocator child_id(child_sink_->frame_sink_id());
 +  const gfx::Rect bounds(kSurfaceSize);
 +  const gfx::Rect band(100, 20);
-+  auto submit = [&](int requests, gfx::Rect area) {
-+    child_sink_->SubmitCompositorFrame(
-+        child_id.local_surface_id(),
-+        CompositorFrameBuilder()
-+            .AddRenderPass(
-+                RenderPassBuilder(CompositorRenderPassId{1}, kSurfaceSize)
-+                    .AddSolidColorQuad(bounds, SkColors::kGreen))
-+            .Build());
++  using Source = TransferableResource::ResourceSource;
++  uint32_t next_resource = 1;
++  auto submit = [&](int requests, gfx::Rect area,
++                    std::optional<Source> texture_source = std::nullopt,
++                    TextureQuadParams params = {}, int width = 12) {
++    RenderPassBuilder pass(CompositorRenderPassId{1}, kSurfaceSize);
++    if (texture_source) {
++      pass.AddTextureQuad(gfx::Rect(100 - width, 0, width, 100),
++                          ResourceId(next_resource++), params);
++    }
++    pass.AddSolidColorQuad(bounds, SkColors::kGreen);
++    CompositorFrame child =
++        CompositorFrameBuilder().AddRenderPass(pass).Build();
++    if (texture_source) {
++      PopulateTransferableResources(child);
++      CHECK_EQ(1u, child.resource_list.size());
++      child.resource_list.front().resource_source = *texture_source;
++    }
++    child_sink_->SubmitCompositorFrame(child_id.local_surface_id(),
++                                       std::move(child));
 +    for (int i = 0; i < requests; ++i) {
 +      auto copy = CopyOutputRequest::CreateStubForTesting();
 +      copy->set_area(area);
@@ -173,6 +235,30 @@ diff --git a/components/viz/service/display/surface_aggregator_unittest.cc b/com
 +    EXPECT_EQ(DrawQuad::Material::kAggregatedRenderPass,
 +              frame.render_pass_list.back()->quad_list.front()->material);
 +  }
++  {
++    auto frame = submit(1, band, Source::kUI);
++    ASSERT_EQ(2u, frame.render_pass_list.size());
++    EXPECT_EQ(band, frame.render_pass_list.front()->output_rect);
++    const auto& display = *frame.render_pass_list.back();
++    ASSERT_EQ(2u, display.quad_list.size());
++    EXPECT_EQ(DrawQuad::Material::kTextureContent,
++              display.quad_list.front()->material);
++    EXPECT_EQ(gfx::Rect(88, 0, 12, 100),
++              display.quad_list.front()->visible_rect);
++  }
++  auto expect_full = [&](Source source, TextureQuadParams params,
++                         int width = 12) {
++    auto frame = submit(1, band, source, params, width);
++    ASSERT_EQ(2u, frame.render_pass_list.size());
++    EXPECT_EQ(bounds, frame.render_pass_list.front()->output_rect);
++    EXPECT_EQ(1u, frame.render_pass_list.front()->copy_requests.size());
++  };
++  expect_full(Source::kCanvas, {});
++  expect_full(Source::kVideo, {});
++  expect_full(Source::kUI, {}, 100);
++  expect_full(Source::kUI, {.secure_output_only = true});
++  expect_full(Source::kUI, {.protected_video_type =
++                                gfx::ProtectedVideoType::kHardwareProtected});
 +  auto ordinary = submit(0, band);
 +  ASSERT_EQ(1u, ordinary.render_pass_list.size());
 +  EXPECT_EQ(bounds, ordinary.render_pass_list.back()->output_rect);
