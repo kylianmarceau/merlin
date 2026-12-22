@@ -1,0 +1,111 @@
+diff --git a/content/browser/renderer_host/browser_compositor_view_mac.mm b/content/browser/renderer_host/browser_compositor_view_mac.mm
+--- a/content/browser/renderer_host/browser_compositor_view_mac.mm
++++ b/content/browser/renderer_host/browser_compositor_view_mac.mm
+@@ -12,8 +12,10 @@
+
+ #include "base/command_line.h"
+ #include "base/containers/circular_deque.h"
++#include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/memory_coordinator/memory_consumer.h"
++#include "base/metrics/field_trial_params.h"
+ #include "base/no_destructor.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/time/time.h"
+@@ -53,6 +55,13 @@
+ // outgoing ones after the switch. A spare is never reused after drawing, so it
+ // can't show a previous page's frame.
+ constexpr base::TimeDelta kCompositorUpkeepDelay = base::Milliseconds(500);
++BASE_FEATURE(kMerlinStopRetiredCompositor, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE_PARAM(bool,
++                   kMerlinSuspendOnly,
++                   &kMerlinStopRetiredCompositor,
++                   "suspend_only",
++                   false);
++BASE_FEATURE(kMerlinDrainSwitchBurst, base::FEATURE_DISABLED_BY_DEFAULT);
+ bool g_compositor_recycling_disabled = false;
+
+ std::unique_ptr<ui::RecyclableCompositorMac>& SpareCompositor() {
+@@ -70,8 +79,6 @@
+   bool Paused() const { return base::TimeTicks::Now() < resume_after_; }
+
+   void Retire(std::unique_ptr<ui::RecyclableCompositorMac> compositor) {
+-    constexpr size_t kMaxRetired = 4;
+-    constexpr uint64_t kMaxPixels = 64 * 1024 * 1024 / 4;
+     const uint64_t pixels = compositor->pixel_size().Area64();
+     if (Paused() || pixels > kMaxPixels) {
+       return;
+@@ -84,6 +91,19 @@
+     pixels_ += pixels;
+     retired_.push_back(std::move(compositor));
+     TRACE_COUNTER("browser", "Merlin.RetiredCompositors", retired_.size());
++    // Let the new tab present before releasing detached displays. During
++    // rapid rotations the next switch can otherwise hit the queue limit
++    // and wait synchronously for Viz on the input path. Leave the normal
++    // spare creation timer alone so this never creates extra compositors.
++    if (!drain_pending_ && NearLimit() &&
++        base::FeatureList::IsEnabled(kMerlinDrainSwitchBurst)) {
++      drain_pending_ = true;
++      GetUIThreadTaskRunner({base::TaskPriority::BEST_EFFORT})
++          ->PostDelayedTask(FROM_HERE,
++                            base::BindOnce(&CompositorRetirement::DrainBurst,
++                                           base::Unretained(this)),
++                            base::Milliseconds(48));
++    }
+   }
+
+   void Drain() {
+@@ -94,6 +114,19 @@
+   }
+
+  private:
++  static constexpr size_t kMaxRetired = 4;
++  static constexpr uint64_t kMaxPixels = 64 * 1024 * 1024 / 4;
++  bool NearLimit() const {
++    return retired_.size() >= kMaxRetired / 2 || pixels_ >= kMaxPixels / 2;
++  }
++  void DrainBurst() {
++    drain_pending_ = false;
++    if (NearLimit()) {
++      TRACE_EVENT("browser", "Merlin.DrainSwitchBurst");
++      Drain();
++    }
++  }
++
+   // Pressure notifications are repeated for stateless consumers. Back off
+   // on each one, including when a refill task is already queued. There is no
+   // timer to refill an idle browser after pressure subsides.
+@@ -105,6 +138,7 @@
+   }
+
+   base::TimeTicks resume_after_;
++  bool drain_pending_ = false;
+   uint64_t pixels_ = 0;
+   base::circular_deque<std::unique_ptr<ui::RecyclableCompositorMac>> retired_;
+ };
+@@ -115,6 +149,7 @@
+ }
+
+ void CompositorUpkeep() {
++  TRACE_EVENT("browser", "Merlin.CompositorUpkeep");
+   Retirement().Drain();
+   if (g_compositor_recycling_disabled || Retirement().Paused() ||
+       SpareCompositor() || GetBrowserCompositors().empty()) {
+@@ -367,6 +402,17 @@
+   }
+   if (state_ == HasOwnCompositor) {
+     recyclable_compositor_->widget()->ResetNSView();
++    if (!g_compositor_recycling_disabled &&
++        base::FeatureList::IsEnabled(kMerlinStopRetiredCompositor)) {
++      // This detached compositor is never reused. Removing the root can
++      // otherwise schedule another full-size frame with no view to show it.
++      // SetVisible(false) also services outstanding surface copies.
++      if (kMerlinSuspendOnly.Get()) {
++        recyclable_compositor_->Suspend();
++      } else {
++        recyclable_compositor_->compositor()->SetVisible(false);
++      }
++    }
+     recyclable_compositor_->compositor()->SetRootLayer(nullptr);
+     if (g_compositor_recycling_disabled) {
+       recyclable_compositor_.reset();
