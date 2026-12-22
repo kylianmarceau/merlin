@@ -1,0 +1,31 @@
+diff --git a/content/browser/storage_partition_impl.cc b/content/browser/storage_partition_impl.cc
+--- a/content/browser/storage_partition_impl.cc
++++ b/content/browser/storage_partition_impl.cc
+@@ -191,6 +191,9 @@
+
+ using Type = StoragePartitionImpl::ContextType;
+
++BASE_FEATURE(kMerlinSkipUnusedRestrictionTimers,
++             base::FEATURE_DISABLED_BY_DEFAULT);
++
+ const storage::QuotaSettings* g_test_quota_settings;
+
+ // Timeout after which the
+@@ -1349,6 +1352,17 @@
+
+ void StoragePartitionImpl::ClearNetworkRestrictionsAfterDelay(
+     const std::vector<base::UnguessableToken>& network_restrictions_ids) {
++  // Every document has an ID, including empty documents. Only IDs
++  // registered with the network service have anything to remove. The
++  // synchronous registration above also records them here for recovery
++  // after a service restart. Leave the grace period unchanged for every
++  // registered ID, including report-only policies, and for groups of IDs.
++  if (network_restrictions_ids.size() == 1 &&
++      base::FeatureList::IsEnabled(kMerlinSkipUnusedRestrictionTimers) &&
++      !network_restrictions_ids_.contains(network_restrictions_ids.front())) {
++    TRACE_EVENT_INSTANT("browser", "Merlin.UnusedRestrictionTimer");
++    return;
++  }
+   GetUIThreadTaskRunner({})->PostDelayedTask(
+       FROM_HERE,
+       base::BindOnce(
