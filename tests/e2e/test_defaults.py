@@ -27,6 +27,7 @@ FEATURE_PARAMS = {
 ENABLED_FEATURES = {
     *FEATURE_PARAMS,
     "CRLSetCompactSerials",
+    "Canvas2DReclaimUnusedResources",
     "DeferSpeculativeRFHCreation",
     "HarfBuzzZeroCopyFontTable",
     "KillSpareRenderOnMemoryPressure",
@@ -36,6 +37,7 @@ ENABLED_FEATURES = {
     "MerlinCompactWorkerStrings",
     "MerlinEarlyAddressIntent",
     "MerlinIdleOverlayRelease",
+    "MerlinIdleWebGPUImages",
     "MerlinInactiveResourceBudget",
     "MerlinLazyVizBuffers",
     "MerlinNativeIdentifiers",

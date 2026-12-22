@@ -49,6 +49,11 @@ constexpr const char* kMerlinEnabledFeatures[] = {
     "MerlinLazyVizBuffers",
     // Let go of large reusable images returned after the last macOS swap.
     "MerlinIdleOverlayRelease",
+    // Release spare images after a chart or animation stops. These
+    // pools only own images returned by the compositor, never the
+    // texture currently displayed or the one being drawn into.
+    "Canvas2DReclaimUnusedResources",
+    "MerlinIdleWebGPUImages",
     // Reclaim older hidden surfaces under Memory Saver.
     "MerlinSavedFramePolicy",
     // Keep an aggressive PartitionAlloc cleanup off foreground renderers.
