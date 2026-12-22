@@ -1,0 +1,51 @@
+diff --git a/gpu/command_buffer/client/shared_image_pool.cc b/gpu/command_buffer/client/shared_image_pool.cc
+--- a/gpu/command_buffer/client/shared_image_pool.cc
++++ b/gpu/command_buffer/client/shared_image_pool.cc
+@@ -12,8 +12,8 @@
+
+ namespace {
+
+-gpu::ImageInfo GetImageInfo(scoped_refptr<gpu::ClientImage> image) {
+-  auto shared_image = image->GetSharedImage();
++gpu::ImageInfo GetImageInfo(const gpu::ClientImage& image) {
++  const auto& shared_image = image.GetSharedImage();
+   return gpu::ImageInfo(
+       shared_image->size(), shared_image->format(), shared_image->usage(),
+       shared_image->color_space(), shared_image->surface_origin(),
+@@ -131,7 +131,7 @@
+
+ scoped_refptr<ClientImage> SharedImagePoolBase::GetImageFromPoolInternal() {
+   if (!image_pool_.empty()) {
+-    auto image = image_pool_.back();
++    auto image = std::move(image_pool_.back());
+     image_pool_.pop_back();
+     return image;
+   }
+@@ -140,12 +140,12 @@
+
+ void SharedImagePoolBase::ReleaseImageInternal(
+     scoped_refptr<ClientImage> image) {
+-  if (!image || (GetImageInfo(image) != image_info_)) {
++  if (!image || (GetImageInfo(*image) != image_info_)) {
+     return;
+   }
+
+   // Ensure that the |image| belongs to |this| pool.
+-  CHECK_EQ(image->pool_id_.ToString(), pool_id_.ToString());
++  CHECK(image->pool_id_ == pool_id_);
+
+   // Ensure that there is only one reference which the current |image| and
+   // clients are not accidentally keeping more references alive while releasing
+@@ -157,8 +157,10 @@
+   // will get destroyed automatically.
+   if (!max_pool_size_.has_value() ||
+       image_pool_.size() < max_pool_size_.value()) {
+-    // Update the last used time.
+-    image->last_used_time_ = base::TimeTicks::Now();
++    // Only pools with an expiry timer consult the return timestamp.
++    if (unused_resource_expiration_time_) {
++      image->last_used_time_ = base::TimeTicks::Now();
++    }
+     image_pool_.push_back(std::move(image));
+     MaybePostUnusedResourcesReclaimTask();
+   }

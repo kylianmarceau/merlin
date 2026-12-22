@@ -110,6 +110,26 @@ if (is_mac) {
     ]
   }
 
+  # Exercise the macOS canvas pool's checkout and return path together
+  # with Chromium's tests for expiry, sync tokens, and reconfiguration.
+  test("merlin_shared_image_pool_unittests") {
+    sources = [
+      "//gpu/command_buffer/client/shared_image_pool_unittest.cc",
+      "merlin_shared_image_pool_unittest.cc",
+    ]
+    deps = [
+      "//base",
+      "//base/test:test_support",
+      "//components/viz/test:test_support",
+      "//gpu:test_support",
+      "//gpu/command_buffer/client",
+      "//gpu/command_buffer/common",
+      "//mojo/core/test:run_all_unittests",
+      "//testing/gmock",
+      "//testing/gtest",
+    ]
+  }
+
   # Include the upstream model, observer, chip and controller tests for
   # the per-tab page action storage changes.
   test("merlin_page_action_unittests") {
