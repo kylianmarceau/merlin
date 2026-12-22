@@ -71,11 +71,13 @@ test("modal_browser_unittests") {
   sources = [
     "config_file_unittest.cc",
     "merlin_closed_tab_batch_unittest.cc",
+    "merlin_edge_palette_unittest.cc",
     "merlin_suggestion_order_unittest.cc",
   ]
   deps = [
     ":closed_tab_batch",
     ":config_file",
+    ":edge_palette",
     ":suggestion_order",
     "//base",
     "//base/test:run_all_unittests",
@@ -165,6 +167,14 @@ test("merlin_crl_storage_unittests") {
     "//url",
     "//url:buildflags",
   ]
+}
+
+source_set("edge_palette") {
+  sources = [
+    "merlin_edge_palette.cc",
+    "merlin_edge_palette.h",
+  ]
+  public_deps = [ "//skia" ]
 }
 
 source_set("design_tokens") {
@@ -428,6 +438,7 @@ source_set("modal_browser") {
   if (is_mac) {
     deps += [
       ":closed_tab_batch",
+      ":edge_palette",
       "//base/allocator/partition_allocator/src/partition_alloc",
       "//chrome/browser/tab_list",
       "//chrome/browser/performance_manager",

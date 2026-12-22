@@ -12,8 +12,6 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "third_party/skia/include/core/SkColor.h"
 
-class SkBitmap;
-
 namespace modal_browser {
 
 // The colour a page draws along its top edge, read from what is on screen,
@@ -35,9 +33,6 @@ class PageEdgeColor : public content::WebContentsUserData<PageEdgeColor> {
   // when the new page's edge has no main colour. Until then the old colour
   // stays, so the toolbar doesn't flash.
   static void PageChanged(content::WebContents* contents);
-
-  // The colour covering most of `bitmap`, if one covers enough of it.
-  static std::optional<SkColor> MainColor(const SkBitmap& bitmap);
 
  private:
   explicit PageEdgeColor(content::WebContents* contents);
