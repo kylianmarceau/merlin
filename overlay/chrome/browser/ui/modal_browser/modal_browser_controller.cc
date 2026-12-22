@@ -239,10 +239,7 @@ void ReclaimAfterClosingTabs() {
         TRACE_EVENT("memory", "Merlin.ReclaimClosedTabs");
         auto* reclaimer = partition_alloc::MemoryReclaimer::Instance();
         if (base::GetFieldTrialParamByFeatureAsBool(kMerlinReclaimClosedTabs,
-                                                   "small", false)) {
-          reclaimer->ReclaimAfterTabBatch();
-        } else if (base::GetFieldTrialParamByFeatureAsBool(
-                       kMerlinReclaimClosedTabs, "full", false)) {
+                                                   "full", false)) {
           reclaimer->ReclaimAll();
         } else {
           reclaimer->ReclaimFast();
