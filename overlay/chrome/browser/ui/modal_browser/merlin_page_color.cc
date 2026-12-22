@@ -92,4 +92,6 @@ void PageEdgeColor::OnSampled(base::RepeatingClosure changed, std::optional<SkCo
   changed.Run();
 }
 
+WEB_CONTENTS_USER_DATA_KEY_IMPL(PageEdgeColor);
+
 }  // namespace modal_browser
