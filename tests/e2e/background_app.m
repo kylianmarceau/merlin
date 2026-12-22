@@ -915,6 +915,8 @@ static void WatchPointer(NSString* path) {
       NSMutableArray<NSString*>* texts = [NSMutableArray array];
       CollectTexts(root, texts);
       result = [texts componentsJoinedByString:@"\n"];
+    } else if ([verb isEqualToString:@"shell-field"]) {
+      result = FocusedShellField(window) ? @"focused" : @"none";
     } else if ([verb isEqualToString:@"latency"]) {
       MeasureKeyLatency(window, [path stringByAppendingString:@".result"]);
       result = nil;  // answered once the field shows the key

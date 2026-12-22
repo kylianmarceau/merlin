@@ -60,9 +60,22 @@ class KeyLatency(MerlinTestCase):
     def mode(self) -> str:
         return self.browser.snapshot()["modal"]["mode"]
 
+    def wait_for_page_input(self) -> None:
+        # A document can finish loading while Start still covers it. In
+        # that interval the Start field would accept the test's 'x' before
+        # the page could even respond to ':'. Wait outside the timed region.
+        def painted() -> bool:
+            snapshot = self.browser.snapshot()
+            return any(tab["id"] == snapshot["activeTabId"] and not tab.get("start")
+                       for tab in snapshot["tabs"])
+
+        self.wait(painted, "the page to replace Start")
+        self.wait(lambda: self.pointer("shell-field") == "none", "Start to release the keyboard")
+
     def test_key_to_field(self) -> None:
         m = self.browser
         m.open("/page")
+        self.wait_for_page_input()
         focus, typing = [], []
         for _ in range(RUNS):
             answer = self.pointer("latency")
