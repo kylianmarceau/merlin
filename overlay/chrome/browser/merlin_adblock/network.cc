@@ -7,10 +7,10 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
-#include "base/no_destructor.h"
 #include "base/task/bind_post_task.h"
-#include "base/task/single_thread_task_runner.h"
-#include "base/task/thread_pool.h"
+#include "base/task/lazy_thread_pool_task_runner.h"
+#include "base/task/single_thread_task_runner_thread_mode.h"
+#include "base/task/task_traits.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/merlin_adblock/service.h"
 #include "components/merlin_adblock/common/features.h"
@@ -45,13 +45,12 @@ namespace {
 // counts, CSP header parsing, waiting for a starting engine) visits the UI.
 // SelfDeletingURLLoaderFactory is thread-affine, so this is one dedicated
 // thread rather than a sequence that may migrate between pool workers.
-scoped_refptr<base::SingleThreadTaskRunner> ProxyRunner() {
-  static base::NoDestructor<scoped_refptr<base::SingleThreadTaskRunner>> runner(
-      base::ThreadPool::CreateSingleThreadTaskRunner(
-          {base::TaskPriority::USER_BLOCKING},
-          base::SingleThreadTaskRunnerThreadMode::DEDICATED));
-  return *runner;
-}
+// Chromium resets lazy runners when a test tears down its thread pool.
+base::LazyThreadPoolSingleThreadTaskRunner g_proxy_runner =
+    LAZY_THREAD_POOL_SINGLE_THREAD_TASK_RUNNER_INITIALIZER(
+        base::TaskTraits(base::TaskPriority::USER_BLOCKING),
+        base::SingleThreadTaskRunnerThreadMode::DEDICATED);
+
 struct Context {
   // Only dereferenced on the UI thread.
   base::WeakPtr<Service> service;
@@ -601,7 +600,7 @@ void InstallInterceptor(
   } else {
     std::tie(receiver, target) = builder.Append();
   }
-  ProxyRunner()->PostTask(
+  g_proxy_runner.Get()->PostTask(
       FROM_HERE,
       base::BindOnce(
           [](mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver,

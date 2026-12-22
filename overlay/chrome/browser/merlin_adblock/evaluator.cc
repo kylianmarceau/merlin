@@ -7,10 +7,12 @@
 #include <utility>
 
 #include "base/functional/bind.h"
-#include "base/task/bind_post_task.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/task/bind_post_task.h"
+#include "base/task/lazy_thread_pool_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/thread_checker.h"
 #include "base/trace_event/trace_event.h"
@@ -18,6 +20,12 @@
 
 namespace merlin_adblock {
 namespace {
+// Serialize rebuilds while the old matcher stays live. A new task
+// environment must not post work to the previous thread pool.
+base::LazyThreadPoolSequencedTaskRunner g_builder_runner =
+    LAZY_THREAD_POOL_SEQUENCED_TASK_RUNNER_INITIALIZER(
+        base::TaskTraits(base::MayBlock(), base::TaskPriority::USER_VISIBLE));
+
 // The async span includes the matcher queue and the return hop to the caller.
 // spans measure engine work separately, without recording request URLs.
 class PendingTrace {
@@ -312,12 +320,7 @@ void Evaluator::Install(Bundle bundle, base::OnceCallback<void(bool)> done) {
 }
 void Evaluator::BuildAndInstall(Bundle bundle) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  // Serialize on a different, bounded sequence while the old matcher stays
-  // live.
-  static const base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>>
-      builder(base::ThreadPool::CreateSequencedTaskRunner(
-          {base::MayBlock(), base::TaskPriority::USER_VISIBLE}));
-  (*builder)->PostTaskAndReplyWithResult(
+  g_builder_runner.Get()->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce(&Build, std::move(bundle)),
       base::BindOnce(
           [](scoped_refptr<Evaluator> self, Bundle built) {
