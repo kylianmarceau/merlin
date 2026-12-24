@@ -1,3 +1,30 @@
+## Merlin 0.6.14
+
+**Downloads moves to the top of the sidebar, with a clearer icon.** The
+button is now an arrow in a circle beside the Space name, and your tabs get
+the room the bottom bar used to take.
+
+* **Downloads.** The circle fills as files arrive, with a count when there
+  is more than one. Click it and the list drops down from the button.
+* **More.** The ••• menu sits beside Downloads. In a narrow sidebar, or with
+  the address bar in the sidebar, it stays at the bottom.
+* **Private windows.** Downloads moves up here too. The command menu,
+  Library and Settings stay at the bottom.
+
+With tabs along the top, only the Downloads icon changes.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.13, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.14/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.13
 
 **Smoother motion and clearer glass throughout the browser.** Buttons, tabs
