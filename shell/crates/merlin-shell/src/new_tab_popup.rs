@@ -11,12 +11,13 @@ use std::sync::Arc;
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window, div, prelude::*};
 use merlin_protocol::Tab;
 use merlin_state::format::is_start_url;
+use merlin_state::omnibox::Omnibox;
 use merlin_state::store::Panel;
 use merlin_state::surfaces::overlays;
 use merlin_theme::Role;
-use merlin_theme::tokens::{geometry, space};
+use merlin_theme::tokens::space;
 use merlin_ui::field::{FieldEvent, FieldKey};
-use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint};
+use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint, popup_list, popup_progress};
 use merlin_ui::rows::selection_scroll;
 use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, pt, text, theme};
 
@@ -29,6 +30,18 @@ pub struct NewTabPopup {
     /// count it was opened or last refocused for.
     open: Option<(bool, u64)>,
     /// The highlighted page before anything is typed.
+    picked: Option<usize>,
+    /// What it shows, kept to draw while it leaves: by then its suggestions
+    /// have stopped and the tabs may have changed.
+    shown: Option<Shown>,
+}
+
+/// What the pop-up lists.
+struct Shown {
+    location: bool,
+    typing: bool,
+    omnibox: Option<Omnibox>,
+    pages: Vec<Arc<Tab>>,
     picked: Option<usize>,
 }
 
@@ -52,7 +65,7 @@ fn pages(model: &WindowModel) -> Vec<Arc<Tab>> {
 
 impl NewTabPopup {
     pub fn new(cx: &mut App) -> Self {
-        Self { search: SearchField::new("Search or enter an address", cx), open: None, picked: None }
+        Self { search: SearchField::new("Search or enter an address", true, cx), open: None, picked: None, shown: None }
     }
 
     fn location(&self) -> bool {
@@ -80,12 +93,34 @@ impl NewTabPopup {
             let current = model.active_tab().filter(|t| !is_start_url(Some(&t.url))).map(|t| t.url.clone());
             (shown, state.address_focus, current)
         };
-        let Some(location) = shown else {
-            if self.open.take().is_some() {
-                self.search.reset(model, cx);
+        let progress = popup_progress("new-tab-popup", shown.is_some(), window, cx);
+        if let Some(location) = shown {
+            self.follow(location, focus, current, model, window, cx);
+        } else if self.open.take().is_some() {
+            model.update(cx, |model, cx| model.stop_suggesting(cx));
+        }
+        let Some(progress) = progress else {
+            if self.shown.take().is_some() {
+                self.search.clear(cx);
             }
             return None;
         };
+        let content = self.shown.take()?;
+        let popup = self.draw(&content, shown.is_some(), progress, model, window, cx);
+        self.shown = Some(content);
+        Some(popup)
+    }
+
+    /// Takes in what an open pop-up is to show this frame.
+    fn follow(
+        &mut self,
+        location: bool,
+        focus: u64,
+        current: Option<String>,
+        model: &Entity<WindowModel>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         // Command-T again while it is open asks its field for the focus.
         if self.open != Some((location, focus)) {
             if self.open.map(|(l, _)| l) != Some(location) {
@@ -98,13 +133,33 @@ impl NewTabPopup {
             let handle = self.search.field.focus_handle(cx);
             window.focus(&handle, cx);
         }
-        let theme = theme(cx);
         let typing = self.typing();
+        let model = model.read(cx);
+        let pages = if typing { Vec::new() } else { pages(model) };
+        if !typing {
+            self.picked = self.picked.map(|index| index.min(pages.len().saturating_sub(1)));
+        }
+        let omnibox = typing.then(|| model.state().omnibox.clone()).flatten();
+        self.shown = Some(Shown { location, typing, omnibox, pages, picked: self.picked });
+    }
+
+    /// The pop-up with `content`: `open`, or on its way out as it last looked.
+    fn draw(
+        &self,
+        content: &Shown,
+        open: bool,
+        progress: f64,
+        model: &Entity<WindowModel>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let theme = theme(cx);
+        let Shown { location, typing, .. } = *content;
         let (rows, selected) = if typing {
             let opener = model.clone();
             self.search.rows(
                 "new-tab-row",
-                model,
+                content.omnibox.as_ref(),
                 move |index, _, cx| {
                     opener.update(cx, |model, cx| {
                         model.open_suggestion(index, !location, cx);
@@ -115,9 +170,8 @@ impl NewTabPopup {
                 cx,
             )
         } else {
-            let pages = pages(model.read(cx));
-            self.picked = self.picked.map(|index| index.min(pages.len().saturating_sub(1)));
-            let rows = pages
+            let rows = content
+                .pages
                 .iter()
                 .enumerate()
                 .map(|(index, tab)| {
@@ -127,7 +181,7 @@ impl NewTabPopup {
                     PopupRow::new(
                         gpui::ElementId::Name(format!("new-tab-page-{}", tab.id).into()),
                         title,
-                        self.picked == Some(index),
+                        content.picked == Some(index),
                         move |_, _, cx| {
                             model.update(cx, |model, cx| {
                                 model.stop_suggesting(cx);
@@ -141,7 +195,7 @@ impl NewTabPopup {
                     .into_any_element()
                 })
                 .collect();
-            (rows, self.picked)
+            (rows, content.picked)
         };
         let list = selection_scroll("new-tab-selection", selected, window, cx);
         let move_hint = (!rows.is_empty()).then(|| popup_hint("↑↓", "Move".into(), &theme).into_any_element());
@@ -152,32 +206,19 @@ impl NewTabPopup {
             );
         let close = model.clone();
         let height = f32::from(window.viewport_size().height);
-        Some(
-            CenteredPopup::new("new-tab-popup", if location { "Address" } else { "New tab" }, height, move |_, cx| {
-                close.update(cx, |model, cx| {
-                    model.stop_suggesting(cx);
-                    model.close_panel(cx);
-                });
-            })
-            .child(popup_field(&self.search.field, "magnifyingglass", Some(badge.into_any_element()), &theme, window, cx))
-            .when(!rows.is_empty(), |popup| {
-                popup.child(
-                    div()
-                        .id("new-tab-list")
-                        .track_scroll(&list)
-                        .min_h_0()
-                        .max_h(pt(geometry::POPUP_LIST))
-                        .overflow_y_scroll()
-                        .p(pt(space::SM))
-                        .flex()
-                        .flex_col()
-                        .gap(pt(space::HAIR))
-                        .children(rows),
-                )
-            })
-            .child(popup_footer("Open", move_hint.into_iter().collect(), &theme))
-            .into_any_element(),
-        )
+        // Chromium's first answer to what was typed is on its way.
+        let awaiting = typing && rows.is_empty();
+        CenteredPopup::new("new-tab-popup", if location { "Address" } else { "New tab" }, height, move |_, cx| {
+            close.update(cx, |model, cx| {
+                model.stop_suggesting(cx);
+                model.close_panel(cx);
+            });
+        })
+        .moving(open, progress)
+        .child(popup_field(&self.search.field, open, "magnifyingglass", Some(badge.into_any_element()), &theme, window, cx))
+        .child(popup_list("new-tab-list", &list, space::HAIR, awaiting, rows, window, cx))
+        .child(popup_footer("Open", move_hint.into_iter().collect(), &theme))
+        .into_any_element()
     }
 
     pub fn on_event(&mut self, model: &Entity<WindowModel>, event: &FieldEvent, cx: &mut App) {

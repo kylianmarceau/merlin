@@ -16,6 +16,7 @@ use merlin_state::store::CardSide;
 use merlin_state::tab_groups::{group_open, group_title, open_tabs, tab_blocks};
 use merlin_state::visible_rows::{Slot, visible_rows};
 use merlin_theme::chrome::{SidebarSelection, sidebar_selection, tab_wash};
+use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{geometry, opacity, radius, shadow};
 use merlin_theme::{Rgba, Role};
 use merlin_ui::button::{IconButton, IconButtonSize};
@@ -198,6 +199,8 @@ fn tab_row(
         use_eased((id.clone(), "wash"), !active && (hovered || place.lifted), reduce || (theme.glass.on && active), window, cx);
     let title = tab_title(tab, "New Tab");
     let favicon = crate::actions::tab_icon(model, tab, cx);
+    // The row and its title stay still under a press; only the icon dips.
+    let dip = if place.lifted { 1.0 } else { interaction.scale(press_scale::FAVICON, window, cx) };
     let muted = tab.muted == Some(true);
     let sound = (tab.audible && !muted) || (muted && hovered);
     let cover = || div().absolute().inset_0().rounded(pt(radius::SIDEBAR_TAB));
@@ -212,7 +215,7 @@ fn tab_row(
         .items_center()
         .gap(pt(geometry::TAB_ROW_TITLE_GAP))
         .pl(pt(geometry::TAB_ROW_INSET))
-        .child(favicon.busy(tab.loading && !active).badges(true))
+        .child(div().flex_none().scale(dip).child(favicon.busy(tab.loading && !active).badges(true)))
         .child(
             div()
                 .flex_1()

@@ -4,16 +4,18 @@
 //! (`palette/CommandDialog.tsx`): one Merlin command typed in, as from the
 //! app menu, in the same place.
 
+use std::sync::Arc;
+
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, Window, div, prelude::*};
 use merlin_protocol::vocabulary::PaletteKey;
-use merlin_protocol::{Call, CommandPalette};
+use merlin_protocol::{Call, CommandPalette, Snapshot};
 use merlin_state::store::Panel;
 use merlin_state::surfaces::overlays;
 use merlin_theme::Role;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::feedback::Refusals;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
-use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint};
+use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint, popup_list, popup_progress};
 use merlin_ui::rows::selection_scroll;
 use merlin_ui::rule::KeyCap;
 use merlin_ui::style::{pt, text, theme};
@@ -34,6 +36,9 @@ pub struct Palette {
     draft: Option<String>,
     refusals: Refusals,
     command_open: bool,
+    /// The browser's state as the command bar last showed it, to draw while
+    /// it leaves: the controller has dropped its rows by then.
+    last: Option<Arc<Snapshot>>,
 }
 
 impl std::fmt::Debug for Palette {
@@ -44,9 +49,10 @@ impl std::fmt::Debug for Palette {
 
 impl Palette {
     pub fn new(cx: &mut App) -> Self {
-        let field = cx.new(|cx| TextField::new("", cx).with_label("Search commands").handing_keys());
-        let command =
-            cx.new(|cx| TextField::new("Run a command, for example: workspace open research", cx).with_label("Merlin command"));
+        let field = cx.new(|cx| TextField::new("", cx).with_label("Search commands").handing_keys().on_glass());
+        let command = cx.new(|cx| {
+            TextField::new("Run a command, for example: workspace open research", cx).with_label("Merlin command").on_glass()
+        });
         Self {
             field,
             command,
@@ -55,6 +61,7 @@ impl Palette {
             draft: None,
             refusals: Refusals::default(),
             command_open: false,
+            last: None,
         }
     }
 
@@ -74,42 +81,65 @@ impl Palette {
             }
         };
         let height = f32::from(window.viewport_size().height);
-        if let Some(palette) = palette.as_ref().and_then(|s| s.modal.palette.as_ref()) {
+        let palette = palette.filter(|s| s.modal.palette.is_some());
+        let command = command && palette.is_none();
+        // Both are asked every frame, so each sees itself open and close.
+        let menu_progress = popup_progress("palette", palette.is_some(), window, cx);
+        let command_progress = popup_progress("command-dialog", command, window, cx);
+        if let Some((snapshot, progress)) = palette.zip(menu_progress) {
             self.command_open = false;
-            return Some(self.menu(model, palette, height, window, cx));
+            let menu = snapshot.modal.palette.as_ref().map(|palette| {
+                self.follow(palette, window, cx);
+                self.menu(model, palette, snapshot.revision, true, progress, height, window, cx)
+            });
+            self.last = Some(snapshot);
+            return menu;
         }
         self.shown = None;
         self.refusals.see(None);
         if !command {
             self.command_open = false;
-            return None;
+            // One on its way out, as it last looked.
+            if let Some(progress) = menu_progress {
+                let last = self.last.clone()?;
+                let palette = last.modal.palette.as_ref()?;
+                return Some(self.menu(model, palette, last.revision, false, progress, height, window, cx));
+            }
+            self.last = None;
+            return command_progress.map(|progress| self.run_a_command(model, false, progress, height, window, cx));
         }
+        self.last = None;
         if !self.command_open {
             self.command_open = true;
             self.command.update(cx, |field, cx| field.set_text("", cx));
             let focus = self.command.focus_handle(cx);
             window.focus(&focus, cx);
         }
-        let theme = theme(cx);
-        let close = model.clone();
-        Some(
-            CenteredPopup::new("command-dialog", "Run a Command", height, move |_, cx| {
-                close.update(cx, |model, cx| model.close_panel(cx));
-            })
-            .child(popup_field(&self.command, "command", None, &theme, window, cx))
-            .child(popup_footer("Run", Vec::new(), &theme))
-            .into_any_element(),
-        )
+        command_progress.map(|progress| self.run_a_command(model, true, progress, height, window, cx))
     }
 
-    fn menu<T>(
-        &mut self,
+    fn run_a_command(
+        &self,
         model: &Entity<WindowModel>,
-        palette: &CommandPalette,
+        open: bool,
+        progress: f64,
         height: f32,
         window: &mut Window,
-        cx: &mut Context<T>,
+        cx: &mut App,
     ) -> AnyElement {
+        let theme = theme(cx);
+        let close = model.clone();
+        CenteredPopup::new("command-dialog", "Run a Command", height, move |_, cx| {
+            close.update(cx, |model, cx| model.close_panel(cx));
+        })
+        .moving(open, progress)
+        .child(popup_field(&self.command, open, "command", None, &theme, window, cx))
+        .child(popup_footer("Run", Vec::new(), &theme))
+        .into_any_element()
+    }
+
+    /// Brings the open command bar's field up to the controller's text.
+    fn follow(&mut self, palette: &CommandPalette, window: &mut Window, cx: &mut App) {
         let key = (palette.prompt.clone(), palette.placeholder.clone());
         if self.shown.as_ref() != Some(&key) {
             // A new prompt starts from the controller's text.
@@ -141,11 +171,26 @@ impl Palette {
         }
         // A command it doesn't know, or one that failed, shakes the bar.
         self.refusals.see(Some(palette.error.as_str()));
+    }
+
+    /// The command bar with `palette`: `open`, or on its way out as it last
+    /// looked.
+    #[allow(clippy::too_many_arguments, reason = "the bar's facts, each read once")]
+    fn menu(
+        &self,
+        model: &Entity<WindowModel>,
+        palette: &CommandPalette,
+        revision: f64,
+        open: bool,
+        progress: f64,
+        height: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let selected = palette.selected.max(0.0) as usize;
         let list = selection_scroll("palette-selection", (selected < palette.rows.len()).then_some(selected), window, cx);
         let theme = theme(cx);
-        let revision = model.read(cx).snapshot().map_or(0.0, |s| s.revision);
-        let rows: Vec<AnyElement> = palette
+        let mut rows: Vec<AnyElement> = palette
             .rows
             .iter()
             .enumerate()
@@ -168,7 +213,12 @@ impl Palette {
         let status = if palette.status.is_empty() { "No matching commands".to_owned() } else { palette.status.clone() };
         // The error already says why the list is empty; the same words twice read as a glitch.
         let empty = (palette.rows.is_empty() && status != palette.error).then(|| {
-            div().p(pt(space::MD)).child(text(status, merlin_ui::style::TextVariant::Body, Some(Role::TextSecondary), &theme))
+            div().flex_none().p(pt(space::MD)).child(text(
+                status,
+                merlin_ui::style::TextVariant::Body,
+                Some(Role::TextSecondary),
+                &theme,
+            ))
         });
         let error = (!palette.error.is_empty()).then(|| {
             div()
@@ -182,6 +232,7 @@ impl Palette {
         let trailing = (!palette.prompt.is_empty() && !palette.placeholder.is_empty())
             .then(|| KeyCap(palette.prompt.clone().into()).into_any_element());
         let move_hint = (!palette.rows.is_empty()).then(|| popup_hint("↑↓", "Move".into(), &theme).into_any_element());
+        rows.extend(empty.map(IntoElement::into_any_element));
         let cancel = model.clone();
         let label = if palette.prompt.is_empty() { "Commands".to_owned() } else { palette.prompt.clone() };
         CenteredPopup::new("palette", label, height, move |_, cx| {
@@ -189,23 +240,11 @@ impl Palette {
                 model.run(Call::ModalPaletteKey { key: PaletteKey::Cancel }, cx);
             });
         })
+        .moving(open, progress)
         .shake(self.refusals.count)
-        .child(popup_field(&self.field, "magnifyingglass", trailing, &theme, window, cx))
+        .child(popup_field(&self.field, open, "magnifyingglass", trailing, &theme, window, cx))
         .children(error)
-        .child(
-            div()
-                .id("palette-list")
-                .track_scroll(&list)
-                .min_h_0()
-                .overflow_y_scroll()
-                .max_h(pt(geometry::POPUP_LIST))
-                .p(pt(space::SM))
-                .flex()
-                .flex_col()
-                .gap(pt(geometry::HAIRLINE))
-                .children(rows)
-                .children(empty),
-        )
+        .child(popup_list("palette-list", &list, geometry::HAIRLINE, false, rows, window, cx))
         .child(popup_footer("Open", move_hint.into_iter().collect(), &theme))
         .into_any_element()
     }

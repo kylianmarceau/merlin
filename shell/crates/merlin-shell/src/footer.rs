@@ -8,11 +8,11 @@ use merlin_state::format::overall_progress;
 use merlin_state::geometry::Rect;
 use merlin_state::store::{AnchorName, Panel, PopoverName};
 use merlin_theme::Role;
-use merlin_theme::motion::{press_scale, spring};
+use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::button::{IconButton, frame_probe};
 use merlin_ui::feedback::{BadgeTone, ProgressRing, badge};
-use merlin_ui::motion::{use_nudge, use_spring};
+use merlin_ui::motion::use_nudge;
 use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
 use merlin_ui::rule::Divider;
@@ -52,14 +52,7 @@ fn download_control(model: &Entity<WindowModel>, room: f32, window: &mut Window,
     let labelled = width > geometry::CONTROL;
     let landings = model.read(cx).state().download_landings;
     let nudge = use_nudge("downloads-nudge", landings, theme.reduce_motion, window, cx);
-    let scale = use_spring(
-        "downloads-press",
-        spring::press(),
-        if pressed { press_scale::ICON } else { 1.0 },
-        theme.reduce_motion,
-        window,
-        cx,
-    );
+    let scale = interaction.scale(press_scale::ICON, window, cx);
     let state = model.read(cx);
     let selected = state.state().popover == Some(PopoverName::Downloads);
     let running: Vec<_> =
@@ -89,7 +82,7 @@ fn download_control(model: &Entity<WindowModel>, room: f32, window: &mut Window,
         .flex()
         .items_center()
         .justify_center()
-        .scale((nudge * scale) as f32)
+        .scale(nudge as f32 * scale)
         .child(ripple(color(theme.colors.get(tone)), ring, dip))
         .when(ring, |slot| {
             let side = geometry::ICON_LARGE - geometry::HAIRLINE;

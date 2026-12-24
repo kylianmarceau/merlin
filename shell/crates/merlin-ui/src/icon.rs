@@ -10,7 +10,7 @@ use merlin_theme::tokens::geometry;
 use merlin_theme::{Rgba, Role, Theme};
 use smallvec::SmallVec;
 
-use crate::style::pt;
+use crate::style::{color, pt};
 
 /// A symbol's stroke weight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -146,6 +146,40 @@ pub fn icon_ink(
         Some(image) => frame.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),
         None => frame,
     }
+}
+
+/// [`icon`] turned clockwise by `turns` about its centre. An image stays
+/// upright however its parent turns, so this paints the symbol's shape as a
+/// mask in the same colour.
+#[allow(clippy::too_many_arguments, reason = "an icon's look, and how far it has turned")]
+pub fn turned_icon(
+    name: impl Into<SharedString>,
+    tone: Role,
+    size: IconSize,
+    weight: IconWeight,
+    turns: f32,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let name: SharedString = name.into();
+    let (points, ink) = (size.points(), theme.colors.get(tone));
+    let image = symbol_image(&name, &SymbolRequest { name: &name, points, weight, color: ink, scale: window.scale_factor() }, cx);
+    let side = pt(points);
+    gpui::div().flex_none().size(side).rotate(gpui::percentage(turns.rem_euclid(1.0))).children(image.map(|image| {
+        gpui::canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                // As the upright icon is drawn: contained in its square.
+                let pixels = image.size(0).map(|side| side.0 as f32);
+                let fit = f32::from(bounds.size.width) / pixels.width.max(pixels.height).max(1.0);
+                let size = pixels.map(|side| gpui::px(side * fit));
+                let place = gpui::Bounds::centered_at(bounds.center(), size);
+                let _ = window.paint_image_mask(place, image, 0, gpui::TransformationMatrix::unit(), color(ink));
+            },
+        )
+        .size_full()
+    }))
 }
 
 #[cfg(test)]

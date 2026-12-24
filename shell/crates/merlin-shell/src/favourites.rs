@@ -22,7 +22,7 @@ use merlin_state::prefs::TabGlow;
 use merlin_state::store::CardSide;
 use merlin_state::unread::{Unread, unread_in, unread_label};
 use merlin_theme::chrome::{glass_pin_tint, pinned_tile_ring, pinned_tile_tint};
-use merlin_theme::motion::spring;
+use merlin_theme::motion::{press_scale, spring};
 use merlin_theme::tokens::{geometry, radius, shadow};
 use merlin_theme::{Rgba, Role, Theme};
 use merlin_ui::button::frame_probe;
@@ -430,6 +430,7 @@ fn favourite_tile(
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
     let favicon = crate::actions::tab_icon(model, tab, cx);
+    let dip = interaction.scale(press_scale::FAVICON, window, cx);
     let unread = unread_in(Some(&tab.title));
     let (press, tab_id) = (model.clone(), tab.id.clone());
     let (lift, lift_id) = (model.clone(), tab.id.clone());
@@ -446,7 +447,7 @@ fn favourite_tile(
         .items_center()
         .justify_center()
         .child(layout.face(active.then_some(tab.as_ref()), hovered, pressed, crate::prefs::get(cx).selected_tab_glow, &theme))
-        .child(favicon.busy(tab.loading && !active).badges(true))
+        .child(div().flex_none().scale(dip).child(favicon.busy(tab.loading && !active).badges(true)))
         .children(unread.map(|unread| unread_badge(unread, &theme)))
         // A tile that has left its pinned page says so with a dot under the icon.
         .when(away, |tile| {
@@ -509,6 +510,7 @@ fn folder_tile(
     let element_id = ElementId::from(SharedString::from(format!("folder-{id}")));
     let interaction = Interaction::of(&element_id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
+    let dip = interaction.scale(press_scale::FAVICON, window, cx);
     let grid = geometry::FAVICON * 2.0 + Space::Hair.value();
     let counts: Vec<Option<Unread>> = tabs.iter().map(|t| unread_in(Some(&t.title))).collect();
     let total: u32 = counts.iter().map(|u| if let Some(Unread::Count(n)) = u { *n } else { 0 }).sum();
@@ -534,7 +536,7 @@ fn folder_tile(
             crate::prefs::get(cx).selected_tab_glow,
             &theme,
         ))
-        .child(div().w(pt(grid)).flex().flex_row().flex_wrap().gap(pt(Space::Hair.value())).children(icons))
+        .child(div().scale(dip).w(pt(grid)).flex().flex_row().flex_wrap().gap(pt(Space::Hair.value())).children(icons))
         .children(unread.map(|unread| unread_badge(unread, &theme)));
     // Where the tile is, for the pop-over to open under.
     let frame = window.use_keyed_state(SharedString::from(format!("folder-frame-{id}")), cx, |_, _| Frame::default());

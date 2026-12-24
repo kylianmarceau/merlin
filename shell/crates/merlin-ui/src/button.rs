@@ -6,12 +6,12 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Role as AxRole, SharedString, Stateful, Window, div, prelude::*,
 };
-use merlin_theme::motion::{press_scale, spring};
+use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
 
-use crate::icon::{IconSize, IconWeight, icon};
-use crate::motion::{use_hover_fade, use_spring};
+use crate::icon::{IconSize, IconWeight, icon, turned_icon};
+use crate::motion::use_hover_fade;
 use crate::popover::Frame;
 use crate::press::Interaction;
 use crate::rows::row_state;
@@ -92,6 +92,18 @@ fn hover_wash(
         button.bg(hover)
     } else {
         button.hover(move |s| s.bg(hover))
+    }
+}
+
+/// What a click does. One made with the keyboard dips the control too: no
+/// press of the pointer has.
+fn pressing(interaction: &Interaction, handler: OnClick) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let interaction = interaction.clone();
+    move |event, window, cx| {
+        if matches!(event, ClickEvent::Keyboard(_)) {
+            interaction.tap(cx);
+        }
+        handler(event, window, cx);
     }
 }
 
@@ -177,14 +189,7 @@ impl RenderOnce for Button {
         let look = self.variant.look();
         let interaction = Interaction::of(&self.id, window, cx);
         let pressed = interaction.pressed(cx);
-        let scale = use_spring(
-            (self.id.clone(), "scale"),
-            spring::press(),
-            if pressed { press_scale::CONTROL } else { 1.0 },
-            theme.reduce_motion,
-            window,
-            cx,
-        );
+        let scale = interaction.scale(press_scale::CONTROL, window, cx);
         let height = match self.size {
             ButtonSize::Large => geometry::CONTROL_LARGE,
             ButtonSize::Small => geometry::CONTROL - space::HAIR,
@@ -199,7 +204,7 @@ impl RenderOnce for Button {
         let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let label_variant = if self.size == ButtonSize::Small { TextVariant::Label } else { TextVariant::Body };
 
-        let mut contents = div().min_w_0().flex().flex_row().items_center().gap(gap).scale(scale as f32);
+        let mut contents = div().min_w_0().flex().flex_row().items_center().gap(gap).scale(scale);
         if let Some(symbol) = &self.icon {
             contents = contents.child(icon(symbol.clone(), look.icon, IconSize::Small, IconWeight::Medium, &theme, window, cx));
         }
@@ -248,7 +253,7 @@ impl RenderOnce for Button {
             .child(contents);
         let button = interaction.wire(button, !self.disabled);
         match (self.on_click, self.disabled) {
-            (Some(handler), false) => button.on_click(move |event, window, cx| handler(event, window, cx)),
+            (Some(handler), false) => button.on_click(pressing(&interaction, handler)),
             _ => button,
         }
     }
@@ -290,6 +295,8 @@ pub struct IconButton {
     id: ElementId,
     label: SharedString,
     symbol: SharedString,
+    shift: f32,
+    turn: f32,
     variant: ButtonVariant,
     size: IconButtonSize,
     glass: bool,
@@ -312,6 +319,8 @@ impl IconButton {
             id: id.into(),
             label: label.clone(),
             symbol: symbol.into(),
+            shift: 0.0,
+            turn: 0.0,
             variant: ButtonVariant::Ghost,
             size: IconButtonSize::default(),
             glass: false,
@@ -349,6 +358,17 @@ impl IconButton {
     }
     pub fn size(mut self, size: IconButtonSize) -> Self {
         self.size = size;
+        self
+    }
+    /// Draws the glyph `points` to the side of its place, as an arrow
+    /// nudged by its click. The button stays where it is.
+    pub fn shift(mut self, points: f32) -> Self {
+        self.shift = points;
+        self
+    }
+    /// Draws the glyph `turns` round, clockwise.
+    pub fn turn(mut self, turns: f32) -> Self {
+        self.turn = turns;
         self
     }
     /// Tab hover-card actions share the material used by the pinned tiles.
@@ -390,19 +410,16 @@ impl RenderOnce for IconButton {
         let look = self.variant.look();
         let interaction = Interaction::of(&self.id, window, cx);
         let pressed = interaction.pressed(cx);
-        let scale = use_spring(
-            (self.id.clone(), "scale"),
-            spring::press(),
-            if pressed { press_scale::ICON } else { 1.0 },
-            theme.reduce_motion,
-            window,
-            cx,
-        );
+        let scale = interaction.scale(press_scale::ICON, window, cx);
         let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let selected = self.selected.then_some(self.selected_fill);
         let tone = self.tone.unwrap_or(if self.disabled { Role::IconDisabled } else { look.icon });
         let glyph: AnyElement = match self.art {
             Some(art) => art,
+            None if self.turn != 0.0 => {
+                turned_icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, self.turn, &theme, window, cx)
+                    .into_any_element()
+            }
             None => icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, &theme, window, cx).into_any_element(),
         };
         let side = pt(self.size.side());
@@ -433,12 +450,12 @@ impl RenderOnce for IconButton {
             .when(!glass && !self.disabled && selected.is_none() && !pressed, |b| {
                 hover_wash(b, &self.id, look, interaction.hovered(cx), &theme, window, cx)
             })
-            .child(div().scale(scale as f32).child(glyph))
+            .child(div().relative().left(pt(self.shift)).scale(scale).child(glyph))
             .when_some(self.on_frame, |button, report| button.child(frame_probe(report)));
         let button = interaction.wire(button, !self.disabled);
         let button = with_tooltip(button, (self.id.clone(), "tip"), self.tip, window, cx);
         match (self.on_click, self.disabled) {
-            (Some(handler), false) => button.on_click(move |event, window, cx| handler(event, window, cx)),
+            (Some(handler), false) => button.on_click(pressing(&interaction, handler)),
             _ => button,
         }
     }
@@ -481,14 +498,7 @@ impl RenderOnce for RoundButton {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
         let pressed = interaction.pressed(cx);
-        let scale = use_spring(
-            (self.id.clone(), "scale"),
-            spring::press(),
-            if pressed { press_scale::TILE } else { 1.0 },
-            theme.reduce_motion,
-            window,
-            cx,
-        );
+        let scale = interaction.scale(press_scale::TILE, window, cx);
         let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let side = pt(geometry::ROUND);
         let (rest, glyph) = if self.soft { (Role::RoundSoft, Role::RoundSoftGlyph) } else { (Role::RoundFill, Role::RoundGlyph) };
@@ -503,7 +513,7 @@ impl RenderOnce for RoundButton {
             .flex()
             .items_center()
             .justify_center()
-            .scale(scale as f32)
+            .scale(scale)
             .bg(color(theme.colors.get(rest)))
             .when(self.soft && !self.disabled, |b| {
                 let hover = color(theme.colors.get(Role::FillControlHover));
@@ -521,7 +531,7 @@ impl RenderOnce for RoundButton {
             .child(icon(self.symbol.clone(), glyph, IconSize::Tiny, IconWeight::Bold, &theme, window, cx));
         let button = interaction.wire(button, !self.disabled);
         match (self.on_click, self.disabled) {
-            (Some(handler), false) => button.on_click(move |event, window, cx| handler(event, window, cx)),
+            (Some(handler), false) => button.on_click(pressing(&interaction, handler)),
             _ => button,
         }
     }

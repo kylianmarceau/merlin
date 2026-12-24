@@ -163,6 +163,8 @@ pub struct TextField {
     buffer: TextBuffer,
     placeholder: SharedString,
     ink: Option<FieldInk>,
+    /// Its placeholder's ink.
+    hint: Role,
     label: SharedString,
     /// Up, Down and Tab go to the owner (a pop-up's list) instead.
     hands_keys: bool,
@@ -203,6 +205,7 @@ impl TextField {
             label: placeholder.clone(),
             placeholder,
             ink: None,
+            hint: Role::TextTertiary,
             hands_keys: false,
             refused: false,
             secure: false,
@@ -339,6 +342,13 @@ impl TextField {
         self
     }
 
+    /// For a field on a glass pop-up. Dark glass over a white page is the
+    /// same grey as the usual placeholder, so it takes a brighter one.
+    pub fn on_glass(mut self) -> Self {
+        self.hint = Role::TextSecondary;
+        self
+    }
+
     pub fn set_editable(&mut self, editable: bool, cx: &mut Context<Self>) {
         if self.editable != editable {
             self.editable = editable;
@@ -354,6 +364,21 @@ impl TextField {
     /// The selection, in bytes.
     pub fn selection(&self) -> Range<usize> {
         self.buffer.selection()
+    }
+
+    /// Its text as it last looked, or its placeholder, with no caret and no
+    /// way to type in it: for a pop-up on its way out, whose field must have
+    /// given the keyboard back already.
+    pub fn still(&self, theme: &merlin_theme::Theme) -> gpui::Div {
+        let text = self.buffer.text();
+        let (shown, tone) = if text.is_empty() {
+            (self.placeholder.clone(), self.hint)
+        } else {
+            (SharedString::from(text.to_owned()), Role::TextPrimary)
+        };
+        div().w_full().overflow_hidden().child(
+            div().relative().left(-self.scroll_x).whitespace_nowrap().text_color(color(theme.colors.get(tone))).child(shown),
+        )
     }
 
     /// Replaces the text, selecting all of it.
@@ -773,7 +798,7 @@ impl TextElement {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let (display, ink) = if text.is_empty() {
-            (input.placeholder.to_string(), color(theme.colors.get(Role::TextTertiary)))
+            (input.placeholder.to_string(), color(theme.colors.get(input.hint)))
         } else {
             (text.clone(), color(theme.colors.get(Role::TextPrimary)))
         };
@@ -870,7 +895,7 @@ impl Element for TextElement {
         let style = window.text_style();
         let inks = input.ink.unwrap_or_else(|| FieldInk {
             text: color(theme.colors.get(Role::TextPrimary)),
-            placeholder: color(theme.colors.get(Role::TextTertiary)),
+            placeholder: color(theme.colors.get(input.hint)),
             caret: color(theme.colors.get(Role::TextPrimary)),
             selection: color(theme.colors.get(Role::TextSelection)),
         });

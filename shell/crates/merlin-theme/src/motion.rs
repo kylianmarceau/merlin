@@ -90,8 +90,11 @@ pub mod duration {
     pub const DROP_ZONE: Duration = ms(110);
     /// Refused input shaking, or flashing red with reduced motion.
     pub const SHAKE: Duration = ms(350);
-    /// The address's suggestions unfolding out of the field.
+    /// The address's suggestions unfolding out of the field, and a centred
+    /// pop-up's list following its rows.
     pub const GROW: Duration = ms(130);
+    /// A press stays down at least this long, so a quick click still shows.
+    pub const PRESS_HOLD: Duration = ms(90);
     /// The new tab page's area light breathing (each way).
     pub const AREA_LIGHT: Duration = ms(3200);
     /// The new tab page's two colour fields easing into place.
@@ -123,12 +126,22 @@ pub const EQUALISER_LOW: f64 = 0.3;
 pub const BREATHE_LOW: f64 = 0.4;
 pub const AREA_LIGHT_LOW: f64 = 0.55;
 
-/// How far a pressed control dips.
+/// How far a pressed control dips. Only what is inside it moves: its fill
+/// and its clickable area keep their size, so a click on the edge counts.
 pub mod press_scale {
-    pub const ICON: f64 = 0.96;
-    pub const CONTROL: f64 = 0.985;
+    /// An icon button's glyph.
+    pub const ICON: f64 = 0.88;
+    /// A labelled button's icon and label.
+    pub const CONTROL: f64 = 0.97;
+    /// A tab's icon. Its row and title stay still.
+    pub const FAVICON: f64 = 0.86;
+    /// A small round button, which dips whole.
     pub const TILE: f64 = 0.94;
 }
+
+/// How far to the side Back's and Forward's arrows start as they are
+/// clicked, in points, before springing back.
+pub const NUDGE_REACH: f64 = 5.0;
 
 /// A tab's hover card fading in and growing from 92%.
 pub mod hover_card {
@@ -349,13 +362,29 @@ pub mod spring {
     pub fn hover_card_out() -> Spring {
         Spring::response(0.2, 0.6)
     }
-    /// A control dipping under a press and coming back, never past its rest.
+    /// A control dipping under a press, never past where it is going.
     pub fn press() -> Spring {
-        Spring::response(0.2, 0.9)
+        Spring::response(0.12, 1.0)
+    }
+    /// A control let go: a little past its rest, then still.
+    pub fn release() -> Spring {
+        Spring::response(0.28, 0.68)
+    }
+    /// Back's and Forward's arrows returning after a click.
+    pub fn nudge() -> Spring {
+        Spring::response(0.3, 0.6)
+    }
+    /// Reload's arrow going once round.
+    pub fn turn() -> Spring {
+        Spring::response(0.5, 0.85)
     }
     /// A window surface scaling up from 92%.
     pub fn appear() -> Spring {
         Spring::response(0.3, 0.82)
+    }
+    /// A centred pop-up leaving: quicker than it came, straight down.
+    pub fn leave() -> Spring {
+        Spring::response(0.16, 1.0)
     }
     /// The joined tab sliding to the newly active tab; a redirected slide keeps its speed.
     pub fn slide() -> Spring {
@@ -464,6 +493,9 @@ pub mod presence {
         Presence { enter: duration::FAST, exit: duration::FAST, scale_from: 0.98, shift_from: -2.0, spring_in: false };
     pub const DIALOG: Presence =
         Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 4.0, spring_in: true };
+    /// The command bar, the new-tab pop-up, Run a Command and naming.
+    pub const POPUP: Presence =
+        Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 0.0, spring_in: true };
     pub const SHEET: Presence =
         Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 6.0, spring_in: true };
     pub const MEDIA_PLAYER: Presence =

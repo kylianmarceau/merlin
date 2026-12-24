@@ -42,6 +42,20 @@ impl SpringValue {
         }
     }
 
+    /// Sends it to `to` on another spring, keeping its speed.
+    pub fn aim_on(&mut self, spring: Spring, to: f64) {
+        if self.animation.to != to {
+            self.animation.spring = spring;
+            self.aim(to);
+        }
+    }
+
+    /// Lets it rest once this close and this slow.
+    pub fn resting_within(mut self, displacement: f64, speed: f64) -> Self {
+        self.animation = self.animation.resting_within(displacement, speed);
+        self
+    }
+
     /// Puts it at rest at `to` at once (reduced motion).
     pub fn jump(&mut self, to: f64) {
         *self = Self::at(self.animation.spring, to);
@@ -76,6 +90,156 @@ pub fn use_spring(id: impl Into<ElementId>, spring: Spring, target: f64, reduce:
         window.request_animation_frame();
     }
     value
+}
+
+/// How far down a pressed control is: 0 at rest, 1 all the way. It goes
+/// down fast, stays a moment however short the click, and comes back a
+/// little past its rest.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Dip {
+    held: bool,
+    /// Pressed since it was last drawn. The least time down counts from the
+    /// first frame that shows it, so a click that keeps the app busy still shows.
+    fresh: bool,
+    until: Option<Instant>,
+    spring: Option<SpringValue>,
+}
+
+impl Dip {
+    pub fn press(&mut self) {
+        self.held = true;
+        self.fresh = true;
+    }
+
+    pub fn release(&mut self) {
+        self.held = false;
+    }
+
+    /// The pointer or key is still down.
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
+    /// Nothing to draw and nothing on its way.
+    pub fn resting(&self) -> bool {
+        !self.held && !self.fresh && self.until.is_none() && self.spring.is_none()
+    }
+
+    /// How far down it is at `now`, and whether another frame is needed.
+    pub fn tick(&mut self, now: Instant, reduce: bool) -> (f64, bool) {
+        if reduce {
+            *self = Self { held: self.held, ..Self::default() };
+            return (0.0, false);
+        }
+        if std::mem::take(&mut self.fresh) {
+            self.until = Some(now + duration::PRESS_HOLD);
+        }
+        let waiting = self.until.is_some_and(|until| now < until);
+        let down = self.held || waiting;
+        if !waiting {
+            self.until = None;
+        }
+        if down && self.spring.is_none() {
+            self.spring = Some(SpringValue::at(spring::press(), 0.0).resting_within(0.01, 0.05));
+        }
+        let Some(value) = &mut self.spring else { return (0.0, false) };
+        if down {
+            value.aim_on(spring::press(), 1.0);
+        } else {
+            value.aim_on(spring::release(), 0.0);
+        }
+        let dip = value.tick(now);
+        let moving = value.moving();
+        if !down && !moving {
+            self.spring = None;
+        }
+        (dip, moving || waiting)
+    }
+}
+
+/// A value thrown to `from` each time `count` grows, springing back to 0
+/// (an arrow nudged by its click). Still with `reduce`.
+pub fn use_kick(
+    id: impl Into<ElementId>,
+    count: u64,
+    from: f64,
+    spring: Spring,
+    reduce: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f64 {
+    let state = window.use_keyed_state(id, cx, |_, _| (count, SpringValue::at(spring, 0.0)));
+    let (value, moving) = state.update(cx, |(last, value), _| {
+        if count > *last && !reduce {
+            *value = SpringValue::at(spring, from).resting_within(from.abs() / 200.0, from.abs() / 20.0);
+        }
+        *last = count;
+        if reduce {
+            value.jump(0.0);
+        } else {
+            value.aim(0.0);
+        }
+        (value.tick(Instant::now()), value.moving())
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    value
+}
+
+/// A centred pop-up's way in and out: it springs up as it opens and drops
+/// back faster as it closes, drawn until it has gone. Its progress, 0
+/// hidden to 1 shown, for [`presence::POPUP`]. Unlike [`use_presence`] it
+/// starts hidden, so one already open on its first frame still arrives.
+///
+/// [`presence::POPUP`]: merlin_theme::motion::presence::POPUP
+pub fn use_popup(id: impl Into<ElementId>, open: bool, reduce: bool, window: &mut Window, cx: &mut App) -> Option<f64> {
+    let state = window.use_keyed_state(id, cx, |_, _| PopupValue::default());
+    if !open && !state.read(cx).mounted() {
+        return None;
+    }
+    let (progress, moving) = state.update(cx, |popup, _| popup.tick(open, Instant::now(), reduce));
+    if moving {
+        window.request_animation_frame();
+    }
+    progress
+}
+
+/// [`use_popup`]'s state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PopupValue(SpringValue);
+
+impl Default for PopupValue {
+    fn default() -> Self {
+        Self(SpringValue::at(spring::appear(), 0.0))
+    }
+}
+
+impl PopupValue {
+    /// Too faint to see: gone.
+    const GONE: f64 = 0.01;
+
+    pub fn mounted(&self) -> bool {
+        self.0.value() != 0.0 || self.0.moving()
+    }
+
+    /// Its progress at `now`, or `None` once it has gone, and whether
+    /// another frame is needed.
+    pub fn tick(&mut self, open: bool, now: Instant, reduce: bool) -> (Option<f64>, bool) {
+        if reduce {
+            self.0.jump(if open { 1.0 } else { 0.0 });
+        } else if open {
+            self.0.aim_on(spring::appear(), 1.0);
+        } else {
+            self.0.aim_on(spring::leave(), 0.0);
+        }
+        let progress = self.0.tick(now);
+        if !open && progress <= Self::GONE {
+            self.0.jump(0.0);
+            return (None, false);
+        }
+        (Some(progress), self.0.moving())
+    }
 }
 
 /// The scale of something new as it first shows (`useArrival`): from a
@@ -677,7 +841,8 @@ mod tests {
 
     #[test]
     fn a_new_target_keeps_its_speed() {
-        let mut value = SpringValue::at(spring::press(), 1.0);
+        // One soft enough to still be moving a frame after it is sent back.
+        let mut value = SpringValue::at(spring::slide(), 1.0);
         value.aim(0.0);
         let start = Instant::now();
         value.tick(start);
@@ -687,6 +852,105 @@ mod tests {
         value.tick(start + FIRST_FRAME * 2);
         // Still heading down for a moment: it kept its speed.
         assert!(value.value() < before);
+    }
+
+    /// Every (time, value) of `dip` from `start` until it rests.
+    fn run(dip: &mut Dip, start: Instant) -> Vec<(Duration, f64)> {
+        let mut seen = Vec::new();
+        for frame in 0..200 {
+            let at = FIRST_FRAME * frame;
+            let (value, moving) = dip.tick(start + at, false);
+            seen.push((at, value));
+            if !moving && dip.resting() {
+                return seen;
+            }
+        }
+        panic!("never rested");
+    }
+
+    #[test]
+    fn a_click_too_quick_to_draw_still_dips_and_springs_back() {
+        let mut dip = Dip::default();
+        assert!(dip.resting());
+        // Down and up again between two frames.
+        dip.press();
+        dip.release();
+        assert!(!dip.held() && !dip.resting());
+        let seen = run(&mut dip, Instant::now());
+        let deepest = seen.iter().map(|(_, v)| *v).fold(0.0, f64::max);
+        assert!(deepest > 0.9 && deepest <= 1.0, "{deepest}");
+        assert!(seen.iter().filter(|(at, _)| *at < duration::PRESS_HOLD).is_sorted_by(|a, b| a.1 <= b.1), "down while held");
+        let past = seen.iter().map(|(_, v)| *v).fold(1.0, f64::min);
+        assert!(past < -0.02 && past > -0.12, "a little past its rest: {past}");
+        assert_eq!(seen.last().unwrap().1, 0.0);
+        assert!(seen.last().unwrap().0 < Duration::from_millis(600), "{:?}", seen.last());
+    }
+
+    #[test]
+    fn a_held_press_stays_down_without_drawing() {
+        let mut dip = Dip::default();
+        dip.press();
+        let start = Instant::now();
+        let frames = (0..60).take_while(|frame| dip.tick(start + FIRST_FRAME * *frame, false).1).count();
+        assert!(frames < 30, "it rests while held: {frames}");
+        assert_eq!(dip.tick(start + Duration::from_secs(5), false), (1.0, false));
+        dip.release();
+        assert!(dip.tick(start + Duration::from_secs(6), false).1);
+    }
+
+    #[test]
+    fn a_press_is_still_with_reduced_motion() {
+        let mut dip = Dip::default();
+        dip.press();
+        assert_eq!(dip.tick(Instant::now(), true), (0.0, false));
+        assert!(dip.held());
+        dip.release();
+        assert_eq!(dip.tick(Instant::now(), true), (0.0, false));
+        assert!(dip.resting());
+    }
+
+    #[test]
+    fn a_popup_springs_in_from_hidden_and_leaves_faster() {
+        let mut popup = PopupValue::default();
+        let start = Instant::now();
+        assert!(!popup.mounted());
+        // Nothing to draw while it stays closed.
+        assert_eq!(popup.tick(false, start, false), (None, false));
+        let length = |popup: &mut PopupValue, open: bool, start: Instant| {
+            let mut seen = Vec::new();
+            for frame in 0..200 {
+                let (progress, moving) = popup.tick(open, start + FIRST_FRAME * frame, false);
+                seen.extend(progress);
+                if !moving {
+                    return seen;
+                }
+            }
+            panic!("never rested");
+        };
+        let coming = length(&mut popup, true, start);
+        assert!(coming[0] < 0.2, "its first frame is near hidden: {}", coming[0]);
+        assert!(coming.iter().filter(|p| **p > 0.1 && **p < 0.9).count() >= 4, "it is seen on its way: {coming:?}");
+        assert_eq!(coming.last(), Some(&1.0));
+        let going = length(&mut popup, false, start + Duration::from_secs(9));
+        assert!(going.len() < coming.len() && going.is_sorted_by(|a, b| a >= b), "{going:?}");
+        assert!(!popup.mounted());
+    }
+
+    #[test]
+    fn a_popup_reopened_on_its_way_out_turns_round_where_it_is() {
+        let mut popup = PopupValue::default();
+        let start = Instant::now();
+        popup.tick(true, start, true);
+        let mut last = 1.0;
+        for frame in 0..4 {
+            last = popup.tick(false, start + FIRST_FRAME * frame, false).0.expect("still leaving");
+        }
+        assert!(last < 0.9);
+        let back = popup.tick(true, start + FIRST_FRAME * 4, false).0.expect("open");
+        assert!((back - last).abs() < 0.2, "{last} to {back}");
+        // Reduce Motion: there at once, gone at once.
+        assert_eq!(popup.tick(true, start, true), (Some(1.0), false));
+        assert_eq!(popup.tick(false, start, true), (None, false));
     }
 
     #[test]

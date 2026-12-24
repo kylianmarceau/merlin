@@ -1,12 +1,17 @@
 //! Pressing, hovering and focusing a control (`interaction.ts`,
 //! `Pressable.tsx`): the state a control draws from, kept between frames.
 
+use std::time::Instant;
+
 use gpui::{App, Div, ElementId, Entity, FocusHandle, MouseButton, Stateful, Window, prelude::*};
+
+use crate::motion::Dip;
+use crate::style::theme;
 
 /// Whether a control is held down, and its keyboard focus.
 #[derive(Clone, Debug)]
 pub struct Interaction {
-    pressed: Entity<bool>,
+    press: Entity<Dip>,
     hovered: Entity<bool>,
     pub focus: FocusHandle,
 }
@@ -14,14 +19,37 @@ pub struct Interaction {
 impl Interaction {
     /// The state kept for the control `id`.
     pub fn of(id: &ElementId, window: &mut Window, cx: &mut App) -> Self {
-        let pressed = window.use_keyed_state((id.clone(), "pressed"), cx, |_, _| false);
+        let press = window.use_keyed_state((id.clone(), "pressed"), cx, |_, _| Dip::default());
         let hovered = window.use_keyed_state((id.clone(), "hovered"), cx, |_, _| false);
         let focus = window.use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
-        Self { pressed, hovered, focus }
+        Self { press, hovered, focus }
     }
 
     pub fn pressed(&self, cx: &App) -> bool {
-        *self.pressed.read(cx)
+        self.press.read(cx).held()
+    }
+
+    /// The size to draw what a press moves: 1 at rest, `depth` all the way
+    /// down. Still with Reduce Motion, where the pressed fill says it.
+    pub fn scale(&self, depth: f64, window: &mut Window, cx: &mut App) -> f32 {
+        if self.press.read(cx).resting() {
+            return 1.0;
+        }
+        let reduce = theme(cx).reduce_motion;
+        let (dip, moving) = self.press.update(cx, |press, _| press.tick(Instant::now(), reduce));
+        if moving {
+            window.request_animation_frame();
+        }
+        (1.0 - (1.0 - depth) * dip) as f32
+    }
+
+    /// Dips and comes back, as for a click made with the keyboard.
+    pub fn tap(&self, cx: &mut App) {
+        self.press.update(cx, |press, cx| {
+            press.press();
+            press.release();
+            cx.notify();
+        });
     }
 
     /// The pointer is over it.
@@ -56,30 +84,26 @@ impl Interaction {
         if !enabled {
             return element;
         }
-        let set = |pressed: Entity<bool>, value: bool| {
-            move |_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                pressed.update(cx, |held, cx| {
-                    if *held != value {
-                        *held = value;
-                        cx.notify();
-                    }
-                });
-            }
-        };
-        let release = |pressed: Entity<bool>| {
+        let press = self.press.clone();
+        let release = |press: Entity<Dip>| {
             move |_: &gpui::MouseUpEvent, _: &mut Window, cx: &mut App| {
-                pressed.update(cx, |held, cx| {
-                    if *held {
-                        *held = false;
+                press.update(cx, |press, cx| {
+                    if press.held() {
+                        press.release();
                         cx.notify();
                     }
                 });
             }
         };
         element
-            .on_mouse_down(MouseButton::Left, set(self.pressed.clone(), true))
-            .on_mouse_up(MouseButton::Left, release(self.pressed.clone()))
-            .on_mouse_up_out(MouseButton::Left, release(self.pressed.clone()))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                press.update(cx, |press, cx| {
+                    press.press();
+                    cx.notify();
+                });
+            })
+            .on_mouse_up(MouseButton::Left, release(self.press.clone()))
+            .on_mouse_up_out(MouseButton::Left, release(self.press.clone()))
     }
 }

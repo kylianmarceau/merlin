@@ -24,7 +24,7 @@ use merlin_state::strip_layout::{
 };
 use merlin_state::tab_groups::group_title;
 use merlin_theme::chrome::{GlassState, SiteChrome, glass_tab_edges, tab_wash};
-use merlin_theme::motion::{presence, spring};
+use merlin_theme::motion::{presence, press_scale, spring};
 use merlin_theme::tokens::{geometry, opacity, radius, space};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize};
@@ -574,6 +574,7 @@ fn strip_tab(
     let trailing = geometry::STRIP_CLOSE_INSET + (usize::from(show_sound) + usize::from(close_on)) as f32 * geometry::ICON_BUTTON;
     let show_title = !icon_only && title_fits(width, trailing);
     let favicon = crate::actions::tab_icon(model, tab, cx);
+    let dip = if dragging || marks.lifted { 1.0 } else { interaction.scale(press_scale::FAVICON, window, cx) };
     let face = |inset: f32| {
         div().absolute().top(pt(inset)).bottom(pt(inset)).left(pt(inset)).right(pt(inset)).rounded(pt(radius::TAB - inset))
     };
@@ -601,6 +602,7 @@ fn strip_tab(
                 .flex()
                 .items_center()
                 .justify_center()
+                .scale(dip)
                 .child(favicon.busy(tab.loading && !active).badges(true)),
         )
         .when(show_title, |row| {

@@ -14,7 +14,7 @@ use merlin_state::tab_looks::TabLook;
 use merlin_theme::Role;
 use merlin_ui::controls::Toggle;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
-use merlin_ui::overlay::{CenteredPopup, popup_field, popup_footer, popup_hint};
+use merlin_ui::overlay::{CenteredPopup, popup_field, popup_footer, popup_hint, popup_progress};
 use merlin_ui::style::{Space, TextVariant, pt, text, theme};
 
 use crate::model::WindowModel;
@@ -26,6 +26,8 @@ pub struct Naming {
     key: Option<String>,
     /// Refusals so far: each one shakes the pop-up.
     refusals: usize,
+    /// What it last showed, to draw while it leaves.
+    last: Option<merlin_state::naming::Naming>,
 }
 
 impl std::fmt::Debug for Naming {
@@ -36,23 +38,30 @@ impl std::fmt::Debug for Naming {
 
 impl Naming {
     pub fn new(cx: &mut App) -> Self {
-        let field = cx.new(|cx| TextField::new("", cx).handing_keys());
-        Self { field, key: None, refusals: 0 }
+        let field = cx.new(|cx| TextField::new("", cx).handing_keys().on_glass());
+        Self { field, key: None, refusals: 0, last: None }
     }
 
     /// The dialog over the window, if one is open.
     pub fn render<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> Option<AnyElement> {
-        let Some(dialog) = model.read(cx).state().group_dialog.clone() else {
-            self.key = None;
-            return None;
-        };
-        let prefs = prefs::get(cx);
-        let (folders, _) = model.read(cx).folders(cx);
-        let shown = naming(&dialog, model.read(cx).snapshot().map(|s| &**s), &prefs.spaces, &folders);
+        let dialog = model.read(cx).state().group_dialog.clone();
+        let asked = dialog.is_some();
+        let shown = dialog.and_then(|dialog| {
+            let prefs = prefs::get(cx);
+            let (folders, _) = model.read(cx).folders(cx);
+            naming(&dialog, model.read(cx).snapshot().map(|s| &**s), &prefs.spaces, &folders)
+        });
+        let progress = popup_progress("naming", shown.is_some(), window, cx);
         let Some(shown) = shown else {
             self.key = None;
-            model.update(cx, |model, cx| model.close_group_dialog(cx));
-            return None;
+            if asked {
+                model.update(cx, |model, cx| model.close_group_dialog(cx));
+            }
+            let Some(progress) = progress else {
+                self.last = None;
+                return None;
+            };
+            return self.last.as_ref().map(|last| self.draw(last, false, progress, model, window, cx));
         };
         if self.key.as_deref() != Some(shown.key.as_str()) {
             self.key = Some(shown.key.clone());
@@ -65,6 +74,21 @@ impl Naming {
             let focus = self.field.focus_handle(cx);
             window.focus(&focus, cx);
         }
+        let popup = progress.map(|progress| self.draw(&shown, true, progress, model, window, cx));
+        self.last = Some(shown);
+        popup
+    }
+
+    /// The dialog showing `shown`: `open`, or on its way out as it last looked.
+    fn draw(
+        &self,
+        shown: &merlin_state::naming::Naming,
+        open: bool,
+        progress: f64,
+        model: &Entity<WindowModel>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let theme = theme(cx);
         let height = f32::from(window.viewport_size().height);
         let close = model.clone();
@@ -105,16 +129,15 @@ impl Naming {
                 }))
         });
         let extra = own.map(|_| vec![popup_hint("⇥", "Own Data".into(), &theme).into_any_element()]).unwrap_or_default();
-        Some(
-            CenteredPopup::new("naming", shown.label, height, move |_, cx| {
-                close.update(cx, |model, cx| model.close_group_dialog(cx));
-            })
-            .shake(self.refusals)
-            .child(popup_field(&self.field, shown.icon, None, &theme, window, cx))
-            .children(choice)
-            .child(popup_footer(shown.accept, extra, &theme))
-            .into_any_element(),
-        )
+        CenteredPopup::new("naming", shown.label, height, move |_, cx| {
+            close.update(cx, |model, cx| model.close_group_dialog(cx));
+        })
+        .moving(open, progress)
+        .shake(self.refusals)
+        .child(popup_field(&self.field, open, shown.icon, None, &theme, window, cx))
+        .children(choice)
+        .child(popup_footer(shown.accept, extra, &theme))
+        .into_any_element()
     }
 
     /// What the field says: Return submits, Escape closes, and Tab flips a

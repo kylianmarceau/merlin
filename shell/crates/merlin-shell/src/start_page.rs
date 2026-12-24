@@ -54,7 +54,7 @@ pub fn on_start_page(tab: &Tab) -> bool {
 
 impl StartPage {
     pub fn new(cx: &mut App) -> Self {
-        Self { search: SearchField::new("Search or enter an address", cx), shown: None, edits: 0 }
+        Self { search: SearchField::new("Search or enter an address", false, cx), shown: None, edits: 0 }
     }
 
     /// The page over the page area while the active tab is on it; `on_go`

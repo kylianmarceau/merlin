@@ -8,10 +8,12 @@ use gpui::{
 };
 use merlin_state::store::{AnchorName, PopoverName};
 use merlin_theme::chrome::SiteChrome;
+use merlin_theme::motion::{NUDGE_REACH, spring};
 use merlin_theme::tokens::{geometry, radius};
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::gesture::drag_region;
 use merlin_ui::menu::context_menu;
+use merlin_ui::motion::use_kick;
 use merlin_ui::style::{Space, ThemeScope, Tokens, color, pt, theme};
 use merlin_ui::tooltip::TooltipSpec;
 
@@ -103,6 +105,19 @@ pub fn toolbar(
     ThemeScope::new(scoped, row).into_any_element()
 }
 
+/// How often a button here has been clicked, for its icon's own move, and
+/// what counts a click.
+fn clicks(id: &'static str, window: &mut Window, cx: &mut App) -> (u64, impl Fn(&mut App) + 'static) {
+    let count = window.use_keyed_state((gpui::ElementId::from(id), "clicks"), cx, |_, _| 0_u64);
+    let now = *count.read(cx);
+    (now, move |cx: &mut App| {
+        count.update(cx, |count, cx| {
+            *count += 1;
+            cx.notify();
+        });
+    })
+}
+
 #[derive(Default)]
 struct HistoryHold {
     pending: Option<gpui::Task<()>>,
@@ -112,9 +127,15 @@ struct HistoryHold {
 /// Back, forward and reload (stop while loading). Holding or right-clicking Back or
 /// Forward lists the pages that way, as in Safari and Dia.
 fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    let tab = model.read(cx).active_tab().cloned();
+    let reduce = theme(cx).reduce_motion;
+    // Reload's arrow goes once round as it is clicked, and stays the arrow
+    // until it has: a page starts loading at once, and Stop taking its place
+    // mid-turn would cut it off and catch a second click.
+    let (reloads, count_reload) = clicks("toolbar-reload", window, cx);
+    let turn = use_kick("toolbar-reload-turn", reloads, -1.0, spring::turn(), reduce, window, cx);
     let state = model.read(cx);
-    let tab = state.active_tab().cloned();
-    let loading = tab.as_ref().is_some_and(|t| t.loading);
+    let loading = tab.as_ref().is_some_and(|t| t.loading) && turn == 0.0;
     // A WebKit tab's history is WebKit's own; it has no list here.
     let history = tab.as_ref().is_some_and(|t| t.engine.is_none());
     let back_tip = shortcut(state, "Back", &["⌘", "["], Some("H"));
@@ -128,20 +149,31 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window:
         let hold = window.use_keyed_state((gpui::ElementId::from(id), "hold"), cx, |_, _| HistoryHold::default());
         let release = hold.clone();
         let tip = if history && enabled { tip.detail("Hold to see history") } else { tip };
+        // The arrow sets off the way it points, then settles back.
+        let (count, count_click) = clicks(id, window, cx);
+        let reach = match direction {
+            Direction::Back => -NUDGE_REACH,
+            Direction::Forward => NUDGE_REACH,
+        };
+        let shift = use_kick((gpui::ElementId::from(id), "nudge"), count, reach, spring::nudge(), reduce, window, cx);
         let pressed = model.clone();
-        let button = IconButton::new(id, tip.text.clone(), symbol).tip(Some(tip)).size(size).disabled(!enabled).on_click(
-            move |event, _, cx| {
+        let button = IconButton::new(id, tip.text.clone(), symbol)
+            .tip(Some(tip))
+            .size(size)
+            .shift(shift as f32)
+            .disabled(!enabled)
+            .on_click(move |event, _, cx| {
                 if history && matches!(event, gpui::ClickEvent::Mouse(_)) && release.read(cx).opened {
                     return;
                 }
+                count_click(cx);
                 pressed.update(cx, |model, cx| {
                     match direction {
                         Direction::Back => model.back(cx),
                         Direction::Forward => model.forward(cx),
                     };
                 });
-            },
-        );
+            });
         let menu = model.clone();
         let wrapper = div().id(SharedString::from(format!("{id}-menu"))).child(button);
         if history && enabled {
@@ -184,7 +216,7 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window:
             wrapper.into_any_element()
         }
     };
-    let reload = model.clone();
+    let (reload, reload_id) = (model.clone(), tab.as_ref().map(|t| t.id.clone()));
     vec![
         history_button("toolbar-back", Direction::Back, back_tip, "chevron.left", tab.as_ref().is_some_and(|t| t.can_go_back)),
         history_button(
@@ -197,11 +229,20 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window:
         IconButton::new("toolbar-reload", reload_tip.text.clone(), if loading { "xmark" } else { "arrow.clockwise" })
             .tip(Some(reload_tip))
             .size(size)
+            .turn(turn as f32)
             .disabled(tab.is_none())
             .on_click(move |_, _, cx| {
-                reload.update(cx, |model, cx| {
-                    model.reload_or_stop(cx);
-                });
+                // It does what its icon says.
+                if loading {
+                    reload.update(cx, |model, cx| {
+                        model.reload_or_stop(cx);
+                    });
+                } else if let Some(id) = &reload_id {
+                    count_reload(cx);
+                    reload.update(cx, |model, cx| {
+                        model.reload_tab(id.clone(), cx);
+                    });
+                }
             })
             .into_any_element(),
     ]

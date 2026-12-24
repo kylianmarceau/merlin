@@ -10,7 +10,7 @@ use gpui::{
     div, prelude::*,
 };
 use merlin_theme::chrome::LEGIBLE_GLASS;
-use merlin_theme::motion::{duration, presence};
+use merlin_theme::motion::{curve, duration, presence};
 use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
 use smallvec::SmallVec;
@@ -20,7 +20,7 @@ use crate::dismiss::{self, CloseReason};
 use crate::feedback::shake;
 use crate::field::TextField;
 use crate::icon::{IconSize, IconWeight, icon};
-use crate::motion::{use_eased, use_presence, use_settle};
+use crate::motion::{use_deadline, use_eased, use_popup, use_presence, use_tween};
 use crate::press::Interaction;
 use crate::rows::POPOVER_INSET;
 use crate::rule::KeyCap;
@@ -682,9 +682,12 @@ pub fn sheet_body(id: impl Into<ElementId>, inset: f32, top: f32) -> gpui::State
 /// The one place every centred pop-up sits (`CenteredPopup.tsx`): the
 /// command menu, the new-tab pop-up and Run a Command. Its top is where a
 /// full pop-up would be centred, so its field never jumps as the list
-/// fills. It settles into place while fading in, leaves the
-/// window undimmed, closes on a press outside it, and shakes when `shake`
-/// changes.
+/// fills. It springs up from 92% while fading in, leaves the window
+/// undimmed, closes on a press outside it, and shakes when `shake` changes.
+///
+/// Closing, it drops back faster than it came. Its owner keeps drawing what
+/// it last showed until [`popup_progress`] says it has gone; a pop-up on
+/// its way out takes no clicks or keys and VoiceOver no longer reads it.
 #[derive(IntoElement)]
 pub struct CenteredPopup {
     id: ElementId,
@@ -693,10 +696,20 @@ pub struct CenteredPopup {
     width: f32,
     window_height: f32,
     shake: usize,
+    open: bool,
+    progress: f64,
     children: SmallVec<[AnyElement; 2]>,
 }
 
-debug_fields!(CenteredPopup { id, label, width, window_height, shake });
+debug_fields!(CenteredPopup { id, label, width, window_height, shake, open, progress });
+
+/// How far the centred pop-up `id` is in, 0 to 1, while it is `open` or on
+/// its way out; `None` once there is nothing to draw. Asked on every frame,
+/// open or not, so that it sees the pop-up open.
+pub fn popup_progress(id: &'static str, open: bool, window: &mut Window, cx: &mut App) -> Option<f64> {
+    let reduce = theme(cx).reduce_motion;
+    use_popup((ElementId::from(id), "progress"), open, reduce, window, cx)
+}
 
 impl CenteredPopup {
     pub fn new(
@@ -712,6 +725,8 @@ impl CenteredPopup {
             width: geometry::PALETTE,
             window_height,
             shake: 0,
+            open: true,
+            progress: 1.0,
             children: SmallVec::new(),
         }
     }
@@ -721,6 +736,12 @@ impl CenteredPopup {
     }
     pub fn shake(mut self, count: usize) -> Self {
         self.shake = count;
+        self
+    }
+    /// Whether it is open or on its way out, and its [`popup_progress`].
+    pub fn moving(mut self, open: bool, progress: f64) -> Self {
+        self.open = open;
+        self.progress = progress;
         self
     }
 }
@@ -733,8 +754,8 @@ impl ParentElement for CenteredPopup {
 
 impl RenderOnce for CenteredPopup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = theme(cx);
-        let (fade, scale) = use_settle((self.id.clone(), "entrance"), theme.reduce_motion, window, cx);
+        let (fade, _, scale) = presence::POPUP.style(self.progress, false);
+        let open = self.open;
         let top = ((self.window_height - geometry::POPUP_HEIGHT) / 2.0).max(space::HUGE);
         let room = (self.window_height - top - space::LG - 2.0 * geometry::HAIRLINE).max(0.0);
         let dismiss = self.on_dismiss.clone();
@@ -755,23 +776,27 @@ impl RenderOnce for CenteredPopup {
             );
         let shaken = shake((self.id.clone(), "shake"), self.shake, Radius::Popover.value(), panel, window, cx);
         div()
+            .id((self.id.clone(), "layer"))
             .absolute()
             .inset_0()
             .flex()
             .flex_col()
             .items_center()
             .pt(pt(top))
+            .aria_hidden(!open)
+            .when(open, |layer| {
+                layer.child(
+                    div()
+                        .id((self.id.clone(), "outside"))
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_click(move |_, window, cx| dismiss(window, cx)),
+                )
+            })
             .child(
                 div()
-                    .id((self.id.clone(), "outside"))
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .on_click(move |_, window, cx| dismiss(window, cx)),
-            )
-            .child(
-                div()
-                    .id(self.id)
+                    .id(self.id.clone())
                     .role(AxRole::Dialog)
                     .aria_label(self.label)
                     .w(pt(self.width))
@@ -779,7 +804,9 @@ impl RenderOnce for CenteredPopup {
                     .opacity(fade as f32)
                     .scale(scale as f32)
                     .occlude()
-                    .child(shaken),
+                    .child(shaken)
+                    // Over its rows, so none can be chosen as it goes.
+                    .when(!open, |panel| panel.child(div().id((self.id, "leaving")).absolute().inset_0().occlude())),
             )
     }
 }
@@ -913,10 +940,73 @@ pub fn popup_footer(accept: impl Into<SharedString>, extra: Vec<AnyElement>, the
         .child(popup_hint("esc", "Close".into(), theme))
 }
 
+/// A centred pop-up's results, scrolled by `scroll`, with `gap` between
+/// them. Its height follows its rows rather than jumping as they change.
+/// While `awaiting` rows it keeps its height a moment, so the pop-up doesn't
+/// shut and open again between one list and the next.
+pub fn popup_list(
+    id: &'static str,
+    scroll: &gpui::ScrollHandle,
+    gap: f32,
+    awaiting: bool,
+    rows: Vec<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let id = ElementId::from(id);
+    let reduce = theme(cx).reduce_motion;
+    // The rows' own height, as last laid out. Unknown on the first frame,
+    // which takes the height it needs.
+    let natural = window.use_keyed_state((id.clone(), "natural"), cx, |_, _| None::<f32>);
+    let given_up = use_deadline((id.clone(), "awaiting"), awaiting, true, duration::STALE_ROWS, window, cx);
+    if rows.is_empty() && (!awaiting || given_up) && *natural.read(cx) != Some(0.0) {
+        natural.update(cx, |natural, _| *natural = Some(0.0));
+    }
+    let height = natural.read(cx).map(|natural| f64::from(natural.min(f32::from(pt(geometry::POPUP_LIST)))));
+    let height =
+        height.map(|to| use_tween((id.clone(), "height"), to, duration::GROW, curve::EXPO_OUT, reduce, window, cx) as f32);
+    let (measured, laid_out, count) = (natural.clone(), scroll.clone(), rows.len());
+    div()
+        .min_h_0()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        // With Reduce Motion it is as tall as its rows on the frame they change.
+        .when_some(height.filter(|_| !reduce), |list, height| list.h(gpui::px(height)))
+        .when(!rows.is_empty() || !reduce, |list| {
+            list.child(
+                div()
+                    // A list that tracks its scrolling leaves its rows'
+                    // bounds on the handle, and none for this listener.
+                    .on_children_prepainted(move |_, window, cx| {
+                        let row = |index| laid_out.bounds_for_item(index);
+                        let Some((first, last)) = row(0).zip(count.checked_sub(1).and_then(row)) else { return };
+                        let now = Some(f32::from(last.bottom() - first.top() + pt(space::SM) * 2.0));
+                        if *measured.read(cx) != now {
+                            measured.update(cx, |measured, _| *measured = now);
+                            window.request_animation_frame();
+                        }
+                    })
+                    .id(id)
+                    .track_scroll(scroll)
+                    .min_h_0()
+                    .max_h(pt(geometry::POPUP_LIST))
+                    .overflow_y_scroll()
+                    .p(pt(space::SM))
+                    .flex()
+                    .flex_col()
+                    .gap(pt(gap))
+                    .children(rows),
+            )
+        })
+}
+
 /// The field across the top of a centred pop-up (`PopupField`): its icon,
-/// then the text in the input size, over a hairline.
+/// then the text in the input size, over a hairline. Once the pop-up is no
+/// longer `open` it only shows the text, so the keyboard is free at once.
 pub fn popup_field(
     input: &Entity<TextField>,
+    open: bool,
     symbol: impl Into<SharedString>,
     trailing: Option<AnyElement>,
     theme: &Theme,
@@ -924,6 +1014,7 @@ pub fn popup_field(
     cx: &mut App,
 ) -> impl IntoElement {
     let focus = input.focus_handle(cx);
+    let words = if open { input.clone().into_any_element() } else { input.read(cx).still(theme).into_any_element() };
     div()
         .flex_none()
         .flex()
@@ -931,12 +1022,15 @@ pub fn popup_field(
         .items_center()
         .gap(pt(space::MD))
         .h(pt(geometry::PALETTE_INPUT))
-        .cursor(gpui::CursorStyle::IBeam)
-        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
+        .when(open, |field| {
+            field
+                .cursor(gpui::CursorStyle::IBeam)
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
+        })
         .px(pt(space::LG + space::XS))
         .edge_bottom(Role::BorderSubtle, theme)
         .child(icon(symbol, Role::IconSecondary, IconSize::Large, IconWeight::Regular, theme, window, cx))
-        .child(div().flex_1().min_w_0().overflow_hidden().type_style(TextVariant::Input).child(input.clone()))
+        .child(div().flex_1().min_w_0().overflow_hidden().type_style(TextVariant::Input).child(words))
         .children(trailing)
 }
 

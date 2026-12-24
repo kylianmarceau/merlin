@@ -389,3 +389,138 @@ fn a_forgotten_picture_is_let_go(cx: &mut TestAppContext) {
         merlin_ui::artwork::forget("absent", window, cx);
     });
 }
+
+/// A pop-up as its owners draw one: open, or leaving until it has gone.
+struct PopupHarness {
+    open: bool,
+    rows: usize,
+    field: gpui::Entity<TextField>,
+    chosen: Rc<RefCell<Vec<usize>>>,
+    progress: Rc<RefCell<Option<f64>>>,
+}
+
+impl Render for PopupHarness {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_list, popup_progress};
+        let progress = popup_progress("popup", self.open, window, cx);
+        *self.progress.borrow_mut() = progress;
+        let theme = Theme::default();
+        let list = merlin_ui::rows::selection_scroll("selection", Some(0), window, cx);
+        div().size_full().children(progress.map(|progress| {
+            let rows = (0..self.rows)
+                .map(|row| {
+                    let chosen = self.chosen.clone();
+                    PopupRow::new(("row", row), format!("Row {row}"), row == 0, move |_, _, _| chosen.borrow_mut().push(row))
+                        .into_any_element()
+                })
+                .collect();
+            CenteredPopup::new("popup", "New tab", 600.0, |_, _| {})
+                .moving(self.open, progress)
+                .child(popup_field(&self.field, self.open, "magnifyingglass", None, &theme, window, cx))
+                .child(popup_list("list", &list, 0.0, false, rows, window, cx))
+                .child(Button::new("under", "Under the list"))
+        }))
+    }
+}
+
+type PopupParts = (gpui::Entity<PopupHarness>, Rc<RefCell<Vec<usize>>>, Rc<RefCell<Option<f64>>>);
+
+fn popup(cx: &mut TestAppContext) -> (PopupParts, &mut VisualTestContext) {
+    install_theme(cx, AppearanceMode::Light);
+    let (chosen, progress) = (Rc::<RefCell<Vec<usize>>>::default(), Rc::<RefCell<Option<f64>>>::default());
+    let (seen, at) = (chosen.clone(), progress.clone());
+    let (view, cx) = cx.add_window_view(move |_, cx| PopupHarness {
+        open: true,
+        rows: 2,
+        field: cx.new(|cx| TextField::new("Search or enter an address", cx)),
+        chosen: seen,
+        progress: at,
+    });
+    ((view, chosen, progress), cx)
+}
+
+/// Draws a frame `after` some real time, which the springs run on.
+fn frame(cx: &mut VisualTestContext, after: Duration) {
+    std::thread::sleep(after);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+/// Long enough for a pop-up's springs and its list to settle.
+const SETTLED: Duration = Duration::from_millis(60);
+
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..12 {
+        frame(cx, SETTLED);
+    }
+}
+
+#[gpui::test]
+fn a_leaving_popup_is_drawn_but_lets_go_of_the_keyboard_and_the_pointer(cx: &mut TestAppContext) {
+    let ((view, chosen, progress), cx) = popup(cx);
+    assert!(progress.borrow().is_some_and(|p| p < 0.5), "it opens from hidden: {progress:?}");
+    settle(cx);
+    assert_eq!(*progress.borrow(), Some(1.0));
+    let field = view.read_with(cx, |view, _| view.field.clone());
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    let tree = spoken(cx);
+    let row = only(&tree, "Row 1").1.bounds().expect("a row");
+    let scale = cx.update(|window, _| window.scale_factor());
+    let middle = |a: f64, b: f64| gpui::px((a + b) as f32 / (2.0 * scale));
+    let point = gpui::point(middle(row.x0, row.x1), middle(row.y0, row.y1));
+    let click = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(point, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_up(point, gpui::MouseButton::Left, gpui::Modifiers::default());
+    };
+    click(cx);
+    assert_eq!(*chosen.borrow(), [1]);
+
+    view.update(cx, |view, cx| {
+        view.open = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(progress.borrow().is_some_and(|p| p > 0.0), "still drawn: {progress:?}");
+    let tree = spoken(cx);
+    assert!(named(&tree, "New tab").is_empty() && named(&tree, "Row 1").is_empty(), "VoiceOver has moved on");
+    assert!(!tree.nodes.iter().any(|(_, node)| node.role() == AxRole::TextInput));
+    click(cx);
+    assert_eq!(*chosen.borrow(), [1], "nothing can be chosen as it goes");
+    settle(cx);
+    assert_eq!(*progress.borrow(), None);
+}
+
+#[gpui::test]
+fn a_popups_height_follows_its_rows(cx: &mut TestAppContext) {
+    use merlin_theme::tokens::{geometry, space};
+
+    let ((view, _, _), cx) = popup(cx);
+    settle(cx);
+    let under = |cx: &mut VisualTestContext| {
+        let tree = spoken(cx);
+        let bounds = |label| only(&tree, label).1.bounds().expect("drawn");
+        let scale = cx.update(|window, _| f64::from(window.scale_factor()));
+        (bounds("Under the list").y0 - bounds("Row 0").y0) / scale
+    };
+    let natural = |rows: f32| f64::from(rows * geometry::PALETTE_ROW + space::SM);
+    let near = |a: f64, b: f64| (a - b).abs() < 1.0;
+    let two = under(cx);
+    assert!(near(two, natural(2.0)), "{two}");
+    view.update(cx, |view, cx| {
+        view.rows = 6;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let before = under(cx);
+    assert!(before < natural(6.0) - 1.0, "it doesn't jump to {before}");
+    settle(cx);
+    let six = under(cx);
+    assert!(near(six, natural(6.0)), "{six}");
+    view.update(cx, |view, cx| {
+        view.rows = 30;
+        cx.notify();
+    });
+    settle(cx);
+    let most = under(cx);
+    assert!(near(most, f64::from(geometry::POPUP_LIST - space::SM)), "it scrolls from there: {most}");
+}

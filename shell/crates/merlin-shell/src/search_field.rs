@@ -60,8 +60,12 @@ pub(crate) fn kind_icon(kind: SuggestionKind) -> &'static str {
 }
 
 impl SearchField {
-    pub fn new(label: &'static str, cx: &mut App) -> Self {
-        let field = cx.new(|cx| TextField::new(label, cx).with_label(label).handing_keys());
+    /// `glass`: it sits on a glass pop-up rather than on a page.
+    pub fn new(label: &'static str, glass: bool, cx: &mut App) -> Self {
+        let field = cx.new(|cx| {
+            let field = TextField::new(label, cx).with_label(label).handing_keys();
+            if glass { field.on_glass() } else { field }
+        });
         Self { field, typed: String::new(), initial: String::new() }
     }
 
@@ -85,10 +89,15 @@ impl SearchField {
 
     /// Empties the field and stops its suggestions.
     pub fn reset(&mut self, model: &Entity<WindowModel>, cx: &mut App) {
+        self.clear(cx);
+        model.update(cx, |model, cx| model.stop_suggesting(cx));
+    }
+
+    /// Empties the field alone.
+    pub fn clear(&mut self, cx: &mut App) {
         self.typed.clear();
         self.initial.clear();
         self.field.update(cx, |field, cx| field.set_text("", cx));
-        model.update(cx, |model, cx| model.stop_suggesting(cx));
     }
 
     /// Opens the highlighted suggestion, or what was typed. The row is
@@ -166,13 +175,12 @@ impl SearchField {
     pub fn rows(
         &self,
         id: &'static str,
-        model: &Entity<WindowModel>,
+        omnibox: Option<&Omnibox>,
         on_open: impl Fn(usize, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> (Vec<AnyElement>, Option<usize>) {
-        let omnibox = model.read(cx).state().omnibox.clone();
-        let Results { items, selected, pending, stale } = self.results(id, omnibox.as_ref(), window, cx);
+        let Results { items, selected, pending, stale } = self.results(id, omnibox, window, cx);
         let on_open = std::rc::Rc::new(on_open);
         let theme = theme(cx);
         let rows = items
