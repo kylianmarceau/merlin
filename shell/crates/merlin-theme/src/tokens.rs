@@ -91,6 +91,10 @@ pub mod geometry {
     pub const SWIPE_REACH: f32 = 56.0;
     pub const CONTROL: f32 = 28.0;
     pub const CONTROL_LARGE: f32 = 34.0;
+    /// The Downloads arrow and the circle, or progress ring, around it.
+    pub const DOWNLOAD_MARK: f32 = 17.0;
+    /// The least the sidebar header leaves a Space's title beside its buttons.
+    pub const SPACE_TITLE_MIN: f32 = 56.0;
     pub const BUTTON: f32 = 30.0;
     pub const ROW: f32 = 30.0;
     pub const TAB_ROW: f32 = 36.0;

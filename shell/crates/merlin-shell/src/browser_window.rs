@@ -1674,8 +1674,9 @@ enum SidebarTop {
     Floating(f32),
 }
 
-/// The sidebar's column: the address, the favourites, the space's tabs and
-/// the footer (`tabs/Sidebar.tsx`), in the window or peeking in over it.
+/// The sidebar's column: its header, the address, the favourites, the
+/// space's tabs and whatever the header has no room for
+/// (`tabs/Sidebar.tsx`), in the window or peeking in over it.
 fn sidebar_column(
     model: &Entity<WindowModel>,
     width: f32,
@@ -1705,7 +1706,14 @@ fn sidebar_column(
         SidebarTop::Floating(height) => (height, 0.0),
     };
     let leading = geometry::SIDEBAR_COLLAPSED_INSET - geometry::SIDEBAR_INSET;
-    let room = inner - leading - if floating { geometry::CONTROL } else { 0.0 };
+    // Buttons end where the tiles and tab rows below them do.
+    let button = geometry::CONTROL + Space::Hair.value();
+    let room = inner - leading - list_padding - if floating { button } else { 0.0 };
+    // Pulled past its narrowest, a sidebar keeps the buttons it settles with.
+    let stretch = (merlin_state::prefs::SIDEBAR_WIDTH.0 as f32 - 2.0 * geometry::SIDEBAR_INSET - inner).max(0.0);
+    // An address here keeps Extensions, and so More with it, in the bottom row.
+    let fit = merlin_ui::sidebar::header_controls(room + stretch).min(if has_spaces && !footer_extensions { 2 } else { 1 });
+    let room = room - fit as f32 * button;
     let keep = model.clone();
     let header = div()
         .flex_none()
@@ -1713,11 +1721,15 @@ fn sidebar_column(
         .mb(pt(Space::Sm.value()))
         .pt(pt(offset))
         .pl(pt(leading))
+        .pr(pt(list_padding))
         .flex()
         .flex_row()
         .items_center()
+        .gap_t(Space::Hair)
         .children(crate::spaces::space_header(model, room, window, cx))
         .child(div().flex_1().min_w_0())
+        .when(fit > 0, |row| row.child(crate::footer::downloads_button(model, window, cx)))
+        .when(fit > 1, |row| row.child(crate::spaces::more_button(model)))
         .when(floating, |row| {
             row.child(
                 IconButton::new("peek-keep-open", "Keep sidebar open", "sidebar.left")
@@ -1755,7 +1767,12 @@ fn sidebar_column(
         )
     });
     let min_tabs = geometry::TAB_ROW * 2.0 + geometry::TAB_ROW_GAP;
+    let player = crate::media_player::media_player(model, window, cx);
+    let footer = crate::footer::sidebar_footer(model, fit, footer_extensions, window, cx);
+    // Whichever comes last keeps one gap from the window's edge.
+    let bare = player.is_none() && footer.is_none();
     column
+        .when(bare, |column| column.pad_bottom(Space::Sm))
         .px(pt(geometry::SIDEBAR_INSET))
         .flex()
         .flex_col()
@@ -1795,17 +1812,8 @@ fn sidebar_column(
             window,
             cx,
         )))
-        .children(
-            crate::media_player::media_player(model, window, cx)
-                .map(|player| div().flex_none().pad_bottom(Space::Sm).child(player)),
-        )
-        .child(div().flex_none().pad_bottom(Space::Sm).child(crate::footer::sidebar_footer(
-            model,
-            inner,
-            footer_extensions,
-            window,
-            cx,
-        )))
+        .children(player.map(|player| div().flex_none().pad_bottom(Space::Sm).child(player)))
+        .children(footer.map(|footer| div().flex_none().pad_bottom(Space::Sm).child(footer)))
 }
 
 /// The hidden tabs, as in Dia and Arc: a thin strip at the edge the pointer

@@ -150,18 +150,8 @@ class DownloadsTest(MerlinTestCase):
         self.ok(row, "open")
 
 
-class DownloadDragTest(MerlinTestCase):
-    """A finished file dragged out of the downloads popover, as to the desktop.
-
-    The press and the drag go to the window's real views through
-    background_app.m (MERLIN_E2E_POINTER); the drag that would leave the
-    window is caught there, and its files read back with `dragged`.
-    """
-
-    row = DownloadsTest.row
-    status = DownloadsTest.status
-    start = DownloadsTest.start
-    file = DownloadsTest.file
+class PointerCase(MerlinTestCase):
+    """Finds and presses the shell's own controls."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -171,7 +161,7 @@ class DownloadDragTest(MerlinTestCase):
         try:
             cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api, cls.local_state,
                                  extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file)},
-                                 preferences=cls.preferences)
+                                 preferences=cls.preferences, shell_preferences=cls.shell_preferences)
         except BaseException:
             cls.server.close()
             shutil.rmtree(cls.pointer_dir, ignore_errors=True)
@@ -195,6 +185,20 @@ class DownloadDragTest(MerlinTestCase):
             return None if answer == "none" else answer
         x, y, w, h = (float(v) for v in self.wait(found, f"{label!r} to be drawn").split())
         return x, y, w, h
+
+
+class DownloadDragTest(PointerCase):
+    """A finished file dragged out of the downloads popover, as to the desktop.
+
+    The press and the drag go to the window's real views through
+    background_app.m (MERLIN_E2E_POINTER); the drag that would leave the
+    window is caught there, and its files read back with `dragged`.
+    """
+
+    row = DownloadsTest.row
+    status = DownloadsTest.status
+    start = DownloadsTest.start
+    file = DownloadsTest.file
 
     def click(self, label: str) -> None:
         x, y, w, h = self.frame(label)
@@ -255,21 +259,48 @@ class DownloadDragTest(MerlinTestCase):
                 if frame == "none":
                     return False
                 x, y, w, h = map(float, frame.split())
-                return (x < 500) == side and (w > h) == side
+                return (x < 500) == side
 
-            self.wait(moved, "sidebar label or compact downloads button")
+            self.wait(moved, "the downloads button to follow the tabs")
             x, y, w, h = self.frame("Downloads")
-            self.assertEqual(h, 28)
+            self.assertEqual((w, h), (28, 28))
             if side:
-                # The caption and mark are one button, clear of Extensions.
-                self.assertLess(x + w, self.frame("Extensions")[0])
-            else:
-                self.assertEqual(w, h)
-            self.pointer(f"click {x + w - h / 2} {y + h / 2}")
+                # Beside the Space's title, in line with it.
+                title_x, title_y, title_w, title_h = self.frame("Space Home")
+                self.assertGreaterEqual(x, title_x + title_w)
+                self.assertAlmostEqual(y + h / 2, title_y + title_h / 2, delta=1)
+            self.pointer(f"click {x + w / 2} {y + h / 2}")
             _, menu_y, _, _ = self.frame("View all downloads")
-            self.assertEqual(menu_y < y, side)
-            self.pointer(f"click {x + h / 2} {y + h / 2}")
+            self.assertGreater(menu_y, y + h)
+            self.pointer(f"click {x + w / 2} {y + h / 2}")
             self.wait(lambda: self.pointer("find View all downloads") == "none", "the same button to dismiss downloads")
+
+
+class SidebarHeaderTest(PointerCase):
+    """The header's buttons, with the address in the toolbar."""
+
+    shell_preferences = {"addressBar": "toolbar", "sidebarWidth": "252"}
+
+    def test_more_joins_downloads_until_the_sidebar_is_too_narrow(self):
+        self.browser.open("/page")
+        title_x, title_y, title_w, title_h = self.frame("Space Home")
+        x, y, w, h = self.frame("Downloads")
+        more_x, more_y, more_w, _ = self.frame("More")
+        self.assertGreaterEqual(x, title_x + title_w)
+        self.assertEqual((more_x, more_y), (x + w + 2, y))
+        # The tiles and tab rows below end at the same place.
+        self.assertAlmostEqual(more_x + more_w, 252 - 9, delta=1)
+        self.pointer(f"click {more_x + more_w / 2} {more_y + h / 2}")
+        self.wait(lambda: "Settings" in self.pointer("menu"), "More's menu")
+
+        # Narrowed to its least, the title keeps its room and More goes to the bottom.
+        self.pointer("dragwait 252 400 120 400")
+        self.wait(lambda: self.frame("More")[1] > 500, "More to move to the bottom row")
+        x, y, w, _ = self.frame("Downloads")
+        title_x, title_y, title_w, title_h = self.frame("Space Home")
+        self.assertLess(y, 40)
+        self.assertGreaterEqual(x, title_x + title_w)
+        self.assertGreaterEqual(title_w, 48)
 
 
 if __name__ == "__main__":

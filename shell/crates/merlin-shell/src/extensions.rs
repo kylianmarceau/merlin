@@ -94,7 +94,7 @@ fn act(
 }
 
 /// Where the popovers open: from the extensions button, downwards from the
-/// toolbar or upwards from the sidebar footer.
+/// toolbar or upwards from the sidebar's bottom row.
 fn anchor_and_bounds(model: &WindowModel) -> (Option<Frame>, (f32, f32), Placement) {
     let state = model.state();
     let anchor = state.anchors.get(&AnchorName::Extensions).map(|r| Frame {

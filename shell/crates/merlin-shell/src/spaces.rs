@@ -217,7 +217,7 @@ impl WindowModel {
         .detach();
     }
 
-    /// Commands and saved Spaces in the sidebar footer.
+    /// Commands and saved Spaces, from the sidebar's More button.
     pub fn more_menu(&mut self, cx: &mut Context<Self>) {
         let action = |id: &str, title: &str, symbol: &str| MenuItem::Action {
             id: id.to_owned().into(),
@@ -280,6 +280,10 @@ pub fn space_header(model: &Entity<WindowModel>, room: f32, window: &mut Window,
     let id = ElementId::from("space-title");
     let interaction = Interaction::of(&id, window, cx);
     let focus = window.last_input_was_keyboard() && interaction.focus.is_focused(window);
+    let gap = space::XS + space::HAIR;
+    // In a tight header the chevron goes before any of the name does.
+    let words = text_width(&current.name.clone().into(), TextVariant::BodyStrong, window).ceil();
+    let chevron = words + gap + IconSize::Chevron.points() + 2.0 * geometry::SIDEBAR_INSET <= room;
     let button = div()
         .id(id.clone())
         .role(gpui::Role::Button)
@@ -287,7 +291,7 @@ pub fn space_header(model: &Entity<WindowModel>, room: f32, window: &mut Window,
         .min_w_0()
         .max_w(pt(room))
         .px(pt(geometry::SIDEBAR_INSET))
-        .gap(pt(space::XS + space::HAIR))
+        .gap(pt(gap))
         .relative()
         .flex()
         .items_center()
@@ -306,7 +310,9 @@ pub fn space_header(model: &Entity<WindowModel>, room: f32, window: &mut Window,
             )
         })
         .child(text(current.name.clone(), TextVariant::BodyStrong, Some(Role::TextPrimary), &theme).min_w_0().truncate())
-        .child(icon("chevron.down", Role::IconSecondary, IconSize::Chevron, IconWeight::Semibold, &theme, window, cx));
+        .when(chevron, |button| {
+            button.child(icon("chevron.down", Role::IconSecondary, IconSize::Chevron, IconWeight::Semibold, &theme, window, cx))
+        });
     let tip = TooltipSpec::new(current.name).detail("Switch or create a Space. Right-click to edit.");
     let button = with_tooltip(interaction.wire(button, true), (id, "tip"), Some(tip), window, cx);
     let go = model.clone();
@@ -321,7 +327,7 @@ pub fn space_header(model: &Entity<WindowModel>, room: f32, window: &mut Window,
 /// The sidebar menu for commands, Library, Settings and saved Spaces.
 pub fn more_button(model: &Entity<WindowModel>) -> AnyElement {
     let model = model.clone();
-    IconButton::new("footer-more", "More", "ellipsis")
+    IconButton::new("sidebar-more", "More", "ellipsis")
         .tip(Some(TooltipSpec::new("Command menu, Library and Settings")))
         .on_click(move |_, _, cx| model.update(cx, |model, cx| model.more_menu(cx)))
         .into_any_element()

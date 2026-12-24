@@ -176,11 +176,16 @@ impl ProgressRing {
         self.muted = muted;
         self
     }
+    /// Only the ring, over a track drawn already.
+    pub fn bare(mut self) -> Self {
+        self.track = false;
+        self
+    }
 }
 
 /// A circle's arc from `start` turning `sweep` radians clockwise, as a
 /// polyline fine enough to read as a curve.
-fn arc(centre: gpui::Point<Pixels>, radius: f32, start: f32, sweep: f32) -> Vec<gpui::Point<Pixels>> {
+pub(crate) fn arc(centre: gpui::Point<Pixels>, radius: f32, start: f32, sweep: f32) -> Vec<gpui::Point<Pixels>> {
     let steps = ((sweep.abs() / TAU) * 64.0).ceil().max(2.0) as usize;
     (0..=steps)
         .map(|i| {

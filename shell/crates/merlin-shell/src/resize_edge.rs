@@ -50,7 +50,7 @@ impl Edge {
         self.place = place;
         let (min, max, default) = SIDEBAR_WIDTH;
         // Below the minimum, yield only the two side insets. Four
-        // favourite tiles and the footer buttons must still fit.
+        // favourite tiles and the bottom row's buttons must still fit.
         let reach = if raw < min { 2.0 * f64::from(geometry::SIDEBAR_INSET) } else { RUBBER_REACH };
         let shown = if place == EdgePlace::Default { default } else { rubber_band(raw, min, max, reach) };
         let now = Instant::now();

@@ -1,8 +1,9 @@
-//! The sidebar's bottom row and the shared Downloads button.
+//! The Downloads button, and the sidebar's bottom row for what its header
+//! has no room for.
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ElementId, Entity, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, App, ElementId, Entity, Window, div, prelude::*};
 use merlin_protocol::DownloadState;
 use merlin_state::format::overall_progress;
 use merlin_state::geometry::Rect;
@@ -16,8 +17,8 @@ use merlin_ui::motion::use_nudge;
 use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
 use merlin_ui::rule::Divider;
-use merlin_ui::sidebar::{download_width, hover_dip, ripple};
-use merlin_ui::style::{Radius, TextVariant, Tokens, color, pt, text, text_width, theme};
+use merlin_ui::sidebar::{download_mark, hover_dip};
+use merlin_ui::style::{Radius, Tokens, color, pt, theme};
 use merlin_ui::tooltip::{TooltipSpec, with_tooltip};
 
 use crate::model::WindowModel;
@@ -31,25 +32,14 @@ pub(crate) fn anchor(model: &Entity<WindowModel>, name: AnchorName) -> impl Fn(F
     }
 }
 
-/// In the top strip the button always fits one square control.
+/// In the sidebar's header, or at the end of the tabs along the top.
 pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
-    download_control(model, geometry::CONTROL, window, cx)
-}
-
-fn download_control(model: &Entity<WindowModel>, room: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
     let id = ElementId::from("downloads");
     let interaction = Interaction::of(&id, window, cx);
     let pressed = interaction.pressed(cx);
     let focused = window.last_input_was_keyboard() && interaction.focus.is_focused(window);
     let over = interaction.hovered(cx);
-    let width = if room > geometry::CONTROL {
-        let measure = |s: &'static str| text_width(&s.into(), TextVariant::Label, window).ceil();
-        download_width(room, measure("Downloads").max(measure("1 download")))
-    } else {
-        geometry::CONTROL
-    };
-    let labelled = width > geometry::CONTROL;
     let landings = model.read(cx).state().download_landings;
     let nudge = use_nudge("downloads-nudge", landings, theme.reduce_motion, window, cx);
     let scale = interaction.scale(press_scale::ICON, window, cx);
@@ -61,19 +51,7 @@ fn download_control(model: &Entity<WindowModel>, room: f32, window: &mut Window,
     let progress = overall_progress(&running.iter().map(|d| (d.received, d.total)).collect::<Vec<_>>());
     let paused = count > 0 && running.iter().all(|d| d.status.as_deref() == Some("paused"));
     let ring = count > 0 || state.downloads_finishing;
-    let caption: SharedString = match count {
-        0 => "Downloads".into(),
-        1 if paused => "Paused".into(),
-        1 => "1 download".into(),
-        n => format!("{n} files").into(),
-    };
-    let tone = if paused {
-        Role::IconSecondary
-    } else if ring {
-        Role::ProgressFill
-    } else {
-        Role::IconPrimary
-    };
+    let tone = if paused { Role::IconSecondary } else { Role::IconPrimary };
     let dip = hover_dip((over || focused) && !ring && !theme.reduce_motion, window, cx);
     let mark = div()
         .relative()
@@ -83,9 +61,8 @@ fn download_control(model: &Entity<WindowModel>, room: f32, window: &mut Window,
         .items_center()
         .justify_center()
         .scale(nudge as f32 * scale)
-        .child(ripple(color(theme.colors.get(tone)), ring, dip))
+        .child(download_mark(color(theme.colors.get(tone)), ring, dip))
         .when(ring, |slot| {
-            let side = geometry::ICON_LARGE - geometry::HAIRLINE;
             let value = if count > 0 { progress } else { Some(1.0) };
             slot.child(
                 div()
@@ -94,10 +71,10 @@ fn download_control(model: &Entity<WindowModel>, room: f32, window: &mut Window,
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(ProgressRing::new("downloads-ring", value, side).muted(paused)),
+                    .child(ProgressRing::new("downloads-ring", value, geometry::DOWNLOAD_MARK).bare().muted(paused)),
             )
         })
-        .when(!labelled && count > 1, |slot| {
+        .when(count > 1, |slot| {
             slot.child(div().absolute().top(pt(-space::HAIR)).right(pt(-space::HAIR)).child(badge(
                 count.to_string(),
                 BadgeTone::Accent,
@@ -125,16 +102,10 @@ fn download_control(model: &Entity<WindowModel>, room: f32, window: &mut Window,
         })
         .relative()
         .flex_none()
-        .w(pt(width))
-        .h(pt(geometry::CONTROL))
+        .size(pt(geometry::CONTROL))
         .radius(Radius::Control)
         .fill(fill, &theme)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(pt(space::XS))
         .child(mark)
-        .when(labelled, |button| button.child(text(caption, TextVariant::Label, Some(tone), &theme).min_w_0().truncate()))
         .when(focused, |button| {
             button.child(
                 div()
@@ -168,43 +139,52 @@ fn extensions_button(model: &Entity<WindowModel>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// With Spaces in the header, the footer is reserved for downloads,
-/// extensions (when absent from the toolbar), and the More menu. Private
-/// windows retain direct command, Library and Settings controls.
+/// What the sidebar's header leaves for its bottom row: Extensions when the
+/// toolbar has none, and Downloads and More in a sidebar too narrow for
+/// them. Private windows, without More, keep the command menu, Library and
+/// Settings here. `None` when the header holds everything.
 pub fn sidebar_footer(
     model: &Entity<WindowModel>,
-    width: f32,
+    in_header: usize,
     show_extensions: bool,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> Option<AnyElement> {
     let state = model.read(cx);
     let spaces = state.state().active_space.is_some();
     let modal = state.snapshot().is_none_or(|s| s.modal.modal_browsing != Some(false));
-    let inset = space::XS - geometry::HAIRLINE;
+    let downloads = in_header < 1;
+    let more = spaces && in_header < 2;
+    if spaces && !downloads && !more && !show_extensions {
+        return None;
+    }
     let gap = if spaces { space::XS + geometry::HAIRLINE } else { space::HAIR };
-    let controls = (if spaces { 1 } else { 3 }) + usize::from(show_extensions);
-    let room = width - inset * 2.0 - controls as f32 * (geometry::CONTROL + gap);
-    let trailing =
-        div().flex().flex_row().items_center().gap(pt(gap)).when(show_extensions, |row| row.child(extensions_button(model, cx)));
-    let trailing =
-        if spaces { trailing.child(crate::spaces::more_button(model)) } else { private_controls(trailing, modal, model) };
-    div()
-        .mx(pt(inset))
+    let trailing = div()
         .flex()
-        .flex_col()
-        .gap(pt(space::SM))
-        .child(Divider::horizontal().tone(Role::SidebarRule))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(download_control(model, room, window, cx))
-                .child(trailing),
-        )
-        .into_any_element()
+        .flex_row()
+        .items_center()
+        .gap(pt(gap))
+        .when(show_extensions, |row| row.child(extensions_button(model, cx)))
+        .when(more, |row| row.child(crate::spaces::more_button(model)));
+    let trailing = if spaces { trailing } else { private_controls(trailing, modal, model) };
+    Some(
+        div()
+            .mx(pt(space::XS - geometry::HAIRLINE))
+            .flex()
+            .flex_col()
+            .gap(pt(space::SM))
+            .child(Divider::horizontal().tone(Role::SidebarRule))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .when(downloads, |row| row.child(downloads_button(model, window, cx)))
+                    .child(div().flex_1())
+                    .child(trailing),
+            )
+            .into_any_element(),
+    )
 }
 
 fn private_controls(row: gpui::Div, modal: bool, model: &Entity<WindowModel>) -> gpui::Div {

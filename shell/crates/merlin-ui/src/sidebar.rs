@@ -1,45 +1,52 @@
-//! Footer sizing, and the Ripple glyph shared with the tab strip.
+//! What fits in the sidebar's header, and the Downloads glyph it shares
+//! with the tab strip.
+use std::f32::consts::TAU;
+
 use gpui::{App, Bounds, IntoElement, PathBuilder, Pixels, Styled, Window, canvas, point};
 use merlin_theme::motion::{curve, duration};
 use merlin_theme::tokens::{geometry, space};
 
+use crate::feedback::arc;
 use crate::motion::{Segment, sequence, use_since};
 use crate::style::pt;
 
-/// Leave room for both the resting label and the status. Keep the hit
-/// target and popover anchor still when a transfer starts or finishes.
-pub fn download_width(room: f32, words: f32) -> f32 {
-    let needed = geometry::CONTROL + space::XS + words;
-    if room < needed { geometry::CONTROL } else { (needed + space::SM).min(room) }
+/// How much of the circle's ink stays as the ring's track.
+const TRACK: f32 = 0.25;
+
+/// How many of the header's two buttons, Downloads then More, fit beside
+/// the Space's title in `room`. It goes by the width alone: the same
+/// buttons stay put whatever a Space is called.
+pub fn header_controls(room: f32) -> usize {
+    let spare = room - geometry::SPACE_TITLE_MIN;
+    (spare / (geometry::CONTROL + space::HAIR)).floor().clamp(0.0, 2.0) as usize
 }
 
-/// Ripple uses a 20-unit grid. Its open oval gives way to the progress
-/// ring around a smaller version of the same arrow.
-pub fn ripple(ink: gpui::Hsla, active: bool, dip: f32) -> impl IntoElement {
-    let side = if active { geometry::ICON_LARGE - geometry::HAIRLINE } else { geometry::ICON + geometry::HAIRLINE };
+/// An arrow in a circle, on a 20-unit grid. While files arrive the circle
+/// fades to a track for the progress ring drawn over it.
+pub fn download_mark(ink: gpui::Hsla, active: bool, dip: f32) -> impl IntoElement {
+    let side = geometry::DOWNLOAD_MARK;
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, _| {
             let unit = side / 20.0;
             let at = |x, y| bounds.origin + point(pt(unit * x), pt(unit * y));
-            let arrow = |x: f32, y: f32| if active { at(3.0 + x * 0.7, 5.0 + y * 0.7) } else { at(x, y + dip) };
-            let mut path = PathBuilder::stroke(pt(unit * if active { 1.5 } else { 1.55 }));
+            let stroke = unit * 1.55;
+            let mut circle = PathBuilder::stroke(pt(if active { geometry::RING_STROKE } else { stroke }));
+            let radius = side / 2.0 - if active { geometry::RING_STROKE } else { stroke } / 2.0;
+            circle.add_polygon(&arc(bounds.center(), radius, 0.0, TAU), true);
+            if let Ok(circle) = circle.build() {
+                window.paint_path(circle, if active { ink.opacity(TRACK) } else { ink });
+            }
+            let mut path = PathBuilder::stroke(pt(stroke));
             if let gpui::PathStyle::Stroke(style) = &mut path.style {
                 style.line_cap = gpui::LineCap::Round;
                 style.line_join = gpui::LineJoin::Round;
             }
-            path.move_to(arrow(10.0, 2.1));
-            path.line_to(arrow(10.0, 12.2));
-            path.move_to(arrow(6.0, 8.1));
-            path.line_to(arrow(10.0, 12.2));
-            path.line_to(arrow(14.0, 8.1));
-            if !active {
-                path.move_to(at(5.2, 11.6));
-                path.cubic_bezier_to(at(2.0, 14.2), at(3.2, 12.2), at(2.0, 13.1));
-                path.cubic_bezier_to(at(10.0, 17.5), at(2.0, 16.1), at(5.5, 17.5));
-                path.cubic_bezier_to(at(18.0, 14.2), at(14.5, 17.5), at(18.0, 16.1));
-                path.cubic_bezier_to(at(14.8, 11.6), at(18.0, 13.1), at(16.8, 12.2));
-            }
+            path.move_to(at(10.0, 6.0 + dip));
+            path.line_to(at(10.0, 13.6 + dip));
+            path.move_to(at(6.9, 10.6 + dip));
+            path.line_to(at(10.0, 13.6 + dip));
+            path.line_to(at(13.1, 10.6 + dip));
             if let Ok(path) = path.build() {
                 window.paint_path(path, ink);
             }
@@ -49,9 +56,9 @@ pub fn ripple(ink: gpui::Hsla, active: bool, dip: f32) -> impl IntoElement {
     .flex_none()
 }
 
-/// Lift the point slightly, dip it into the oval and return to rest.
+/// Lift the point slightly, dip it towards the circle's edge and return to rest.
 pub fn hover_dip(over: bool, window: &mut Window, cx: &mut App) -> f32 {
-    let Some(elapsed) = use_since("ripple-hover", over, true, window, cx).filter(|_| over) else { return 0.0 };
+    let Some(elapsed) = use_since("download-hover", over, true, window, cx).filter(|_| over) else { return 0.0 };
     let (shift, done) = sequence(
         0.0,
         &[
@@ -72,11 +79,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn download_caption_yields_to_controls_in_narrow_footers() {
-        for room in [28.0, 84.0, 96.0] {
-            assert_eq!(download_width(room, 65.0), geometry::CONTROL);
-        }
-        assert_eq!(download_width(97.0, 65.0), 97.0);
-        assert_eq!(download_width(106.0, 65.0), download_width(300.0, 65.0));
+    fn downloads_goes_up_before_more_and_neither_squeezes_the_title() {
+        let button = geometry::CONTROL + space::HAIR;
+        assert_eq!(header_controls(geometry::SPACE_TITLE_MIN + button - 1.0), 0);
+        assert_eq!(header_controls(geometry::SPACE_TITLE_MIN + button), 1);
+        assert_eq!(header_controls(geometry::SPACE_TITLE_MIN + 2.0 * button - 1.0), 1);
+        assert_eq!(header_controls(geometry::SPACE_TITLE_MIN + 2.0 * button), 2);
+        assert_eq!(header_controls(400.0), 2);
+        assert_eq!(header_controls(0.0), 0);
     }
 }

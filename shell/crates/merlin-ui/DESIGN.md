@@ -76,17 +76,22 @@ The stored accent names predate Tide and stay as the browser saves them:
   the rows making room and rings that row in the accent, the lifted card
   turning solid; let go there and the two make a tab group, or it joins
   that row's group, as in Ardia. Media playing, or paused, in a tab you
-  have left gets a small player over the footer, as in Dia (`MediaPlayer`):
+  have left gets a small player at the bottom, as in Dia (`MediaPlayer`):
   the track and its artist (else the tab's title and site), play or pause
   and skip as the page's own controls would (`tabs.media`, from Chromium's
   media session), the whole card going to the tab; a playing tab comes
   before a paused one, then the most recent. Its × (on hover) puts it away
   until that tab plays again. An engine that describes no media gets the
-  sounding tab with its mute button. Downloads sits on the left of
-  the footer with a text label when space permits. Extensions sits on the
-  right when absent from the toolbar. More opens the command menu,
-  Library, Settings and saved Spaces. Private windows keep the individual
-  controls. Navigation stays in the page toolbar.
+  sounding tab with its mute button. Downloads, an arrow in a circle, and
+  More sit at the right of the header beside the Space's title, ending
+  where the tiles below them do. While files arrive the circle becomes
+  their progress ring, with a count for more than one. More opens the
+  command menu, Library, Settings and saved Spaces. There is no bottom row
+  unless something needs it: Extensions when absent from the toolbar, with
+  More beside it, or a button the header has no room for
+  (`header_controls`: the title keeps `SPACE_TITLE_MIN`, and More goes down
+  before Downloads). Private windows keep the command menu, Library and
+  Settings there. Navigation stays in the page toolbar.
 - **Tabs on top** (`tabs = "top"`): the "Joined" strip, 48 pt after 84 pt
   for the traffic lights, drawn over the card so the active tab can overlap
   its edge. Tabs sit on the bottom of the strip. The active one is a 38 pt
@@ -333,7 +338,8 @@ sheets < dialogs < popovers < download activity.
 ## Which surface to use
 
 - **Popover**: anything tied to a control. Popovers open downwards from
-  controls in the top half of the window and upwards from the sidebar footer. Extensions, an extension's own
+  controls in the top half of the window and upwards from the sidebar's
+  bottom row. Extensions, an extension's own
   popup, recent downloads, address suggestions, and browser
   questions about the site: permissions, passwords, addresses and cards,
   translation, opening in an app, bookmarks and site information. Popovers
