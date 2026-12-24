@@ -13,9 +13,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, ExternalDragPayload, FileDragPaths, Pixels, Render, ScrollDelta,
-    ScrollEvent, ScrollPhase, SharedString, Window, canvas, div, prelude::*,
+    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, ExternalDragPayload, FileDragPaths, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollPhase, SharedString, Window, canvas, div, prelude::*,
 };
+use merlin_theme::tokens::space;
 
 /// Empty space that moves the window when dragged and zooms it (or what
 /// System Settings says) on a double click. Controls inside it keep their
@@ -35,6 +36,53 @@ pub fn drag_region(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
             cx.stop_propagation();
         },
     )
+}
+
+/// A press on `element` acts when it is let go, and moves the window
+/// instead if it is dragged first: a field in the title bar can be both.
+pub fn press_or_move(
+    element: gpui::Stateful<gpui::Div>,
+    id: impl Into<ElementId>,
+    on_press: crate::rows::RunAction,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Stateful<gpui::Div> {
+    let held: Entity<Option<Point<Pixels>>> = window.use_keyed_state((id.into(), "held"), cx, |_, _| None);
+    let press = held.clone();
+    let follow = canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let moving = held.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                let Some(from) = *moving.read(cx) else { return };
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let moved = event.position - from;
+                if !event.dragging() {
+                    // Let go where the window couldn't see it.
+                    moving.update(cx, |held, _| *held = None);
+                } else if f32::from(moved.x).hypot(f32::from(moved.y)) > space::XS {
+                    moving.update(cx, |held, _| *held = None);
+                    window.start_window_move();
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture
+                    && event.button == MouseButton::Left
+                    && held.update(cx, |held, _| held.take()).is_some()
+                {
+                    on_press(window, cx);
+                }
+            });
+        },
+    );
+    element
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            cx.stop_propagation();
+            press.update(cx, |held, _| *held = Some(event.position));
+        })
+        .child(follow.absolute().size_0())
 }
 
 /// How a sideways swipe went.

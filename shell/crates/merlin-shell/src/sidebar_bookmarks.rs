@@ -163,7 +163,7 @@ impl WindowModel {
                 let _ = this.update(cx, |model, cx| match choice {
                     BookmarkChoice::Open => model.open_bookmark(url, false, cx),
                     BookmarkChoice::OpenInNewTab => model.open_bookmark(url, true, cx),
-                    BookmarkChoice::CopyAddress => cx.write_to_clipboard(gpui::ClipboardItem::new_string(url)),
+                    BookmarkChoice::CopyAddress => model.copy_link(url, None, cx),
                     BookmarkChoice::Remove => {
                         let removed = model.engine().request(&Request::BookmarksRemove { id: item.id.clone() }, cx);
                         cx.spawn(async move |this, cx| {

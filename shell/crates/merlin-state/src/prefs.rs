@@ -283,6 +283,8 @@ shell_prefs! {
     page_frame_zero_in_full_screen: bool = false, "pageFrameZeroInFullScreen", Flag;
     page_frame_zero_when_tabs_hidden: bool = false, "pageFrameZeroWhenTabsHidden", Flag;
     selected_tab_glow: TabGlow = TabGlow::Soft, "selectedTabGlow", OneOf;
+    /// The selected tab's highlight glides to the tab picked in the sidebar.
+    selected_tab_glides: bool = true, "selectedTabGlides", Flag;
     page_scroll_bars: ScrollBars = ScrollBars::System, "pageScrollBars", OneOf;
     warn_before_quitting: bool = false, "warnBeforeQuitting", Flag;
     warn_before_closing_window: bool = true, "warnBeforeClosingWindow", Flag;

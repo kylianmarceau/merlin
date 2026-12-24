@@ -156,6 +156,16 @@ impl WindowModel {
         }
     }
 
+    /// Escape: the tab goes back to its place.
+    pub(crate) fn cancel_strip_drag(&mut self) -> bool {
+        let dragging = self.strip_drags.press.is_some() && self.strip_drags.drag.as_ref().is_some_and(|d| !d.released);
+        if dragging {
+            self.strip_drags.press = None;
+            self.strip_drags.drag = None;
+        }
+        dragging
+    }
+
     fn wait_for_strip_order(&mut self) {
         let order = self.snapshot().map(|s| s.tabs.clone()).unwrap_or_default();
         self.strip_drags.released = Some((Instant::now(), order));

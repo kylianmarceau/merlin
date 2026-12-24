@@ -13,7 +13,7 @@ use merlin_abi::RawView;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSColor, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 fn holder_class() -> &'static AnyClass {
@@ -94,6 +94,20 @@ impl PageHolder {
     /// enough; a page laid out at zero size has no links to hint.
     pub fn fit(&self) {
         fill(&self.view);
+    }
+
+    /// The colour the holder shows while no page fills it.
+    pub fn set_sheet(&self, colour: Option<[u8; 3]>) {
+        let colour = colour.map(|colour| {
+            let [r, g, b] = colour.map(|part| f64::from(part) / 255.0);
+            NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0).CGColor()
+        });
+        // SAFETY: The view is layer-backed (see `new`), and a message to no
+        // layer does nothing. CALayer keeps the colour itself.
+        unsafe {
+            let layer: *mut AnyObject = msg_send![&*self.view, layer];
+            let () = msg_send![layer, setBackgroundColor: colour.as_deref()];
+        }
     }
 
     /// Whether the holder is in a window, which `attach_page` requires.

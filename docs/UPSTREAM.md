@@ -31,6 +31,7 @@ newest first:
 
 | Date | From | Change |
 |---|---|---|
+| 2026-12-24 | Merlin | `Window::start_window_move` part way through a press (the address field waits to see whether it is dragged) hands AppKit a press made at the pointer, as `performWindowDragWithEvent:` asks for one. See `gpui_macos/src/window.rs`. |
 | 2026-12-18 | Merlin | Stored titlebar drag ownership on the view so AppKit can read it during an occlusion change without taking the window lock twice. See `gpui_macos/src/window.rs`. |
 | 2026-12-18 | Merlin | Added an interactive clear style for native glass controls, resetting interaction on reused views. Older systems keep the clear fallback. See `gpui/src/scene.rs`, `gpui/src/window/liquid_glass.rs` and `gpui_macos/src/window/liquid_glass.rs`. |
 | 2026-12-17 | Merlin | Parking a window for idleness marks its sprite atlas's textures volatile, and any use of the atlas (inserting a tile, binding a texture, the next frame) makes them ordinary again; if the system emptied any, the atlas starts again empty and `PlatformAtlas::restore_for_frame` makes the frame draw every view again rather than replay cached tiles (`gpui_apple/src/metal_atlas.rs`, `gpui/src/platform.rs`, `gpui/src/window.rs`): about 3 MB of atlas a parked New Tab window held no longer counts against the app. |

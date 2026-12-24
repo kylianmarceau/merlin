@@ -31,7 +31,7 @@ use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::gesture::drag_region;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
-use merlin_ui::motion::{use_eased, use_presence, use_spring};
+use merlin_ui::motion::{use_presence, use_spring};
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel, control_plate};
@@ -558,7 +558,8 @@ fn strip_tab(
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
     let reduce = theme.reduce_motion;
-    let wash = use_eased((id.clone(), "wash"), !active && hovered && !dragging, reduce || active, window, cx);
+    // Lit and cleared at once, as in the sidebar.
+    let lit = !active && hovered && !dragging;
     // On selection, pinning and resize, use exactly the same geometry for
     // the content, hit area, dock and joined outline on every frame.
     let snap = reduce || dragging || !marks.reordering;
@@ -689,13 +690,8 @@ fn strip_tab(
             } else if pinned && theme.glass.on {
                 view
             } else {
-                view.child(
-                    face(face_inset).bg(color(tab_wash(theme, pressed, true))).opacity(if pressed && !dragging && !active {
-                        1.0
-                    } else {
-                        wash as f32
-                    }),
-                )
+                let lit = lit || (pressed && !dragging && !active);
+                view.when(lit, |view| view.child(face(face_inset).bg(color(tab_wash(theme, pressed, true)))))
             }
         })
         // The second side of a split is parted from the first by a hairline.
@@ -729,9 +725,9 @@ fn strip_tab(
     // After the press wiring, which keeps a press from reaching the window's
     // drag region beneath, so this handler runs first.
     let key = marks.key.to_owned();
-    let tab_view = crate::sidebar::wire_tab(tab_view, &interaction, model, &tab.id, window, cx).on_mouse_down(
-        MouseButton::Left,
-        move |event, _, cx| {
+    let tab_view = tab_view.children(crate::sidebar::focus_ring(&interaction, window, cx));
+    let tab_view =
+        crate::sidebar::wire_tab(tab_view, &interaction, model, &tab.id).on_mouse_down(MouseButton::Left, move |event, _, cx| {
             pick.update(cx, |model, cx| {
                 // Held and moved, it is dragged (`strip_drag`); drawn again so that follows from here.
                 model.press_strip_tab(key.clone(), tab_id.clone(), f32::from(event.position.x), f32::from(event.position.y));
@@ -741,8 +737,7 @@ fn strip_tab(
                     model.activate_tab(tab_id.clone(), cx);
                 }
             });
-        },
-    );
+        });
     let tab_view = context_menu(tab_view, move |_, cx| {
         menu_model.update(cx, |model, cx| {
             model.tab_menu(menu_tab.clone(), cx);

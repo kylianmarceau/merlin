@@ -2,7 +2,8 @@
 
 The host times both synchronous key handling and selection in GPUI's
 accessibility tree. Escape after each sample to exercise the live editing
-mode check every time. Use native Start tabs between five loaded pages.
+mode check every time. The preview's time includes the moment a first
+stroke waits, so that a quick one never flashes it. Use native Start tabs between five loaded pages.
 """
 from __future__ import annotations
 

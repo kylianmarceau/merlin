@@ -262,8 +262,7 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
     if page {
         let url = tab.url.clone();
         actions = actions.child(
-            button("copy", "Copy link", "link")
-                .on_click(act(model, Box::new(move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()))))),
+            button("copy", "Copy link", "link").on_click(act(model, Box::new(move |m, cx| m.copy_link(url.clone(), None, cx)))),
         );
     }
     let hold = model.clone();

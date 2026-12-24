@@ -107,6 +107,16 @@ pub mod geometry {
     pub const TAB_ROW_GAP: f32 = 4.0;
     pub const TAB_ROW_INSET: f32 = 9.0;
     pub const TAB_ROW_TITLE_GAP: f32 = 7.0;
+    /// The pill that leads back to the selected tab, over the list's edge.
+    /// A short message over the page.
+    pub const MESSAGE: f32 = 36.0;
+    /// The line where something dropped on a list would go.
+    pub const INSERTION: f32 = 2.0;
+    pub const TAB_PILL: f32 = 28.0;
+    pub const TAB_PILL_WIDTH: f32 = 53.0;
+    pub const TAB_PILL_INSET: f32 = 6.0;
+    /// Room left past a row scrolled back into view.
+    pub const REVEAL_MARGIN: f32 = 8.0;
     pub const SIDEBAR_RULE_INSET: f32 = 5.0;
     pub const TILE_RING: f32 = 2.5;
     pub const AREA_LIGHT: f32 = 640.0;
@@ -183,6 +193,10 @@ pub mod geometry {
     pub const GROUP_CHIP_CHAR: f32 = 7.0;
     pub const GROUP_LINE: f32 = 2.0;
     pub const PEEK_HEADER: f32 = 44.0;
+    /// The row of controls the sidebar's player opens above its title.
+    pub const PLAYER_CONTROLS: f32 = 36.0;
+    /// The link a preview grows out of, about where it was clicked.
+    pub const PEEK_LINK: (f32, f32) = (120.0, 20.0);
     pub const STRIP_PEEK_TOP: f32 = 4.0;
     pub const TOOLTIP: f32 = 280.0;
     pub const HOVER_CARD: f32 = 260.0;

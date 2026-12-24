@@ -17,6 +17,8 @@ use gpui::{
 use merlin_macos::system::{Haptic, haptic};
 use merlin_protocol::Call;
 use merlin_state::drags::{DragEnd, Tick};
+use merlin_state::link_drop::LinkDrop;
+use merlin_state::store::BrowserState;
 use merlin_state::tab_drag::{ListDrag, contact_row, reorder_target, row_target};
 use merlin_theme::motion::{duration, spring};
 use merlin_theme::tokens::{geometry, space};
@@ -51,6 +53,8 @@ pub struct Lifted {
 pub(crate) struct RowDrags {
     press: Option<Press>,
     pub lifted: Option<Lifted>,
+    /// Let go, and springing into its place over the other rows.
+    landing: Option<String>,
     /// The places the dragged row would move if let go now, and the list's
     /// order when it was worked out.
     list: Option<(ListDrag, Vec<String>)>,
@@ -62,6 +66,8 @@ pub(crate) struct RowDrags {
     shifts: HashMap<String, SpringValue>,
     /// A tab dropped on one with no group: it joins the group that one gets.
     joining: Option<(String, String, Instant)>,
+    /// A link dropped on the list, until its tab rests at the end.
+    link: Option<(LinkDrop, Instant)>,
 }
 
 fn tick(kind: Option<Tick>) {
@@ -92,6 +98,12 @@ impl WindowModel {
     /// A row pressed at (x, y) in the window.
     pub(crate) fn press_row(&mut self, tab_id: String, x: f32, y: f32) {
         self.row_drags.press = Some(Press { tab_id, x, y });
+    }
+
+    /// A drag moves the rows itself: they slide aside for the one lifted,
+    /// and keep those places until the list's order catches up.
+    pub(crate) fn rows_held(&self) -> bool {
+        self.row_drags.lifted.is_some() || self.row_drags.list.is_some() || self.row_drags.settling.is_some()
     }
 
     pub(crate) fn row_pressed(&self) -> bool {
@@ -148,6 +160,7 @@ impl WindowModel {
         // The lifted row springs on from where it was let go.
         let from = if lifted.pinning { 0.0 } else { dy };
         self.row_drags.shifts.insert(id.clone(), SpringValue::at(spring::SNAPPY, f64::from(from)));
+        self.row_drags.landing = Some(id.clone());
         let mut pinned = None;
         let mut end = DragEnd::Stayed;
         self.update_state(cx, |state| {
@@ -176,6 +189,27 @@ impl WindowModel {
             }
         }
         cx.notify();
+    }
+
+    /// Escape while a tab is dragged: it goes back to where it came from.
+    pub(crate) fn cancel_drags(&mut self, cx: &mut Context<Self>) -> bool {
+        // Each is asked, so nothing is left held.
+        let ended = [self.cancel_row_drag(), self.cancel_strip_drag(), self.cancel_tile_drag()].contains(&true);
+        if ended {
+            self.update_state(cx, BrowserState::tab_drag_cancel);
+        }
+        ended
+    }
+
+    /// The lifted row springs back from where it is, and the pointer lets go of it.
+    fn cancel_row_drag(&mut self) -> bool {
+        let Some(lifted) = self.row_drags.lifted.take() else { return false };
+        self.row_drags.press = None;
+        let from = if lifted.pinning { 0.0 } else { lifted.dy };
+        self.row_drags.shifts.insert(lifted.tab_id.clone(), SpringValue::at(spring::SNAPPY, f64::from(from)));
+        self.row_drags.landing = Some(lifted.tab_id);
+        self.cancel_list_drag();
+        true
     }
 
     fn cancel_list_drag(&mut self) {
@@ -269,6 +303,30 @@ impl WindowModel {
         }
     }
 
+    /// A link dropped on the list opens as its last tab, behind the page.
+    pub(crate) fn open_dropped_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.snapshot().cloned() else { return };
+        let (call, drop) = LinkDrop::open(url, &snapshot);
+        haptic(Haptic::Alignment);
+        if self.run(call, cx) {
+            self.row_drags.link = Some((drop, Instant::now()));
+            self.finish_link_drop(cx);
+        }
+    }
+
+    /// Once a dropped link's tab is open, it leaves any group it was opened into.
+    pub(crate) fn finish_link_drop(&mut self, cx: &mut Context<Self>) {
+        let Some((drop, since)) = &self.row_drags.link else { return };
+        let calls = self.snapshot().and_then(|snapshot| drop.settle(snapshot));
+        if calls.is_none() && since.elapsed() <= merlin_protocol::client::REQUEST_TIMEOUT {
+            return;
+        }
+        self.row_drags.link = None;
+        for call in calls.into_iter().flatten() {
+            self.run(call, cx);
+        }
+    }
+
     /// The list as it draws: a contact made by resting long enough, a drop
     /// whose order has arrived or never came. True while something moves
     /// on its own and another frame is wanted.
@@ -303,6 +361,8 @@ pub struct RowPlace {
     pub offset: f32,
     /// It follows the pointer.
     pub lifted: bool,
+    /// Let go, it springs into its place, still over the others.
+    pub landing: bool,
     pub pinning: bool,
     /// Grouping on contact: it rests on another (`dragged`), or another rests on it.
     pub dragged_contact: bool,
@@ -349,15 +409,19 @@ pub fn row_places(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App
             let value = shift.tick(now) as f32;
             moving |= shift.moving();
             places.insert(
-                id,
+                id.clone(),
                 RowPlace {
                     offset: following.map_or(value, |l| l.dy),
                     lifted: following.is_some(),
+                    landing: following.is_none() && shift.moving() && drags.landing.as_ref() == Some(&id),
                     pinning: following.is_some_and(|l| l.pinning),
                     dragged_contact,
                     target_contact,
                 },
             );
+        }
+        if !places.values().any(|place: &RowPlace| place.landing) {
+            drags.landing = None;
         }
         drags.shifts.retain(|id, shift| (shift.moving() || shift.value() != 0.0) && places.contains_key(id));
         (places, moving)

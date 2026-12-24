@@ -85,7 +85,7 @@ impl Thumbnails {
 }
 
 pub fn overlay(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let switcher = model.read(cx).tab_switcher()?;
+    let switcher = model.read(cx).shown_switcher()?;
     let bounds = window.viewport_size();
     let selected = switcher.selected as usize;
     let grid = Grid::new(bounds.width.into(), bounds.height.into(), switcher.tabs.len(), selected);
@@ -94,7 +94,7 @@ pub fn overlay(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -
         Thumbnails::default()
     });
     thumbs.update(cx, |this, cx| {
-        let Some(switcher) = model.read(cx).tab_switcher() else { return };
+        let Some(switcher) = model.read(cx).shown_switcher() else { return };
         let visible = &switcher.tabs[grid.shown.clone()];
         this.keep_visible(visible, window);
         let mut missing: Vec<_> = grid.shown.clone().filter(|&i| !this.images.contains_key(&switcher.tabs[i])).collect();
@@ -106,7 +106,7 @@ pub fn overlay(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -
     let pick = model.clone();
     Some(tab_switcher::overlay(
         source.state(),
-        source.tab_switcher()?,
+        source.shown_switcher()?,
         grid,
         &thumbs.read(cx).images,
         |tab| crate::actions::tab_icon(model, tab, cx),

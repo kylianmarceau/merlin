@@ -19,12 +19,15 @@ use merlin_macos::root::HostWindow;
 use merlin_macos::window_state::{WindowFacts, WindowWatch};
 use merlin_protocol::vocabulary::ShellReport;
 use merlin_protocol::{Call, EngineEvent, Tab, TabEngine};
+use merlin_state::geometry::Rect;
+use merlin_state::peek_motion::{Growth, growth};
+use merlin_state::store::AnchorName;
 use merlin_theme::Role;
-use merlin_theme::motion::{presence, spring};
+use merlin_theme::motion::{Curve, curve, duration, presence, spring};
 use merlin_theme::tokens::{geometry, radius};
 use merlin_ui::button::IconButton;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
-use merlin_ui::motion::{use_eased, use_presence, use_spring};
+use merlin_ui::motion::{use_eased, use_presence, use_shown, use_spring, use_tween};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::surface::{Elevation, Level, Panel, layer};
 use merlin_ui::tooltip::TooltipSpec;
@@ -38,10 +41,15 @@ pub struct BrowserWindow {
     window_id: String,
     pub(crate) model: Entity<WindowModel>,
     pub(crate) onboarding: Option<crate::onboarding::Onboarding>,
-    holder: PageHolder,
-    page: Option<NativeView>,
-    /// The tab whose page is in the holder.
-    attached: Option<String>,
+    /// Where Chromium's pages show: a split shows two.
+    slots: [PageSlot; 2],
+    /// The slot Chromium itself shows the next tab in, on a tab switch.
+    main_slot: usize,
+    /// What the slots hold.
+    shown: ShownPages,
+    split: SplitView,
+    /// The slot whose page last had the keyboard.
+    focused_slot: Option<usize>,
     /// The peeked page's holder and view, and whether its page is in it.
     peek_holder: PageHolder,
     peek_page: Option<NativeView>,
@@ -54,6 +62,8 @@ pub struct BrowserWindow {
     webkit_pages: [Option<NativeView>; 2],
     popup_attached: bool,
     peek_attached: bool,
+    peek: PeekCard,
+    host: HostWindow,
     address: Entity<TextField>,
     /// The naming dialog's field.
     naming: crate::naming::Naming,
@@ -94,6 +104,50 @@ pub struct BrowserWindow {
     _subscriptions: Vec<Subscription>,
 }
 
+/// One place for a page of Chromium's, and the tab whose page is in it.
+struct PageSlot {
+    holder: PageHolder,
+    page: Option<NativeView>,
+    tab: Option<String>,
+}
+
+/// The pages in place: the active tab's, and a split's other side's.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ShownPages {
+    active: Option<String>,
+    beside: Option<String>,
+    split: bool,
+}
+
+/// A split view's opening and closing.
+#[derive(Default)]
+struct SplitView {
+    last: Option<merlin_protocol::Split>,
+    /// The tab last shown on its own.
+    alone: Option<String>,
+    /// The side that was there first, or stays.
+    stay: usize,
+}
+
+/// How much of the window the peeked page's card takes.
+const PEEK_SHARE: (f64, f64) = (0.84, 0.88);
+
+/// How the peeked page's card comes and goes.
+#[derive(Default)]
+struct PeekCard {
+    open: bool,
+    /// The middle of the link it grew out of, when that is known.
+    from: Option<(f32, f32)>,
+    /// Folding back before Chromium closes the page, so it still shows.
+    folding: bool,
+    /// Folded, and Chromium asked to close it: once is enough.
+    closing: bool,
+    /// Kept as a tab: it fades over the page it became.
+    kept: bool,
+    /// The one link hint left as its label was typed.
+    hint: Option<((f32, f32), std::time::Instant)>,
+}
+
 /// Why a window's interface stopped, for its boundary and diagnostics.
 #[derive(Clone, Debug)]
 pub struct Failure {
@@ -105,16 +159,20 @@ pub struct Failure {
 
 impl BrowserWindow {
     pub fn new(window_id: String, host: HostWindow, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let holder = PageHolder::new();
-        let page = match holder.native_view(window, cx) {
-            Ok(page) => Some(page),
-            Err(error) => {
-                log::error!("pages can't be shown in this window: {error:#}");
-                None
-            }
-        };
+        let slots = [(); 2].map(|()| {
+            let holder = PageHolder::new();
+            let page = holder
+                .native_view(window, cx)
+                .inspect_err(|error| log::error!("pages can't be shown in this window: {error:#}"))
+                .ok();
+            PageSlot { holder, page, tab: None }
+        });
         let peek_holder = PageHolder::new();
         let peek_page = peek_holder.native_view(window, cx).ok();
+        if let Some(page) = &peek_page {
+            // It grows with its card, and stays put within it.
+            page.set_scales_by_layer(true);
+        }
         let popup_holder = PageHolder::new();
         let popup_page = popup_holder.native_view(window, cx).ok();
         let webkit_hosts = [merlin_macos::webkit::WebKitHost::new(), merlin_macos::webkit::WebKitHost::new()];
@@ -183,9 +241,11 @@ impl BrowserWindow {
             window_id,
             model: model.clone(),
             onboarding: None,
-            holder,
-            page,
-            attached: None,
+            slots,
+            main_slot: 0,
+            shown: ShownPages::default(),
+            split: SplitView::default(),
+            focused_slot: None,
             peek_holder,
             peek_page,
             popup_holder,
@@ -194,6 +254,8 @@ impl BrowserWindow {
             webkit_pages,
             popup_attached: false,
             peek_attached: false,
+            peek: PeekCard::default(),
+            host,
             address,
             naming,
             find,
@@ -279,6 +341,19 @@ impl BrowserWindow {
     }
 
     fn shortcut(&mut self, key: Shortcut, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if key == Shortcut::Escape {
+            // A tab being dragged goes back.
+            if self.model.update(cx, WindowModel::cancel_drags) {
+                return true;
+            }
+            // Chromium closes a preview before its page hears the key, with
+            // nothing left to fold: close it here. Otherwise it isn't ours.
+            let previewing = self.peek.open && self.on_page(window, cx);
+            if previewing && !self.peek.folding {
+                self.close_peek(cx);
+            }
+            return previewing;
+        }
         let model = self.model.read(cx);
         let Some(snapshot) = model.snapshot() else { return false };
         if self.onboarding.is_some() || self.failure.is_some() || snapshot.kind == Some(merlin_protocol::WindowKind::Popup) {
@@ -295,7 +370,7 @@ impl BrowserWindow {
         // Control-T also cycles from a page. In a text field leave the
         // standard macOS transpose binding alone.
         if matches!(key, Shortcut::Cycle { letter: true, .. }) && !preview {
-            let page_focused = self.page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window));
+            let page_focused = self.native_pages().any(|page| page.focus_handle(cx).is_focused(window));
             if !page_focused || !model.can_start_control_t() {
                 return false;
             }
@@ -311,7 +386,7 @@ impl BrowserWindow {
             Shortcut::TabUp => model.tab_cycle_tab_up(cx),
             Shortcut::ControlUp => model.tab_cycle_end(cx),
             Shortcut::Commit => model.tab_cycle_commit(cx),
-            Shortcut::Cancel => model.tab_cycle_cancel(cx),
+            Shortcut::Cancel | Shortcut::Escape => model.tab_cycle_cancel(cx),
             Shortcut::NewTab => {
                 model.tab_cycle_cancel(cx);
                 model.dismiss_for_tab_change(cx);
@@ -324,7 +399,7 @@ impl BrowserWindow {
                 model.command("palette menu", cx);
             }
         });
-        if matches!(key, Shortcut::Cycle { .. } | Shortcut::Move { .. }) && self.model.read(cx).tab_switcher().is_some() {
+        if matches!(key, Shortcut::Cycle { .. } | Shortcut::Move { .. }) && self.model.read(cx).shown_switcher().is_some() {
             window.draw_this_turn();
         }
         true
@@ -383,7 +458,7 @@ impl BrowserWindow {
             crate::look::set_appearance(appearance, cx);
         }
         self.sync_page(window, cx);
-        self.sync_peek(cx);
+        self.sync_peek(window, cx);
         if finished_setup {
             self.restore_focus(window, cx);
         }
@@ -409,29 +484,56 @@ impl BrowserWindow {
         cx.notify();
     }
 
+    /// The views Chromium's pages show in, a preview's too.
+    fn native_pages(&self) -> impl Iterator<Item = &NativeView> {
+        self.slots.iter().filter_map(|slot| slot.page.as_ref()).chain(&self.peek_page)
+    }
+
     fn active_tab(&self, cx: &gpui::App) -> Option<Arc<Tab>> {
         self.model.read(cx).active_tab().cloned()
     }
 
-    /// Puts the active tab's page in the holder.
+    /// The split the active tab is in.
+    fn active_split(&self, cx: &gpui::App) -> Option<merlin_protocol::Split> {
+        let snapshot = self.model.read(cx).snapshot()?;
+        let active = snapshot.active_tab_id.as_ref()?;
+        snapshot.split.clone().filter(|split| split.tabs.len() == 2 && split.tabs.contains(active))
+    }
+
+    fn tab(&self, id: &str, cx: &gpui::App) -> Option<Arc<Tab>> {
+        self.model.read(cx).snapshot()?.tabs.iter().find(|tab| tab.id == id).cloned()
+    }
+
+    /// Puts the active tab's page in its slot, and a split's other page in
+    /// the other. A page keeps its slot while it shows, so choosing the
+    /// other side of a split moves neither.
     fn sync_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The page is in place whenever the tab isn't on the start page, as
         // the page area shows it: a page left from the start page stays
         // covered (`Tab.start`) until it draws, which it can only do here.
-        let active = self
-            .active_tab(cx)
-            .filter(|tab| !merlin_state::format::is_start_url(Some(&tab.url)) && tab.crashed != Some(true))
-            .map(|tab| tab.id.clone());
-        if active == self.attached {
+        let shows = |tab: &Arc<Tab>| !merlin_state::format::is_start_url(Some(&tab.url)) && tab.crashed != Some(true);
+        let split = self.active_split(cx);
+        let active = self.active_tab(cx);
+        let beside = split
+            .as_ref()
+            .and_then(|split| split.tabs.iter().find(|id| active.as_ref().is_none_or(|tab| tab.id != **id)))
+            .and_then(|id| self.tab(id, cx));
+        let mut wanted = ShownPages {
+            active: active.filter(shows).map(|tab| tab.id.clone()),
+            beside: beside.filter(shows).map(|tab| tab.id.clone()),
+            split: split.is_some(),
+        };
+        if wanted == self.shown {
             return;
         }
         let Some(engine) = merlin_abi::engine() else {
             return;
         };
-        if !self.holder.in_window() {
+        if !self.slots.iter().all(|slot| slot.holder.in_window()) {
             return;
         }
-        let switched = self.attached.is_some();
+        let changed = wanted.active != self.shown.active;
+        let switched = changed && self.shown.active.is_some();
         if switched {
             if self.editing {
                 self.end_editing(cx);
@@ -443,24 +545,107 @@ impl BrowserWindow {
                 self.model.update(cx, |model, cx| model.close_panel(cx));
             }
         }
-        if let Some(old) = self.attached.take() {
-            engine.detach_page(&self.window_id, &old, self.holder.raw());
-        }
-        if let Some(tab) = active
-            && engine.attach_page(&self.window_id, &tab, self.holder.raw()).is_some()
-        {
-            self.holder.fit();
-            self.attached = Some(tab);
-            if window.focused(cx).is_none() || (switched && self.address.focus_handle(cx).is_focused(window)) {
-                self.focus_page(window, cx);
+        let slot_of = |id: &Option<String>| {
+            let id = id.as_ref()?;
+            self.slots.iter().position(|slot| slot.tab.as_ref() == Some(id))
+        };
+        // Without a split Chromium has already shown a chosen tab in the
+        // main slot; only a split that just ended leaves it in the other.
+        let front = if wanted.split || self.shown.split {
+            slot_of(&wanted.active).or_else(|| slot_of(&wanted.beside).map(|slot| 1 - slot)).unwrap_or(self.main_slot)
+        } else {
+            self.main_slot
+        };
+        let ends = self.shown.split && !wanted.split;
+        for (index, id) in [(1 - front, &mut wanted.beside), (front, &mut wanted.active)] {
+            let slot = &mut self.slots[index];
+            let placed = slot.tab == *id;
+            if !placed && let Some(old) = slot.tab.take() {
+                engine.detach_page(&self.window_id, &old, slot.holder.raw());
             }
+            // On a tab switch Chromium may have emptied the main slot for the
+            // new page, so a page kept there goes in again. The active one
+            // takes the keyboard as it does, so only when it has changed.
+            if placed && index == front && !changed && !ends {
+                continue;
+            }
+            *id = id.take().filter(|tab| engine.attach_page(&self.window_id, tab, slot.holder.raw()).is_some());
+            if id.is_some() {
+                slot.holder.fit();
+            }
+            slot.tab.clone_from(id);
         }
+        if !wanted.split && wanted.active.is_some() {
+            self.main_slot = front;
+        }
+        let shown = wanted.active.is_some();
+        self.shown = wanted;
+        if shown && changed {
+            self.move_focus(window, cx);
+        }
+        if shown && changed && (window.focused(cx).is_none() || (switched && self.address.focus_handle(cx).is_focused(window))) {
+            self.focus_page(window, cx);
+        }
+    }
+
+    /// Whether the keyboard is with a page, or with nothing.
+    fn on_page(&self, window: &Window, cx: &gpui::App) -> bool {
+        window.focused(cx).is_none_or(|focused| self.native_pages().any(|page| page.focus_handle(cx) == focused))
+    }
+
+    /// The keyboard follows the active page into its slot. A slot shown for
+    /// the first time takes it a frame later, and only then can Chromium's
+    /// page have it.
+    fn move_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.slots[self.front_slot()].page.as_ref().map(|page| page.focus_handle(cx)) else { return };
+        if page.is_focused(window) || window.focused(cx).is_none() || !self.on_page(window, cx) {
+            return;
+        }
+        window.focus(&page, cx);
+        self.focused_slot = Some(self.front_slot());
+        cx.on_next_frame(window, move |_, window, cx| {
+            cx.on_next_frame(window, move |this, window, cx| {
+                if page.is_focused(window) {
+                    this.run(Call::PageFocus {}, cx);
+                }
+            });
+        });
+    }
+
+    /// The keyboard went to a page, by a click in it: in a split, that
+    /// side becomes the active one.
+    fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = |slot: &PageSlot| slot.page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window));
+        let slot = self.slots.iter().position(focused);
+        if std::mem::replace(&mut self.focused_slot, slot) == slot || !self.shown.split {
+            return;
+        }
+        let tab = slot.and_then(|slot| self.slots[slot].tab.clone());
+        if let Some(tab_id) = tab.filter(|tab| self.shown.beside.as_ref() == Some(tab)) {
+            cx.on_next_frame(window, move |this, _, cx| {
+                // Unless another tab has been picked since.
+                if this.active_split(cx).is_some_and(|split| split.tabs.contains(&tab_id)) {
+                    this.run(Call::TabsActivate { tab_id }, cx);
+                }
+            });
+        }
+    }
+
+    /// The slot the active tab's page is in, or goes in next.
+    fn front_slot(&self) -> usize {
+        let active = self.shown.active.as_ref();
+        self.slots.iter().position(|slot| active.is_some() && slot.tab.as_ref() == active).unwrap_or(self.main_slot)
     }
 
     /// Puts the peeked page in its card, once the card is in the window,
     /// and takes it out when the peek closes.
-    fn sync_peek(&mut self, cx: &mut Context<Self>) {
+    fn sync_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let peeking = self.model.read(cx).snapshot().is_some_and(|s| s.peek.is_some());
+        self.note_hint(cx);
+        if peeking != self.peek.open {
+            let from = if peeking { self.peeked_link() } else { self.peek.from };
+            self.peek = PeekCard { open: peeking, from, kept: !peeking && self.peek.kept, ..PeekCard::default() };
+        }
         if peeking == self.peek_attached {
             return;
         }
@@ -468,9 +653,64 @@ impl BrowserWindow {
         if !peeking {
             engine.detach_page(&self.window_id, "peek", self.peek_holder.raw());
             self.peek_attached = false;
-        } else if self.peek_holder.in_window() && engine.attach_page(&self.window_id, "peek", self.peek_holder.raw()).is_some() {
+            if self.peek_page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window)) {
+                self.focus_page(window, cx);
+            }
+        } else if self.peek_holder.in_window() {
+            if engine.attach_page(&self.window_id, "peek", self.peek_holder.raw()).is_none() {
+                return;
+            }
             self.peek_holder.fit();
             self.peek_attached = true;
+            // The keyboard goes to it, as to any page that opens, unless
+            // something is being typed: GPUI's focus first, then Chromium's,
+            // which attaching it again gives once GPUI's has settled.
+            if let Some(page) = self.peek_page.as_ref().filter(|_| self.on_page(window, cx)) {
+                window.focus(&page.focus_handle(cx), cx);
+                cx.on_next_frame(window, |_, window, cx| {
+                    cx.on_next_frame(window, |this, _, _| {
+                        if let Some(engine) = merlin_abi::engine().filter(|_| this.peek_attached) {
+                            engine.attach_page(&this.window_id, "peek", this.peek_holder.raw());
+                        }
+                    });
+                });
+            }
+        }
+    }
+
+    /// The link hint left once its label is all but typed: the engine opens
+    /// it without another word.
+    fn note_hint(&mut self, cx: &gpui::App) {
+        let Some(modal) = self.model.read(cx).snapshot().map(|s| &s.modal) else { return };
+        let Some(hints) = modal.hints.as_ref() else { return };
+        let typed = modal.hint_prefix.as_deref().unwrap_or_default();
+        let mut left = hints.iter().filter(|hint| hint.label.starts_with(typed));
+        let page = self.model.read(cx).state().anchors.get(&AnchorName::Page).copied();
+        self.peek.hint = match (left.next(), left.next(), page) {
+            (Some(hint), None, Some(page)) => {
+                Some((((page.x + hint.x) as f32, (page.y + hint.y) as f32), std::time::Instant::now()))
+            }
+            _ => None,
+        };
+    }
+
+    /// Where the link just opened as a preview is: clicked, or hinted.
+    fn peeked_link(&self) -> Option<(f32, f32)> {
+        [merlin_macos::input::last_click(self.host), self.peek.hint]
+            .into_iter()
+            .flatten()
+            .filter(|(_, when)| when.elapsed() < merlin_theme::motion::duration::PEEK_LINK)
+            .max_by_key(|(_, when)| *when)
+            .map(|(at, _)| at)
+    }
+
+    /// Closes the preview: folded back into its link first, page and all.
+    fn close_peek(&mut self, cx: &mut Context<Self>) {
+        if self.peek.from.is_some() && !theme(cx).reduce_motion {
+            self.peek.folding = true;
+            cx.notify();
+        } else {
+            self.model.update(cx, |model, cx| model.run(Call::PeekClose {}, cx));
         }
     }
 
@@ -512,11 +752,33 @@ impl BrowserWindow {
         let peek = self.model.read(cx).snapshot().and_then(|s| s.peek.clone());
         // The page goes into the card once the card is drawn.
         if peek.is_some() != self.peek_attached {
-            cx.on_next_frame(window, |this, _, cx| this.sync_peek(cx));
+            cx.on_next_frame(window, |this, window, cx| this.sync_peek(window, cx));
         }
-        let progress = use_presence("peek-card", peek.is_some(), presence::DIALOG, theme.reduce_motion, window, cx)?;
+        let open = peek.is_some() && !self.peek.folding;
+        let reduce = theme.reduce_motion;
+        // Out of its link when that is known, otherwise as a dialog opens.
+        let grown = use_shown(
+            "peek-grow",
+            (open && self.peek.from.is_some()).then_some(()),
+            (duration::PEEK_GROW, duration::PEEK_FOLD),
+            curve::MOVE,
+            reduce,
+            window,
+            cx,
+        );
+        let risen = use_presence("peek-card", open && self.peek.from.is_none(), presence::DIALOG, reduce, window, cx);
+        if self.peek.folding && grown.is_none() && !self.peek.closing {
+            // Folded: now the page can go.
+            self.peek.closing = true;
+            cx.on_next_frame(window, |this, _, cx| {
+                if this.peek.closing && !this.model.update(cx, |model, cx| model.run(Call::PeekClose {}, cx)) {
+                    (this.peek.folding, this.peek.closing) = (false, false);
+                }
+                cx.notify();
+            });
+        }
+        let progress = grown.map(|(_, progress)| progress).or(risen)?;
         let shown = merlin_ui::motion::use_latest("peek-shown", peek.clone(), window, cx)?;
-        let (opacity, shift, _) = presence::DIALOG.style(progress, false);
         let host = merlin_state::format::display_host(&shown.url);
         let title = if !shown.title.is_empty() {
             shown.title.clone()
@@ -525,13 +787,11 @@ impl BrowserWindow {
         } else {
             "Loading…".to_owned()
         };
-        let model = self.model.clone();
+        let me = cx.entity().downgrade();
         let close = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-            model.update(cx, |model, cx| {
-                model.run(Call::PeekClose {}, cx);
-            });
+            let _ = me.update(cx, |this, cx| this.close_peek(cx));
         };
-        let promote_model = self.model.clone();
+        let keep = cx.entity().downgrade();
         let scrim_close = close.clone();
         let header = div()
             .h(pt(geometry::PEEK_HEADER))
@@ -582,13 +842,17 @@ impl BrowserWindow {
                     .size(merlin_ui::button::ButtonSize::Small)
                     .icon("arrow.up.forward.app")
                     .on_click(move |_, _, cx| {
-                        promote_model.update(cx, |model, cx| {
-                            model.run(Call::PeekPromote {}, cx);
+                        let _ = keep.update(cx, |this, cx| {
+                            this.peek.kept = this.model.update(cx, |model, cx| model.run(Call::PeekPromote {}, cx));
                         });
                     }),
             )
             .child(IconButton::new("peek-close", "Close Peek", "xmark").on_click(close));
         let page = self.peek_page.clone().map(|page| page.into_any_element());
+        let bounds = window.viewport_size();
+        let (width, height) = (f64::from(f32::from(bounds.width)), f64::from(f32::from(bounds.height)));
+        let (wide, tall) = (width * PEEK_SHARE.0, height * PEEK_SHARE.1);
+        let page_height = tall as f32 - geometry::PEEK_HEADER - Space::Sm.value();
         let card = Panel::new()
             .fill(Role::SurfaceDialog)
             .radius(Radius::Dialog)
@@ -601,17 +865,30 @@ impl BrowserWindow {
             .child(
                 div()
                     .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
                     .mx(pt(Space::Sm.value()))
                     .mb(pt(Space::Sm.value()))
                     .fill(Role::ContentBackground, &theme)
-                    .children(page),
+                    // As tall as it will be: the card opens over it.
+                    .child(div().w_full().h(pt(page_height)).flex().flex_col().children(page)),
             );
+        let rest = Rect { x: (width - wide) / 2.0, y: (height - tall) / 2.0, width: wide, height: tall };
+        let placed = match self.peek.from.filter(|_| grown.is_some()) {
+            Some((x, y)) => {
+                let (w, h) = geometry::PEEK_LINK;
+                let link =
+                    Rect { x: f64::from(x - w / 2.0), y: f64::from(y - h / 2.0), width: f64::from(w), height: f64::from(h) };
+                growth(&link, &rest, progress)
+            }
+            None => {
+                let (opacity, shift, _) = presence::DIALOG.style(progress, false);
+                Growth { rect: Rect { y: rest.y + shift, ..rest }, scale: 1.0, opacity }
+            }
+        };
         let overlay = div()
             .absolute()
             .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
             .child(
                 div()
                     .id("peek-scrim")
@@ -621,18 +898,21 @@ impl BrowserWindow {
                     .opacity(progress as f32)
                     .on_click(scrim_close),
             )
-            .child(
+            // Kept, its page is the tab's already, under the last of the shade.
+            .children((!self.peek.kept).then(|| {
                 div()
                     .id("peek-card")
                     .role(gpui::Role::Dialog)
                     .aria_label(SharedString::from(format!("Peek: {title}")))
-                    .relative()
-                    .w(gpui::relative(0.84))
-                    .h(gpui::relative(0.88))
-                    .top(pt(shift as f32))
-                    .opacity(opacity as f32)
-                    .child(card),
-            );
+                    .absolute()
+                    .left(pt(placed.rect.x as f32))
+                    .top(pt(placed.rect.y as f32))
+                    .w(pt(placed.rect.width as f32))
+                    .h(pt(placed.rect.height as f32))
+                    .opacity(placed.opacity as f32)
+                    .when(placed.scale != 1.0, |card| card.scale(placed.scale as f32))
+                    .child(card)
+            }));
         Some(layer(Level::Dialog, overlay).into_any_element())
     }
 
@@ -690,7 +970,7 @@ impl BrowserWindow {
                     ))
                     .when(loading, |bar| bar.child(text("Loading…", TextVariant::Caption, None, &theme)))
             });
-        let page = self.pages(cx);
+        let pages = self.pages(window, cx);
         div()
             .relative()
             .size_full()
@@ -698,7 +978,7 @@ impl BrowserWindow {
             .flex_col()
             .fill(Role::ContentBackground, &theme)
             .children(bar)
-            .child(page_area(&self.model, page, window, cx))
+            .child(page_area(&self.model, pages, None, Vec::new(), window, cx))
             .children(self.naming.render(&self.model.clone(), window, cx))
             .into_any_element()
     }
@@ -750,7 +1030,7 @@ impl BrowserWindow {
                 }
             }
         }
-        if let Some(page) = &self.page {
+        if let Some(page) = &self.slots[self.front_slot()].page {
             window.focus(&page.focus_handle(cx), cx);
         }
         self.run(Call::PageFocus {}, cx);
@@ -967,7 +1247,7 @@ impl BrowserWindow {
         }
         self.reported_ready = true;
         let engine = self.model.read(cx).engine().clone();
-        let holder = self.holder.clone();
+        let holder = self.slots[self.main_slot].holder.clone();
         let window_id = self.window_id.clone();
         window.on_next_frame(move |_, _| {
             // Even a fresh window showing only Start has a final viewport.
@@ -1021,6 +1301,8 @@ impl BrowserWindow {
             self.model.update(cx, |model, cx| model.update_state(cx, |state| state.fail_in_render = false));
             panic!("test.shell: a failure while drawing");
         }
+        self.model.update(cx, |model, _| model.list_motion.begin());
+        self.follow_focus(window, cx);
         // Dragged tabs let go outside it leave for a window of their own.
         let viewport = window.viewport_size();
         let size = (f64::from(f32::from(viewport.width)), f64::from(f32::from(viewport.height)));
@@ -1161,7 +1443,11 @@ impl BrowserWindow {
         let navigation_only = layout.navigation_only;
         let (sidebar_address, toolbar_address) =
             if navigation_only { (Some(address), div().into_any_element()) } else { (None, address) };
-        let toolbar = (!fullscreen && !hide_on_scroll).then(|| {
+        // It glides up as the page scrolls down, and the page follows it.
+        let away = if hide_on_scroll { 1.0 } else { 0.0 };
+        let away = use_tween("toolbar-away", away, duration::TOOLBAR_AWAY, curve::MOVE, theme.reduce_motion, window, cx) as f32;
+        let toolbar_room = (toolbar_height + geometry::HAIRLINE) * (1.0 - away);
+        let toolbar = (!fullscreen && away < 1.0).then(|| {
             let rule = if chrome.seamless {
                 merlin_ui::style::color(chrome.bar)
             } else {
@@ -1176,7 +1462,7 @@ impl BrowserWindow {
                 cx,
             ))
         });
-        let page = self.pages(cx);
+        let pages = self.pages(window, cx);
         let model = self.model.clone();
         let find = self.find.render(&model, window, cx);
         let on_go: crate::address_field::OnEdit = {
@@ -1209,15 +1495,27 @@ impl BrowserWindow {
                 .child(div().relative().flex_1().child(content))
                 .into_any_element()
         });
+        let over = [start, find, crate::swipe_arrow::swipe_arrow(&self.model, window, cx)]
+            .into_iter()
+            .flatten()
+            .map(IntoElement::into_any_element)
+            .collect();
+        let inactive = use_eased("window-inactive", !window.is_window_active(), theme.reduce_motion, window, cx);
+        // Between a split's pages the window's own backing shows: nothing
+        // drawn there has to keep up with the pages as they move.
+        let backing = pages.split.is_some().then(|| {
+            crate::shell_tint::shell_backdrop(&chrome, workspace, inactive, gpui::VisualEffectBlending::BehindWindow, cx)
+        });
+        let page_area = page_area(&self.model, pages, backing, over, window, cx);
+        // On its way the page already has the size it will have without the
+        // toolbar, past the card's foot, so it is laid out again only once.
+        let spare = if away > 0.0 { toolbar_room } else { 0.0 };
         let page_area = div()
             .relative()
             .flex_1()
-            .flex()
-            .flex_col()
-            .child(page_area(&self.model, page, window, cx))
-            .children(start)
-            .children(find)
-            .children(crate::swipe_arrow::swipe_arrow(&self.model, window, cx));
+            .min_h_0()
+            .overflow_hidden()
+            .child(div().absolute().top_0().left_0().right_0().bottom(pt(-spare)).flex().flex_col().child(page_area));
         let status = (!fullscreen).then(|| status_line(&self.model, cx)).flatten();
         // A long bookmarks lane must scroll within the page column,
         // never force the viewport beyond the window beside a sidebar.
@@ -1242,13 +1540,24 @@ impl BrowserWindow {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .children(toolbar)
+                .children(toolbar.map(|toolbar| {
+                    if away <= 0.0 {
+                        return toolbar.into_any_element();
+                    }
+                    div()
+                        .relative()
+                        .flex_none()
+                        .h(pt(toolbar_room))
+                        .overflow_hidden()
+                        .bg(merlin_ui::style::color(chrome.bar))
+                        .child(div().absolute().left_0().right_0().bottom_0().opacity(1.0 - away).child(toolbar))
+                        .into_any_element()
+                }))
                 .children(bookmarks_bar)
                 .child(page_area)
                 .children(status),
         );
         // While the window isn't in front its tabs fade back and the shell turns opaque, as macOS sidebars do.
-        let inactive = use_eased("window-inactive", !window.is_window_active(), theme.reduce_motion, window, cx);
         let tabs_fade = (1.0 - inactive * (1.0 - f64::from(merlin_theme::tokens::INACTIVE_TABS))) as f32;
         let sidebar_width = crate::resize_edge::visible_width(f32::from(viewport.width), crate::prefs::sidebar_width(cx));
         let sidebar = side.then(|| {
@@ -1346,6 +1655,7 @@ impl BrowserWindow {
             .children(self.naming.render(&self.model.clone(), window, cx))
             .children(self.palette.render(&self.model.clone(), window, cx))
             .children(self.new_tab.render(&self.model.clone(), window, cx))
+            .children(crate::copied::copied_message(&self.model, window, cx))
             .children(switcher.map(|cards| layer(Level::Activity, cards)))
             .children(self.prompt.render(&self.model.clone(), window, cx))
             .children(crate::downloads::download_flights(&self.model, window, cx));
@@ -1479,39 +1789,8 @@ fn sidebar_column(
             has_spaces,
             move |slide, window, cx| {
                 // Keep the header stationary while tabs slide between Spaces.
-                div()
-                    .relative()
-                    .left(pt(slide.x))
-                    .opacity(slide.opacity)
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child({
-                        // Only the rows in view, and a view's worth either side, are drawn.
-                        let scroll =
-                            window.use_keyed_state("tab-list-scroll", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
-                        let shown = f32::from(scroll.bounds().size.height);
-                        let shown = if shown > 0.0 { shown } else { f32::from(window.viewport_size().height) };
-                        let band = merlin_state::visible_rows::band(-f32::from(scroll.offset().y), shown);
-                        div()
-                            .id("tab-list")
-                            .px(pt(list_padding))
-                            .flex_shrink(1.0)
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&scroll)
-                            .child(crate::sidebar::tab_list(&list_model, tint, band, &scroll, window, cx))
-                    })
-                    .child(
-                        div().flex_none().px(pt(list_padding)).pt(pt(geometry::TAB_ROW_GAP)).child(crate::sidebar::new_tab_row(
-                            &list_model,
-                            window,
-                            cx,
-                        )),
-                    )
-                    // Double-clicking the empty space under the tabs opens a new one, as in Arc.
-                    .child(div().id("under-tabs").flex_1().on_click(under_tabs))
-                    .into_any_element()
+                let column = div().relative().left(pt(slide.x)).opacity(slide.opacity).size_full().flex().flex_col();
+                crate::sidebar::tab_column(column, &list_model, tint, list_padding, under_tabs, window, cx).into_any_element()
             },
             window,
             cx,
@@ -1646,33 +1925,63 @@ fn tabs_peek(
 }
 
 impl BrowserWindow {
-    /// The page slot's pages: Chromium's, which draws a split's two sides
-    /// itself, and WebKit's for each side that shows WebKit
-    /// (`state/webkit.ts`); the focused side's takes the keys.
-    fn pages(&self, cx: &mut Context<Self>) -> crate::page_area::Pages {
-        let model = self.model.read(cx);
-        let snapshot = model.snapshot().cloned();
-        let active = snapshot.as_ref().and_then(|s| s.active_tab_id.clone());
-        let split = snapshot
-            .as_ref()
-            .and_then(|s| s.split.clone())
-            .filter(|split| split.tabs.len() == 2 && active.as_ref().is_some_and(|id| split.tabs.contains(id)));
-        let sides: Vec<String> = split.as_ref().map_or_else(|| active.iter().cloned().collect(), |s| s.tabs.clone());
-        let shows_webkit = |id: &str| {
-            snapshot.as_ref().is_some_and(|s| s.tabs.iter().any(|t| t.id == id && t.engine == Some(TabEngine::Webkit)))
-        };
-        let mut webkit = Vec::new();
-        for (index, host) in self.webkit_hosts.iter().enumerate() {
-            let side = sides.get(index).filter(|id| shows_webkit(id));
-            host.show(side.map_or("", String::as_str), side.is_some() && side == active.as_ref());
-            if index < sides.len() {
-                webkit.push(side.and_then(|_| self.webkit_pages[index].clone()).map(|page| page.into_any_element()));
-            }
+    /// The page area's pages: Chromium's, or WebKit's for each side that
+    /// shows WebKit (`state/webkit.ts`); the focused side's takes the keys.
+    fn pages(&mut self, window: &mut Window, cx: &mut Context<Self>) -> crate::page_area::Pages {
+        let active = self.model.read(cx).snapshot().and_then(|s| s.active_tab_id.clone());
+        let split = self.active_split(cx);
+        let last = self.split.last.clone();
+        let mut jump = theme(cx).reduce_motion;
+        if split.as_ref().map(|s| &s.tabs) != last.as_ref().map(|s| &s.tabs) {
+            // It opens beside the page that was there, and closes to the one
+            // that stays; switching to a split's tab, or away, is at once.
+            let side_of = |split: &Option<merlin_protocol::Split>, id: &Option<String>| {
+                split.as_ref()?.tabs.iter().position(|tab| Some(tab) == id.as_ref())
+            };
+            let stay = match (&split, &last) {
+                (Some(_), None) => side_of(&split, &self.split.alone),
+                (None, Some(_)) => side_of(&last, &active),
+                _ => None,
+            };
+            jump |= stay.is_none();
+            self.split.stay = stay.unwrap_or(self.split.stay);
         }
-        crate::page_area::Pages {
-            chromium: self.page.clone().map(|page| page.into_any_element()),
-            webkit,
-            split: split.map(|s| (s.layout, s.ratio)),
+        self.split.last.clone_from(&split);
+        if split.is_none() {
+            self.split.alone.clone_from(&active);
         }
+        let shown = use_shown("split-view", split, (duration::SPLIT, duration::SPLIT), Curve::CubicOut, jump, window, cx);
+        let sides: Vec<String> = shown.as_ref().map_or_else(|| active.iter().cloned().collect(), |(split, _)| split.tabs.clone());
+        let front = self.front_slot();
+        let sides = sides
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let (tab, active) = (self.tab(id, cx), Some(id) == active.as_ref());
+                let webkit = tab.as_ref().is_some_and(|tab| tab.engine == Some(TabEngine::Webkit));
+                self.webkit_hosts[index].show(if webkit { id } else { "" }, webkit && active);
+                let slot = self.slots.iter().position(|slot| slot.tab.as_ref() == Some(id));
+                let slot = slot.unwrap_or(if active { front } else { 1 - front });
+                let page = if webkit { &self.webkit_pages[index] } else { &self.slots[slot].page };
+                // Chromium takes a side's page away the moment the split
+                // closes: the page's colour goes on sliding out without it.
+                let sheet = tab.as_ref().filter(|_| shown.is_some()).map(|tab| {
+                    let surface = tab.surface.as_deref().and_then(merlin_theme::Rgba::parse_opaque_hex);
+                    surface.unwrap_or_else(|| theme(cx).colors.get(Role::ContentBackground))
+                });
+                self.slots[slot].holder.set_sheet(sheet.map(|colour| [colour.r, colour.g, colour.b]));
+                crate::page_area::Side { tab, page: page.clone().map(IntoElement::into_any_element), active }
+            })
+            .collect::<Vec<_>>();
+        for host in &self.webkit_hosts[sides.len()..] {
+            host.show("", false);
+        }
+        let split = shown.map(|(split, open)| crate::page_area::SplitPlace {
+            layout: split.layout,
+            ratio: split.ratio,
+            stay: self.split.stay,
+            open,
+        });
+        crate::page_area::Pages { sides, split }
     }
 }

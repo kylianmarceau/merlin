@@ -10,6 +10,7 @@ use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
 
+use crate::glyph::{swap, tick};
 use crate::icon::{IconSize, IconWeight, icon, turned_icon};
 use crate::motion::use_hover_fade;
 use crate::popover::Frame;
@@ -289,6 +290,20 @@ impl IconButtonSize {
     }
 }
 
+/// What a button's symbol is turning into, and how far it has got.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Becoming {
+    Symbol {
+        symbol: SharedString,
+        shown: f64,
+    },
+    /// A tick, this much of it drawn.
+    Tick {
+        drawn: f64,
+        shown: f64,
+    },
+}
+
 /// A square icon button; its label is read by VoiceOver.
 #[derive(IntoElement)]
 pub struct IconButton {
@@ -297,6 +312,7 @@ pub struct IconButton {
     symbol: SharedString,
     shift: f32,
     turn: f32,
+    becoming: Option<Becoming>,
     variant: ButtonVariant,
     size: IconButtonSize,
     glass: bool,
@@ -321,6 +337,7 @@ impl IconButton {
             symbol: symbol.into(),
             shift: 0.0,
             turn: 0.0,
+            becoming: None,
             variant: ButtonVariant::Ghost,
             size: IconButtonSize::default(),
             glass: false,
@@ -372,6 +389,11 @@ impl IconButton {
         self
     }
     /// Tab hover-card actions share the material used by the pinned tiles.
+    /// The symbol gives way to another (Reload to Stop).
+    pub fn becoming(mut self, other: Option<Becoming>) -> Self {
+        self.becoming = other;
+        self
+    }
     pub fn glass(mut self, enabled: bool) -> Self {
         self.glass = enabled;
         self
@@ -421,6 +443,13 @@ impl RenderOnce for IconButton {
                     .into_any_element()
             }
             None => icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, &theme, window, cx).into_any_element(),
+        };
+        let glyph = match self.becoming {
+            Some(Becoming::Symbol { symbol, shown }) => {
+                swap(glyph, icon(symbol, tone, self.size.icon(), IconWeight::Medium, &theme, window, cx), shown)
+            }
+            Some(Becoming::Tick { drawn, shown }) => swap(glyph, tick(drawn, self.size.icon(), Role::TextAccent, &theme), shown),
+            None => glyph,
         };
         let side = pt(self.size.side());
         let glass = self.glass && theme.glass.on;

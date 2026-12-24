@@ -25,7 +25,7 @@ class WindowKeysCase(MerlinTestCase):
         cls.pointer_file = Path(directory.name) / "keys"
         cls.server = PageServer()
         try:
-            cls.browser = Merlin(cls.server, extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file)},
+            cls.browser = Merlin(cls.server, cls.extra_args, extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file)},
                                  preferences=cls.preferences, shell_preferences=cls.shell_preferences)
         except BaseException:
             cls.server.close()

@@ -229,7 +229,7 @@ impl WindowModel {
             }
             TabChoice::CopyLink => {
                 if let Some(url) = self.snapshot().and_then(|s| s.tabs.iter().find(|t| t.id == tab_id).map(|t| t.url.clone())) {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+                    self.copy_link(url, None, cx);
                 }
             }
             TabChoice::CloseBelow(ids) | TabChoice::CloseOthers(ids) => {

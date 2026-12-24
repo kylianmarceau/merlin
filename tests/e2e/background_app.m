@@ -166,6 +166,12 @@ static void AnswerVisiblePrompt(void) {
 //   drag X1 Y1 X2 Y2 [MS] (GPUI) a press carried from one point to another,
 //                  held there MS ms before it lets go
 //   dragwait X1 Y1 X2 Y2 (GPUI) the same gesture, answering after mouse-up
+//   droplink X Y MS URL [leave] (GPUI) a link dragged in from another app,
+//                  held at that point for MS ms, then let go (or taken away)
+//   pageclick X Y [shift] (GPUI) a click sent through the window, to reach a
+//                  page there
+//   clipboard      the text last copied, on the instance's own clipboard
+//   windowdrags    how many times a press has gone on to drag the window
 //   type TEXT      (GPUI) TEXT typed, a key at a time, into what has focus
 //   key NAME       (GPUI) one key: up, down, tab, return, escape or backspace,
 //                  "cmd-" before it for ⌘
@@ -228,7 +234,33 @@ static NSMenuItem* DescribeMenu(NSMenu* menu, NSString* indent, NSString* pick) 
   return found;
 }
 
+// The test instance's own clipboard: what a test copies never replaces what
+// the person running it has copied.
+static NSPasteboard* TestClipboard(void) {
+  static NSPasteboard* board;
+  if (!board) board = [NSPasteboard pasteboardWithUniqueName];
+  return board;
+}
+
+// How many times the window has been handed to macOS to drag. The test
+// instance never starts that drag: it would follow the real pointer.
+static NSInteger WindowDrags;
+
+// What AppKit tells a view about a drag from another app.
+@interface TestDrag : NSObject
+@property(strong) NSPasteboard* draggingPasteboard;
+@property(strong) NSWindow* draggingDestinationWindow;
+@property NSPoint draggingLocation;
+@end
+@implementation TestDrag
+- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationCopy | NSDragOperationLink; }
+- (id)draggingSource { return nil; }
+- (NSInteger)draggingSequenceNumber { return 1; }
+@end
+
 static void InstallTestPointer(void) {
+  method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(performWindowDragWithEvent:)),
+      imp_implementationWithBlock(^(NSWindow* self, NSEvent* event) { WindowDrags++; }));
   method_setImplementation(class_getInstanceMethod(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:)),
       imp_implementationWithBlock(^BOOL(NSMenu* self, NSMenuItem* item, NSPoint location, NSView* view) {
         ShownMenu = [NSMutableArray array];
@@ -791,6 +823,41 @@ static void WatchPointer(NSString* path) {
         });
       }
       if (waitForRelease) return;
+    } else if (gpui && [verb isEqualToString:@"droplink"] && words.count >= 5) {
+      // A link dragged in from another app over one point, then let go there
+      // after the milliseconds given; without a point to let go it leaves.
+      TestDrag* drag = [TestDrag new];
+      drag.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+      drag.draggingDestinationWindow = window;
+      [drag.draggingPasteboard clearContents];
+      [drag.draggingPasteboard writeObjects:@[[NSURL URLWithString:words[4]]]];
+      drag.draggingLocation = at();
+      id<NSDraggingDestination> view = (id<NSDraggingDestination>)root;
+      [view draggingEntered:(id<NSDraggingInfo>)drag];
+      [view draggingUpdated:(id<NSDraggingInfo>)drag];
+      BOOL leaves = words.count > 5 && [words[5] isEqualToString:@"leave"];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(words[3].doubleValue * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        if (leaves) {
+          [view draggingExited:(id<NSDraggingInfo>)drag];
+        } else {
+          [view performDragOperation:(id<NSDraggingInfo>)drag];
+          [view concludeDragOperation:(id<NSDraggingInfo>)drag];
+        }
+      });
+    } else if (gpui && [verb isEqualToString:@"pageclick"] && words.count >= 3) {
+      // Through the window, as a hand's: GPUI passes it on to the page there.
+      NSPoint point = at();
+      NSEventModifierFlags held = words.count > 3 && [words[3] isEqualToString:@"shift"] ? NSEventModifierFlagShift : 0;
+      for (NSNumber* kind in @[@(NSEventTypeMouseMoved), @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp)]) {
+        NSEvent* event = PointerEvent(kind.unsignedIntegerValue, window, point);
+        [window sendEvent:[NSEvent mouseEventWithType:event.type location:point modifierFlags:held
+                                            timestamp:event.timestamp windowNumber:window.windowNumber context:nil
+                                          eventNumber:0 clickCount:event.clickCount pressure:event.pressure]];
+      }
+    } else if ([verb isEqualToString:@"clipboard"]) {
+      result = [TestClipboard() stringForType:NSPasteboardTypeString] ?: @"none";
+    } else if ([verb isEqualToString:@"windowdrags"]) {
+      result = [NSString stringWithFormat:@"%ld", (long)WindowDrags];
     } else if (gpui && [verb isEqualToString:@"type"]) {
       // A background window gets no keys from the window server: its view
       // is handed them, a character at a time, as a keyboard would send them.
@@ -965,6 +1032,9 @@ __attribute__((constructor)) static void MerlinTestInBackground(void) {
   for (int i = 1; i < *_NSGetArgc(); ++i) {
     if (strncmp(argv[i], "--type=", 7) == 0) return;
   }
+  // Before anything else can ask for it: GPUI and Chromium keep what they get.
+  method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)),
+      imp_implementationWithBlock(^NSPasteboard*(id self) { return TestClipboard(); }));
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--merlin-e2e-location"]) {
     for (NSString *arg in NSProcessInfo.processInfo.arguments) {
       if ([arg hasPrefix:@"--user-data-dir="]) {

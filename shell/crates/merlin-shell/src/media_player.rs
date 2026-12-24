@@ -2,27 +2,32 @@
 //! (`tabs/MediaPlayer.tsx`), for media playing or paused in a tab you have
 //! left: its track and site, and play, pause and skip as the page's own
 //! controls would. Pressing it goes to the tab; its × puts it away until
-//! that tab plays again. From an engine that doesn't describe media it
-//! shows the sounding tab with its mute button instead.
+//! that tab plays again. Pointed at, it opens upwards over the tabs with
+//! the tab's sound and the tracks either side, and a title too long for it
+//! scrolls. From an engine that doesn't describe media it shows the
+//! sounding tab with its mute button instead.
 
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, Entity, InteractiveElement, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, App, Entity, InteractiveElement, MouseButton, SharedString, Window, div, prelude::*};
 use merlin_protocol::vocabulary::MediaAction;
 use merlin_protocol::{Call, Tab};
 use merlin_state::format::{display_host, tab_title};
 use merlin_state::media_player::media_playing;
 use merlin_theme::Role;
 use merlin_theme::chrome::GlassState;
-use merlin_theme::motion::presence;
-use merlin_theme::tokens::geometry;
+use merlin_theme::motion::{curve, duration, presence};
+use merlin_theme::tokens::{geometry, space};
 use merlin_ui::button::{IconButton, IconButtonSize};
-use merlin_ui::motion::{use_eased, use_latest, use_presence};
+use merlin_ui::motion::{use_latest, use_presence, use_tween};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, theme};
-use merlin_ui::surface::{CONTROL_GLASS_STRENGTH, Panel, glass_fill};
+use merlin_ui::surface::{CONTROL_GLASS_STRENGTH, Elevation, Panel, glass_fill};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
+
+/// How tall it is, closed.
+const HEIGHT: f32 = geometry::TAB_ROW + space::MD;
 
 /// The player, when a tab you have left has media or sound.
 pub fn media_player(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -43,23 +48,39 @@ pub fn media_player(model: &Entity<WindowModel>, window: &mut Window, cx: &mut A
     )
 }
 
+/// Whether the player is pointed at, and its last moment after.
+#[derive(Default)]
+struct Pointed {
+    on: bool,
+    leaving: Option<gpui::Task<()>>,
+}
+
 fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
-    let hovered = window.use_keyed_state("media-player-hovered", cx, |_, _| false);
-    let over = *hovered.read(cx);
-    let close_shown = use_eased("media-player-close", over, theme.reduce_motion, window, cx);
+    let hovered = window.use_keyed_state("media-player-hovered", cx, |_, _| Pointed::default());
+    // The keyboard reaches its buttons too, so it opens for that as well.
+    let scope = window.use_keyed_state("media-player-scope", cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let over = hovered.read(cx).on || (window.last_input_was_keyboard() && scope.contains_focused(window, cx));
     let media = tab.media.clone();
     let page = tab_title(tab, "New Tab");
-    let title = media.as_ref().map(|m| m.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| page.clone());
-    let detail = media
+    // Muted from here, it keeps its track's name, though it can't be paused.
+    let kept = model.read(cx).media_player.muted_media(&tab.id).filter(|_| media.is_none()).cloned();
+    let track = media.clone().or_else(|| kept.clone());
+    let title = track.as_ref().map(|m| m.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| page.clone());
+    let detail = track
         .as_ref()
         .map(|m| m.artist.clone())
         .filter(|a| !a.is_empty())
         .or_else(|| tab.display_host.clone())
         .unwrap_or_else(|| display_host(&tab.url));
     let playing = media_playing(tab);
-    let artist = media.as_ref().filter(|m| !m.artist.is_empty()).map(|m| format!(", {}", m.artist)).unwrap_or_default();
-    let label = format!("{title}{artist}, {} in {page}. Go to tab", if playing { "playing" } else { "paused" });
+    let artist = track.as_ref().filter(|m| !m.artist.is_empty()).map(|m| format!(", {}", m.artist)).unwrap_or_default();
+    let sound = match (playing, kept.is_some()) {
+        (_, true) => "muted",
+        (true, _) => "playing",
+        (false, _) => "paused",
+    };
+    let label = format!("{title}{artist}, {sound} in {page}. Go to tab");
     let favicon = crate::actions::tab_icon(model, tab, cx);
     let back = model.clone();
     let tab_id = tab.id.clone();
@@ -85,13 +106,13 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
                 .min_w_0()
                 .overflow_hidden()
                 // Both lines fade at the end rather than being cut.
-                .child(
-                    div()
-                        .type_style(TextVariant::Body)
-                        .weight(Weight::Medium)
-                        .tone(Role::TabTextActive, &theme)
-                        .child(merlin_ui::fade::fade_text(title)),
-                )
+                .child(div().type_style(TextVariant::Body).weight(Weight::Medium).tone(Role::TabTextActive, &theme).child(
+                    if theme.reduce_motion {
+                        merlin_ui::fade::fade_text(title).into_any_element()
+                    } else {
+                        merlin_ui::fade::marquee("media-title", title, over).into_any_element()
+                    },
+                ))
                 .child(
                     div()
                         .type_style(TextVariant::Caption)
@@ -115,75 +136,74 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
     };
     let controls: Vec<AnyElement> = match &media {
         Some(media) => {
-            let mut buttons = Vec::new();
-            if media.can_previous {
-                buttons.push(
-                    IconButton::new("media-previous", "Previous track", "backward.fill")
-                        .size(IconButtonSize::Small)
-                        .tone(Role::IconSecondary)
-                        .on_click(control(MediaAction::Previous))
-                        .into_any_element(),
-                );
-            }
             let (label, symbol, action) = if media.playing {
                 ("Pause", "pause.fill", MediaAction::Pause)
             } else {
                 ("Play", "play.fill", MediaAction::Play)
             };
-            buttons.push(
+            vec![
                 IconButton::new("media-play", label, symbol)
                     .size(IconButtonSize::Small)
                     .tone(Role::IconPrimary)
                     .on_click(control(action))
                     .into_any_element(),
-            );
-            if media.can_next {
-                buttons.push(
-                    IconButton::new("media-next", "Next track", "forward.fill")
-                        .size(IconButtonSize::Small)
-                        .tone(Role::IconSecondary)
-                        .on_click(control(MediaAction::Next))
-                        .into_any_element(),
-                );
-            }
-            buttons
+            ]
         }
+        None if kept.is_some() => Vec::new(),
         None => {
-            let muted = tab.muted == Some(true);
-            let (model, tab_id) = (model.clone(), tab.id.clone());
-            let mut button = IconButton::new(
-                "media-mute",
-                if muted { format!("Unmute {page}") } else { format!("Mute {page}") },
-                if muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" },
-            )
-            .size(IconButtonSize::Small)
-            .tone(Role::IconSecondary)
-            .tip(Some(TooltipSpec::new(if muted { "Unmute tab" } else { "Mute tab" })))
-            .on_click(move |_, _, cx| {
-                model.update(cx, |model, cx| {
-                    model.mute_tab(tab_id.clone(), !muted, cx);
-                });
-            });
-            if !muted {
+            let mut button = mute(model, tab, &page).size(IconButtonSize::Small);
+            if tab.muted != Some(true) {
                 button =
                     button.art(merlin_ui::feedback::equaliser("media-equaliser", tab.audible, Role::IconSecondary, window, cx));
             }
             vec![button.into_any_element()]
         }
     };
+    // The tracks either side, the tab's sound and the ×, in a row above the
+    // title: nothing in the title's own row moves as it's pointed at.
+    let open = use_tween(
+        "media-player-open",
+        if over { 1.0 } else { 0.0 },
+        duration::PLAYER_OPEN,
+        curve::MOVE,
+        theme.reduce_motion,
+        window,
+        cx,
+    ) as f32;
+    let skips = media.as_ref().map(|media| {
+        [
+            (media.can_previous, "media-previous", "Previous track", "backward.fill", MediaAction::Previous),
+            (media.can_next, "media-next", "Next track", "forward.fill", MediaAction::Next),
+        ]
+        .into_iter()
+        .filter(|(can, ..)| *can)
+        .map(|(_, id, label, symbol, action)| IconButton::new(id, label, symbol).on_click(control(action)))
+        .collect::<Vec<_>>()
+    });
     let dismiss = model.clone();
     let dismissed = tab.id.clone();
-    // Its × keeps its place and shows on hover, as a tab's does.
-    let close = div().opacity(close_shown as f32).when(over, |close| {
-        close.child(IconButton::new("media-hide", "Hide player", "xmark").size(IconButtonSize::Small).tip(None).on_click(
-            move |_, _, cx| {
-                dismiss.update(cx, |model, cx| {
-                    model.media_player.dismiss(dismissed.clone());
-                    cx.notify();
-                });
-            },
-        ))
-    });
+    let close =
+        IconButton::new("media-hide", "Hide player", "xmark").tone(Role::IconSecondary).tip(None).on_click(move |_, _, cx| {
+            dismiss.update(cx, |model, cx| {
+                model.media_player.dismiss(dismissed.clone());
+                cx.notify();
+            });
+        });
+    let more = div().flex_none().relative().h(pt(geometry::PLAYER_CONTROLS * open)).overflow_hidden().opacity(open).child(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(pt(geometry::PLAYER_CONTROLS))
+            .pad_x(Space::Xs)
+            .flex()
+            .items_center()
+            .children(skips.into_iter().flatten())
+            .child(div().flex_1())
+            .children(track.is_some().then(|| mute(model, tab, &page)))
+            .child(close),
+    );
     let watch = hovered.clone();
     let backdrop = if theme.glass.on {
         glass_fill(
@@ -205,22 +225,80 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
                 .into_any_element(),
         )
     };
-    div()
-        .id("media-player")
-        .relative()
+    let row = div()
+        .flex_none()
         .flex()
         .flex_row()
         .items_center()
+        .h(pt(HEIGHT))
+        .child(go)
+        .child(div().flex_none().flex().flex_row().items_center().pr(pt(Space::Xs.value())).children(controls));
+    let card = div()
+        .id("media-player")
+        .track_focus(&scope)
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .flex()
+        .flex_col()
         .radius(Radius::Row)
-        .min_h(pt(geometry::TAB_ROW + Space::Md.value()))
         .on_hover(move |over, _, cx| {
-            watch.update(cx, |hovered, cx| {
-                *hovered = *over;
+            let over = *over;
+            watch.update(cx, |pointed, cx| {
+                pointed.leaving = None;
+                if over {
+                    pointed.on = true;
+                } else {
+                    // A pointer that slips off for a moment finds it open.
+                    pointed.leaving = Some(cx.spawn(async move |pointed, cx| {
+                        cx.background_executor().timer(duration::PLAYER_STAY).await;
+                        let _ = pointed.update(cx, |pointed, cx| {
+                            pointed.on = false;
+                            cx.notify();
+                        });
+                    }));
+                }
                 cx.notify();
             })
         })
+        // Open, it lies over the last tabs, which mustn't show through it.
+        .when(open > 0.0, |card| {
+            card.occlude().child(
+                Panel::new()
+                    .fill(Role::SurfacePopoverSolid)
+                    .radius(Radius::Row)
+                    .elevation(Elevation::Card)
+                    .absolute()
+                    .inset_0()
+                    .opacity(open),
+            )
+        })
         .children(backdrop)
-        .child(go)
-        .child(div().flex_none().flex().flex_row().items_center().pr(pt(Space::Xs.value())).children(controls).child(close))
-        .into_any_element()
+        // A click between its buttons leaves the keyboard with the page.
+        .child(div().on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).child(more).child(row));
+    // It opens upwards out of the room it always has.
+    let card = if open > 0.0 { gpui::deferred(card).into_any_element() } else { card.into_any_element() };
+    div().relative().h(pt(HEIGHT)).child(card).into_any_element()
+}
+
+/// The tab's sound, on or off.
+fn mute(model: &Entity<WindowModel>, tab: &Arc<Tab>, page: &str) -> IconButton {
+    let muted = tab.muted == Some(true);
+    let (model, tab) = (model.clone(), tab.clone());
+    IconButton::new(
+        "media-mute",
+        if muted { format!("Unmute {page}") } else { format!("Mute {page}") },
+        if muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" },
+    )
+    .tone(Role::IconSecondary)
+    .tip(Some(TooltipSpec::new(if muted { "Unmute tab" } else { "Mute tab" })))
+    .on_click(move |_, _, cx| {
+        model.update(cx, |model, cx| {
+            if !muted {
+                model.media_player.muted(&tab);
+            }
+            model.mute_tab(tab.id.clone(), !muted, cx);
+        });
+    })
 }

@@ -6,6 +6,7 @@ use std::time::Instant;
 use gpui::{App, Div, ElementId, Entity, FocusHandle, MouseButton, Stateful, Window, prelude::*};
 
 use crate::motion::Dip;
+use crate::scroll_calm::ScrollCalm;
 use crate::style::theme;
 
 /// Whether a control is held down, and its keyboard focus.
@@ -13,6 +14,7 @@ use crate::style::theme;
 pub struct Interaction {
     press: Entity<Dip>,
     hovered: Entity<bool>,
+    calm: Option<Entity<ScrollCalm>>,
     pub focus: FocusHandle,
 }
 
@@ -22,7 +24,13 @@ impl Interaction {
         let press = window.use_keyed_state((id.clone(), "pressed"), cx, |_, _| Dip::default());
         let hovered = window.use_keyed_state((id.clone(), "hovered"), cx, |_, _| false);
         let focus = window.use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
-        Self { press, hovered, focus }
+        Self { press, hovered, calm: None, focus }
+    }
+
+    /// A row of a list that scrolls: it doesn't light up in passing.
+    pub fn calm(mut self, list: &Entity<ScrollCalm>) -> Self {
+        self.calm = Some(list.clone());
+        self
     }
 
     pub fn pressed(&self, cx: &App) -> bool {
@@ -65,8 +73,12 @@ impl Interaction {
     /// Tracks only the pointer over `element`, for a row whose own buttons
     /// count as part of it.
     pub fn watch_hover(&self, element: Stateful<Div>) -> Stateful<Div> {
-        let hovered = self.hovered.clone();
+        let (hovered, calm) = (self.hovered.clone(), self.calm.clone());
         element.on_hover(move |over, _, cx| {
+            if let Some(calm) = &calm {
+                calm.update(cx, |calm, cx| calm.hover(&hovered, *over, cx));
+                return;
+            }
             hovered.update(cx, |held, cx| {
                 if *held != *over {
                     *held = *over;

@@ -8,12 +8,13 @@ use gpui::{
 };
 use merlin_state::store::{AnchorName, PopoverName};
 use merlin_theme::chrome::SiteChrome;
-use merlin_theme::motion::{NUDGE_REACH, spring};
+use merlin_theme::motion::{GLYPH_AWAY, GLYPH_TURN, NUDGE_REACH, duration, spring};
 use merlin_theme::tokens::{geometry, radius};
-use merlin_ui::button::{IconButton, IconButtonSize};
+use merlin_ui::button::{Becoming, IconButton, IconButtonSize};
 use merlin_ui::gesture::drag_region;
+use merlin_ui::glyph::use_swap;
 use merlin_ui::menu::context_menu;
-use merlin_ui::motion::use_kick;
+use merlin_ui::motion::{use_kick, use_since};
 use merlin_ui::style::{Space, ThemeScope, Tokens, color, pt, theme};
 use merlin_ui::tooltip::TooltipSpec;
 
@@ -129,13 +130,19 @@ struct HistoryHold {
 fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let tab = model.read(cx).active_tab().cloned();
     let reduce = theme(cx).reduce_motion;
-    // Reload's arrow goes once round as it is clicked, and stays the arrow
-    // until it has: a page starts loading at once, and Stop taking its place
-    // mid-turn would cut it off and catch a second click.
+    // Reload's arrow turns away into Stop as it is clicked, and turns back
+    // once the page is ready. It goes the whole way even for a page that is
+    // ready sooner, so a click always shows.
     let (reloads, count_reload) = clicks("toolbar-reload", window, cx);
-    let turn = use_kick("toolbar-reload-turn", reloads, -1.0, spring::turn(), reduce, window, cx);
+    let clicked = use_since("toolbar-reload-clicked", reloads, true, window, cx);
+    let leaving = !reduce && clicked.is_some_and(|since| since < duration::BASE);
+    if leaving {
+        window.request_animation_frame();
+    }
+    let loading = tab.as_ref().is_some_and(|t| t.loading);
+    let stop = use_swap("toolbar-reload-stop", loading || leaving, reduce, window, cx);
+    let turn = stop * if loading || leaving { GLYPH_AWAY } else { GLYPH_TURN };
     let state = model.read(cx);
-    let loading = tab.as_ref().is_some_and(|t| t.loading) && turn == 0.0;
     // A WebKit tab's history is WebKit's own; it has no list here.
     let history = tab.as_ref().is_some_and(|t| t.engine.is_none());
     let back_tip = shortcut(state, "Back", &["⌘", "["], Some("H"));
@@ -226,13 +233,18 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window:
             "chevron.right",
             tab.as_ref().is_some_and(|t| t.can_go_forward),
         ),
-        IconButton::new("toolbar-reload", reload_tip.text.clone(), if loading { "xmark" } else { "arrow.clockwise" })
+        IconButton::new("toolbar-reload", reload_tip.text.clone(), "arrow.clockwise")
             .tip(Some(reload_tip))
             .size(size)
             .turn(turn as f32)
+            .becoming((stop > 0.0).then(|| Becoming::Symbol { symbol: "xmark".into(), shown: stop }))
             .disabled(tab.is_none())
-            .on_click(move |_, _, cx| {
-                // It does what its icon says.
+            .on_click(move |event, _, cx| {
+                // It does what its icon says, but a double click only
+                // reloads: its second click doesn't stop the page.
+                if loading && event.click_count() > 1 {
+                    return;
+                }
                 if loading {
                     reload.update(cx, |model, cx| {
                         model.reload_or_stop(cx);

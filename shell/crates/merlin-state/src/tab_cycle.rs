@@ -13,6 +13,8 @@ pub struct TabCycle {
     mode: CtrlTabMode,
     /// False between presses in the two modes that activate on every Tab.
     pending: bool,
+    /// The previews are up. A quick press switches without a flash of them.
+    shown: bool,
 }
 
 impl TabCycle {
@@ -38,11 +40,26 @@ impl TabCycle {
             let at = tabs.iter().position(|id| id == active)?;
             tabs.rotate_left(at);
         }
-        (tabs.len() >= 2).then_some(Self { cards: TabSwitcher { tabs, selected: 0.0, recent }, mode, pending: false })
+        (tabs.len() >= 2).then_some(Self {
+            cards: TabSwitcher { tabs, selected: 0.0, recent },
+            mode,
+            pending: false,
+            shown: false,
+        })
     }
 
     pub fn preview(&self) -> Option<&TabSwitcher> {
         self.pending.then_some(&self.cards)
+    }
+
+    /// The previews to draw: none while a first press may yet be a quick one.
+    pub fn shown(&self) -> Option<&TabSwitcher> {
+        self.preview().filter(|_| self.shown)
+    }
+
+    /// The key has been held a moment, so the previews come up.
+    pub fn show(&mut self) {
+        self.shown = self.pending;
     }
 
     fn selected(&self) -> String {
@@ -54,6 +71,8 @@ impl TabCycle {
         let count = self.cards.tabs.len();
         let offset = if forward { 1 } else { count - 1 };
         self.cards.selected = ((self.cards.selected as usize + offset) % count) as f64;
+        // Pressing again while choosing means looking for something.
+        self.shown = self.pending;
         self.pending = self.mode != CtrlTabMode::Immediate;
         (!self.pending).then(|| self.selected())
     }
@@ -63,6 +82,7 @@ impl TabCycle {
             return None;
         }
         self.pending = false;
+        self.shown = false;
         Some(self.selected())
     }
 
@@ -123,6 +143,29 @@ mod tests {
             assert_eq!(cycle.tab_up(), None);
         }
         assert_eq!(cycle.end(), None);
+    }
+
+    #[test]
+    fn a_quick_press_never_shows_the_previews() {
+        let mut held = cycle(CtrlTabMode::Preview, true);
+        held.step(true);
+        assert!(held.preview().is_some() && held.shown().is_none(), "chosen already, not drawn yet");
+        held.show();
+        assert!(held.shown().is_some(), "held a moment");
+        let mut twice = cycle(CtrlTabMode::Preview, true);
+        twice.step(true);
+        twice.step(true);
+        assert_eq!(twice.shown().map(|cards| cards.selected), Some(2.0), "a second press shows them at once");
+        let mut taps = cycle(CtrlTabMode::OnTabRelease, true);
+        for _ in 0..3 {
+            taps.step(true);
+            assert!(taps.shown().is_none(), "each tap switches on its own");
+            taps.tab_up();
+        }
+        let mut now = cycle(CtrlTabMode::Immediate, true);
+        now.step(true);
+        now.show();
+        assert!(now.shown().is_none());
     }
 
     #[test]

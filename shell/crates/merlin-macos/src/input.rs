@@ -17,16 +17,17 @@
 //! its own, and a subclass of that breaks KVO's bookkeeping (it crashed on
 //! quit, in KVO's setters and its dealloc).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui_platform::macos_hosted_window as hosted;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Method, Sel};
 use objc2::{msg_send, sel};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType, NSView};
 
 use crate::root::HostWindow;
 
@@ -54,7 +55,34 @@ type PanicHandler = Box<dyn Fn(String)>;
 thread_local! {
     static HOOKED: RefCell<Vec<Hooked>> = const { RefCell::new(Vec::new()) };
     static ON_PANIC: RefCell<Option<PanicHandler>> = const { RefCell::new(None) };
+    static CLICK: Cell<Option<Click>> = const { Cell::new(None) };
     static SHORTCUTS: RefCell<HashMap<NonNull<c_void>, Rc<ShortcutHandler>>> = RefCell::new(HashMap::new());
+}
+
+/// Where the mouse was last let go in a window, over a page or not.
+#[derive(Clone, Copy)]
+struct Click {
+    window: NonNull<c_void>,
+    at: (f32, f32),
+    when: Instant,
+}
+
+/// Where a window was last clicked, in points from its content's top left,
+/// and when. Pages keep their clicks to themselves, so GPUI never sees one.
+pub fn last_click(window: HostWindow) -> Option<((f32, f32), Instant)> {
+    CLICK.get().filter(|click| click.window == window.as_non_null()).map(|click| (click.at, click.when))
+}
+
+fn note_click(window: &AnyObject, event: &NSEvent) {
+    if event.r#type() != NSEventType::LeftMouseUp {
+        return;
+    }
+    // SAFETY: `window` is a live NSWindow, whose content view is a view or nil.
+    let content: Option<&NSView> = unsafe { msg_send![window, contentView] };
+    let Some(content) = content else { return };
+    let at = event.locationInWindow();
+    let at = (at.x as f32, (content.frame().size.height - at.y) as f32);
+    CLICK.set(Some(Click { window: non_null(window), at, when: Instant::now() }));
 }
 
 /// Window commands that must work across changes of first responder.
@@ -63,12 +91,19 @@ pub enum Shortcut {
     NewTab,
     ToggleTabs,
     CommandMenu,
-    Cycle { forward: bool, letter: bool },
+    Cycle {
+        forward: bool,
+        letter: bool,
+    },
     TabUp,
     ControlUp,
-    Move { forward: bool },
+    Move {
+        forward: bool,
+    },
     Commit,
     Cancel,
+    /// Escape on its own, which almost always belongs to the page or a field.
+    Escape,
 }
 
 struct ShortcutHandler {
@@ -112,6 +147,8 @@ impl Drop for Shortcuts {
 
 // Use macOS virtual key codes for non-printing keys (Shift-Tab can be
 // either a tab or a backtab), and the current layout for letters.
+const ESCAPE: u16 = 53;
+
 fn shortcut(code: u16, flags: Flags, letter: impl FnOnce() -> String) -> Option<Shortcut> {
     let modifiers = flags & (Flags::Control | Flags::Command | Flags::Option | Flags::Shift);
     if modifiers == Flags::Command {
@@ -122,13 +159,16 @@ fn shortcut(code: u16, flags: Flags, letter: impl FnOnce() -> String) -> Option<
             _ => None,
         };
     }
+    if modifiers.is_empty() && code == ESCAPE {
+        return Some(Shortcut::Escape);
+    }
     if modifiers - Flags::Shift != Flags::Control {
         return None;
     }
     let forward = !modifiers.contains(Flags::Shift);
     match code {
         48 => Some(Shortcut::Cycle { forward, letter: false }),
-        53 => Some(Shortcut::Cancel),
+        ESCAPE => Some(Shortcut::Cancel),
         36 | 76 => Some(Shortcut::Commit),
         123 | 126 => Some(Shortcut::Move { forward: false }),
         124 | 125 => Some(Shortcut::Move { forward: true }),
@@ -270,6 +310,7 @@ fn send_event_inner(this: &AnyObject, sel: Sel, event: *mut AnyObject) {
     // SAFETY: `this` is a live window and `event` a live NSEvent; the closure
     // calls the class's own implementation exactly as AppKit would.
     unsafe {
+        note_click(this, event_ptr.cast().as_ref());
         if route_shortcut(this, event_ptr.cast().as_ref(), false) {
             return;
         }
@@ -431,12 +472,19 @@ mod tests {
     }
 
     #[test]
+    fn escape_ends_a_drag_or_with_control_the_switcher() {
+        assert_eq!(shortcut(ESCAPE, Flags::empty(), || unreachable!()), Some(Shortcut::Escape));
+        assert_eq!(shortcut(ESCAPE, Flags::Control, || unreachable!()), Some(Shortcut::Cancel));
+    }
+
+    #[test]
     fn ordinary_tab_and_other_shortcuts_pass_through() {
         for flags in [Flags::empty(), Flags::Shift, Flags::Control | Flags::Command, Flags::Control | Flags::Option] {
             assert_eq!(shortcut(48, flags, || "\t".into()), None);
         }
         assert_eq!(shortcut(17, Flags::Command | Flags::Shift, || "t".into()), None);
         assert_eq!(shortcut(17, Flags::Command, || "x".into()), None);
-        assert_eq!(shortcut(53, Flags::empty(), || unreachable!()), None);
+        assert_eq!(shortcut(ESCAPE, Flags::Command, || "\u{1b}".into()), None);
+        assert_eq!(shortcut(ESCAPE, Flags::Shift, || "\u{1b}".into()), None);
     }
 }

@@ -43,8 +43,13 @@ pub struct WindowModel {
     spaces: SpaceManager,
     /// Rows of the sidebar's list being dragged.
     pub(crate) row_drags: crate::row_drag::RowDrags,
+    /// The same list's rows sliding, folding and arriving.
+    pub(crate) list_motion: crate::list_motion::ListMotion,
     pub(crate) tile_drags: crate::tile_drag::TileDrags,
     pub(crate) strip_drags: crate::strip_drag::StripDrags,
+    /// Brings the tab switcher's previews up once its first press is held.
+    pub(crate) switcher_hold: Option<gpui::Task<()>>,
+    pub(crate) copied: crate::copied::Copied,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -85,8 +90,11 @@ impl WindowModel {
                 query_counter: 0,
                 spaces: SpaceManager::default(),
                 row_drags: crate::row_drag::RowDrags::default(),
+                list_motion: crate::list_motion::ListMotion::default(),
                 tile_drags: crate::tile_drag::TileDrags::default(),
                 strip_drags: crate::strip_drag::StripDrags::default(),
+                switcher_hold: None,
+                copied: crate::copied::Copied::default(),
                 _subscriptions: subscriptions,
             }
         })
@@ -162,6 +170,7 @@ impl WindowModel {
                 cx.notify();
                 self.sync_spaces(cx);
                 self.finish_joining(cx);
+                self.finish_link_drop(cx);
                 if accepted {
                     crate::webkit::reconcile(self, cx);
                     self.follow_downloads(cx);
@@ -217,6 +226,7 @@ impl WindowModel {
         );
         let before = self.store.state.engine_snapshot.clone();
         let effects = self.store.handle_event(event, &prefs::get(cx));
+        self.heed_copied(cx);
         cx.notify();
         if local || window_only {
             debug_assert!(effects.is_empty());
@@ -235,6 +245,7 @@ impl WindowModel {
         }
         self.sync_spaces(cx);
         self.finish_joining(cx);
+        self.finish_link_drop(cx);
         self.follow_downloads(cx);
         self.drop_lost_card(cx);
     }

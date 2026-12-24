@@ -301,13 +301,15 @@ impl AddressField {
                 });
                 trailing.push(div().when(saved != 1.0, |d| d.scale(saved as f32)).child(button).into_any_element());
             }
-            if hovered {
-                let url = tab.url.clone();
+            let copied = crate::copied::copy_tick(model, self.id, reduce, window, cx);
+            if hovered || copied.is_some() {
+                let (model, from, url) = (model.clone(), self.id, tab.url.clone());
                 trailing.push(
                     IconButton::new(key("copy"), "Copy link", "link")
+                        .becoming(copied)
                         .size(IconButtonSize::Small)
                         .keys(["⇧", "⌘", "C"])
-                        .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone())))
+                        .on_click(move |_, _, cx| model.update(cx, |model, cx| model.copy_link(url.clone(), Some(from), cx)))
                         .into_any_element(),
                 );
             }
@@ -369,15 +371,11 @@ impl AddressField {
             .h(pt(height))
             .pl(pt(Space::Md.value() + hair))
             .pr(pt(if self.editing { Space::Md.value() } else { Space::Xs.value() } + hair))
-            // Include the insets and search glyph. Child controls stop the
-            // press here so copying or opening site controls never edits.
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                cx.stop_propagation();
-                if self.editing {
+            .when(self.editing, |f| {
+                f.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
                     window.focus(&focus, cx);
-                } else {
-                    edit(window, cx);
-                }
+                })
             })
             .when(joined.is_none(), |f| {
                 f.rounded(pt(radius::FIELD))
@@ -410,6 +408,9 @@ impl AddressField {
             .children(search)
             .child(middle)
             .children(trailing);
+        // Include the insets and search glyph. Child controls stop the
+        // press there so copying or opening site controls never edits.
+        let field = if self.editing { field } else { merlin_ui::gesture::press_or_move(field, self.id, edit, window, cx) };
         if let Some(dropdown) = dropdown.filter(|_| theme.glass.on && joined.is_some()) {
             // Leave the probe in the field's original slot, including its
             // border inset. Only the live editor extends to the list width.

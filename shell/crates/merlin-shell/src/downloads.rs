@@ -477,7 +477,7 @@ impl WindowModel {
                     "folder" => return model.update(cx, |model, cx| _ = model.run(Call::DownloadsOpenFolder {}, cx)),
                     "copy" => {
                         if let Some(url) = url {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+                            model.update(cx, |model, cx| model.copy_link(url, None, cx));
                         }
                         return;
                     }

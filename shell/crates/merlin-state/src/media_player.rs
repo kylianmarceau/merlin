@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 
-use merlin_protocol::{Snapshot, Tab};
+use merlin_protocol::{Snapshot, Tab, TabMedia};
 
 use crate::BrowserState;
 
@@ -16,6 +16,9 @@ pub struct Player {
     candidates: Vec<Arc<Tab>>,
     dismissed: BTreeSet<String>,
     was_playing: BTreeMap<String, bool>,
+    /// Tabs muted from the player, and what they were playing. Chromium
+    /// ends a muted tab's media session, but the player stays to unmute it.
+    muted: BTreeMap<String, Option<TabMedia>>,
 }
 
 impl Player {
@@ -31,8 +34,9 @@ impl Player {
             self.dismissed = keep_dismissed(&self.dismissed, tabs, &self.was_playing);
             self.was_playing.clear();
             self.candidates.clear();
+            self.muted.retain(|id, _| tabs.iter().any(|tab| tab.id == *id && (heard(tab) || tab.muted == Some(true))));
             for tab in tabs {
-                if tab.media.is_some() || tab.audible || Some(tab.id.as_str()) == active {
+                if heard(tab) || self.muted.contains_key(&tab.id) || Some(tab.id.as_str()) == active {
                     self.candidates.push(tab.clone());
                 }
                 if self.dismissed.contains(&tab.id) {
@@ -41,14 +45,30 @@ impl Player {
             }
         }
         // Recency can change independently of the snapshot.
-        player_tab(&self.candidates, active, &state.recent_tabs, &self.dismissed).cloned()
+        player_tab(&self.candidates, active, &state.recent_tabs, &self.dismissed, &self.muted).cloned()
+    }
+
+    /// The player muted this tab.
+    pub fn muted(&mut self, tab: &Tab) {
+        self.muted.insert(tab.id.clone(), tab.media.clone());
+    }
+
+    /// What a tab the player muted was playing.
+    pub fn muted_media(&self, id: &str) -> Option<&TabMedia> {
+        self.muted.get(id)?.as_ref()
     }
 
     pub fn dismiss(&mut self, id: String) {
+        self.muted.remove(&id);
         let playing = self.candidates.iter().find(|t| t.id == id).is_some_and(|t| media_playing(t));
         self.was_playing.insert(id.clone(), playing);
         self.dismissed.insert(id);
     }
+}
+
+/// Whether the tab has media to play or pause, or makes sound.
+fn heard(tab: &Tab) -> bool {
+    tab.media.is_some() || tab.audible
 }
 
 /// Whether the tab's media plays: its media session's word, else whether it
@@ -61,12 +81,13 @@ pub fn media_playing(tab: &Tab) -> bool {
 /// active tab or the one beside it in a split) with media to play or pause,
 /// or, from an engine that doesn't describe media, sound. One that plays
 /// comes before a paused one, and among those the one used most recently.
-/// Dismissed tabs aren't offered.
+/// Dismissed tabs aren't offered; ones the player `muted` stay.
 pub fn player_tab<'a>(
     tabs: &'a [Arc<Tab>],
     active_id: Option<&str>,
     recent: &[String],
     dismissed: &BTreeSet<String>,
+    muted: &BTreeMap<String, Option<TabMedia>>,
 ) -> Option<&'a Arc<Tab>> {
     let active = tabs.iter().find(|tab| Some(tab.id.as_str()) == active_id);
     let shown = |tab: &Tab| {
@@ -75,7 +96,7 @@ pub fn player_tab<'a>(
     };
     let rank = |tab: &Tab| recent.iter().position(|id| *id == tab.id).unwrap_or(recent.len());
     tabs.iter()
-        .filter(|tab| !shown(tab) && !dismissed.contains(&tab.id) && (tab.media.is_some() || tab.audible))
+        .filter(|tab| !shown(tab) && !dismissed.contains(&tab.id) && (heard(tab) || muted.contains_key(&tab.id)))
         // A stable minimum, as JavaScript's sort keeps ties in order.
         .min_by_key(|tab| (!media_playing(tab), rank(tab)))
 }
@@ -98,7 +119,6 @@ pub fn keep_dismissed(dismissed: &BTreeSet<String>, tabs: &[Arc<Tab>], was_playi
 mod tests {
     use super::*;
     use crate::testing::tab;
-    use merlin_protocol::TabMedia;
 
     fn media(playing: bool) -> Option<TabMedia> {
         Some(TabMedia { playing, ..TabMedia::default() })
@@ -149,6 +169,22 @@ mod tests {
             state.snapshot = state.snapshot.as_deref().cloned().map(Arc::new);
             assert_eq!(id(player.tab(&state).as_ref()), Some(expected));
         }
+        // Muted from the player, its session goes but the player stays, and
+        // knows what it was, until the tab is heard no more.
+        let song = with("a", |t| t.media = media(true));
+        player.muted(&song);
+        let show = |state: &mut BrowserState, tab: Arc<Tab>| {
+            state.tabs_before_space_filter = vec![tab];
+            state.snapshot = state.snapshot.as_deref().cloned().map(Arc::new);
+        };
+        show(&mut state, with("a", |t| t.muted = Some(true)));
+        assert_eq!(id(player.tab(&state).as_ref()), Some("a"));
+        assert_eq!(player.muted_media("a"), song.media.as_ref());
+        show(&mut state, song);
+        assert_eq!(id(player.tab(&state).as_ref()), Some("a"));
+        show(&mut state, with("a", |_| {}));
+        assert_eq!(id(player.tab(&state).as_ref()), None);
+        assert_eq!(player.muted_media("a"), None);
         state.tabs_before_space_filter.clear();
         state.snapshot = Some(crate::testing::snapshot_with(vec![Tab { audible: true, ..tab("c") }], None));
         assert_eq!(id(player.tab(&state).as_ref()), Some("c"));
@@ -163,11 +199,11 @@ mod tests {
             with("d", |_| {}),
         ];
         let recent = ["c".to_owned(), "b".to_owned()];
-        assert_eq!(id(player_tab(&tabs, Some("d"), &[], &set(&[]))), Some("b"));
-        assert_eq!(id(player_tab(&tabs, Some("d"), &recent, &set(&[]))), Some("c"));
-        assert_eq!(id(player_tab(&tabs, Some("c"), &recent, &set(&[]))), Some("b"));
-        assert_eq!(id(player_tab(&tabs, Some("d"), &[], &set(&["b", "c"]))), Some("a"));
-        assert_eq!(id(player_tab(&[with("d", |_| {})], Some("d"), &[], &set(&[]))), None);
+        assert_eq!(id(player_tab(&tabs, Some("d"), &[], &set(&[]), &BTreeMap::new())), Some("b"));
+        assert_eq!(id(player_tab(&tabs, Some("d"), &recent, &set(&[]), &BTreeMap::new())), Some("c"));
+        assert_eq!(id(player_tab(&tabs, Some("c"), &recent, &set(&[]), &BTreeMap::new())), Some("b"));
+        assert_eq!(id(player_tab(&tabs, Some("d"), &[], &set(&["b", "c"]), &BTreeMap::new())), Some("a"));
+        assert_eq!(id(player_tab(&[with("d", |_| {})], Some("d"), &[], &set(&[]), &BTreeMap::new())), None);
     }
 
     #[test]
@@ -179,7 +215,7 @@ mod tests {
                 t.audible = true;
             }),
         ];
-        assert_eq!(id(player_tab(&tabs, Some("a"), &[], &set(&[]))), None);
+        assert_eq!(id(player_tab(&tabs, Some("a"), &[], &set(&[]), &BTreeMap::new())), None);
     }
 
     #[test]

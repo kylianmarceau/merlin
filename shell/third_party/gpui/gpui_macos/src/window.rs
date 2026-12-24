@@ -3150,6 +3150,32 @@ impl PlatformWindow for MacWindow {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let event: *mut AnyObject = msg_send![app, currentEvent];
+            if event.is_null() {
+                return;
+            }
+            // AppKit wants the press. A control that waits to see whether a
+            // press is dragged asks part way through, so make one there.
+            let kind: NSEventType = msg_send![event, type];
+            let press = (kind == NSEventType::LeftMouseDragged).then(|| {
+                let location: NSPoint = msg_send![event, locationInWindow];
+                let modifiers: NSEventModifierFlags = msg_send![event, modifierFlags];
+                let timestamp: f64 = msg_send![event, timestamp];
+                let number: isize = msg_send![event, windowNumber];
+                let press: Option<Retained<AnyObject>> = msg_send![
+                    class!(NSEvent),
+                    mouseEventWithType: NSEventType::LeftMouseDown,
+                    location: location,
+                    modifierFlags: modifiers,
+                    timestamp: timestamp,
+                    windowNumber: number,
+                    context: ptr::null_mut::<AnyObject>(),
+                    eventNumber: 0isize,
+                    clickCount: 1isize,
+                    pressure: 1.0f32,
+                ];
+                press
+            });
+            let event = press.flatten().map_or(event, |press| Retained::autorelease_ptr(press));
             let _: () = msg_send![window, performWindowDragWithEvent: event];
         }
     }

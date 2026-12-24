@@ -7,6 +7,7 @@ use merlin_protocol::vocabulary::PaletteKey;
 use merlin_protocol::{Answer, Call, TabSwitcher};
 use merlin_state::tab_cycle::TabCycle;
 use merlin_state::tab_drag::record_activation;
+use merlin_theme::motion::duration;
 
 use crate::model::WindowModel;
 use crate::prefs;
@@ -41,6 +42,15 @@ impl WindowModel {
     /// The local keyboard preview, or the engine's own switcher if
     /// Chromium started one (e.g. from a menu).
     pub fn tab_switcher(&self) -> Option<&TabSwitcher> {
+        self.switcher(TabCycle::preview)
+    }
+
+    /// The switcher as drawn: a quick press switches before it comes up.
+    pub fn shown_switcher(&self) -> Option<&TabSwitcher> {
+        self.switcher(TabCycle::shown)
+    }
+
+    fn switcher(&self, local: fn(&TabCycle) -> Option<&TabSwitcher>) -> Option<&TabSwitcher> {
         let state = self.state();
         let snapshot = self.snapshot()?;
         if merlin_state::surfaces::overlays(snapshot, state.panel, state.popover, state.revealed_prompt_id.as_deref())
@@ -49,7 +59,7 @@ impl WindowModel {
         {
             return None;
         }
-        state.tab_cycle.as_ref().and_then(TabCycle::preview).or_else(|| snapshot.switcher())
+        state.tab_cycle.as_ref().and_then(local).or_else(|| snapshot.switcher())
     }
 
     pub fn tab_cycle_step(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -61,6 +71,18 @@ impl WindowModel {
         }
         let Some(cycle) = &mut state.tab_cycle else { return };
         let activate = cycle.step(forward);
+        let waiting = cycle.preview().is_some() && cycle.shown().is_none();
+        self.switcher_hold = waiting.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(duration::SWITCHER_HOLD).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(cycle) = &mut this.store_mut().state.tab_cycle {
+                        cycle.show();
+                        cx.notify();
+                    }
+                });
+            })
+        });
         self.close_hover_card(cx);
         if let Some(id) = activate {
             self.switch_to(id, cx);

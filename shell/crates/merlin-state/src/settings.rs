@@ -216,6 +216,7 @@ pub const INDEX: &[Hit] = &[
     hit(A, "Zero in full screen", ""),
     hit(A, "Zero in full screen when tabs are hidden", ""),
     hit(A, "Glow around the selected tab", "shadow"),
+    hit(A, "Glide to the tab you pick", "highlight animation motion slide selected"),
     hit(A, "Scroll bars", "scrollbars thin overlay"),
     hit(A, "App Icon", "dock"),
     hit(G, "Open Merlin at login", "startup"),

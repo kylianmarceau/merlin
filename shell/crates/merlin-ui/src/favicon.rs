@@ -15,11 +15,13 @@ use image::{Frame, RgbaImage, imageops};
 use merlin_protocol::{Tab, TabEngine};
 use merlin_state::favicon::{CachedIcon, IconData, TONE_SIDE, fallback_symbol, icon_tone, is_template, sound_badge};
 use merlin_state::store::IconTone;
+use merlin_theme::motion::{GLYPH_FROM, curve, duration};
 use merlin_theme::tokens::{geometry, opacity};
 use merlin_theme::{Mode, Rgba, Role};
 use smallvec::SmallVec;
 
 use crate::icon::{IconSize, IconWeight, icon};
+use crate::motion::use_shown;
 use crate::style::{Radius, Space, Tokens, pt, theme};
 
 const CACHE_LIMIT: usize = 600;
@@ -211,10 +213,18 @@ impl RenderOnce for Favicon {
         };
         let engine = (self.badges && tab.engine == Some(TabEngine::Webkit))
             .then(|| badge(Role::EngineBadge, "safari", Role::IconSecondary, window, cx).right(pt(-Space::Xs.value())));
-        let sound = (self.badges && !sleeping && !tab.pinned)
-            .then(|| sound_badge(tab))
-            .flatten()
-            .map(|symbol| badge(Role::SoundBadge, symbol, Role::TextOnSoundBadge, window, cx).left(pt(-Space::Xs.value())));
+        // The sound badge grows in and shrinks out, so it is seen to come and go.
+        let sound = self.badges.then(|| {
+            let symbol = (!sleeping && !tab.pinned).then(|| sound_badge(tab)).flatten();
+            let id = gpui::SharedString::from(format!("sound-badge-{}", tab.id));
+            use_shown(id, symbol, (duration::BASE, duration::BASE), curve::GLIDE, theme.reduce_motion, window, cx)
+        });
+        let sound = sound.flatten().map(|(symbol, shown)| {
+            badge(Role::SoundBadge, symbol, Role::TextOnSoundBadge, window, cx)
+                .left(pt(-Space::Xs.value()))
+                .opacity(shown as f32)
+                .scale((GLYPH_FROM + (1.0 - GLYPH_FROM) * shown) as f32)
+        });
         let dim = if sleeping {
             opacity::SLEEPING
         } else if self.busy {

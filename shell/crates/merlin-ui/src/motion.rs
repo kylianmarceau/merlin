@@ -545,6 +545,38 @@ pub fn use_presence(
     mounted.then_some(value)
 }
 
+/// Something that grows in and shrinks out (a badge): what it last was, and
+/// how much of it shows, 0 to 1, until it has gone. One there from the
+/// first frame doesn't grow. `lengths` are the ways in and out.
+pub fn use_shown<T: Clone + 'static>(
+    id: impl Into<ElementId>,
+    value: Option<T>,
+    lengths: (Duration, Duration),
+    curve: Curve,
+    reduce: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<(T, f64)> {
+    let on = value.is_some();
+    let state = window.use_keyed_state(id, cx, |_, _| (None::<T>, Tween::at(if on { 1.0 } else { 0.0 })));
+    let (shown, moving) = state.update(cx, |(last, tween), _| {
+        if value.is_some() {
+            *last = value;
+        }
+        let (target, length) = if on { (1.0, lengths.0) } else { (0.0, lengths.1) };
+        tween.aim(target, timed(length, reduce), curve);
+        let progress = tween.tick(Instant::now());
+        if !on && !tween.moving() {
+            *last = None;
+        }
+        (last.clone().map(|last| (last, progress)), tween.moving())
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    shown
+}
+
 /// Holds the last value given, so content stays drawn while it animates out
 /// (`useLatest`).
 pub fn use_latest<T: Clone + 'static>(

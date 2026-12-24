@@ -161,6 +161,19 @@ impl WindowModel {
         }
     }
 
+    /// Escape: the tile goes back to its slot.
+    pub(crate) fn cancel_tile_drag(&mut self) -> bool {
+        if self.tile_drags.moving.take().is_none() {
+            return false;
+        }
+        self.tile_drags.press = None;
+        self.tile_drags.resting = None;
+        self.tile_drags.merge = None;
+        // Letting go afterwards isn't a click.
+        self.tile_drags.swallow_click = true;
+        true
+    }
+
     /// Favourite `tab_id` dropped onto `target_id`: it joins the target's
     /// folder, or the two make a new one.
     fn fold_favourite(&mut self, tab_id: &str, target_id: &str, cx: &mut Context<Self>) {

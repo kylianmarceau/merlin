@@ -4,10 +4,13 @@
 
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, Entity, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder};
+use gpui::{
+    AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder,
+};
 use merlin_protocol::{SplitLayout, Tab, TabEngine};
 use merlin_state::format::is_start_url;
 use merlin_state::geometry::Rect;
+use merlin_state::split_motion::{self, Inset};
 use merlin_state::store::AnchorName;
 use merlin_state::tab_drag::pane_rects;
 use merlin_theme::Role;
@@ -19,38 +22,54 @@ use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 
 use crate::model::WindowModel;
 
-/// The page area: `page` is the holder Chromium draws the active page in.
-/// The pages a window can show in its page slot.
-pub struct Pages {
-    /// Chromium's page, both sides of a split in one.
-    pub chromium: Option<AnyElement>,
-    /// Each side's WebKit page (one side without a split), `None` for a
-    /// side Chromium shows.
-    pub webkit: Vec<Option<AnyElement>>,
-    /// The split's layout and the first side's share.
-    pub split: Option<(SplitLayout, f64)>,
+/// One side of a split, or the only page.
+pub struct Side {
+    pub tab: Option<Arc<Tab>>,
+    /// Where its page shows: Chromium's holder, or WebKit's view.
+    pub page: Option<AnyElement>,
+    pub active: bool,
 }
 
-impl Pages {
-    /// WebKit's pages over a split's sides, as `pane_rects` places them:
-    /// the gap between, each side's share of the rest.
-    fn split_overlay(&mut self) -> Option<AnyElement> {
-        let (layout, ratio) = self.split?;
-        if self.webkit.iter().all(Option::is_none) {
-            return None;
-        }
-        let sides = std::mem::take(&mut self.webkit).into_iter().enumerate().map(|(index, page)| {
-            let share = if index == 0 { ratio } else { 1.0 - ratio }.clamp(0.1, 0.9);
-            div().flex().flex_col().flex_basis(pt(0.0)).flex_grow(share as f32).children(page)
-        });
-        let overlay = div().absolute().inset_0().flex().gap(pt(geometry::SPLIT_GAP));
-        let overlay = if layout == SplitLayout::Stacked { overlay.flex_col() } else { overlay.flex_row() };
-        Some(overlay.children(sides).into_any_element())
+/// The pages a window shows in its page area.
+pub struct Pages {
+    pub sides: Vec<Side>,
+    pub split: Option<SplitPlace>,
+}
+
+/// How a split's two sides lie, and how far they have come.
+pub struct SplitPlace {
+    pub layout: SplitLayout,
+    /// The first side's share.
+    pub ratio: f64,
+    /// The side that was there before, or stays after.
+    pub stay: usize,
+    /// 0 with that side alone, 1 with both in place.
+    pub open: f64,
+}
+
+/// A side's place in the page area, as insets that follow its size.
+fn placed(area: gpui::Div, layout: SplitLayout, side: &split_motion::Side) -> gpui::Div {
+    let share = |inset: Inset| gpui::relative(inset.share as f32);
+    let points = |inset: Inset| pt(inset.points as f32);
+    let area = area.absolute();
+    if layout == SplitLayout::Stacked {
+        area.left_0().right_0().top(share(side.start)).mt(points(side.start)).bottom(share(side.end)).mb(points(side.end))
+    } else {
+        area.top_0().bottom_0().left(share(side.start)).ml(points(side.start)).right(share(side.end)).mr(points(side.end))
     }
 }
 
-pub fn page_area(model: &Entity<WindowModel>, page: Pages, window: &mut Window, cx: &mut App) -> AnyElement {
-    let Some(active) = model.read(cx).active_tab().cloned() else {
+/// The page area. `backing` shows between a split's sides; `over` lies over
+/// the active tab's page.
+pub fn page_area(
+    model: &Entity<WindowModel>,
+    pages: Pages,
+    backing: Option<AnyElement>,
+    over: Vec<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if model.read(cx).active_tab().is_none() {
         let pressed = model.clone();
         let action = Button::new("no-tabs-new-tab", "New Tab")
             .variant(ButtonVariant::Primary)
@@ -70,7 +89,7 @@ pub fn page_area(model: &Entity<WindowModel>, page: Pages, window: &mut Window, 
                 cx,
             ))
             .into_any_element();
-    };
+    }
     // Where the page is: dragged tabs dropped on it leave for a window of their own.
     let probe = model.clone();
     let frame = frame_probe(std::rc::Rc::new(move |frame: Frame, _: &mut Window, cx: &mut App| {
@@ -86,44 +105,61 @@ pub fn page_area(model: &Entity<WindowModel>, page: Pages, window: &mut Window, 
             }
         });
     }));
-    div().relative().flex_1().flex().flex_col().child(pane(model, &active, page, window, cx)).child(frame).into_any_element()
+    let theme = theme(cx);
+    let area = div().relative().flex_1().flex().flex_col();
+    let mut over = Some(over);
+    let mut shown = Vec::with_capacity(pages.sides.len());
+    for (index, side) in pages.sides.into_iter().enumerate() {
+        let over = if side.active { over.take() } else { None };
+        shown.push(pane(model, index, side, window, cx).children(over.into_iter().flatten()));
+    }
+    let area = match pages.split {
+        Some(split) => {
+            let places = split_motion::sides(split.ratio, f64::from(geometry::SPLIT_GAP), split.stay, split.open);
+            area.overflow_hidden().fill(Role::SidebarFallback, &theme).children(backing).children(
+                shown
+                    .into_iter()
+                    .zip(places)
+                    .map(|(side, place)| placed(div(), split.layout, &place).flex().flex_col().child(side)),
+            )
+        }
+        None => area.children(shown),
+    };
+    area.child(frame).into_any_element()
 }
 
 /// One page: the start page for a new tab, otherwise the tab's web page
 /// with link hints over it. Until a search from the start page has drawn
 /// something, a sheet in the start page's colour covers it, so no white
 /// page flashes.
-fn pane(model: &Entity<WindowModel>, tab: &Arc<Tab>, pages: Pages, window: &mut Window, cx: &mut App) -> AnyElement {
+fn pane(model: &Entity<WindowModel>, index: usize, side: Side, window: &mut Window, cx: &mut App) -> gpui::Stateful<gpui::Div> {
+    let theme = theme(cx);
+    let area = div().id(("page-side", index)).relative().flex_1().flex().flex_col();
+    let Some(tab) = side.tab else {
+        // Closed with its split, on its way out.
+        return area.fill(Role::ContentBackground, &theme);
+    };
     if tab.crashed == Some(true) {
-        return crashed_page(model, tab, window, cx);
+        return area.child(crashed_page(model, &tab, window, cx));
     }
     // Chromium's page behind it, and its link hints, aren't shown.
-    if pages.split.is_none() && tab.engine == Some(TabEngine::Webkit) {
-        return div().relative().flex_1().flex().flex_col().children(pages.webkit.into_iter().flatten()).into_any_element();
+    if tab.engine == Some(TabEngine::Webkit) {
+        return area.children(side.page);
     }
-    let mut pages = pages;
-    let over_split = pages.split_overlay();
-    let webkit_active = tab.engine == Some(TabEngine::Webkit);
-    let page = pages.chromium;
-    let theme = theme(cx);
     let start = tab.start.unwrap_or_else(|| is_start_url(Some(&tab.url)));
-    let modal = model.read(cx).snapshot().map(|s| s.modal.clone());
+    let modal = model.read(cx).snapshot().filter(|_| side.active && !start).map(|s| s.modal.clone());
     let prefix = modal.as_ref().and_then(|m| m.hint_prefix.clone()).unwrap_or_default();
     let hints: Vec<_> =
         modal.and_then(|m| m.hints).unwrap_or_default().into_iter().filter(|hint| hint.label.starts_with(&prefix)).collect();
-    div()
-        .relative()
-        .flex_1()
-        .flex()
-        .flex_col()
+    area
         // Preserve the native holder's geometry even when it is empty.
         // sync_page() still detaches the previous WebContents on Start.
-        .children(page)
-        .when(start && !webkit_active, |area| {
+        .children(side.page)
+        .when(start, |area| {
             // The start page itself arrives with phase 3.4.
             area.child(div().absolute().inset_0().fill(Role::StartBackground, &theme))
         })
-        .when(!start && !webkit_active && !hints.is_empty(), |area| {
+        .when(!hints.is_empty(), |area| {
             area.child(div().absolute().inset_0().children(hints.into_iter().map(|hint| {
                 div()
                     .absolute()
@@ -136,8 +172,6 @@ fn pane(model: &Entity<WindowModel>, tab: &Arc<Tab>, pages: Pages, window: &mut 
                     .child(text(hint.label, TextVariant::Label, Some(Role::HintText), &theme))
             })))
         })
-        .children(over_split)
-        .into_any_element()
 }
 
 /// A page whose renderer has gone: say so and offer to load it again.

@@ -101,6 +101,39 @@ pub mod duration {
     pub const START_DRIFT: [Duration; 2] = [ms(12000), ms(14500)];
     /// A playing tab's equaliser bars, unequal so they never move together.
     pub const EQUALISER: [Duration; 3] = [ms(380), ms(520), ms(440)];
+    /// Rows light up again this long after their list last scrolled.
+    pub const ROWS_SETTLE: Duration = ms(150);
+    /// The pill that leads back to the selected tab leaving.
+    pub const PILL_OUT: Duration = ms(50);
+    /// Scrolling back to the selected tab.
+    pub const REVEAL: Duration = ms(250);
+    /// Control-Tab held this long brings up the cards; quicker, it only
+    /// changes tab.
+    pub const SWITCHER_HOLD: Duration = ms(140);
+    /// How long "Link copied" and its tick stay.
+    pub const COPIED: Duration = ms(2000);
+    /// The tick drawing itself, and the moment before it starts.
+    pub const TICK: Duration = ms(200);
+    pub const TICK_DELAY: Duration = ms(60);
+    /// The copied message dropping in; it fades over `FAST` both ways.
+    pub const DROP_IN: Duration = ms(250);
+    /// Stop turning back into Reload, slower than the way there (`BASE`).
+    pub const GLYPH_BACK: Duration = ms(250);
+    /// A split view's second page sliding in or out.
+    pub const SPLIT: Duration = ms(300);
+    /// A link's preview growing out of it, and folding back.
+    pub const PEEK_GROW: Duration = ms(280);
+    /// How long after a click or a hint a preview still belongs to it.
+    pub const PEEK_LINK: Duration = ms(1000);
+    pub const PEEK_FOLD: Duration = ms(220);
+    /// The toolbar gliding away as a page scrolls down, and back.
+    pub const TOOLBAR_AWAY: Duration = ms(150);
+    /// The sidebar's player opening as it's pointed at, and how long it
+    /// stays once the pointer has left.
+    pub const PLAYER_OPEN: Duration = ms(150);
+    pub const PLAYER_STAY: Duration = ms(200);
+    /// A title too long for its room waits this long at each end.
+    pub const MARQUEE_PAUSE: Duration = ms(1500);
 }
 
 /// How far refused input swings each way at first, in points.
@@ -138,6 +171,25 @@ pub mod press_scale {
     /// A small round button, which dips whole.
     pub const TILE: f64 = 0.94;
 }
+
+/// A new row of the sidebar's list comes in from this far above, in points.
+pub const ROW_ARRIVAL: f64 = -14.0;
+/// The pill that leads back to the selected tab comes from this far past
+/// its edge, and this small; it leaves over less of the way.
+pub const PILL_REACH: f64 = 13.0;
+pub const PILL_FROM: f64 = 0.2;
+pub const PILL_LEAVE_REACH: f64 = 0.2;
+pub const PILL_LEAVE_TO: f64 = 0.5;
+/// How large a glyph or badge is as it comes and goes.
+pub const GLYPH_FROM: f64 = 0.72;
+/// How far Reload's arrow turns as it gives way to Stop, in turns.
+pub const GLYPH_AWAY: f64 = -150.0 / 360.0;
+/// How far it turns as it comes back.
+pub const GLYPH_TURN: f64 = 28.0 / 360.0;
+/// The copied message drops in from this far above, in points.
+pub const DROP_REACH: f64 = -22.0;
+/// How fast a title too long for its room scrolls, in points a second.
+pub const MARQUEE_SPEED: f64 = 30.0;
 
 /// How far to the side Back's and Forward's arrows start as they are
 /// clicked, in points, before springing back.
@@ -205,6 +257,9 @@ pub mod curve {
     pub const MOVE: Curve = Curve::Bezier(0.25, 0.1, 0.25, 1.0);
     /// The joined tab: a fast start that settles softly onto the tab.
     pub const SLIDE: Curve = Curve::Bezier(0.2, 0.9, 0.25, 1.0);
+    /// Rows of the sidebar's list moving up or down, the selected tab's
+    /// highlight and folding groups: nearly there at once, then settling.
+    pub const GLIDE: Curve = Curve::Bezier(0.23, 1.0, 0.32, 1.0);
     pub const LINEAR: Curve = Curve::Linear;
     /// Dia's exponential ease-out.
     pub const EXPO_OUT: Curve = Curve::ExpoOut;
@@ -373,10 +428,6 @@ pub mod spring {
     /// Back's and Forward's arrows returning after a click.
     pub fn nudge() -> Spring {
         Spring::response(0.3, 0.6)
-    }
-    /// Reload's arrow going once round.
-    pub fn turn() -> Spring {
-        Spring::response(0.5, 0.85)
     }
     /// A window surface scaling up from 92%.
     pub fn appear() -> Spring {
