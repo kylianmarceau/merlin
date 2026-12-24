@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, ElementId, Role as AxRole, SharedString, Window, div, prelude::*, px};
 use merlin_theme::Role;
+use merlin_theme::chrome::{GlassRole, panel_theme};
 use merlin_theme::motion::{Presence, presence};
 use merlin_theme::tokens::{geometry, space};
 use smallvec::SmallVec;
@@ -320,7 +321,7 @@ impl RenderOnce for Popover {
                     .relative()
                     .pt(pt(top))
                     .pb(pt(bottom))
-                    .child(PopoverSurface::dropdown().arrow(place.arrow, place.arrow_x).fill(fill))
+                    .child(PopoverSurface::new().arrow(place.arrow, place.arrow_x).fill(fill))
                     .child(
                         div()
                             .id(scroll_id)
@@ -356,24 +357,23 @@ impl RenderOnce for Popover {
                         let hair = if joined && !joined_glass { geometry::HAIRLINE } else { 0.0 };
                         let room = (place.max_height - 2.0 * content_pad - hair).max(0.0);
                         let height = self.scroll_list.as_ref().and_then(|(_, h)| *h).unwrap_or(room).clamp(0.0, room);
-                        let surface =
-                            if let PopoverLook::Joined(left, right) = look
-                                && !joined_glass
-                            {
-                                joined_surface(fill, self.corner_radius.unwrap_or(0.0), left, right, &theme).into_any_element()
+                        let surface = if let PopoverLook::Joined(left, right) = look
+                            && !joined_glass
+                        {
+                            joined_surface(fill, self.corner_radius.unwrap_or(0.0), left, right, &theme).into_any_element()
+                        } else {
+                            let elevation = if self.kind == presence::MENU { Elevation::Menu } else { Elevation::Popover };
+                            let mut surface = PopoverSurface::new().fill(fill).elevation(elevation);
+                            if let Some(radius) = self.corner_radius {
+                                surface = surface.radius(radius);
+                            }
+                            if joined_glass {
+                                surface = surface.role(GlassRole::Command);
+                                joined_glass_surface(surface, frame.height, &theme).into_any_element()
                             } else {
-                                let mut surface = PopoverSurface::dropdown()
-                                    .fill(fill)
-                                    .elevation(if self.kind == presence::MENU { Elevation::Menu } else { Elevation::Popover });
-                                if let Some(radius) = self.corner_radius {
-                                    surface = surface.radius(radius);
-                                }
-                                if joined_glass {
-                                    joined_glass_surface(surface, frame.height, &theme).into_any_element()
-                                } else {
-                                    surface.into_any_element()
-                                }
-                            };
+                                surface.into_any_element()
+                            }
+                        };
                         div()
                             .relative()
                             .px(pt(hair))
@@ -398,11 +398,8 @@ impl RenderOnce for Popover {
             }
         };
 
-        // A detail line can span both the sidebar and a bright page.
-        // Keep its contrast close to the title without changing Classic.
         let body = if theme.glass.on && self.look != PopoverLook::Flush {
-            let secondary = theme.colors.text_secondary.mix(theme.colors.text_primary, 0.6);
-            ThemeScope::new(theme.with_roles(&[(Role::TextSecondary, secondary)]), body).into_any_element()
+            ThemeScope::new(panel_theme(&theme), body).into_any_element()
         } else {
             body
         };

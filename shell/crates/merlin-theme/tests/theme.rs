@@ -5,8 +5,8 @@
 use merlin_protocol::vocabulary::AppearanceAccent as Accent;
 use merlin_theme::Rgba;
 use merlin_theme::chrome::{
-    GlassLook, GlassState, ToolbarColor, control_glass, panel_glass, pinned_tile_ring, pinned_tile_tint, shell_tint_for,
-    site_chrome, start_falcon,
+    GlassLook, GlassState, ToolbarColor, control_glass, pinned_tile_ring, pinned_tile_tint, shell_tint_for, site_chrome,
+    start_falcon,
 };
 use merlin_theme::motion::{Curve, Spring};
 use merlin_theme::palette::{Mode, Role, palette};
@@ -36,8 +36,6 @@ fn look(v: &Value) -> GlassLook {
         on: v["on"].as_bool().unwrap(),
         translucent: v["translucent"].as_bool().unwrap(),
         tint: v["tint"].as_f64().unwrap(),
-        transparency: v["transparency"].as_f64().unwrap(),
-        blur: 0.0,
         workspace_color: v.get("workspaceColor").and_then(Value::as_str).and_then(Rgba::parse),
     }
 }
@@ -97,14 +95,6 @@ fn site_colours_match_for_every_style_appearance_and_page() {
 #[test]
 fn glass_matches_for_every_look() {
     let fixture = fixture();
-    for case in fixture["panelGlass"].as_array().unwrap() {
-        let got =
-            panel_glass(mode(&case["mode"]), accent(&case["accent"]), &look(&case["look"]), case["backing"].as_f64().unwrap());
-        let what = format!("{case}");
-        same(got.fill, &case["glass"]["fill"], &what);
-        same(got.tint, &case["glass"]["tint"], &what);
-        assert_eq!(got.fade, case["glass"]["fade"].as_f64().unwrap(), "{what}");
-    }
     for case in fixture["controlGlass"].as_array().unwrap() {
         let state = match case["state"].as_str().unwrap() {
             "rest" => GlassState::Rest,

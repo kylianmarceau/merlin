@@ -12,6 +12,7 @@ use merlin_protocol::{Call, CommandPalette, Snapshot};
 use merlin_state::store::Panel;
 use merlin_state::surfaces::overlays;
 use merlin_theme::Role;
+use merlin_theme::chrome::panel_theme;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::feedback::Refusals;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
@@ -127,7 +128,7 @@ impl Palette {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let theme = theme(cx);
+        let theme = panel_theme(&theme(cx));
         let close = model.clone();
         CenteredPopup::new("command-dialog", "Run a Command", height, move |_, cx| {
             close.update(cx, |model, cx| model.close_panel(cx));
@@ -189,7 +190,7 @@ impl Palette {
     ) -> AnyElement {
         let selected = palette.selected.max(0.0) as usize;
         let list = selection_scroll("palette-selection", (selected < palette.rows.len()).then_some(selected), window, cx);
-        let theme = theme(cx);
+        let theme = panel_theme(&theme(cx));
         let mut rows: Vec<AnyElement> = palette
             .rows
             .iter()

@@ -151,10 +151,11 @@ static void AnswerVisiblePrompt(void) {
 //   click X Y      a left press and release there
 //   rightclick X Y (GPUI) a secondary click for context menus
 //   find LABEL     "X Y W H" of the control with that accessible label
-//   glass          (GPUI) one "X Y W H GROUPED STYLE INTERACTIVE" per
+//   glass          (GPUI) one "X Y W H GROUPED STYLE INTERACTIVE TINT" per
 //                  visible AppKit glass view, none, or reduced when
 //                  accessibility settings suppress all glass. Style is 0 for
-//                  regular and 1 for clear. Missing getters return -1.
+//                  regular and 1 for clear, and TINT is how much colour it
+//                  holds, 0 to 1. Missing getters return -1.
 //   glass blur     "X Y W H ALPHA" for each active in-window popover material
 //   selected LABEL (GPUI) the selected child's accessible label, or none
 //   hover LABEL MS the pointer rests on that control's middle for MS ms, then
@@ -389,8 +390,12 @@ static void CollectGlass(NSView* view, NSView* content, BOOL grouped, BOOL blur,
     SEL interactive = NSSelectorFromString(@"effectIsInteractive");
     NSInteger kind = [view respondsToSelector:style] ? ((NSInteger (*)(id, SEL))objc_msgSend)(view, style) : -1;
     int active = [view respondsToSelector:interactive] ? ((BOOL (*)(id, SEL))objc_msgSend)(view, interactive) : -1;
-    [out addObject:[NSString stringWithFormat:@"%g %g %g %g %d %ld %d", NSMinX(frame),
-                     NSHeight(content.bounds) - NSMaxY(frame), NSWidth(frame), NSHeight(frame), grouped, (long)kind, active]];
+    SEL tint = NSSelectorFromString(@"tintColor");
+    NSColor* colour = [view respondsToSelector:tint] ? ((NSColor* (*)(id, SEL))objc_msgSend)(view, tint) : nil;
+    double strength = ![view respondsToSelector:tint] ? -1 : colour ? colour.alphaComponent : 0;
+    [out addObject:[NSString stringWithFormat:@"%g %g %g %g %d %ld %d %.2f", NSMinX(frame),
+                     NSHeight(content.bounds) - NSMaxY(frame), NSWidth(frame), NSHeight(frame), grouped, (long)kind, active,
+                     strength]];
     return;
   }
   if (blur && [view isKindOfClass:NSVisualEffectView.class]) {

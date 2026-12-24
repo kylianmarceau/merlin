@@ -10,6 +10,7 @@ use merlin_protocol::TabSwitcher;
 use merlin_state::BrowserState;
 use merlin_state::favicon::data_url_bytes;
 use merlin_state::format::tab_title;
+use merlin_theme::chrome::{GlassRole, panel_theme};
 use merlin_theme::tokens::{font, geometry, space};
 use merlin_theme::{Role, Theme};
 
@@ -82,6 +83,7 @@ pub fn overlay(
     choose: impl Fn(Option<usize>, &mut App) + Clone + 'static,
     theme: &Theme,
 ) -> AnyElement {
+    let theme = &panel_theme(theme);
     let label = if switcher.recent { "Recent tabs" } else { "Tabs" };
     let click = |index| {
         let choose = choose.clone();
@@ -180,12 +182,9 @@ pub fn overlay(
                 .on_a11y_action(gpui::accesskit::Action::Click, move |_, _, cx| choose(None, cx)),
         )
         .child(
-            div()
-                .id("tab-switcher")
-                .role(gpui::Role::Dialog)
-                .aria_label(label)
-                .occlude()
-                .child(Panel::new().glass(true).fill(Role::SurfacePalette).elevation(Elevation::Dialog).child(body)),
+            div().id("tab-switcher").role(gpui::Role::Dialog).aria_label(label).occlude().child(
+                Panel::new().glass(GlassRole::Command).fill(Role::SurfacePalette).elevation(Elevation::Dialog).child(body),
+            ),
         )
         .into_any_element()
 }

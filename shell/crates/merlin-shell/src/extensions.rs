@@ -10,6 +10,7 @@ use merlin_protocol::{Answer, ExtensionInfo, Request};
 use merlin_state::store::{AnchorName, PopoverName};
 use merlin_state::surfaces::PopoverLayer;
 use merlin_theme::Role;
+use merlin_theme::chrome::panel_theme;
 use merlin_theme::motion::duration;
 use merlin_theme::tokens::geometry;
 use merlin_ui::controls::Toggle;
@@ -108,7 +109,7 @@ fn anchor_and_bounds(model: &WindowModel) -> (Option<Frame>, (f32, f32), Placeme
 
 /// Extensions for this page: run one, or switch it off.
 pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let theme = theme(cx);
+    let theme = panel_theme(&theme(cx));
     let open = model.read(cx).shown_popover() == Some(PopoverLayer::Shell(PopoverName::Extensions));
     let (anchor, bounds, placement) = anchor_and_bounds(model.read(cx));
     let listing = window.use_keyed_state("extensions-listing", cx, |_, _| Listing::default());

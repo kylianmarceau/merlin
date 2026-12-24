@@ -12,6 +12,7 @@ use merlin_state::spaces::{clean_name, next_name};
 use merlin_state::store::GroupDialog;
 use merlin_state::tab_looks::TabLook;
 use merlin_theme::Role;
+use merlin_theme::chrome::panel_theme;
 use merlin_ui::controls::Toggle;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
 use merlin_ui::overlay::{CenteredPopup, popup_field, popup_footer, popup_hint, popup_progress};
@@ -89,7 +90,7 @@ impl Naming {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let theme = theme(cx);
+        let theme = panel_theme(&theme(cx));
         let height = f32::from(window.viewport_size().height);
         let close = model.clone();
         let own = shown.own_data;

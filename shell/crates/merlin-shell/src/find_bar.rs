@@ -6,11 +6,12 @@ use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, Statefu
 use merlin_protocol::Call;
 use merlin_state::store::AnchorName;
 use merlin_theme::Role;
+use merlin_theme::chrome::{GlassRole, panel_theme};
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::RoundButton;
 use merlin_ui::feedback::{Refusals, shake};
 use merlin_ui::field::{FieldEvent, TextField};
-use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
+use merlin_ui::style::{Radius, Space, TextVariant, ThemeScope, Tokens, Weight, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
 
 use crate::model::WindowModel;
@@ -36,7 +37,7 @@ fn found_nothing(model: &WindowModel, text: &str) -> bool {
 
 impl FindBar {
     pub fn new(cx: &mut App) -> Self {
-        let field = cx.new(|cx| TextField::new("Find in page", cx).with_label("Find in page"));
+        let field = cx.new(|cx| TextField::new("Find in page", cx).with_label("Find in page").on_glass());
         Self { field, seen: None, refusals: Refusals::default() }
     }
 
@@ -65,7 +66,7 @@ impl FindBar {
         let none = found_nothing(model.read(cx), &typed);
         self.refusals.see(none.then_some("none"));
         self.field.update(cx, |field, cx| field.set_refused(none, cx));
-        let theme = theme(cx);
+        let theme = panel_theme(&theme(cx));
         let query = |forward: bool| {
             let (model, tab_id, typed) = (model.clone(), tab_id.clone(), typed.clone());
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -99,48 +100,50 @@ impl FindBar {
                 .truncate()
         });
         let focus = self.field.focus_handle(cx);
-        let capsule = Panel::new().glass(true).radius(Radius::Pill).elevation(Elevation::Popover).child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(pt(Space::Xs.value() + Space::Hair.value()))
-                .min_h(pt(geometry::CONTROL_LARGE + Space::Sm.value()))
-                .pl(pt(Space::Lg.value()))
-                .pr(pt(Space::Sm.value()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .self_stretch()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .overflow_hidden()
-                        .type_style(TextVariant::Body)
-                        .cursor(gpui::CursorStyle::IBeam)
-                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
-                        .child(self.field.clone()),
-                )
-                .children(count)
-                .child(
-                    RoundButton::new("find-previous", "Previous match", "chevron.up")
-                        .soft(true)
-                        .disabled(nothing)
-                        .on_click(query(false)),
-                )
-                .child(
-                    RoundButton::new("find-next", "Next match", "chevron.down")
-                        .soft(true)
-                        .disabled(nothing)
-                        .on_click(query(true)),
-                )
-                .child(RoundButton::new("find-close", "Close find", "xmark").on_click(move |_, _, cx| {
-                    closer.update(cx, |model, cx| {
-                        model.run(Call::FindClose {}, cx);
-                    });
-                })),
-        );
+        let capsule =
+            Panel::new().glass(GlassRole::Command).radius(Radius::Pill).elevation(Elevation::Popover).child(ThemeScope::new(
+                theme.clone(),
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(pt(Space::Xs.value() + Space::Hair.value()))
+                    .min_h(pt(geometry::CONTROL_LARGE + Space::Sm.value()))
+                    .pl(pt(Space::Lg.value()))
+                    .pr(pt(Space::Sm.value()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .self_stretch()
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .overflow_hidden()
+                            .type_style(TextVariant::Body)
+                            .cursor(gpui::CursorStyle::IBeam)
+                            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
+                            .child(self.field.clone()),
+                    )
+                    .children(count)
+                    .child(
+                        RoundButton::new("find-previous", "Previous match", "chevron.up")
+                            .soft(true)
+                            .disabled(nothing)
+                            .on_click(query(false)),
+                    )
+                    .child(
+                        RoundButton::new("find-next", "Next match", "chevron.down")
+                            .soft(true)
+                            .disabled(nothing)
+                            .on_click(query(true)),
+                    )
+                    .child(RoundButton::new("find-close", "Close find", "xmark").on_click(move |_, _, cx| {
+                        closer.update(cx, |model, cx| {
+                            model.run(Call::FindClose {}, cx);
+                        });
+                    })),
+            ));
         let shaken = shake("find-shake", self.refusals.count, Radius::Pill.value(), capsule, window, cx);
         Some(
             div()

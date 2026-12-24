@@ -15,6 +15,7 @@ use merlin_state::omnibox::Omnibox;
 use merlin_state::store::Panel;
 use merlin_state::surfaces::overlays;
 use merlin_theme::Role;
+use merlin_theme::chrome::panel_theme;
 use merlin_theme::tokens::space;
 use merlin_ui::field::{FieldEvent, FieldKey};
 use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint, popup_list, popup_progress};
@@ -153,7 +154,7 @@ impl NewTabPopup {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let theme = theme(cx);
+        let theme = panel_theme(&theme(cx));
         let Shown { location, typing, .. } = *content;
         let (rows, selected) = if typing {
             let opener = model.clone();

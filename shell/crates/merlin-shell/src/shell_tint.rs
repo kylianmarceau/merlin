@@ -11,7 +11,7 @@ use gpui::{
 };
 use merlin_state::workspace_theme::{WorkspaceTheme, stretched_ramp};
 use merlin_theme::Role;
-use merlin_theme::chrome::{SiteChrome, shell_colours, texture_ink, workspace_paint};
+use merlin_theme::chrome::{GlassRole, SiteChrome, shell_colours, texture_ink, workspace_paint};
 use merlin_theme::color::Rgba;
 use merlin_ui::style::{color, pt, theme};
 
@@ -26,7 +26,11 @@ pub fn shell_backdrop(
     let theme = theme(cx);
     // A site's own shell colour stands in for the space's.
     let space = space.filter(|_| chrome.shell.is_none()).cloned();
-    let [start, end] = shell_colours(&theme, chrome.shell, space.is_some());
+    let mut ends = shell_colours(&theme, chrome.shell, space.is_some());
+    if theme.glass.on && blending == VisualEffectBlending::WithinWindow {
+        ends = ends.map(|end| end.with_alpha(GlassRole::Sidebar.density()));
+    }
+    let [start, end] = ends;
     let ink = theme.colors.tab_text;
     if theme.glass.on {
         // A painted tint between native vibrancy and a half-strength plate

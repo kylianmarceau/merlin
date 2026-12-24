@@ -20,8 +20,8 @@ use gpui::{ElementId, FontWeight, MouseButton};
 use merlin_protocol::calls::Call;
 use merlin_protocol::vocabulary::{AppearanceAccent as Accent, AppearanceMode};
 use merlin_state::prefs::{
-    AddressBarPlace, BarSize, BookmarksBarWhen, CommandBarPlace, GLASS_DEFAULTS, InterfaceStyle, NewTabDesign, NewTabPosition,
-    PAGE_FRAME, SIDEBAR_WIDTH, ScrollBars, TabGlow, ToolbarColor,
+    AddressBarPlace, BarSize, BookmarksBarWhen, CommandBarPlace, InterfaceStyle, NewTabDesign, NewTabPosition, PAGE_FRAME,
+    SIDEBAR_WIDTH, ScrollBars, TabGlow, ToolbarColor,
 };
 use merlin_state::workspace_theme::{MOST_STOPS, TEXTURES, WorkspaceTheme, to_hex, to_hsl};
 use merlin_theme::Theme;
@@ -580,22 +580,6 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
         .into_any_element();
     let mut rows = vec![galleries];
     if liquid && prefs.interface_style == InterfaceStyle::Glass {
-        rows.push(percent_row(
-            pane,
-            "Transparency",
-            prefs.glass_transparency,
-            Some(GLASS_DEFAULTS.1),
-            |v, cx| crate::prefs::set(cx, SimpleKey::glass_transparency, |p| p.glass_transparency = v),
-            cx,
-        ));
-        rows.push(percent_row(
-            pane,
-            "Dropdown blur",
-            prefs.glass_blur,
-            Some(GLASS_DEFAULTS.2),
-            |v, cx| crate::prefs::set(cx, SimpleKey::glass_blur, |p| p.glass_blur = v),
-            cx,
-        ));
         rows.push(toggle_row(pane, "Tint glass with the space colour", None, prefs.glass_tint_with_theme, false, |on, cx| {
             crate::prefs::set(cx, SimpleKey::glass_tint_with_theme, |p| p.glass_tint_with_theme = on)
         }));
@@ -604,7 +588,6 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
                 pane,
                 "Tint amount",
                 prefs.glass_tint_amount,
-                None,
                 |v, cx| crate::prefs::set(cx, SimpleKey::glass_tint_amount, |p| p.glass_tint_amount = v),
                 cx,
             ));
@@ -1271,54 +1254,16 @@ fn interface_styles(chosen: InterfaceStyle, expand: bool, window: &mut Window, c
         .into_any_element()
 }
 
-/// A share from 0 to 100% on a slider (`AmountRow`); with `reset`, a press
-/// on the amount puts the default back.
-fn percent_row(
-    pane: &Pane,
-    title: &'static str,
-    value: f64,
-    reset: Option<f64>,
-    set: impl Fn(f64, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
+/// A share from 0 to 100% on a slider (`AmountRow`).
+fn percent_row(pane: &Pane, title: &'static str, value: f64, set: impl Fn(f64, &mut App) + 'static, cx: &App) -> AnyElement {
     let theme = theme(cx).settings();
-    let percent = format!("{}%", (value * 100.0).round());
-    let set = Rc::new(set);
-    let slide = set.clone();
-    let slider = Slider::new(
-        ElementId::Name(format!("settings-amount-{title}").into()),
-        title,
-        value,
-        format!("{} percent", (value * 100.0).round()),
-    )
-    .on_change(move |v, _, cx| slide((v * 100.0).round() / 100.0, cx));
-    let amount =
-        text(percent, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight(font::weight::REGULAR));
-    let amount = div()
-        .id(ElementId::Name(format!("settings-amount-reset-{title}").into()))
-        // Reserve room for 100% and the reset target's two insets.
-        // This keeps adjacent tracks aligned as the values change.
-        .w(pt(space::XL + space::MD + if reset.is_some() { 2.0 * space::XS } else { 0.0 }))
-        .flex_none()
-        .flex()
-        .justify_end()
-        .child(amount)
-        .when_some(reset, |amount, reset| {
-            let hover = color(theme.colors.get(Role::FillHover));
-            amount
-                .role(gpui::Role::Button)
-                .aria_label(SharedString::from(format!("Reset {title} to {}%", (reset * 100.0).round())))
-                .cursor_pointer()
-                .py(pt(space::XS))
-                .px(pt(space::XS))
-                .mr(pt(-space::XS))
-                .rounded(pt(radius::CONTROL))
-                .hover(move |d| d.bg(hover))
-                .on_click(move |_, _, cx| set(reset, cx))
-        });
+    let percent = (value * 100.0).round();
+    let id = ElementId::Name(format!("settings-amount-{title}").into());
+    let slider = Slider::new(id, title, value, format!("{percent} percent"))
+        .on_change(move |v, _, cx| set((v * 100.0).round() / 100.0, cx));
     FormRow::new(row_id(title), title)
         .lit(pane.lit(title))
-        .control(div().flex().flex_row().items_center().gap(pt(space::MD)).child(slider).child(amount))
+        .control(amount_control(slider, format!("{percent}%"), &theme))
         .into_any_element()
 }
 

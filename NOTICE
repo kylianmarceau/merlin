@@ -20,7 +20,9 @@ licensed under the Apache License, Version 2.0
 - shell/crates/merlin-ui/src/feedback.rs: the address-field loading glow's
   gradient geometry (from Ardia's fieldLoadDrive and toolbar tokens).
 - shell/crates/merlin-theme/src/chrome.rs: Liquid Glass control and panel
-  tint calculations (from Ardia's Glass.tsx, GlassEffect and LiquidGlass).
+  tint calculations (from Ardia's Glass.tsx, GlassEffect and LiquidGlass),
+  and which kinds of panel are glass and how much colour each holds (from
+  Ardia's glass roles).
 - overlay/chrome/browser/ui/modal_browser/merlin_suggestion_order.cc: the
   order of the address field's suggestions, which page completes the field
   and what Enter opens, and how pages are scored (from Ardia's

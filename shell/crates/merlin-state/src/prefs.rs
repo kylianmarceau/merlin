@@ -83,8 +83,8 @@ choice!(
 pub const PAGE_FRAME: (f64, f64, f64) = (0.0, 12.0, 8.0);
 /// Limits of the sidebar's width, in points: (min, max, default).
 pub const SIDEBAR_WIDTH: (f64, f64, f64) = (180.0, 400.0, 190.0);
-/// Default tint amount, transparency and dropdown blur strength.
-pub const GLASS_DEFAULTS: (f64, f64, f64) = (0.8, 0.5, 0.8);
+/// How much of the Space's colour tinted glass takes by default.
+pub const GLASS_TINT: f64 = 0.8;
 
 /// How a value is saved.
 trait Codec<T> {
@@ -249,11 +249,7 @@ shell_prefs! {
     /// The glass takes the workspace colour.
     glass_tint_with_theme: bool = false, "glassTintWithTheme", Flag;
     /// How much of the workspace colour, 0 to 1.
-    glass_tint_amount: f64 = GLASS_DEFAULTS.0, "glassTintAmount", Amount(0.0, 1.0);
-    /// How see-through the glass is, from 0 to 1.
-    glass_transparency: f64 = GLASS_DEFAULTS.1, "glassTransparency", Amount(0.0, 1.0);
-    /// Strength of the extra blur behind dropdowns, from 0 to 1.
-    glass_blur: f64 = GLASS_DEFAULTS.2, "glassBlur", Amount(0.0, 1.0);
+    glass_tint_amount: f64 = GLASS_TINT, "glassTintAmount", Amount(0.0, 1.0);
     address_bar: AddressBarPlace = AddressBarPlace::Sidebar, "addressBar", OneOf;
     command_bar_placement: CommandBarPlace = CommandBarPlace::Field, "commandBarPlacement", OneOf;
     compact_toolbar: bool = false, "compactToolbar", Flag;
@@ -390,23 +386,16 @@ mod tests {
     }
 
     #[test]
-    fn dropdown_blur_persists_independently_of_transparency() {
+    fn the_tint_amount_keeps_to_its_range_and_reaches_the_glass() {
         let store = Defaults::default();
+        // Settings of an earlier version, which nothing reads any more.
         store.write("glassTransparency", Some("0.25"));
+        store.write("glassBlur", Some("0.4"));
+        store.write("glassTintWithTheme", Some("on"));
         let mut prefs = ShellPrefs::load(&store);
-        assert_eq!(prefs.glass_blur, 0.8);
-        for (blur, raw) in [(0.0, Some("0")), (0.43, Some("0.43")), (1.0, Some("1")), (0.8, None)] {
-            prefs.glass_blur = blur;
-            prefs.save_simple(SimpleKey::glass_blur, &store);
-            assert_eq!(store.read("glassBlur").as_deref(), raw);
-            let loaded = ShellPrefs::load(&store);
-            let look = crate::glass::glass_look(&loaded, true, None);
-            assert_eq!(look.blur, blur);
-            assert_eq!(look.transparency, 0.25);
-        }
-        for (raw, expected) in [("-1", 0.0), ("1.5", 1.0), ("NaN", 0.8)] {
-            prefs.reread("glassBlur", Some(raw));
-            assert_eq!(prefs.glass_blur, expected);
+        for (raw, expected) in [("0.43", 0.43), ("-1", 0.0), ("1.5", 1.0), ("NaN", GLASS_TINT)] {
+            prefs.reread("glassTintAmount", Some(raw));
+            assert_eq!(crate::glass::glass_look(&prefs, true, None).tint, expected);
         }
     }
 
@@ -427,7 +416,7 @@ mod tests {
         let prefs = ShellPrefs {
             warn_before_closing_window: false,
             sidebar_width: 240.0,
-            glass_transparency: 0.25,
+            glass_tint_amount: 0.25,
             tab_tidy_hours: TabTidyHours::Day,
             command_bar_placement: CommandBarPlace::Centred,
             ..ShellPrefs::default()
@@ -438,7 +427,7 @@ mod tests {
         let saved = store.0.borrow().clone();
         assert_eq!(saved["warnBeforeClosingWindow"], "off");
         assert_eq!(saved["sidebarWidth"], "240");
-        assert_eq!(saved["glassTransparency"], "0.25");
+        assert_eq!(saved["glassTintAmount"], "0.25");
         assert_eq!(saved["tabTidyHours"], "24");
         assert_eq!(saved["commandBarPlacement"], "centred");
         assert_eq!(saved.len(), 5);

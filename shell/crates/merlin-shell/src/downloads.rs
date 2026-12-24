@@ -14,6 +14,7 @@ use merlin_state::format::{download_line, download_status, file_extension, perce
 use merlin_state::store::{AnchorName, Panel, PopoverName};
 use merlin_state::surfaces::{PopoverLayer, overlays};
 use merlin_theme::Role;
+use merlin_theme::chrome::panel_theme;
 use merlin_theme::tokens::{geometry, opacity, space};
 use merlin_ui::feedback::progress_track;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
@@ -243,7 +244,7 @@ pub(crate) fn download_row(
 /// files, and "View all downloads" for the rest. Buttons in the sidebar
 /// footer open it upwards; one in the strip, downwards.
 pub fn downloads_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let theme = theme(cx);
+    let theme = panel_theme(&theme(cx));
     let (open, anchor, bounds, downloads) = {
         let model = model.read(cx);
         let state = model.state();

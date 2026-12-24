@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use gpui::{AnyElement, App, Context, Entity, IntoElement, ParentElement, Styled, Task, Window, div};
 use merlin_state::store::AnchorName;
+use merlin_theme::chrome::GlassRole;
 use merlin_theme::motion::{DROP_REACH, curve, duration};
 use merlin_theme::tokens::geometry;
 use merlin_theme::{Role, Theme};
@@ -120,7 +121,7 @@ fn pill(drawn: f64, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     use gpui::prelude::*;
     div().id("copied").role(gpui::Role::Status).aria_label("Link copied").child(
         Panel::new()
-            // Solid even with glass: it's read at a glance, over any page.
+            .glass(GlassRole::Popover)
             .fill(Role::SurfacePopoverSolid)
             .radius(Radius::Pill)
             .elevation(Elevation::Menu)

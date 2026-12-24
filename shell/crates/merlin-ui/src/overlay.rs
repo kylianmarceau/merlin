@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, Focusable, FontWeight, Role as AxRole, SharedString, Window,
     div, prelude::*,
 };
-use merlin_theme::chrome::LEGIBLE_GLASS;
+use merlin_theme::chrome::{GlassRole, panel_theme, sheet_theme};
 use merlin_theme::motion::{curve, duration, presence};
 use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
@@ -24,7 +24,7 @@ use crate::motion::{use_deadline, use_eased, use_popup, use_presence, use_tween}
 use crate::press::Interaction;
 use crate::rows::POPOVER_INSET;
 use crate::rule::KeyCap;
-use crate::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
+use crate::style::{Radius, Space, TextVariant, ThemeScope, Tokens, pt, text, theme};
 use crate::surface::{Elevation, Panel};
 
 type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -51,6 +51,12 @@ pub enum DialogPlace {
     Center,
     /// From the top of the page, like a page's own alert.
     Top,
+}
+
+/// The theme a dialog's content draws with. Content that picks its colours
+/// before the dialog lays it out has to ask for it.
+pub fn dialog_theme(cx: &App) -> Theme {
+    sheet_theme(&theme(cx))
 }
 
 /// A blocking question on glass over a dimmed window, with its pill actions
@@ -145,7 +151,7 @@ fn escape_closes(id: ElementId, close: &Option<OnClose>, window: &mut Window, cx
 
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = theme(cx);
+        let theme = dialog_theme(cx);
         let kind = if self.place == DialogPlace::Top { presence::POPOVER } else { presence::DIALOG };
         // A dismissed dialog has already lost its fields and actions. Close
         // the surface with them to avoid flashing a blank card and scrim.
@@ -216,7 +222,7 @@ impl RenderOnce for Dialog {
             });
         let (opacity, shift, scale) = kind.style(progress, false);
         let panel = Panel::new()
-            .glass(true)
+            .glass(GlassRole::Sheet)
             .fill(Role::SurfaceDialog)
             .radius(Radius::Dialog)
             .elevation(Elevation::Dialog)
@@ -224,7 +230,7 @@ impl RenderOnce for Dialog {
             .flex_col()
             .min_h_0()
             .flex_shrink_1()
-            .child(content);
+            .child(ThemeScope::new(theme.clone(), content));
         let card = div()
             .id(self.id.clone())
             .role(AxRole::Dialog)
@@ -760,12 +766,12 @@ impl RenderOnce for CenteredPopup {
         let room = (self.window_height - top - space::LG - 2.0 * geometry::HAIRLINE).max(0.0);
         let dismiss = self.on_dismiss.clone();
         let panel = Panel::new()
-            .glass(true)
-            .glass_floor(LEGIBLE_GLASS)
+            .glass(GlassRole::Command)
             .fill(Role::SurfacePalette)
             .radius(Radius::Popover)
             .elevation(Elevation::Dialog)
-            .child(
+            .child(ThemeScope::new(
+                panel_theme(&theme(cx)),
                 div()
                     .max_h(pt(room))
                     .flex()
@@ -773,7 +779,7 @@ impl RenderOnce for CenteredPopup {
                     .rounded(pt(Radius::Popover.value()))
                     .overflow_hidden()
                     .children(self.children),
-            );
+            ));
         let shaken = shake((self.id.clone(), "shake"), self.shake, Radius::Popover.value(), panel, window, cx);
         div()
             .id((self.id.clone(), "layer"))

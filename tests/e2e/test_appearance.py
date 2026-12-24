@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from merlin_e2e import E2E_BUNDLE_ID, Merlin, MerlinTestCase, PageServer, wait_until
 
@@ -29,6 +29,24 @@ def saved(key: str) -> Optional[str]:
 
 def saved_style() -> Optional[str]:
     return saved("interfaceStyle")
+
+
+class Plate(NamedTuple):
+    """One of the window's glass views, as background_app.m reports it."""
+
+    x: float
+    y: float
+    width: float
+    height: float
+    grouped: float
+    # 0 is regular glass, 1 clear.
+    style: float
+    interactive: float
+    # How much colour it holds, 0 to 1.
+    tint: float
+
+    def holds(self, x: float, y: float) -> bool:
+        return self.x <= x <= self.x + self.width and self.y <= y <= self.y + self.height
 
 
 class AppearanceTest(MerlinTestCase):
@@ -169,70 +187,63 @@ class AppearanceTest(MerlinTestCase):
     @unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
     def test_interface_style_shows_the_glass_rows_only_with_glass(self) -> None:
         self.open_appearance()
-        # Glass is the default: its rows are there.
-        self.wait(lambda: self.shown("Transparency"), "the Transparency row")
-        self.assertTrue(self.shown("Dropdown blur"))
-        self.assertTrue(self.shown("Tint glass with the space colour"))
+        # Glass is the default: its rows are there. Each panel's strength is
+        # its own, so the tint is all there is to set.
+        tint = "Tint glass with the space colour"
+        self.wait(lambda: self.shown(tint), "the tint switch")
+        for gone in ("Transparency", "Dropdown blur"):
+            self.assertFalse(self.shown(gone))
         self.press("Classic")
         self.wait(lambda: saved_style() == "classic", "Classic to be saved")
-        self.wait(lambda: not self.shown("Transparency"), "the glass rows to go")
-        self.assertFalse(self.shown("Dropdown blur"))
+        self.wait(lambda: not self.shown(tint), "the tint switch to go")
         self.press("Glass")
         # Glass is the default, which is never written.
         self.wait(lambda: saved_style() in (None, "glass"), "Glass to be saved")
-        self.wait(lambda: self.shown("Transparency"), "the glass rows to come back")
-        self.assertTrue(self.shown("Dropdown blur"))
+        self.wait(lambda: self.shown(tint), "the tint switch to come back")
 
-    def check_dropdown(self, label: str, glass: bool, address: Optional[str] = None, blur: float = 0.8) -> None:
+    def plates(self) -> Optional[list[Plate]]:
+        """The window's glass views, or None while macOS suppresses glass."""
+        views = self.pointer("glass")
+        if views == "reduced":
+            return None
+        # One material per panel: nothing else is ever blurred behind it.
+        self.assertEqual(self.pointer("glass blur"), "none")
+        return [] if views == "none" else [Plate(*map(float, view.split())) for view in views.splitlines()]
+
+    def check_panel(self, label: str, strength: Optional[float], arrow: bool = False, address: Optional[str] = None) -> None:
+        """`label` sits on one regular glass plate holding `strength` of
+        colour, or with None on a painted panel in a window without glass."""
         self.wait(lambda: self.shown(label), f"{label} visible")
 
         def matches() -> bool:
-            views = self.pointer("glass")
-            if views == "reduced":
+            plates = self.plates()
+            if plates is None:
                 return True
-            backing = self.pointer("glass blur")
-            if not glass or views == "none":
-                return not glass and views == backing == "none"
+            if strength is None:
+                return not plates
             x, y, w, h = map(float, self.pointer(f"find {label}").split())
-            # Both the body and its arrow have to be clear. A control
-            # underneath the menu (the address bar, for example) does not count.
-            plates = [tuple(map(float, view.split())) for view in views.splitlines()]
-            for left, top, width, height, _, kind, _ in plates:
-                if kind != 1 or width < w or height < h:
-                    continue
-                if not (left <= x + w / 2 <= left + width and top <= y + h / 2 <= top + height):
-                    continue
-                if address:
-                    # The editor and results share one continuous plate. The
-                    # sidebar may widen the editor while the list is open.
-                    ax, ay, aw, ah = map(float, address.split())
-                    if not (abs(top - ay) <= 1.5 and left <= ax and ax + aw <= left + width
-                            and abs(top + height - y - h) <= 1.5):
-                        continue
-                    if sum(px <= ax + aw / 2 <= px + pw and py <= ay + ah / 2 <= py + ph
-                           for px, py, pw, ph, *_ in plates) != 1:
-                        continue
-                elif not any(k == 1 and aw < width and ah < height and left <= ax <= left + width
-                             and min(abs(ay + ah - top), abs(top + height - ay)) <= 1.5
-                             for ax, ay, aw, ah, _, k, _ in plates):
-                    continue
-                if blur == 0:
-                    return backing == "none"
-                if backing == "none":
-                    return False
-                # The extra blur must cover the same bounds as the glass.
-                frame = (left, top, width, height)
-                effects = [tuple(map(float, view.split())) for view in backing.splitlines()]
-                if any(abs(alpha - blur) < 0.01 and all(abs(a - b) <= 1 for a, b in zip(bounds, frame))
-                       for *bounds, alpha in effects):
-                    return True
-            return False
+            alike = [plate for plate in plates if plate.style == 0 and abs(plate.tint - strength) < 0.011]
+            under = [plate for plate in alike if plate.width >= w and plate.height >= h and plate.holds(x + w / 2, y + h / 2)]
+            if len(under) != 1:
+                return False
+            panel = under[0]
+            if address:
+                # The editor and results share one continuous plate. The
+                # sidebar may widen the editor while the list is open.
+                ax, ay, aw, ah = map(float, address.split())
+                return (abs(panel.y - ay) <= 1.5 and panel.x <= ax and ax + aw <= panel.x + panel.width
+                        and abs(panel.y + panel.height - y - h) <= 1.5
+                        and sum(plate.holds(ax + aw / 2, ay + ah / 2) for plate in plates) == 1)
+            # Its arrow is cut from the same glass.
+            return not arrow or any(tip.width < panel.width and tip.height < panel.height
+                                    and panel.x <= tip.x <= panel.x + panel.width
+                                    and min(abs(tip.y + tip.height - panel.y), abs(panel.y + panel.height - tip.y)) <= 1.5
+                                    for tip in alike)
 
-        material = f"clear glass and {blur:.0%} blur" if glass else "solid fill"
-        self.wait(matches, f"{label} with {material}")
+        self.wait(matches, f"{label} on {'a painted panel' if strength is None else f'glass at {strength:.0%}'}")
 
     @unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
-    def test_address_downloads_and_extensions_share_dropdown_glass(self) -> None:
+    def test_address_downloads_and_extensions_sit_on_one_plate_each(self) -> None:
         browser = self.browser
         layout = browser.snapshot()["modal"]["tabLayout"]
         self.addCleanup(browser.command, "vertical-tabs off" if layout == "top" else "vertical-tabs on")
@@ -240,7 +251,7 @@ class AppearanceTest(MerlinTestCase):
         for style in ("Classic", "Glass"):
             self.open_appearance()
             self.press(style)
-            self.wait(lambda: self.shown("Transparency") == (style == "Glass"), f"{style} applied")
+            self.wait(lambda: self.shown("Tint glass with the space colour") == (style == "Glass"), f"{style} applied")
             self.press("Close Settings")
             self.wait(lambda: not self.shown("Close Settings"), "the settings sheet to close")
             for side in ("on", "off"):
@@ -251,13 +262,13 @@ class AppearanceTest(MerlinTestCase):
                 original = self.pointer("find Address and search")
                 for button, row in (("Downloads", "View all downloads"), ("Extensions", "Manage extensions")):
                     self.press(button)
-                    self.check_dropdown(row, style == "Glass")
+                    self.check_panel(row, 0.65 if style == "Glass" else None, arrow=True)
                     self.pointer("key escape")
                     self.wait(lambda: not self.shown(row), f"{button} to close")
                 self.press("Address and search")
                 url = self.server.url(f"/page?dropdown={side}")
                 self.pointer(f"type {url}")
-                self.check_dropdown("Suggestions", style == "Glass", address=original)
+                self.check_panel("Suggestions", 0.70 if style == "Glass" else None, address=original)
                 if style == "Glass":
                     # In the sidebar this lands beyond the old field width.
                     # It must keep the editor active and the list open.
@@ -273,35 +284,38 @@ class AppearanceTest(MerlinTestCase):
                           "the address field to return to its original bounds")
 
     @unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
-    def test_dragging_the_glass_sliders_to_their_limits_and_resetting(self) -> None:
-        self.open_appearance()
-        for label, key, initial in (("Transparency", "glassTransparency", 50), ("Dropdown blur", "glassBlur", 80)):
-            self.wait(lambda: self.shown(label), f"{label} visible")
-            x, y, w, h = map(float, self.pointer(f"find {label}").split())
-            cy = y + h / 2
-            for start, end, expected in ((x + w / 2, x + 1, "0"), (x + h / 2, x + w - 1, "1")):
-                self.assertEqual(self.pointer(f"dragwait {start} {cy} {end} {cy}"), "ok")
-                self.wait(lambda: saved(key) == expected, f"{label} to reach {expected}")
-            self.press(f"Reset {label} to {initial}%")
-            self.wait(lambda: saved(key) is None, f"{label} to reset")
-        self.press("Close Settings")
+    def test_the_find_bar_dialogs_and_messages_keep_their_own_strength(self) -> None:
+        browser = self.browser
+        browser.open("/page?glass=roles")
+        browser.command("find")
+        self.check_panel("Find in page", 0.70)
+        self.pointer("key escape")
+        self.wait(lambda: not self.shown("Find in page"), "the find bar to close")
+        # A dialog holds no colour: the dimmed page shows through it.
+        browser.eval("setTimeout(() => alert('Saved'))")
+        browser.prompt()
+        self.check_panel("OK", 0.0)
+        self.assertTrue(browser.answer_prompt("accept").get("ok"))
+        self.wait(lambda: not self.shown("OK"), "the dialog to close")
 
     @unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
-    def test_dropdown_blur_changes_the_backing_independently_of_transparency(self) -> None:
-        transparency = saved("glassTransparency")
-        for action, steps, blur in (("decrement", 1, 0.7), ("decrement", 7, 0.0), ("increment", 8, 0.8)):
-            self.open_appearance()
-            self.wait(lambda: self.shown("Dropdown blur"), "the blur slider")
-            for _ in range(steps):
-                self.pointer(f"{action} Dropdown blur")
-            self.wait(lambda: float(saved("glassBlur") or 0.8) == blur, f"{blur:.0%} blur to be saved")
-            self.assertEqual(saved("glassTransparency"), transparency)
-            self.press("Close Settings")
-            self.wait(lambda: not self.shown("Close Settings"), "the sheet to close")
-            self.press("Downloads")
-            self.check_dropdown("View all downloads", True, blur=blur)
-            self.pointer("key escape")
-            self.wait(lambda: not self.shown("View all downloads"), "Downloads to close")
+    def test_dragging_the_tint_slider_to_its_limits(self) -> None:
+        self.open_appearance()
+        self.press("Tint glass with the space colour")
+        label, key = "Tint amount", "glassTintAmount"
+        self.wait(lambda: self.shown(label), f"{label} visible")
+        x, y, w, h = map(float, self.pointer(f"find {label}").split())
+        cy = y + h / 2
+        for start, end, expected in ((x + w / 2, x + 1, "0"), (x + h / 2, x + w - 1, "1")):
+            self.assertEqual(self.pointer(f"dragwait {start} {cy} {end} {cy}"), "ok")
+            self.wait(lambda: saved(key) == expected, f"{label} to reach {expected}")
+        # From the end a step down is a tenth, and at the default nothing is written.
+        for expected in ("0.9", None):
+            self.pointer(f"decrement {label}")
+            self.wait(lambda: saved(key) == expected, f"a step down to {expected or 'the default'}")
+        self.press("Tint glass with the space colour")
+        self.wait(lambda: not self.shown(label), "the tint to be off again")
+        self.press("Close Settings")
 
     def check_pin_material(self, label: str, style: str, active: bool) -> None:
         # A painted fallback can look similar and still leave a working
@@ -311,20 +325,16 @@ class AppearanceTest(MerlinTestCase):
         x, y, w, h = map(float, self.pointer(f"find {label}").split())
 
         def matches() -> bool:
-            views = self.pointer("glass")
-            if views == "reduced":
+            plates = self.plates()
+            if plates is None:
                 return True
-            if style == "Classic" or views == "none":
-                return style == "Classic" and views == "none"
-            hits = []
-            for view in views.splitlines():
-                left, top, width, height, grouped, kind, interactive = map(float, view.split())
-                if (left <= x + w / 2 <= left + width and top <= y + h / 2 <= top + height):
-                    hits.append((grouped, kind, interactive))
-            # The dock has one shared plate plus an inset on the selected pin.
-            expected = 1 if sidebar else 1 + int(active)
-            return len(hits) == expected and all(group == int(sidebar) and kind == 1 and enabled != 0
-                                                 for group, kind, enabled in hits)
+            if style == "Classic":
+                return not plates
+            under = [plate for plate in plates if plate.holds(x + w / 2, y + h / 2)]
+            # A tile in the sidebar has its own plate. The top strip's pins
+            # share one, with another on the pin that is selected.
+            return len(under) == (1 if sidebar else 1 + int(active)) and all(
+                plate.grouped == int(sidebar) and plate.style == 1 and plate.interactive != 0 for plate in under)
 
         self.wait(matches, f"{label} native material for {style}, selected={active}")
 
@@ -376,19 +386,6 @@ class AppearanceTest(MerlinTestCase):
         self.press("Tint glass with the space colour")
         self.wait(lambda: not self.shown("Tint amount"), "the default tint setting")
         self.press("Close Settings")
-
-    @unittest.skipUnless(liquid_glass(), "Liquid Glass needs macOS 26")
-    def test_voiceover_steps_the_transparency(self) -> None:
-        self.open_appearance()
-        self.wait(lambda: self.shown("Transparency"), "the Transparency row")
-        # From the default, half: a step is a tenth.
-        self.pointer("increment Transparency")
-        self.wait(lambda: saved("glassTransparency") == "0.6", "a step up to be saved")
-        self.pointer("decrement Transparency")
-        # The default again, which is never written.
-        self.wait(lambda: saved("glassTransparency") in (None, "0.5"), "a step down to be saved")
-        self.pointer("decrement Transparency")
-        self.wait(lambda: saved("glassTransparency") == "0.4", "another step down to be saved")
 
 
 if __name__ == "__main__":

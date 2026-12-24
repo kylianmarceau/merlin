@@ -25,7 +25,7 @@ use merlin_state::splits::tab_slices;
 use merlin_state::store::CardSide;
 use merlin_state::tab_groups::{group_open, group_title, open_tabs, tab_blocks};
 use merlin_state::visible_rows::{Slot, visible_rows};
-use merlin_theme::chrome::{SidebarSelection, sidebar_selection, tab_wash};
+use merlin_theme::chrome::{GlassState, SidebarSelection, sidebar_selection, tab_wash};
 use merlin_theme::motion::{GLYPH_FROM, PILL_FROM, PILL_LEAVE_REACH, PILL_LEAVE_TO, PILL_REACH, curve, duration, press_scale};
 use merlin_theme::tokens::{geometry, opacity, radius, shadow, space};
 use merlin_theme::{Rgba, Role};
@@ -37,7 +37,7 @@ use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
 use merlin_ui::scroll_calm::ScrollCalm;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
-use merlin_ui::surface::{Elevation, Panel, shadow_of};
+use merlin_ui::surface::{Elevation, Panel, control_plate, shadow_of};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::hover_card::with_hover_card;
@@ -640,16 +640,22 @@ fn way_back(
         .items_center()
         .justify_center()
         .gap_t(Space::Sm)
-        .child(
+        .child(if theme.glass.on {
+            let state = if hovered { GlassState::Lit } else { GlassState::Rest };
+            control_plate(geometry::TAB_PILL / 2.0, state, None, &theme)
+        } else {
             Panel::new()
                 .fill(Role::SurfacePopoverSolid)
                 .radius(Radius::Pill)
                 .elevation(Elevation::Menu)
                 .border(Some(Role::SurfaceBorder))
                 .absolute()
-                .inset_0(),
-        )
-        .when(hovered, |pill| pill.child(div().absolute().inset_0().radius(Radius::Pill).fill(Role::FillHover, &theme)))
+                .inset_0()
+                .into_any_element()
+        })
+        .when(hovered && !theme.glass.on, |pill| {
+            pill.child(div().absolute().inset_0().radius(Radius::Pill).fill(Role::FillHover, &theme))
+        })
         .child(crate::actions::tab_icon(model, &tab, cx))
         .child(icon(symbol, Role::IconSecondary, IconSize::Chevron, IconWeight::Semibold, &theme, window, cx))
         .on_click(move |_, _, cx| {

@@ -18,6 +18,7 @@ use merlin_state::hover::{HoverGate, HoverTiming};
 use merlin_state::pinned::away_from_home;
 use merlin_state::store::{CardSide, HoverCard};
 use merlin_theme::Role;
+use merlin_theme::chrome::{GlassRole, panel_theme};
 use merlin_theme::motion::duration;
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::{ButtonVariant, IconButton, IconButtonSize};
@@ -156,7 +157,7 @@ pub fn with_hover_card(
 
 /// The card over the window, if one shows.
 pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let theme = theme(cx);
+    let theme = panel_theme(&theme(cx));
     let state = model.read(cx);
     // A panel or the naming dialog open over the window hides the card.
     let card = state.state().hover_card.clone().filter(|_| state.state().panel.is_none() && state.state().group_dialog.is_none());
@@ -266,8 +267,10 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
         );
     }
     let hold = model.clone();
+    // Glass can be as dark or light as the quietest tone.
+    let quiet = if theme.glass.on { Role::TextSecondary } else { Role::TextTertiary };
     let body = Panel::new()
-        .glass(true)
+        .glass(GlassRole::Popover)
         .fill(Role::SurfacePopoverSolid)
         .radius(Radius::Card)
         .elevation(Elevation::Menu)
@@ -292,15 +295,11 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
         .when_some(home.filter(|_| away), |card, home| {
             let place = if home.title.is_empty() { home.url } else { home.title };
             let words = format!("Pinned on {place}");
-            card.child(spoken(
-                text(words.clone(), TextVariant::Caption, Some(Role::TextTertiary), &theme).truncate(),
-                "card-home",
-                words,
-            ))
+            card.child(spoken(text(words.clone(), TextVariant::Caption, Some(quiet), &theme).truncate(), "card-home", words))
         })
         .when(tab.discarded == Some(true), |card| {
             let words = "Asleep to save memory; it reloads when you open it";
-            card.child(spoken(text(words, TextVariant::Caption, Some(Role::TextTertiary), &theme), "card-asleep", words))
+            card.child(spoken(text(words, TextVariant::Caption, Some(quiet), &theme), "card-asleep", words))
         })
         .child(actions);
     Some(

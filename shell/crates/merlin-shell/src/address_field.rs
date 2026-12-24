@@ -17,7 +17,7 @@ use merlin_state::omnibox::current_suggestions;
 use merlin_state::prompts::{prompt_chip_label, prompt_icon};
 use merlin_state::security::{BadgeTone, security_badge};
 use merlin_state::store::AnchorName;
-use merlin_theme::chrome::GlassState;
+use merlin_theme::chrome::{GlassState, panel_theme};
 use merlin_theme::tokens::{geometry, radius};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize, frame_probe};
@@ -26,7 +26,7 @@ use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::motion::use_pop;
 use merlin_ui::popover::joined_field_surface;
 use merlin_ui::style::{Space, TextVariant, Tokens, Weight, pt, text};
-use merlin_ui::surface::{CONTROL_GLASS_STRENGTH, glass_fill};
+use merlin_ui::surface::control_plate;
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
@@ -90,8 +90,8 @@ impl AddressField {
         };
         // A joined field shares the popover's colours, even on a site
         // whose toolbar has the opposite light/dark appearance.
-        let popover_theme = joined.is_some().then(|| merlin_ui::style::theme(cx));
-        let theme = popover_theme.as_deref().unwrap_or(theme);
+        let list_theme = joined.is_some().then(|| panel_theme(&merlin_ui::style::theme(cx)));
+        let theme = list_theme.as_ref().unwrap_or(theme);
         let url = tab.as_ref().map_or("", |t| t.url.as_str());
         let start = is_start_url(Some(url));
         let page = tab.is_some()
@@ -227,8 +227,10 @@ impl AddressField {
 
         let mut trailing: Vec<AnyElement> = Vec::new();
         if let Some(completion) = completion {
+            // The list's glass can be as dark or light as the usual tone.
+            let tone = if theme.glass.on && joined.is_some() { Role::TextSecondary } else { Role::OmniboxCompletion };
             trailing.push(
-                text(completion, TextVariant::Caption, Some(Role::OmniboxCompletion), theme)
+                text(completion, TextVariant::Caption, Some(tone), theme)
                     .min_w_0()
                     .max_w(gpui::relative(0.4))
                     .truncate()
@@ -381,7 +383,7 @@ impl AddressField {
                 f.rounded(pt(radius::FIELD))
                     .border(pt(geometry::HAIRLINE))
                     .border_color(merlin_ui::style::color(theme.colors.get(ring.unwrap_or(Role::FillTransparent))))
-                    .when(!theme.glass.on, |f| f.bg(merlin_ui::style::color(theme.colors.get(fill))))
+                    .when(!(theme.glass.on && self.shell), |f| f.bg(merlin_ui::style::color(theme.colors.get(fill))))
             })
             .on_hover(move |over, _, cx| {
                 watch.update(cx, |hovered, cx| {
@@ -392,18 +394,12 @@ impl AddressField {
             .children(solid_join.map(|(left, right)| {
                 joined_field_surface(Role::SurfacePopoverSolid, radius::FIELD, left, right, theme).into_any_element()
             }))
-            .children(if theme.glass.on && joined.is_none() {
-                let state = if self.editing {
-                    GlassState::Active
-                } else if hovered {
-                    GlassState::Lit
-                } else {
-                    GlassState::Rest
-                };
-                glass_fill(radius::FIELD, state, None, None, CONTROL_GLASS_STRENGTH, theme)
-            } else {
-                None
-            })
+            // Only the sidebar's field is glass. The toolbar's is painted, as
+            // its buttons are, in colours that follow the site's own.
+            .children((theme.glass.on && self.shell && joined.is_none()).then(|| {
+                let state = if self.editing || hovered { GlassState::Lit } else { GlassState::Rest };
+                control_plate(radius::FIELD, state, None, theme)
+            }))
             .children(bar)
             .children(search)
             .child(middle)

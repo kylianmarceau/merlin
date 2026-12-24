@@ -24,7 +24,7 @@ use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButto
 use merlin_ui::feedback::{NoticeTone, empty_state, notice, spinner};
 use merlin_ui::field::{Field, FieldEvent, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
-use merlin_ui::overlay::{Dialog, Sheet, SheetNav, SheetSection};
+use merlin_ui::overlay::{Dialog, Sheet, SheetNav, SheetSection, dialog_theme};
 use merlin_ui::press::Interaction;
 use merlin_ui::rows::{ListRow, RowAction, RowKey, RunAction};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
@@ -1038,7 +1038,7 @@ impl Library {
 
     /// Editing a bookmark, renaming a folder or making one.
     fn editor<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> Option<AnyElement> {
-        let theme = theme(cx);
+        let theme = dialog_theme(cx);
         let data = self.data.clone();
         let editing = data.read(cx).editing.clone();
         // Filled once, as each editing starts.

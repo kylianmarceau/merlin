@@ -277,11 +277,10 @@ fn match_chrome(bar: Rgba, shell: Option<Rgba>) -> SiteChrome {
     }
 }
 
-// Glass. Settings › Appearance › Interface style: Glass draws popovers and
-// menus in Liquid Glass (macOS 26 and later); Classic draws them solid.
-// Transparency runs in two even halves: below the middle a colour layer over
-// the glass thickens it towards a solid panel; above it the regular glass
-// fades into the clear one. The middle uses Ardia's regular glass and tint.
+// Glass. Settings › Appearance › Interface style: Glass draws floating
+// panels and controls in Liquid Glass (macOS 26 and later); Classic draws
+// them solid. What a panel is for sets how strong its glass is; the tint
+// setting changes only the hue.
 
 /// How a window draws its glass.
 #[derive(Clone, Debug, PartialEq)]
@@ -292,30 +291,19 @@ pub struct GlassLook {
     pub translucent: bool,
     /// How much of the workspace colour the glass takes, 0 to 1.
     pub tint: f64,
-    /// 0 frosted, 1 clear.
-    pub transparency: f64,
-    /// Strength of the extra material behind dropdowns, independent of tint.
-    pub blur: f64,
     pub workspace_color: Option<Rgba>,
 }
 
 /// Classic: solid panels.
 pub fn classic_look() -> GlassLook {
-    GlassLook { on: false, translucent: true, tint: 0.0, transparency: 0.5, blur: 0.0, workspace_color: None }
+    GlassLook { on: false, translucent: true, tint: 0.0, workspace_color: None }
 }
 
 // Control and panel tints adapted from Ardia's Glass.tsx (Apache-2.0, see NOTICE).
-const SOLID: f64 = 0.95;
-const MIDDLE: f64 = 0.5;
 const TINT_LIFT: f64 = 0.25;
 const CONTROL_SHARE: f64 = 0.15;
 const PANEL_SHARE: f64 = 0.15;
-const PANEL_TINT: f64 = 0.575;
 pub const CONTROL_GLASS_STRENGTH: f64 = 0.5;
-/// Minimum backing for text over a page, including on regular glass.
-pub const LEGIBLE_GLASS: f64 = 0.72;
-/// The colour layer over clear glass in popovers.
-pub const ANCHORED_GLASS: f64 = 0.82;
 
 fn glass_base(mode: Mode) -> Rgba {
     match mode {
@@ -344,56 +332,89 @@ impl GlassState {
     }
 }
 
-/// A popover or panel in glass.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PanelGlass {
-    /// The colour layer over the glass.
-    pub fill: Rgba,
-    /// How far the regular glass has faded into clear, 0 to 1.
-    pub fade: f64,
-    /// The colour the glass itself takes.
-    pub tint: Rgba,
+/// What a floating panel is for. That alone decides how much colour its
+/// glass holds, from Ardia's glass roles: the tint setting moves the hue,
+/// never the strength.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlassRole {
+    /// Menus, site controls, downloads, extensions, hover cards and messages.
+    #[default]
+    Popover,
+    /// Where you type or choose: the New Tab pop-up, address suggestions,
+    /// the find bar and the tab switcher.
+    Command,
+    /// Dialogs: clear of colour, over the dimmed window.
+    Sheet,
+    /// A small sign over the page: the arrow of a swipe back or forward.
+    Control,
+    /// The hidden sidebar or tab strip, slid out over the page.
+    Sidebar,
 }
 
-pub fn panel_glass(mode: Mode, accent: Accent, look: &GlassLook, backing: f64) -> PanelGlass {
-    let t = look.transparency.clamp(0.0, 1.0);
-    let fade = if t > MIDDLE { (t - MIDDLE) / (1.0 - MIDDLE) } else { 0.0 };
-    // A popover can straddle a dark sidebar and a white page: keep the
-    // backing across the slider, revealing the material down to its floor.
-    let solid = if backing > 0.0 { 1.0 - (1.0 - backing) * t.powi(4) } else { SOLID * (1.0 - t / MIDDLE).max(0.0) };
-    let color = glass_base(mode).mix(look.workspace_color.unwrap_or(scale(accent).shades(mode).base), look.tint * PANEL_SHARE);
-    PanelGlass { fill: with_alpha(color, thousandths(solid)), fade: thousandths(fade), tint: with_alpha(color, PANEL_TINT) }
+impl GlassRole {
+    pub const fn density(self) -> f32 {
+        match self {
+            Self::Popover => 0.65,
+            Self::Command => 0.70,
+            Self::Sheet => 0.0,
+            Self::Control => 0.40,
+            Self::Sidebar => 0.85,
+        }
+    }
 }
 
-/// The native material already supplies the blur and contrast behind text.
-/// Keep a single regular layer and vary its tint above the midpoint. The
-/// painted fallback still needs a backing when a popup straddles the page.
-pub fn native_panel_glass(theme: &Theme, command: bool) -> PanelGlass {
+/// A panel's own colour: neutral, leaning towards the Space's hue.
+fn panel_color(theme: &Theme) -> Rgba {
     let look = &theme.glass;
-    let mut panel = panel_glass(theme.mode, theme.accent, look, 0.0);
-    let density = if command { 0.70 } else { 0.65 };
-    panel.tint = panel.tint.with_alpha((density - PANEL_SHARE * panel.fade) as f32);
-    panel.fade = 0.0;
-    panel
+    let hue = look.workspace_color.unwrap_or(scale(theme.accent).shades(theme.mode).base);
+    glass_base(theme.mode).mix(hue, look.tint * PANEL_SHARE)
 }
 
-/// Anchored dropdowns often sit across two backgrounds (the page and
-/// the frame). Keep a full-strength clear lens, with a colour wash to
-/// protect small text. Vary the wash instead of fading the native view.
-pub fn dropdown_glass(theme: &Theme) -> PanelGlass {
-    let look = &theme.glass;
-    let t = look.transparency.clamp(0.0, 1.0);
-    let accent = look.workspace_color.unwrap_or(scale(theme.accent).shades(theme.mode).base);
-    let base = if theme.dark() { dark_ink(950) } else { white() };
-    let colour = base.mix(accent, look.tint * PANEL_SHARE);
-    // Tint the material itself so the native rim stays visible. A darker
-    // neutral under white labels keeps them legible over a white web page.
-    // Let each step reveal the same amount of the backdrop, right down to
-    // an opaque fill at zero. Keep text readable even with blur turned off.
-    let minimum = if theme.dark() { 0.25 } else { 0.30 };
-    let alpha = 1.0 - (1.0 - minimum) * t;
-    let fill = glass_base(theme.mode).mix(accent, look.tint * PANEL_SHARE);
-    PanelGlass { fill: with_alpha(fill, alpha), fade: 1.0, tint: with_alpha(colour, 0.62) }
+/// The colour a panel's native glass takes.
+pub fn panel_tint(theme: &Theme, role: GlassRole) -> Rgba {
+    panel_color(theme).with_alpha(role.density())
+}
+
+/// Whitens the light plate of a swipe's arrow once letting go would act on it.
+pub const SWIPE_CONFIRMED: Rgba = Rgba::WHITE.with_alpha(0.4);
+
+/// The fill where a window can't composite glass: nearly solid, so a panel
+/// across the sidebar and a bright page still reads.
+pub fn painted_panel(theme: &Theme) -> Rgba {
+    panel_color(theme).with_alpha(0.98)
+}
+
+/// The theme inside every panel but a dialog. Its quiet words can span the
+/// sidebar and a bright page, and macOS draws a coloured tint thinner than a
+/// neutral one, so on glass they stay close to the title.
+pub fn panel_theme(theme: &Theme) -> Theme {
+    if !theme.glass.on {
+        return theme.clone();
+    }
+    let colors = &theme.colors;
+    theme.with_roles(&[
+        (Role::TextSecondary, colors.text_secondary.mix(colors.text_primary, 0.6)),
+        (Role::GroupLabel, colors.group_label.mix(colors.text_primary, 0.6)),
+    ])
+}
+
+/// The theme inside a dialog. Its glass holds no colour, so more of the page
+/// shows behind its words than behind any other panel's: they take the
+/// strongest ink there is, and its fields a solid face.
+pub fn sheet_theme(theme: &Theme) -> Theme {
+    if !theme.glass.on {
+        return theme.clone();
+    }
+    let ink = if theme.dark() { Rgba::WHITE } else { Rgba::BLACK };
+    theme.with_roles(&[
+        (Role::TextPrimary, ink),
+        (Role::TextSecondary, ink),
+        (Role::TextDanger, theme.colors.text_danger.mix(ink, if theme.dark() { 0.75 } else { 0.6 })),
+        (Role::IconPrimary, ink),
+        (Role::IconSecondary, ink),
+        (Role::RoundSoftGlyph, ink),
+        (Role::FillField, theme.colors.fill_field_focus),
+    ])
 }
 
 /// A control's glass plate (a lit button, the address field, a pinned tile).
@@ -411,14 +432,9 @@ pub fn texture_ink(alpha: f64) -> Rgba {
     with_alpha(black(), thousandths(alpha))
 }
 
-/// The window shell's tint over its vibrancy: more transparent glass shows
-/// more of the desktop; Classic is opaque. An opaque tint stays as it is.
+/// The window shell's tint: over its vibrancy with Glass, opaque with Classic.
 pub fn shell_tint_for(tint: Rgba, look: &GlassLook) -> Rgba {
-    if tint.a >= 1.0 {
-        return tint;
-    }
-    let alpha = if look.translucent { (tint.a as f64 + (0.5 - look.transparency) * 0.28).min(1.0) } else { 1.0 };
-    with_alpha(tint, thousandths(alpha))
+    if look.translucent { tint } else { tint.with_alpha(1.0) }
 }
 
 /// The two ends of the window's tint, shared by docked and floating tabs.
@@ -591,28 +607,61 @@ mod tests {
     }
 
     #[test]
-    fn dropdowns_keep_one_clear_lens_as_the_wash_changes() {
+    fn each_kind_of_glass_keeps_its_strength_whatever_the_tint() {
         for dark in [false, true] {
             let mut theme = look(Accent::Ocean, dark);
             theme.glass.on = true;
-            theme.glass.tint = 0.8;
             theme.glass.workspace_color = Some(Rgba::hex(0xAA2478));
-            theme.glass.transparency = 0.0;
-            let mut previous = dropdown_glass(&theme).fill.a;
-            assert_eq!(previous, 1.0);
-            for step in 1..=10 {
-                theme.glass.transparency = f64::from(step) / 10.0;
-                let panel = dropdown_glass(&theme);
-                assert_eq!(panel.fade, 1.0);
-                assert!(panel.fill.a >= 0.25 && previous - panel.fill.a > 0.065);
-                previous = panel.fill.a;
+            for (role, density) in
+                [(GlassRole::Popover, 0.65), (GlassRole::Command, 0.70), (GlassRole::Sheet, 0.0), (GlassRole::Control, 0.40)]
+            {
+                theme.glass.tint = 0.0;
+                let plain = panel_tint(&theme, role);
+                theme.glass.tint = 1.0;
+                let tinted = panel_tint(&theme, role);
+                assert_eq!((plain.a, tinted.a), (density, density));
+                assert_ne!((plain.r, plain.g, plain.b), (tinted.r, tinted.g, tinted.b));
             }
-            let tinted = dropdown_glass(&theme);
-            theme.glass.blur = 1.0;
-            assert_eq!(tinted, dropdown_glass(&theme));
-            theme.glass.tint = 0.0;
-            assert_ne!(tinted.fill, dropdown_glass(&theme).fill);
-            assert_eq!(native_panel_glass(&theme, false).fade, 0.0);
+        }
+    }
+
+    #[test]
+    fn quiet_words_read_on_every_panels_glass_but_a_dialogs() {
+        // The New Tab pop-up, find bar and site controls over a photo, a map
+        // and a dark page, plain and then tinted, measured on macOS 27.
+        let dark = ["#594646", "#354B3F", "#0F0F12", "#5A494D", "#3B4F43", "#222326", "#494651", "#686161"];
+        let light = ["#FFFFFF", "#F9FFFE", "#EDEDEE", "#EFF0F0", "#E7F0ED", "#D8DADB", "#C4C9D2", "#D8D4D6"];
+        for (mode, behind) in [(true, dark), (false, light)] {
+            let mut theme = look(Accent::Ocean, mode);
+            theme.glass.on = true;
+            let colors = panel_theme(&theme).colors;
+            for behind in behind {
+                for words in [colors.text_secondary, colors.group_label] {
+                    let contrast = contrast_ratio(words, c(behind));
+                    assert!(contrast >= 4.5, "{behind}: {contrast}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dialogs_words_take_the_strongest_ink_on_its_clear_glass() {
+        // What shows behind them over a photo, a map and a dark page,
+        // measured on macOS 27 with the window dimmed.
+        for (dark, behind) in [(true, ["#887BA1", "#5F8D74", "#393B40"]), (false, ["#DACCF4", "#ABDFC2", "#8F9195"])] {
+            let mut theme = look(Accent::Ocean, dark);
+            assert_eq!(sheet_theme(&theme), theme, "Classic is solid");
+            theme.glass.on = true;
+            let sheet = sheet_theme(&theme);
+            for behind in behind.map(c) {
+                for role in [Role::TextPrimary, Role::TextSecondary, Role::IconSecondary] {
+                    let [before, after] = [&theme, &sheet].map(|t| contrast_ratio(t.colors.get(role), behind));
+                    assert!(after > before && after > 3.75, "{role:?} on {behind}: {before} to {after}");
+                }
+                assert!(contrast_ratio(sheet.colors.text_danger, behind) > 3.0);
+            }
+            assert_eq!(sheet.colors.fill_field.a, 1.0);
+            assert!(contrast_ratio(sheet.colors.text_primary, sheet.colors.fill_field) > 7.0);
         }
     }
 

@@ -331,8 +331,8 @@ fn tabs_drawn(
 ) -> AnyElement {
     let band = |x: f32, width: f32| div().absolute().top(pt(ROW_TOP)).h(pt(geometry::STRIP_TAB_HEIGHT)).left(pt(x)).w(pt(width));
     let mut layer = div().absolute().inset_0();
-    // Place native glass directly over the backdrop. The adjacent tab's
-    // concave ear extends into the dock's bounds and can force a fallback.
+    // The pins share one plate. It goes directly over the backdrop: the next
+    // tab's concave ear reaches into its bounds and can force a fallback.
     if !layout.pinned.is_empty() && theme.glass.on {
         layer = layer.child(band(0.0, layout.pinned_end).child(control_plate(radius::TAB, GlassState::Rest, None, theme)));
     }

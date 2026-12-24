@@ -23,6 +23,7 @@ use merlin_state::prompts::{light_dismiss_action, prompt_icon};
 use merlin_state::store::AnchorName;
 use merlin_state::surfaces::{PromptAs, overlays};
 use merlin_theme::Role;
+use merlin_theme::chrome::panel_theme;
 use merlin_theme::motion::duration;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::button::{Button, ButtonVariant};
@@ -31,7 +32,7 @@ use merlin_ui::dismiss::CloseReason;
 use merlin_ui::feedback::shake;
 use merlin_ui::field::{Field, FieldEvent, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
-use merlin_ui::overlay::{Dialog, DialogPlace};
+use merlin_ui::overlay::{Dialog, DialogPlace, dialog_theme};
 use merlin_ui::popover::{Frame, Popover};
 use merlin_ui::rows::POPOVER_INSET;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
@@ -293,7 +294,8 @@ impl PromptView {
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> AnyElement {
-        let theme = theme(cx);
+        // Its words go straight on the glass, a popover's or a dialog's.
+        let theme = if compact { panel_theme(&theme(cx)) } else { dialog_theme(cx) };
         let (pending, error, suppress) = {
             let state = self.answering.borrow();
             (state.pending, state.error.clone(), state.suppress)

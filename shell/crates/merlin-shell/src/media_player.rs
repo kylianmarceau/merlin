@@ -17,11 +17,11 @@ use merlin_state::media_player::media_playing;
 use merlin_theme::Role;
 use merlin_theme::chrome::GlassState;
 use merlin_theme::motion::{curve, duration, presence};
-use merlin_theme::tokens::{geometry, space};
+use merlin_theme::tokens::{geometry, radius, space};
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::motion::{use_latest, use_presence, use_tween};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, theme};
-use merlin_ui::surface::{CONTROL_GLASS_STRENGTH, Elevation, Panel, glass_fill};
+use merlin_ui::surface::{Elevation, Panel, control_plate};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
@@ -206,24 +206,16 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
     );
     let watch = hovered.clone();
     let backdrop = if theme.glass.on {
-        glass_fill(
-            merlin_theme::tokens::radius::ROW,
-            if over { GlassState::Lit } else { GlassState::Rest },
-            None,
-            None,
-            CONTROL_GLASS_STRENGTH,
-            &theme,
-        )
+        let state = if over { GlassState::Lit } else { GlassState::Rest };
+        control_plate(radius::ROW, state, None, &theme)
     } else {
-        Some(
-            Panel::new()
-                .fill(Role::TabActive)
-                .radius(Radius::Row)
-                .border(Some(Role::TabActiveBorder))
-                .absolute()
-                .inset_0()
-                .into_any_element(),
-        )
+        Panel::new()
+            .fill(Role::TabActive)
+            .radius(Radius::Row)
+            .border(Some(Role::TabActiveBorder))
+            .absolute()
+            .inset_0()
+            .into_any_element()
     };
     let row = div()
         .flex_none()
@@ -274,7 +266,7 @@ fn player(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: 
                     .opacity(open),
             )
         })
-        .children(backdrop)
+        .child(backdrop)
         // A click between its buttons leaves the keyboard with the page.
         .child(div().on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).child(more).child(row));
     // It opens upwards out of the room it always has.

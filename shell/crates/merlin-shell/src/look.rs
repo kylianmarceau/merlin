@@ -45,8 +45,6 @@ fn glass_for(prefs: &ShellPrefs, options: DisplayOptions) -> GlassLook {
         on: allowed && choice.on,
         translucent: allowed && choice.translucent,
         tint: choice.tint,
-        transparency: choice.transparency,
-        blur: choice.blur,
         workspace_color: choice.workspace_color.as_deref().and_then(Rgba::parse),
     }
 }

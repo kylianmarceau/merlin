@@ -17,7 +17,7 @@ use crate::popover::Frame;
 use crate::press::Interaction;
 use crate::rows::row_state;
 use crate::style::{Radius, TextVariant, Tokens, color, pt, text, theme};
-use crate::surface::inset_control_plate;
+use crate::surface::control_plate;
 use crate::tooltip::{TooltipSpec, with_tooltip};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -468,7 +468,7 @@ impl RenderOnce for IconButton {
             .map(|b| {
                 if glass {
                     let state = row_state(!self.disabled && interaction.hovered(cx), pressed, self.selected);
-                    b.relative().child(inset_control_plate(Radius::Control.value(), state, &theme))
+                    b.relative().child(control_plate(Radius::Control.value(), state, None, &theme))
                 } else {
                     b.fill(fill(look, selected, pressed), &theme)
                 }

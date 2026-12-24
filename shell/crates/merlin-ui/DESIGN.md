@@ -104,8 +104,9 @@ The stored accent names predate Tide and stay as the browser saves them:
   titles), and past that the tabs scroll sideways behind a faded edge
   (`ScrolledLane`), bringing the active tab into view. After a close under
   the pointer the tabs keep their widths, so the next close button comes
-  under it, until the pointer leaves the strip. With Glass, pins share one
-  background and the hovered, pressed or active pin gets an inset plate.
+  under it, until the pointer leaves the strip. With Glass, the
+  pins share one plate, and a pin gets its own on it once it is hovered,
+  pressed or active.
   Only the selected pin gets a 2 pt ring and the sidebar pin's
   tint and glow. The inset highlight leaves the full 34 pt cell clickable.
   While tabs slide after a close, a tab's close button fades and
@@ -169,7 +170,8 @@ The stored accent names predate Tide and stay as the browser saves them:
   (the top edge with tabs on top), a 3 pt strip that lets clicks through
   (8 pt, `edgeStripWide`, when the window is away from the screen's edge,
   where the pointer does not stop by itself),
-  slides the tabs in over the page as a floating card in the shell's glass
+  slides the tabs in over the page as a floating card in the shell's vibrancy,
+  under 85% of its colour
   (`SidebarPeek`, `StripPeek`); they stay while the pointer is within 40 pt
   of them and spring away 200 ms after it leaves, unless the address is
   being typed in. A tab's right-click menu holds them in place; if the
@@ -213,18 +215,42 @@ The stored accent names predate Tide and stay as the browser saves them:
 Every raised surface is a `Panel`: one fill, a hairline edge and a shadow
 from the surfaces, never one set by a component. **(tested)**
 Settings › Appearance › Interface style controls the material. On macOS
-26 or later, **Glass** gives each floating panel a native glass surface
-with a soft outside shadow. Anchored dropdowns, including Downloads and
-Extensions, use clear glass with a matching arrow. The address field and
-its suggestions share a single rounded surface while the list is open.
-**Dropdown blur** adjusts the strength of the macOS popover material
-behind the glass, starting at 80%. At zero, only the clear glass remains.
-**Transparency** controls the colour layer over the glass. Zero gives
-an opaque fill. Other panels use regular glass with a lighter tint above
-the midpoint. Rows and buttons use simple hover, press and selection fills.
-Tab preview actions have their own clear plates, like
-the pinned tiles. The Settings search field has a stronger tint. The page,
-Settings content, library, tooltips and badges stay solid.
+26 or later, **Glass** gives each floating panel one plate of regular
+glass with a soft outside shadow: no second blur, no colour layer, and no
+glass on glass inside it. What a panel is for sets how much colour the
+plate holds (`GlassRole`, from Ardia's glass roles):
+
+| Role | Colour | Panels |
+| --- | --- | --- |
+| `Popover` | 65% | menus, site controls, Downloads, Extensions, hover cards, "Link copied" |
+| `Command` | 70% | the New Tab and ⌘L pop-ups, suggestions, the find bar, the tab switcher, Settings' search |
+| `Control` | 40% | the arrow of a swipe back or forward |
+| `Sheet` | none | dialogs, over the dimmed window |
+| `Sidebar` | 85% | the hidden sidebar or strip as it slides over the page (vibrancy, not glass) |
+
+The colour is white in light mode and `#2A2A2A` in dark. **Tint glass with
+the space colour** leans it towards the Space's hue and never changes how
+strong it is. **(tested)** The address field and its suggestions share a
+single plate while the list is open.
+
+Controls on the window's shell each have one clear plate, at half strength,
+that brightens as they are hovered, pressed and selected (`control_plate`):
+the pinned tiles, the sidebar's address field, the media player and the way
+back to a tab scrolled out of view. Tab preview actions have them too.
+Everything else stays painted: the page, Settings' content, the library,
+the toolbar with its address field and buttons, tab rows, tooltips, badges,
+and the rows and buttons inside a glass panel.
+
+Quiet words on a panel (details, hints, headings) stay close to its title's
+ink (`panel_theme`): a panel can span the sidebar and a bright page, and
+macOS draws a coloured tint thinner than a neutral one at the same
+strength. **(tested)**
+
+A dialog's plate has no colour, so more of the page shows behind its words
+than anywhere else. They take pure white or black ink and its fields a
+solid face (`sheet_theme`). Over a bright page in dark mode white reaches
+only about 3.8:1 there, so keep a dialog's words few and never add a
+quieter tone. **(tested)**
 
 In **Classic**, panels use the solid background with a half-point edge
 and a shadow. Reduce Transparency and Increase Contrast also switch off
@@ -246,8 +272,8 @@ so the desktop still shows faintly through the tinted shell.
 
 Popover content follows Ardia's downloads panel: popovers are 300 pt wide,
 centred on their control with a 20 × 9 pt arrow pointing at it, and grow
-out of the arrow (scale 0.94 to 1). When native compositing is unavailable,
-anchored popovers keep at least an 82% colour layer over the fallback. An uppercase `MenuSection` label
+out of the arrow (scale 0.94 to 1). A window that can't composite native glass
+paints its panels almost solid (`painted_panel`). An uppercase `MenuSection` label
 (24 pt, with a quiet text action such as Clear), rows inset 6 pt with 10 pt
 of padding and a 6 pt corner (text 16 pt from the edge), a `row` title at
 13/16 and a `rowDetail` line at 11/14, a half-point `MenuSeparator` and a
@@ -386,8 +412,9 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
   width it snaps there. Peeking tabs spring out as they sprang in.
 - Swiping back or forward with two fingers draws Merlin's own arrow, not
   Chromium's: a round chip comes in from the page's edge with the swipe,
-  rubber-banded past its end, filling with the accent once letting go
-  would navigate; let go there it pops and fades, short of it it springs
+  rubber-banded past its end. Once letting go would navigate, its arrow
+  comes up to full strength on Glass, and it fills with the accent on
+  Classic; let go there it pops and fades, short of it it springs
   back out (`SwipeArrow`, `useSwipeArrow`, the `history.swipe` event).
 - Trackpad ticks (`tick`, NSHapticFeedbackManager; only Force Touch
   trackpads feel them): a dragged tab or tile reaching a new place, a tab

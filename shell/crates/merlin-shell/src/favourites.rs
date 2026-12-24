@@ -21,7 +21,7 @@ use merlin_state::pinned::away_from_home;
 use merlin_state::prefs::TabGlow;
 use merlin_state::store::CardSide;
 use merlin_state::unread::{Unread, unread_in, unread_label};
-use merlin_theme::chrome::{glass_pin_tint, pinned_tile_ring, pinned_tile_tint};
+use merlin_theme::chrome::{GlassState, glass_pin_tint, pinned_tile_ring, pinned_tile_tint};
 use merlin_theme::motion::{press_scale, spring};
 use merlin_theme::tokens::{geometry, radius, shadow};
 use merlin_theme::{Rgba, Role, Theme};
@@ -320,12 +320,13 @@ impl PinLayout {
         };
         let frame = || div().absolute().inset_0().rounded(pt(corner));
         if theme.glass.on {
-            // Groups are scoped to a native window. A strip has its own shared dock
-            // and adds a separate inset plate only to the pin being interacted with.
+            // Groups are scoped to a native window. The strip's pins share one
+            // plate, and each gets its own once pointed at, pressed or selected.
             const GRID: u64 = u64::from_be_bytes(*b"merlpins");
             let state = row_state(hovered, pressed, chosen.is_some());
             let plate = match self {
                 Self::Sidebar => frame().child(control_plate(corner, state, Some(GRID), theme)),
+                Self::Strip if state == GlassState::Rest => frame(),
                 Self::Strip => frame().child(inset_control_plate(corner, state, theme)),
                 Self::Folder => frame().fill(fill, theme),
             };
