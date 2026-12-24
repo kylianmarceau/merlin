@@ -1,3 +1,40 @@
+## Merlin 0.6.13
+
+**Smoother motion and clearer glass throughout the browser.** Buttons, tabs
+and pop-ups now respond to every click, and each glass panel uses a strength
+chosen for what it does.
+
+* **Pop-ups and clicks.** The New Tab pop-up and command bar spring in and
+  out, and their lists resize smoothly. Buttons visibly press, even on a
+  quick click. Reload’s arrow turns, then becomes Stop while a page loads.
+* **Tabs.** Sidebar tabs slide into place as you open and close them.
+  The highlight glides to the tab you pick. To turn that off, use
+  **Settings › Appearance › Glide to the tab you pick**. When the current
+  tab is scrolled out of view, a button takes you back to it. Press Escape
+  to cancel a drag, or drop a link on the sidebar to open it behind the page.
+* **Pages.** Split view now shows both pages at once, and a click selects a
+  side. Link previews open out of their link and close with Escape.
+* **Sidebar player.** Point at it for previous, next and mute. Long titles
+  scroll. A tab you mute there stays in the player so you can unmute it.
+* **Glass on macOS 26 or later.** Menus, dialogs, address suggestions, the
+  find bar and the tab switcher share one consistent look, with stronger
+  small text. The **Transparency** and **Dropdown blur** sliders are gone.
+  Merlin now sets both for each panel. Your tint settings still apply.
+
+Classic remains available, and Reduce Motion keeps the new animations still.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.12, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.13/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.12
 
 **Faster keyboard previews and less memory held by idle pages.** Merlin
