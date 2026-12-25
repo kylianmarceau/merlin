@@ -1,3 +1,39 @@
+## Merlin 0.6.15
+
+**The hidden sidebar now slides out as part of the window.** Point at the
+edge and your tabs come out in the window's own colour while the page makes
+room, instead of floating over it in a separate panel.
+
+* **Hide and show.** Press ⌘S and the page glides over the sidebar. Press it
+  again midway and it turns back. A thin frame stays around the page while
+  the sidebar is hidden.
+* **Keep open.** While the sidebar is out, choose **Keep open** at the bottom
+  to leave it there. Your tabs stay exactly where they are.
+* **It waits for you.** The sidebar stays out while you use a menu, a pop-up
+  or a tab's preview card, and while you drag its edge to resize it. Moving
+  slightly past the window's edge no longer loses it.
+* **Tabs along the top.** Hidden top tabs come out the same way. Tabs slide
+  as you open and close them.
+* **Spaces and key hints.** A Space's colour fades in as you switch. Key hints
+  float over the corner of the page, which no longer changes size for them.
+
+Fixed: the selected tab's title was hard to read when hidden top tabs came
+out, and hiding the sidebar could leave a tooltip behind on the page.
+
+Reduce Motion makes all of these changes instant.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.14, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.15/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.14
 
 **Downloads moves to the top of the sidebar, with a clearer icon.** The
