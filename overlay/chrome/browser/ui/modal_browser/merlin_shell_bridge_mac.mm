@@ -2385,6 +2385,23 @@ void SendShellEvent(BrowserWindowInterface* browser, const char* type) {
   if (!Enabled() || !browser) return;
   GetRegistry().Emit(Dict().Set("type", type).Set("windowId", WindowId(browser)));
 }
+bool ShowShellLinkAddress(BrowserWindowInterface* browser, content::WebContents* source, const GURL& url) {
+  if (!Enabled() || !browser) return false;
+  auto* strip = browser->GetTabStripModel();
+  const int index = strip->GetIndexOfWebContents(source);
+  if (index < 0) return true;
+  // One line is shown, and a page can make an address of any length (data:).
+  constexpr size_t kMost = 1024;
+  std::string text;
+  if (const std::string& spec = url.possibly_invalid_spec(); spec.size() > 8 * kMost) {
+    text = spec.substr(0, kMost);
+  } else {
+    base::TruncateUTF8ToByteSize(FormatShellDisplayUrl(url).url, kMost, &text);
+  }
+  GetRegistry().Emit(Dict().Set("type", "page.link").Set("windowId", WindowId(browser))
+      .Set("tabId", TabId(strip->GetTabAtIndex(index))).Set("text", std::move(text)));
+  return true;
+}
 bool ShellHistorySwipe(gfx::NativeView view, bool forward, double progress, bool ready, bool ended) {
   NSView* page = view.GetNativeNSView();
   if (!Enabled() || !page.window) return false;

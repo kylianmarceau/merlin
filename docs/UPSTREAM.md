@@ -49,7 +49,7 @@ above, build `shell/` and run its tests and the e2e suite.
 
 ## Patch inventory
 
-`patches/` holds **86 patches**, the only edits to upstream files. Merlin's own
+`patches/` holds **124 patches**, the only edits to upstream files. Merlin's own
 code lives in `overlay/` and is symlinked into the checkout. Numbers are never
 reused: gaps are patches that were removed (0002, 0003, 0005, 0006, 0010,
 0011, 0013, 0047 and 0057 with the Views interface on 2026-11-11; 0064 with

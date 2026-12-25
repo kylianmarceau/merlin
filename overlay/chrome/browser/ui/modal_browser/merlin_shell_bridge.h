@@ -40,6 +40,11 @@ bool ShowsShellStartPage(BrowserWindowInterface* browser, content::WebContents* 
 void SetShellFindState(BrowserWindowInterface* browser, base::DictValue state);
 bool ShellFindHasFocus(BrowserWindowInterface* browser);
 void SendShellEvent(BrowserWindowInterface* browser, const char* type);
+// The link under the pointer in `source`, or an empty `url` once it leaves,
+// for the shell to show at the foot of that page in place of Chromium's
+// status bubble, which needs a BrowserView (patch 0152). False when Merlin's
+// shell doesn't draw the window.
+bool ShowShellLinkAddress(BrowserWindowInterface* browser, content::WebContents* source, const GURL& url);
 // A two-finger swipe back or forward over `view`'s page, in place of
 // Chromium's overlay: how far it has gone (0 to 1, more past its end),
 // whether letting go would navigate, and whether it has ended. False when
