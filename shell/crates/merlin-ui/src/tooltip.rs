@@ -166,6 +166,13 @@ pub fn with_tooltip(
 
 use gpui::Div;
 
+/// The control behind `id` is no longer drawn: its tooltip goes with it,
+/// though the pointer never left it.
+pub fn forget_tooltip(id: impl Into<ElementId>, window: &Window, cx: &mut App) {
+    let id = id.into();
+    with_gate(window, cx, |gate, at| gate.forget(&id, at));
+}
+
 /// Puts the window's tooltip away (a press elsewhere, a scroll, a drag).
 pub fn dismiss_tooltip(window: &mut Window, cx: &mut App) {
     with_gate(window, cx, |gate, at| gate.dismiss(at));

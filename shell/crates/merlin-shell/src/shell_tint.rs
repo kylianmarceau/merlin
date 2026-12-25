@@ -4,33 +4,50 @@
 //! colour; under that tint the space's gradient and texture; and over all
 //! of them, while the window isn't in front, an opaque lighter cover.
 
+use std::time::Instant;
+
 use gpui::{
-    AnyElement, App, BackdropAppearance, BackdropGradient, BackdropGradients, Bounds, DEFAULT_GRAIN_SEED, GrainLayer,
-    GrainTexture, PathBuilder, Pixels, VisualEffectBlending, VisualEffectLayers, VisualEffectMaterial, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, visual_effect,
+    AnyElement, App, BackdropAppearance, Bounds, PathBuilder, Pixels, VisualEffectBlending, VisualEffectMaterial, Window, canvas,
+    div, fill, linear_color_stop, linear_gradient, point, prelude::*, visual_effect,
 };
 use merlin_state::workspace_theme::{WorkspaceTheme, stretched_ramp};
 use merlin_theme::Role;
-use merlin_theme::chrome::{GlassRole, SiteChrome, shell_colours, texture_ink, workspace_paint};
+use merlin_theme::chrome::{SiteChrome, texture_ink, workspace_paint};
 use merlin_theme::color::Rgba;
+use merlin_ui::shell_wash::{FadeState, Look, ShellFade, Wash};
 use merlin_ui::style::{color, pt, theme};
 
-/// The shell's colour layers; `inactive` runs 0 to 1 as the window leaves the front.
+/// The shell's colour fades from one space's to the next as the tabs slide,
+/// but follows a site's own at once, as the toolbar does.
+pub fn use_shell_fade(
+    active_space: Option<&str>,
+    chrome: &SiteChrome,
+    space: Option<&WorkspaceTheme>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<ShellFade> {
+    let reduce = theme(cx).reduce_motion;
+    let look = Look::of(chrome, space);
+    let state = window.use_keyed_state("shell-fade", cx, |_, _| FadeState::default());
+    let fade = state.update(cx, |state, _| state.step(active_space, look, reduce, Instant::now()));
+    if fade.is_some() {
+        window.request_animation_frame();
+    }
+    fade
+}
+
+/// The shell's colour layers; `inactive` runs 0 to 1 as the window leaves
+/// the front, and `fade` is the space's colour on its way in.
 pub fn shell_backdrop(
     chrome: &SiteChrome,
     space: Option<&WorkspaceTheme>,
+    fade: Option<&ShellFade>,
     inactive: f64,
     blending: VisualEffectBlending,
     cx: &App,
 ) -> AnyElement {
     let theme = theme(cx);
-    // A site's own shell colour stands in for the space's.
-    let space = space.filter(|_| chrome.shell.is_none()).cloned();
-    let mut ends = shell_colours(&theme, chrome.shell, space.is_some());
-    if theme.glass.on && blending == VisualEffectBlending::WithinWindow {
-        ends = ends.map(|end| end.with_alpha(GlassRole::Sidebar.density()));
-    }
-    let [start, end] = ends;
+    let look = Look::of(chrome, space);
     let ink = theme.colors.tab_text;
     if theme.glass.on {
         // A painted tint between native vibrancy and a half-strength plate
@@ -38,78 +55,46 @@ pub fn shell_backdrop(
         // texture and inactive wash inside the native backdrop instead.
         let mut cover = theme.colors.get(Role::ShellInactive);
         cover.a *= inactive as f32;
+        let mut wash = Wash::of(&look, &theme, blending, ink);
+        if let Some(fade) = fade {
+            wash = Wash::of(&fade.from, &theme, blending, ink).towards(&wash, fade.progress as f32);
+        }
         return visual_effect(VisualEffectMaterial::Sidebar)
             .blending(blending)
             .appearance(if theme.dark() { BackdropAppearance::Dark } else { BackdropAppearance::Light })
-            .layers(backdrop_layers(space.as_ref(), start, end, ink, cover))
+            .layers(wash.layers(cover))
             .absolute()
             .inset_0()
             .into_any_element();
     }
-    let tint = if start == end {
-        gpui::solid_background(color(start))
-    } else {
-        linear_gradient(135.0, linear_color_stop(color(start), 0.0), linear_color_stop(color(end), 1.0))
+    let painted = |look: Look| {
+        let [start, end] = look.ends(&theme, blending);
+        let tint = if start == end {
+            gpui::solid_background(color(start))
+        } else {
+            linear_gradient(135.0, linear_color_stop(color(start), 0.0), linear_color_stop(color(end), 1.0))
+        };
+        div().absolute().inset_0().bg(tint).children(look.space.map(|space| {
+            canvas(|_, _, _| {}, move |bounds, (), window, _| paint_workspace(&space, start, ink, bounds, window))
+                .absolute()
+                .inset_0()
+        }))
     };
+    let progress = fade.map_or(1.0, |fade| fade.progress as f32);
+    // An opaque colour comes in over the last one; one the desktop shows
+    // through would be twice as dense with both whole.
+    let leaving = if theme.glass.translucent { 1.0 - progress } else { 1.0 };
     div()
         .absolute()
         .inset_0()
         // Glass lets the desktop through the shell; Classic is solid.
         .when(theme.glass.translucent, |layers| layers.child(vibrancy(blending)))
-        .child(div().absolute().inset_0().bg(tint).children(space.map(|space| {
-            canvas(|_, _, _| {}, move |bounds, (), window, _| paint_workspace(&space, start, ink, bounds, window))
-                .absolute()
-                .inset_0()
-        })))
+        .children(fade.map(|fade| painted(fade.from.clone()).opacity(leaving)))
+        .child(painted(look).opacity(progress))
         .when(inactive > 0.0, |layers| {
             layers.child(div().absolute().inset_0().bg(color(theme.colors.get(Role::ShellInactive))).opacity(inactive as f32))
         })
         .into_any_element()
-}
-
-/// Native gradients use unit coordinates with the origin at bottom left.
-/// Match the stretched Space gradient, including its middle stop and angle.
-fn backdrop_layers(space: Option<&WorkspaceTheme>, start: Rgba, end: Rgba, ink: Rgba, cover: Rgba) -> VisualEffectLayers {
-    let rgba = |c| gpui::Rgba::from(color(c));
-    let ramp = |stops: &[gpui::Rgba], angle: f64| {
-        let (sin, cos) = (angle.to_radians() as f32).sin_cos();
-        BackdropGradient::even(stops, [0.5 - sin / 2.0, 0.5 - cos / 2.0], [0.5 + sin / 2.0, 0.5 + cos / 2.0])
-    };
-    let mut layers = VisualEffectLayers {
-        tint: Some(rgba(start)),
-        gradients: BackdropGradients { overlay: (cover.a > 0.0).then(|| ramp(&[rgba(cover); 2], 0.0)), ..Default::default() },
-        ..Default::default()
-    };
-    if let Some(space) = space {
-        let mut stops: Vec<_> = space
-            .stops
-            .iter()
-            .filter_map(|s| Rgba::parse(s))
-            .map(|stop| rgba(workspace_paint(stop, space.opacity(), start, ink)))
-            .collect();
-        if let [one] = stops.as_slice() {
-            stops.push(*one);
-        }
-        if !stops.is_empty() {
-            layers.gradients.base = Some(ramp(&stops, space.angle));
-        }
-        if space.noise > 0.0 {
-            layers.grain = Some(GrainLayer {
-                texture: match space.texture.as_str() {
-                    "sand" => GrainTexture::Sand,
-                    "denim" => GrainTexture::Denim,
-                    "tweed" => GrainTexture::Tweed,
-                    _ => GrainTexture::Grain,
-                },
-                intensity: (space.noise * space.opacity()) as f32,
-                seed: DEFAULT_GRAIN_SEED,
-            });
-        }
-    } else if start != end {
-        layers.tint = None;
-        layers.gradients.base = Some(ramp(&[rgba(start), rgba(end)], 135.0));
-    }
-    layers
 }
 
 /// The sidebar's material, filling its parent.

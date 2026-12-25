@@ -8,8 +8,8 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, CursorStyle, DispatchPhase, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ParentElement, StatefulInteractiveElement, Styled, Window, canvas, div,
+    AnyElement, App, CursorStyle, DispatchPhase, Entity, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ParentElement, StatefulInteractiveElement, Styled, Window, canvas, div,
 };
 use merlin_macos::system::{Haptic, haptic};
 use merlin_state::prefs::{SIDEBAR_WIDTH, SimpleKey};
@@ -18,6 +18,7 @@ use merlin_theme::motion::{RUBBER_REACH, SNAP_DISTANCE, SpringAnimation, rubber_
 use merlin_theme::tokens::geometry;
 use merlin_ui::style::{pt, theme};
 
+use crate::model::WindowModel;
 use crate::prefs;
 
 /// The stretch of movement the speed at let-go is measured over, in seconds.
@@ -75,7 +76,7 @@ pub(crate) fn visible_width(window: f32, preferred: f64) -> f32 {
 }
 
 /// The edge, over the sidebar's right side below its header at `top`.
-pub fn resize_edge(top: f32, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn resize_edge(model: &Entity<WindowModel>, top: f32, width: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let state = window.use_keyed_state("sidebar-resize-edge", cx, |_, _| Edge::default());
     let reduce = theme(cx).reduce_motion;
     // A spring back under way: show where it is, and save where it rests.
@@ -98,6 +99,8 @@ pub fn resize_edge(top: f32, width: f32, window: &mut Window, cx: &mut App) -> A
     // A quick click can end before the next paint. Keep the release
     // listener installed and read the live drag when each event arrives.
     let (press, reset, watch) = (state.clone(), state.clone(), state.clone());
+    // A sidebar out of the window's edge stays for the length of the drag.
+    let (holding, letting_go_of) = (model.clone(), model.clone());
     let follow = canvas(
         |_, _, _| (),
         move |_, _, window, cx| {
@@ -115,11 +118,12 @@ pub fn resize_edge(top: f32, width: f32, window: &mut Window, cx: &mut App) -> A
                     window.refresh();
                 }
             });
-            let letting_go = watch.clone();
+            let (letting_go, released) = (watch.clone(), letting_go_of.clone());
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture || event.button != MouseButton::Left || letting_go.read(cx).drag.is_none() {
                     return;
                 }
+                released.update(cx, |model, _| model.resizing_sidebar = false);
                 let shown = letting_go.update(cx, |edge, _| {
                     let x = f32::from(event.position.x);
                     // A plain click is not a request to snap to the default.
@@ -165,6 +169,7 @@ pub fn resize_edge(top: f32, width: f32, window: &mut Window, cx: &mut App) -> A
             // The window's drag region under it must not move the window.
             cx.stop_propagation();
             let width = f64::from(width);
+            holding.update(cx, |model, _| model.resizing_sidebar = true);
             press.update(cx, |edge, _| {
                 edge.back = None;
                 edge.place = EdgePlace::In;

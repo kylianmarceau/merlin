@@ -168,19 +168,24 @@ The stored accent names predate Tide and stay as the browser saves them:
   (the default) or Never): under the toolbar, or at the top of the card when
   there is none. The Bookmarks Bar folder with each page's icon, then Other
   Bookmarks as a folder.
-- **Command-S** hides the tabs in either layout; the sidebar slides away on
-  Dia's spring (`spring.sidebar`: response 0.215 s, damping 0.79) and the
-  traffic lights hide with it (`FullScreenWatch windowButtons`), so the
-  card's toolbar starts at the edge. The pointer at the window's left edge
-  (the top edge with tabs on top), a 3 pt strip that lets clicks through
-  (8 pt, `edgeStripWide`, when the window is away from the screen's edge,
-  where the pointer does not stop by itself),
-  slides the tabs in over the page as a floating card in the shell's vibrancy,
-  under 85% of its colour
-  (`SidebarPeek`, `StripPeek`); they stay while the pointer is within 40 pt
-  of them and spring away 200 ms after it leaves, unless the address is
-  being typed in. A tab's right-click menu holds them in place; if the
-  pointer left meanwhile they slide away once the menu closes.
+- **Command-S** hides the tabs in either layout. The sidebar keeps still
+  while the page's card glides over it, on a spring that never overshoots
+  (`spring::dock_sidebar`: response 0.215 s; `dock_strip`, 0.13 s, on top);
+  pressed again on the way it turns back from where it is. The card keeps
+  its frame and round corners, and the traffic lights go with the tabs.
+  The page is laid out once, for the size it ends with, never on the way.
+- **Hidden tabs** come out of the window's own edge, in the window's own
+  colour: no plate, border or shadow of their own. The page's card gives
+  way to them and keeps its round corners, under a soft shade along the
+  side they meet. The pointer brings them out at the window's left edge (the
+  top edge with tabs on top), a 3 pt strip (8 pt, `edgeStripWide`, when the
+  window is away from the screen's edge, where the pointer does not stop by
+  itself), or up to 24 pt past it (`edge_tabs::OVERSHOOT`). They take 150 ms
+  each way, stay while the pointer is within 40 pt of them, and leave 200 ms
+  after it does. Typing in the address, an open pop-over or menu, a tab's
+  preview card under the pointer, a drag and resizing the sidebar all hold
+  them. **Keep open** in the sidebar's foot,
+  or Command-S, docks them where they are: only the page moves.
 - **Hover cards**: half a second's rest on a tab, a strip tab or a pinned
   tile shows its card (`HoverCardOverlay`): the whole title, the address and
   one-press actions in Dia's row of glyphs (pin, bookmark, split, mute, copy
@@ -200,9 +205,11 @@ The stored accent names predate Tide and stay as the browser saves them:
   (`TooltipCover`): hover reaches what is drawn over too.
 - **Content card**: `contentBackground`, `radius.window`, `contentBorder`,
   `shadow.card`, inset 8 pt from the window edge (0 on the sidebar side).
-- **Status line** under the page: the current key mode, pending keys, and the
-  keys that can follow an unfinished sequence. A command result or browser
-  error appears there for five seconds.
+- **Status line** on a small solid plate over the page's bottom left corner:
+  the current key mode, pending keys, and the keys that can follow an
+  unfinished sequence. A command result or browser error appears there for
+  five seconds. The page keeps its size as it comes (150 ms) and goes
+  (100 ms).
 - **A window not in front**: the shell turns an opaque, lighter tone
   (`shellInactive`) and the tabs fade back to 62% (`inactiveTabs`), as in
   Dia.
@@ -231,7 +238,7 @@ plate holds (`GlassRole`, from Ardia's glass roles):
 | `Command` | 70% | the New Tab and ⌘L pop-ups, suggestions, the find bar, the tab switcher, Settings' search |
 | `Control` | 40% | the arrow of a swipe back or forward |
 | `Sheet` | none | dialogs, over the dimmed window |
-| `Sidebar` | 85% | the hidden sidebar or strip as it slides over the page (vibrancy, not glass) |
+| `Sidebar` | 85% | the shell's colour where it blends within the window (vibrancy, not glass) |
 
 The colour is white in light mode and `#2A2A2A` in dark. **Tint glass with
 the space colour** leans it towards the Space's hue and never changes how
@@ -415,7 +422,7 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
 - Drags that pass a limit rubber-band: the sidebar's edge past its minimum
   or maximum width gives less and less, and springs back carrying the
   drag's speed when let go (`rubberBand`, `springBack`); near the default
-  width it snaps there. Peeking tabs spring out as they sprang in.
+  width it snaps there. It drags the same while a hidden sidebar is out.
 - Swiping back or forward with two fingers draws Merlin's own arrow, not
   Chromium's: a round chip comes in from the page's edge with the swipe,
   rubber-banded past its end. Once letting go would navigate, its arrow
@@ -428,7 +435,11 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
   sidebar's edge snapping to its default width or reaching a limit.
 - Row hover washes come in over 50 ms and leave over 200 ms (`useHoverFade`),
   as in Dia; a row's close button fades over 100 ms. Switches use the
-  `snappy` spring; the sidebar hiding, showing and peeking, the `sidebar` one.
+  `snappy` spring.
+- A tab opened across the top grows out of the gap it makes and a closed one
+  shrinks away while the others slide over, in 150 ms (`strip_motion.rs`).
+- Another space's colour fades in over 250 ms as its tabs slide in
+  (`shell_wash.rs`). A site's own colour changes at once, with the toolbar.
 - Tooltips and hover cards wait 500 ms, then follow the pointer at once for
   300 ms after one closes. A hover card arrives as Dia's: it fades over
   100 ms while its scale springs from 92% (response 0.25 s, damping 0.75)

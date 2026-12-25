@@ -136,6 +136,8 @@ goes into phase 7's engine-change batch instead.
   The regression set with `test_groups` and `test_peek` passes 45 of 45.
 - [x] 3.2 The hidden tabs peeking in from the window's edge, beside or on
   top. The regression set with `test_groups` and `test_peek` passes 45 of 45.
+  They now come out as part of the window, not as a card over the page
+  (`test_hidden_tabs`).
 - [x] 3.2 A new tile's pop.
 - [x] 3.2 Sidebar bookmarks. The regression set with `test_shell_api`
   passes 55 of 55.
@@ -211,7 +213,7 @@ goes into phase 7's engine-change batch instead.
 - [x] 3.7 Appearance's interface style and glass rows, with glass windows:
   the theme's glass follows Settings (`look.rs`, `glass_for`), each window
   takes its space's colour, and Glass shows the desktop through the
-  shell's sidebar vibrancy and the peeking tabs' card. `test_appearance`
+  shell's sidebar vibrancy. `test_appearance`
   on the GPUI build; the regression set with the new tests passes 155 of
   155.
 - [x] 3.7 The version in About and in Settings' sidebar (3.10).

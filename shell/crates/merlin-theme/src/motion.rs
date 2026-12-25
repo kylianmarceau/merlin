@@ -22,6 +22,8 @@ pub mod duration {
     pub const FAST: Duration = ms(100);
     pub const BASE: Duration = ms(150);
     pub const SLOW: Duration = ms(220);
+    /// The window's colour changing with the space.
+    pub const SPACE_COLOR: Duration = ms(250);
     pub const CHAPTER_SCROLL: Duration = ms(1200);
     /// A step of a glide that GPUI's animations can't drive (a scroll offset).
     pub const FRAME: Duration = ms(8);
@@ -408,8 +410,17 @@ pub mod spring {
 
     pub const SNAPPY: Spring = Spring { stiffness: 520.0, damping: 40.0, mass: 1.0 };
     pub const GENTLE: Spring = Spring { stiffness: 260.0, damping: 28.0, mass: 1.0 };
-    /// The sidebar hiding, showing and peeking: Dia's response 0.215 s, damping 0.79.
+    /// The sidebar's edge returning within its limits: Dia's response 0.215 s, damping 0.79.
     pub const SIDEBAR: Spring = Spring { stiffness: 854.0, damping: 46.0, mass: 1.0 };
+    /// The page making room for the sidebar, or taking it back: it stops
+    /// where it is going, with no swing.
+    pub fn dock_sidebar() -> Spring {
+        Spring::response(0.215, 1.0)
+    }
+    /// The same for the tabs along the top, which have less far to go.
+    pub fn dock_strip() -> Spring {
+        Spring::response(0.13, 1.0)
+    }
     /// A hover card growing in (0.25 s, 0.75) and shrinking away (0.2 s, 0.6).
     pub fn hover_card_in() -> Spring {
         Spring::response(0.25, 0.75)

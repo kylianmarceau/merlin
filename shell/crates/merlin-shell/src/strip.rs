@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, Entity, IntoElement, MouseButton, ParentElement, PathBuilder, Pixels, ScrollHandle,
@@ -33,6 +34,7 @@ use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::{use_presence, use_spring};
 use merlin_ui::press::Interaction;
+use merlin_ui::strip_motion::{Closing, Glide, StripMotion};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel, control_plate};
 use merlin_ui::tooltip::TooltipSpec;
@@ -84,13 +86,18 @@ struct Memory {
     selection: Option<(String, Slot, f32)>,
 }
 
+/// How far a lane `lane` wide can scroll over tabs that end at `end`.
+fn scroll_room(lane: f32, end: f32) -> f32 {
+    (end + EAR - lane).max(0.0)
+}
+
 /// Keep the selected cell and its curved edge inside the scrolled lane.
 /// The extra ear on the left is outside the tab coordinates.
 fn reveal_tab(scroll: f32, lane: f32, end: f32, slot: Slot) -> f32 {
     let spare = (lane - slot.width).max(0.0);
     let margin = EAR.min(spare);
     let first = (slot.x + slot.width + margin - lane).min(slot.x);
-    scroll.clamp(first, slot.x).clamp(0.0, (end + EAR - lane).max(0.0))
+    scroll.clamp(first, slot.x).clamp(0.0, scroll_room(lane, end))
 }
 
 /// The tab's name for assistive technology and tests, as React gave it.
@@ -111,9 +118,9 @@ fn tab_label(tab: &Tab, title: &str) -> String {
     )
 }
 
-/// The strip, `width` wide, across the top of the window.
-/// The strip; `floating` is it peeking in over the page with the tabs
-/// hidden: no toolbar to join, so the active tab is a pill, and no chip.
+/// The strip, `width` wide, across the top of the window. `floating` is it
+/// out of the window's edge over the page: the same strip, but with no
+/// toolbar to join, so the active tab is a pill.
 pub fn tab_strip(
     model: &Entity<WindowModel>,
     chrome: &SiteChrome,
@@ -131,12 +138,13 @@ pub fn tab_strip(
     let memory = window.use_keyed_state("strip-memory", cx, |_, _| Memory::default());
     let remembered = memory.read(cx).clone();
     // The space showing sits at the end, before downloads.
-    let chip = if floating { 0.0 } else { crate::spaces::space_chip_width(model, window, cx) };
+    let chip = crate::spaces::space_chip_width(model, window, cx);
     let chip_room = if chip > 0.0 { chip + space::XS * 2.0 } else { 0.0 };
     let room =
         (width - LEFT - RIGHT - geometry::CONTROL - chip_room - if private { geometry::ICON_SMALL + space::SM } else { 0.0 })
             .max(0.0);
-    let previous = model.read(cx).strip_drags.frame.as_ref();
+    let previous = model.read(cx).strip_drags.frame.clone();
+    let previous = previous.as_ref();
     let mut full = StripFrame::measure(previous, &snapshot, room, &METRICS, remembered.hold, None);
     // A tab closed under the pointer: the others keep their widths until it leaves the strip.
     let mut hold = remembered.hold;
@@ -158,9 +166,19 @@ pub fn tab_strip(
         Some(item) => StripFrame::measure(None, &snapshot, room, &METRICS, hold, Some(&item.key)),
         None => full.clone(),
     };
-    let layout = &frame.layout;
-    let (slots, place) = drag_slots(&full.layout, layout, drag.as_ref(), &METRICS);
+    let settled = &frame.layout;
+    let (slots, place) = drag_slots(&full.layout, settled, drag.as_ref(), &METRICS);
     model.update(cx, |model, _| model.strip_drawn(frame.clone(), place));
+    let plus_x = if settled.scrolls { settled.lane } else { settled.end } + METRICS.gap;
+    let space = model.read(cx).state().active_space.clone();
+    let motion = window.use_keyed_state("strip-motion", cx, |_, _| StripMotion::default());
+    let still = theme.reduce_motion || drag.is_some();
+    let now = Instant::now();
+    let glide =
+        motion.update(cx, |motion, _| motion.step(space.as_deref(), settled, plus_x, previous.map(AsRef::as_ref), still, now));
+    let layout = glide.as_ref().map_or(settled, |glide| &glide.layout);
+    let slots = if glide.is_some() { std::borrow::Cow::Borrowed(&layout.slots) } else { slots };
+    let plus_x = glide.as_ref().map_or(plus_x, |glide| glide.plus);
     let joined_item = layout.open.iter().find(|i| !floating && i.holds(active_id.as_deref()));
     let joined = joined_item.and_then(|i| item_slot(i, &slots));
     let drawn = Drawn {
@@ -170,64 +188,79 @@ pub fn tab_strip(
         joined_key: joined_item.map(|i| i.key.as_str()),
         floating,
         shown: (f32::MIN, f32::MAX),
+        settled,
+        glide: glide.as_ref(),
     };
     let site = theme.with_roles(&chrome.roles);
     // Only the tabs in the lane, and a lane's worth either side, are drawn.
-    let lane_scroll = window
-        .use_keyed_state(SharedString::from(format!("strip-lane-scroll-{floating}")), cx, |_, _| ScrollHandle::new())
-        .read(cx)
-        .clone();
+    let lane_scroll = window.use_keyed_state("strip-lane-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
     // Reveal once when the selection or its layout changes. Scrolling away
     // to browse other tabs must survive the next redraw.
     if drag.is_none() {
         let selection = active_id.as_ref().and_then(|id| {
             // Keep both sides of a split together whenever the lane fits them.
-            let slot = joined.filter(|slot| slot.width <= layout.lane).or_else(|| layout.slots.get(id).copied())?;
-            Some((id.clone(), slot, layout.lane))
+            let item = settled.open.iter().find(|i| i.holds(Some(id))).and_then(|i| item_slot(i, &settled.slots));
+            let slot = item.filter(|slot| slot.width <= settled.lane).or_else(|| settled.slots.get(id).copied())?;
+            Some((id.clone(), slot, settled.lane))
         });
-        if selection != remembered.selection {
-            let scroll = match &selection {
-                Some((_, slot, _)) if layout.scrolls => {
-                    reveal_tab(-f32::from(lane_scroll.offset().x), layout.lane, layout.end, *slot)
-                }
-                _ => 0.0,
-            };
+        let was = -f32::from(lane_scroll.offset().x);
+        let scroll = match &selection {
+            _ if !settled.scrolls => 0.0,
+            Some((_, slot, _)) if selection != remembered.selection => reveal_tab(was, settled.lane, settled.end, *slot),
+            // Closing the last tabs leaves nothing to scroll that far for.
+            _ => was.clamp(0.0, scroll_room(settled.lane, settled.end)),
+        };
+        // It glides along with a tab opening or closing. One picked is there at once.
+        if glide.is_some() {
+            motion.update(cx, |motion, _| motion.scrolled(was, scroll));
+        }
+        if scroll != was {
             lane_scroll.set_offset(point(pt(-scroll), pt(0.0)));
+        }
+        if selection != remembered.selection {
             memory.update(cx, |memory, _| memory.selection = selection);
         }
     }
-    let shown = if layout.scrolls {
-        merlin_state::visible_rows::band(-f32::from(lane_scroll.offset().x) - EAR, layout.lane + EAR)
+    let shift = motion.update(cx, |motion, _| motion.shift(now));
+    if motion.read(cx).moving() {
+        window.request_animation_frame();
+    }
+    let shown = if settled.scrolls {
+        merlin_state::visible_rows::band(-f32::from(lane_scroll.offset().x) - EAR - shift, settled.lane + EAR)
     } else {
         (f32::MIN, f32::MAX)
     };
     let drawn = Drawn { shown, ..drawn };
     let tabs = tabs_drawn(model, layout, &drawn, active_id.as_deref(), joined, chrome, &site, &theme, window, cx);
-    let plus_x = if layout.scrolls { layout.lane } else { layout.end } + METRICS.gap;
+    let tabs = if shift == 0.0 {
+        tabs
+    } else {
+        div().absolute().top_0().bottom_0().left(pt(shift)).w_full().child(tabs).into_any_element()
+    };
     let new_tab = model.clone();
     let plus = div().absolute().left(pt(plus_x)).top(pt(ROW_TOP)).h(pt(geometry::STRIP_TAB_HEIGHT)).flex().items_center().child(
         IconButton::new("strip-new-tab", "New tab", "plus").on_click(move |_, _, cx| {
             new_tab.update(cx, |model, cx| model.open_new_tab(cx));
         }),
     );
-    let lane = if layout.scrolls {
+    let lane = if settled.scrolls {
         // Tabs wider than the lane scroll sideways, as in Dia.
         div()
             .id("strip-lane")
             .absolute()
             .left(pt(-EAR))
             .top_0()
-            .w(pt(layout.lane + EAR))
+            .w(pt(settled.lane + EAR))
             .h(pt(geometry::STRIP + geometry::HAIRLINE))
             .overflow_x_scroll()
             .track_scroll(&lane_scroll)
             .child(
                 div()
                     .relative()
-                    .w(pt(layout.end + EAR * 2.0))
+                    .w(pt(settled.end + EAR * 2.0))
                     .h_full()
                     .child(drag_region("strip-lane-drag").absolute().inset_0())
-                    .child(div().absolute().left(pt(EAR)).top_0().bottom_0().w(pt(layout.end)).child(tabs)),
+                    .child(div().absolute().left(pt(EAR)).top_0().bottom_0().w(pt(settled.end)).child(tabs)),
             )
             .into_any_element()
     } else {
@@ -275,7 +308,7 @@ pub fn tab_strip(
                     model,
                     room,
                     // Crowded tabs scroll sideways under two fingers themselves, so then the swipe is theirs.
-                    has_spaces && !layout.scrolls && drag.is_none() && !floating,
+                    has_spaces && !settled.scrolls && drag.is_none(),
                     move |slide, _, _| {
                         div()
                             .absolute()
@@ -292,9 +325,7 @@ pub fn tab_strip(
                     cx,
                 )))
                 .children(
-                    (!floating)
-                        .then(|| crate::spaces::space_chip(model, chip, window, cx))
-                        .flatten()
+                    crate::spaces::space_chip(model, chip, window, cx)
                         .map(|chip| div().h(pt(geometry::STRIP)).flex().items_center().mx(pt(space::XS)).child(chip)),
                 )
                 .child(div().flex().items_center().child(crate::footer::downloads_button(model, window, cx))),
@@ -314,6 +345,39 @@ struct Drawn<'a> {
     floating: bool,
     /// Across the strip, the tabs drawn: the rest are scrolled far out of view.
     shown: (f32, f32),
+    /// Where the tabs are going while they glide.
+    settled: &'a StripLayout,
+    glide: Option<&'a Glide>,
+}
+
+/// A tab that has just closed, shrinking away where it was: only what it
+/// looked like, with nothing to press.
+fn closing_tab(model: &Entity<WindowModel>, closing: &Closing, shows: f32, theme: &Theme, cx: &App) -> AnyElement {
+    let title = tab_title(&closing.tab, "New Tab");
+    let named = !closing.tab.pinned && closing.width >= geometry::STRIP_TAB_TITLE_MIN;
+    div()
+        .absolute()
+        .top(pt(ROW_TOP))
+        .h(pt(geometry::STRIP_TAB_HEIGHT))
+        .left(pt(closing.slot.x))
+        .w(pt(closing.slot.width))
+        .overflow_hidden()
+        .opacity(shows)
+        .child(
+            div()
+                .w(pt(closing.width))
+                .h_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(pt(geometry::STRIP_LABEL_GAP))
+                .map(|row| if named { row.pl(pt(geometry::STRIP_LABEL_INSET)) } else { row.justify_center() })
+                .child(div().flex_none().size(pt(geometry::FAVICON)).child(crate::actions::tab_icon(model, &closing.tab, cx)))
+                .when(named, |row| {
+                    row.child(text(title, TextVariant::Body, Some(Role::TabText), theme).flex_1().min_w_0().whitespace_nowrap())
+                }),
+        )
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments, reason = "the strip's facts, each read once")]
@@ -355,6 +419,11 @@ fn tabs_drawn(
     for chip in &layout.chips {
         layer = layer.child(group_chip(model, chip, theme, window, cx));
     }
+    if let Some(glide) = drawn.glide {
+        for closing in &glide.closing {
+            layer = layer.child(closing_tab(model, closing, 1.0 - glide.progress, theme, cx));
+        }
+    }
     for item in layout.pinned.iter().chain(&layout.open).chain(drawn.lifted) {
         let split = item.tabs.len() > 1;
         let holds_active = item.holds(active_id);
@@ -380,7 +449,8 @@ fn tabs_drawn(
             if !active && dragging.is_none() && (slot.x + slot.width < drawn.shown.0 || slot.x > drawn.shown.1) {
                 continue;
             }
-            let on_joined = holds_active && !item.pinned;
+            // Only the joined tab has the toolbar's colours behind it.
+            let on_joined = holds_active && !item.pinned && !drawn.floating;
             let look = if on_joined { site } else { theme };
             let marks = Marks {
                 key: &item.key,
@@ -390,6 +460,8 @@ fn tabs_drawn(
                 reordering: drawn.drag.is_some_and(StripDrag::following),
                 lifted: dragging.is_some_and(|d| d.out && d.tab_id == tab.id),
                 pill: drawn.floating && active,
+                settled: drawn.settled.slots.get(&tab.id).map_or(slot.width, |slot| slot.width),
+                opening: drawn.glide.filter(|glide| glide.opening.contains(&tab.id)).map(|glide| glide.progress),
             };
             layer = layer.child(strip_tab(model, tab, slot, active, &marks, look, window, cx));
         }
@@ -411,8 +483,10 @@ fn joined_shape(slot: Slot, fill: gpui::Hsla, theme: &Theme) -> AnyElement {
             let k = 0.552_284_8_f32;
             let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
             let rim = geometry::STRIP_TAB_RIM_WIDTH;
-            let (r, e) = (radius::TAB, EAR);
             let (l, rr, t, b) = (ox + rim, ox + f32::from(bounds.size.width) - rim, oy + rim, oy + f32::from(bounds.size.height));
+            // A tab that is only just opening has no room for whole corners.
+            let r = radius::TAB.min((rr - l).max(0.0) / 2.0);
+            let e = EAR;
             let p = |x: f32, y: f32| point(pt(x), pt(y));
             let mut shape = PathBuilder::fill();
             shape.move_to(p(l - e, b));
@@ -532,6 +606,10 @@ struct Marks<'a> {
     lifted: bool,
     /// The active tab drawn as a white pill, when there is no toolbar for it to join.
     pill: bool,
+    /// How wide it will be once the tabs have stopped gliding: what it has room to show.
+    settled: f32,
+    /// How much of a tab that has just opened shows.
+    opening: Option<f32>,
 }
 
 /// A narrow tab with both sound and close actions can have less than a
@@ -564,16 +642,21 @@ fn strip_tab(
     // the content, hit area, dock and joined outline on every frame.
     let snap = reduce || dragging || !marks.reordering;
     let x = use_spring((id.clone(), "x"), spring::slide(), f64::from(slot.x), snap, window, cx) as f32;
-    let width = slot.width;
     let there = use_presence((id.clone(), "there"), !marks.lifted, presence::FADE, reduce, window, cx).unwrap_or(0.0);
+    let there = there * f64::from(marks.opening.unwrap_or(1.0));
+    // A new tab is uncovered as it grows, its content already in place.
+    let width = if marks.opening.is_some() { marks.settled } else { slot.width };
     let title = tab_title(tab, "New Tab");
-    let icon_only = pinned || (!active && slot.width < geometry::STRIP_TAB_TITLE_MIN);
-    let close_on =
-        !pinned && !dragging && !marks.lifted && (active || slot.width >= geometry::STRIP_TAB_CLOSE_MIN) && (hovered || active);
+    let icon_only = pinned || (!active && marks.settled < geometry::STRIP_TAB_TITLE_MIN);
+    let close_on = !pinned
+        && !dragging
+        && !marks.lifted
+        && (active || marks.settled >= geometry::STRIP_TAB_CLOSE_MIN)
+        && (hovered || active);
     let muted = tab.muted == Some(true);
     let show_sound = !pinned && if muted { hovered } else { tab.audible };
     let trailing = geometry::STRIP_CLOSE_INSET + (usize::from(show_sound) + usize::from(close_on)) as f32 * geometry::ICON_BUTTON;
-    let show_title = !icon_only && title_fits(width, trailing);
+    let show_title = !icon_only && title_fits(marks.settled, trailing);
     let favicon = crate::actions::tab_icon(model, tab, cx);
     let dip = if dragging || marks.lifted { 1.0 } else { interaction.scale(press_scale::FAVICON, window, cx) };
     let face = |inset: f32| {
@@ -751,5 +834,16 @@ fn strip_tab(
         .top(pt(ROW_TOP))
         .w(pt(width))
         .h(pt(geometry::STRIP_TAB_HEIGHT));
+    if marks.opening.is_some() {
+        return div()
+            .absolute()
+            .left(pt(x))
+            .top(pt(ROW_TOP))
+            .w(pt(slot.width))
+            .h(pt(geometry::STRIP_TAB_HEIGHT))
+            .overflow_hidden()
+            .child(placed.left_0().top_0())
+            .into_any_element();
+    }
     if dragging { gpui::deferred(placed).with_priority(1).into_any_element() } else { placed.into_any_element() }
 }

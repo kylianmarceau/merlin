@@ -33,19 +33,44 @@ pub struct WindowFacts {
     pub window_buttons_max_center: f64,
 }
 
+/// Where the traffic lights go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowButtons {
+    pub shown: bool,
+    /// Their middle, in points below the top of the content; `None` lets
+    /// AppKit place them.
+    pub center: Option<f64>,
+    /// How far they are moved across: they ride in and out with the sidebar.
+    pub shift: f64,
+    /// The page covers the window from here on, across and down. They are
+    /// drawn over all content, so each fades as the page would cover it.
+    pub covered: (f64, f64),
+}
+
+impl Default for WindowButtons {
+    fn default() -> Self {
+        Self { shown: true, center: None, shift: 0.0, covered: (f64::INFINITY, f64::INFINITY) }
+    }
+}
+
+/// How much shows of something `size` long that starts at `start`, with
+/// everything from `covered` on covered.
+fn uncovered(start: f64, size: f64, covered: f64) -> f64 {
+    ((covered - start) / size.max(1.0)).clamp(0.0, 1.0)
+}
+
 type Listener = Box<dyn Fn(WindowFacts)>;
 
 struct Placed {
     button: usize,
-    original: f64,
-    placed: f64,
+    original: NSPoint,
+    placed: NSPoint,
 }
 
 struct Watch {
     window: *mut AnyObject,
     listener: Listener,
-    shown: bool,
-    center: f64,
+    buttons: WindowButtons,
     title: Option<String>,
     last: Option<WindowFacts>,
     placed: HashMap<isize, Placed>,
@@ -142,7 +167,7 @@ pub struct WindowWatch {
 
 impl std::fmt::Debug for Watch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Watch").field("shown", &self.shown).field("center", &self.center).finish_non_exhaustive()
+        f.debug_struct("Watch").field("buttons", &self.buttons).finish_non_exhaustive()
     }
 }
 
@@ -161,8 +186,7 @@ impl WindowWatch {
         let watch = Rc::new(RefCell::new(Watch {
             window,
             listener: Box::new(listener),
-            shown: true,
-            center: 0.0,
+            buttons: WindowButtons::default(),
             title: None,
             last: None,
             placed: HashMap::new(),
@@ -194,19 +218,13 @@ impl WindowWatch {
         Self { observer }
     }
 
-    /// Shows or hides the traffic lights, and centres them `center` points
-    /// below the top of the content (0 lets AppKit place them). They never
-    /// hide in macOS full screen, where they live in the menu bar's
-    /// drop-down title bar.
-    pub fn set_buttons(&self, shown: bool, center: f64) {
+    /// Shows, hides and places the traffic lights. They never hide or move
+    /// in macOS full screen, where they live in the menu bar's drop-down
+    /// title bar.
+    pub fn set_buttons(&self, buttons: WindowButtons) {
         let Some(watch) = self.watch() else { return };
-        {
-            let mut state = watch.borrow_mut();
-            if state.shown == shown && state.center == center {
-                return;
-            }
-            state.shown = shown;
-            state.center = center;
+        if std::mem::replace(&mut watch.borrow_mut().buttons, buttons) == buttons {
+            return;
         }
         apply_buttons(&watch, false);
     }
@@ -262,6 +280,27 @@ impl Drop for WindowWatch {
                 let () = msg_send![window, release];
             }
         }
+    }
+}
+
+/// Where the pointer is, in points from the top left of `window`'s content,
+/// whether or not it is over the window.
+pub fn pointer(window: HostWindow) -> (f64, f64) {
+    let window = window.as_non_null().as_ptr().cast::<AnyObject>();
+    // SAFETY: A live NSWindow, asked on the main thread; the class method
+    // reads the pointer's place on the screen.
+    unsafe {
+        let screen: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+        let at: NSPoint = msg_send![window, convertPointFromScreen: screen];
+        let content: *mut AnyObject = msg_send![window, contentView];
+        let height = if content.is_null() {
+            let frame: NSRect = msg_send![window, frame];
+            frame.size.height
+        } else {
+            let frame: NSRect = msg_send![content, frame];
+            frame.size.height
+        };
+        (at.x, height - at.y)
     }
 }
 
@@ -347,7 +386,8 @@ fn apply_buttons(watch: &Rc<RefCell<Watch>>, restore: bool) {
         }
         let style: usize = msg_send![window, styleMask];
         let full_screen = style & FULL_SCREEN != 0;
-        let hide = !state.shown && !full_screen;
+        let wanted = state.buttons;
+        let hide = !wanted.shown && !full_screen;
         for kind in BUTTONS {
             let button: *mut AnyObject = msg_send![window, standardWindowButton: kind];
             if button.is_null() {
@@ -364,16 +404,23 @@ fn apply_buttons(watch: &Rc<RefCell<Watch>>, restore: bool) {
             let frame: NSRect = msg_send![button, frame];
             let current = frame.origin;
             let original = match state.placed.get(&kind) {
-                Some(placed) if placed.button == button as usize && placed.placed == current.y => placed.original,
-                _ => current.y,
+                Some(placed) if placed.button == button as usize && placed.placed == current => placed.original,
+                _ => current,
             };
-            if full_screen || restore || hide || state.center <= 0.0 {
+            let set_alpha = |alpha: f64| {
+                let now: f64 = msg_send![button, alphaValue];
+                if now != alpha {
+                    let () = msg_send![button, setAlphaValue: alpha];
+                }
+            };
+            let Some(middle) = wanted.center.filter(|_| !(full_screen || restore || hide)) else {
                 state.placed.remove(&kind);
-                if original != current.y {
-                    let () = msg_send![button, setFrameOrigin: NSPoint::new(current.x, original)];
+                set_alpha(1.0);
+                if original != current {
+                    let () = msg_send![button, setFrameOrigin: original];
                 }
                 continue;
-            }
+            };
             if let Some(observer) = observer
                 && state.watched_buttons.get(&kind) != Some(&(button as usize))
             {
@@ -383,13 +430,31 @@ fn apply_buttons(watch: &Rc<RefCell<Watch>>, restore: bool) {
             }
             let bounds: NSRect = msg_send![content, bounds];
             let flipped: bool = msg_send![content, isFlipped];
-            let y = if flipped { bounds.origin.y + state.center } else { bounds.origin.y + bounds.size.height - state.center };
+            let y = if flipped { bounds.origin.y + middle } else { bounds.origin.y + bounds.size.height - middle };
             let center: NSPoint = msg_send![parent, convertPoint: NSPoint::new(0.0, y), fromView: content];
-            let origin = center.y - frame.size.height / 2.0;
+            let origin = NSPoint::new(original.x + wanted.shift, center.y - frame.size.height / 2.0);
             state.placed.insert(kind, Placed { button: button as usize, original, placed: origin });
-            if current.y != origin {
-                let () = msg_send![button, setFrameOrigin: NSPoint::new(current.x, origin)];
+            if current != origin {
+                let () = msg_send![button, setFrameOrigin: origin];
             }
+            let left: NSPoint = msg_send![parent, convertPoint: origin, toView: content];
+            let across = uncovered(left.x - bounds.origin.x, frame.size.width, wanted.covered.0);
+            let down = uncovered(middle - frame.size.height / 2.0, frame.size.height, wanted.covered.1);
+            set_alpha(across.min(down));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_button_fades_as_the_page_covers_it() {
+        assert_eq!(uncovered(20.0, 14.0, f64::INFINITY), 1.0);
+        assert_eq!(uncovered(20.0, 14.0, 34.0), 1.0);
+        assert_eq!(uncovered(20.0, 14.0, 27.0), 0.5);
+        assert_eq!(uncovered(20.0, 14.0, 20.0), 0.0);
+        assert_eq!(uncovered(20.0, 14.0, 8.0), 0.0);
     }
 }

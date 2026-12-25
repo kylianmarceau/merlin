@@ -11,7 +11,7 @@ use merlin_state::store::{AnchorName, Panel, PopoverName};
 use merlin_theme::Role;
 use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{geometry, space};
-use merlin_ui::button::{IconButton, frame_probe};
+use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, frame_probe};
 use merlin_ui::feedback::{BadgeTone, ProgressRing, badge};
 use merlin_ui::motion::use_nudge;
 use merlin_ui::popover::Frame;
@@ -19,7 +19,7 @@ use merlin_ui::press::Interaction;
 use merlin_ui::rule::Divider;
 use merlin_ui::sidebar::{download_mark, hover_dip};
 use merlin_ui::style::{Radius, Tokens, color, pt, theme};
-use merlin_ui::tooltip::{TooltipSpec, with_tooltip};
+use merlin_ui::tooltip::{TooltipSpec, forget_tooltip, with_tooltip};
 
 use crate::model::WindowModel;
 
@@ -142,22 +142,41 @@ fn extensions_button(model: &Entity<WindowModel>, cx: &App) -> AnyElement {
 /// What the sidebar's header leaves for its bottom row: Extensions when the
 /// toolbar has none, and Downloads and More in a sidebar too narrow for
 /// them. Private windows, without More, keep the command menu, Library and
-/// Settings here. `None` when the header holds everything.
+/// Settings here. A sidebar out of the window's edge has the way to keep it
+/// open here, as strong as `keep`. `None` when there is nothing to hold.
 pub fn sidebar_footer(
     model: &Entity<WindowModel>,
     in_header: usize,
     show_extensions: bool,
+    keep: f32,
+    width: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let state = model.read(cx);
     let spaces = state.state().active_space.is_some();
     let modal = state.snapshot().is_none_or(|s| s.modal.modal_browsing != Some(false));
+    if keep <= 0.0 {
+        forget_tooltip(KEEP_TIP, window, cx);
+        forget_tooltip((ElementId::from("peek-keep-open"), "tip"), window, cx);
+    }
     let downloads = in_header < 1;
     let more = spaces && in_header < 2;
     if spaces && !downloads && !more && !show_extensions {
-        return None;
+        // The row is only for this, and folds away with it.
+        return (keep > 0.0).then(|| {
+            div()
+                .mx(pt(space::XS - geometry::HAIRLINE))
+                .h(pt(geometry::CONTROL * keep))
+                .overflow_hidden()
+                .child(div().h(pt(geometry::CONTROL)).flex().items_center().child(keep_open(model, true, keep, window, cx)))
+                .into_any_element()
+        });
     }
+    // The others keep their places as this one comes and goes.
+    let others = usize::from(downloads) + usize::from(show_extensions) + if spaces { usize::from(more) } else { 3 };
+    let room = width - others as f32 * (geometry::CONTROL + space::SM);
+    let keep = (keep > 0.0).then(|| keep_open(model, room >= geometry::KEEP_OPEN, keep, window, cx));
     let gap = if spaces { space::XS + geometry::HAIRLINE } else { space::HAIR };
     let trailing = div()
         .flex()
@@ -180,11 +199,38 @@ pub fn sidebar_footer(
                     .flex_row()
                     .items_center()
                     .when(downloads, |row| row.child(downloads_button(model, window, cx)))
+                    .children(keep)
                     .child(div().flex_1())
                     .child(trailing),
             )
             .into_any_element(),
     )
+}
+
+const KEEP_TIP: &str = "peek-keep-tip";
+
+/// Keeps a sidebar that is only out for a moment, with its name where
+/// there is room.
+fn keep_open(model: &Entity<WindowModel>, named: bool, strength: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+    let press = model.clone();
+    let keep = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+        press.update(cx, |model, cx| {
+            model.command("sidebar", cx);
+        });
+    };
+    // Kept, the button goes from under the pointer.
+    let tip = (strength >= 1.0).then(|| TooltipSpec::new("Keep sidebar open").keys(["⌘", "S"]));
+    let button = div().id("peek-keep").flex_none().opacity(strength);
+    if !named {
+        let icon = IconButton::new("peek-keep-open", "Keep sidebar open", "sidebar.left").tip(tip).on_click(keep);
+        return button.child(icon).into_any_element();
+    }
+    let label = Button::new("peek-keep-open", "Keep open")
+        .size(ButtonSize::Small)
+        .variant(ButtonVariant::Ghost)
+        .icon("sidebar.left")
+        .on_click(keep);
+    with_tooltip(button.child(label), KEEP_TIP, tip, window, cx).into_any_element()
 }
 
 fn private_controls(row: gpui::Div, modal: bool, model: &Entity<WindowModel>) -> gpui::Div {

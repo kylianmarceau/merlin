@@ -30,8 +30,12 @@ pub struct WindowModel {
     /// When tabs' hover cards open and close.
     pub(crate) cards: crate::hover_card::CardGate,
     pub(crate) card_timer: Option<gpui::Task<()>>,
-    /// The peeking tabs sliding away a moment after the pointer left them.
+    /// The window itself, to ask where the pointer is while it is outside.
+    pub(crate) host: Option<merlin_macos::root::HostWindow>,
+    /// Watches for the peeking tabs to be left alone.
     pub(crate) peek_close: Option<gpui::Task<()>>,
+    /// The sidebar's edge is being dragged.
+    pub(crate) resizing_sidebar: bool,
     /// The sidebar and bar share the read for each bookmark model revision.
     pub(crate) bar_bookmarks: Option<Rc<[merlin_protocol::BookmarkItem]>>,
     pub(crate) bar_marks: Option<crate::sidebar_bookmarks::BookmarkVersion>,
@@ -82,7 +86,9 @@ impl WindowModel {
                 finishing_timer: None,
                 cards: crate::hover_card::card_gate(),
                 card_timer: None,
+                host: None,
                 peek_close: None,
+                resizing_sidebar: false,
                 bar_bookmarks: None,
                 bar_marks: None,
                 media_player: Default::default(),

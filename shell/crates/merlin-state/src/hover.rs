@@ -51,6 +51,11 @@ impl<O: Clone + PartialEq, P: Clone> HoverGate<O, P> {
         self.shown.as_ref()
     }
 
+    /// Whether a pop-up shows and the pointer is on the pop-up itself.
+    pub fn held(&self) -> bool {
+        self.shown.is_some() && self.on_popup
+    }
+
     fn shown_owner(&self) -> Option<&O> {
         self.shown.as_ref().map(|(owner, _)| owner)
     }
@@ -331,10 +336,13 @@ mod tests {
         lab.advance(500);
         lab.leave("tab");
         lab.advance(100);
+        assert!(!lab.gate.held());
         lab.gate.hold();
         lab.advance(1000);
         assert_eq!(lab.owner(), Some("tab"));
+        assert!(lab.gate.held());
         lab.gate.release(lab.now);
+        assert!(!lab.gate.held());
         lab.advance(199);
         assert_eq!(lab.owner(), Some("tab"));
         lab.advance(1);

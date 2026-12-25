@@ -6,7 +6,7 @@
 //! and read the choice with [`take_choice`] on a later turn, after AppKit
 //! has sent the chosen item's action.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, NSObject, Sel};
@@ -30,6 +30,7 @@ impl MenuItem {
 
 thread_local! {
     static CHOSEN: RefCell<Option<String>> = const { RefCell::new(None) };
+    static OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
 extern "C" fn choose(_: &AnyObject, _: Sel, item: *mut AnyObject) {
@@ -154,13 +155,20 @@ pub fn pop_up(items: &[MenuItem]) {
     // screen coordinates, as `inView: nil` takes.
     unsafe {
         let location: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+        OPEN.set(true);
         let _: Bool = msg_send![
             &*menu,
             popUpMenuPositioningItem: std::ptr::null::<AnyObject>(),
             atLocation: location,
             inView: std::ptr::null::<AnyObject>()
         ];
+        OPEN.set(false);
     }
+}
+
+/// Whether a menu [`pop_up`] showed is still open.
+pub fn is_open() -> bool {
+    OPEN.get()
 }
 
 /// The id of the item chosen from the last menu, once.

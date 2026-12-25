@@ -9,13 +9,12 @@ use gpui::{
 use merlin_state::store::{AnchorName, PopoverName};
 use merlin_theme::chrome::SiteChrome;
 use merlin_theme::motion::{GLYPH_AWAY, GLYPH_TURN, NUDGE_REACH, duration, spring};
-use merlin_theme::tokens::{geometry, radius};
 use merlin_ui::button::{Becoming, IconButton, IconButtonSize};
 use merlin_ui::gesture::drag_region;
 use merlin_ui::glyph::use_swap;
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::{use_kick, use_since};
-use merlin_ui::style::{Space, ThemeScope, Tokens, color, pt, theme};
+use merlin_ui::style::{Space, ThemeScope, Tokens, pt, theme};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::actions::Direction;
@@ -36,17 +35,18 @@ pub fn shortcut(model: &WindowModel, tip: &str, keys: &[&str], normal: Option<&s
 
 pub struct ToolbarLayout {
     pub height: f32,
-    pub framed: bool,
     pub compact: bool,
-    /// The address is in the sidebar: only the navigation buttons show.
-    pub navigation_only: bool,
+    /// How strongly the address and Extensions show, 0 to 1. With the
+    /// address in the sidebar they aren't here at all.
+    pub trailing: f32,
 }
 
+/// The toolbar's controls; the card they are on paints its colour.
 pub fn toolbar(
     model: &Entity<WindowModel>,
     layout: ToolbarLayout,
     chrome: &SiteChrome,
-    address: AnyElement,
+    address: Option<AnyElement>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -75,7 +75,6 @@ pub fn toolbar(
     .tip(Some(toggle_tip))
     .size(size)
     .on_click(on(model, |model, cx| {
-        model.end_peek(cx);
         model.command("sidebar", cx);
     }));
 
@@ -87,20 +86,21 @@ pub fn toolbar(
         .items_center()
         .gap_t(Space::Hair)
         .pad_x(Space::Sm)
-        .rounded_t(pt(if layout.framed { radius::WINDOW - geometry::HAIRLINE } else { 0. }))
-        .bg(color(chrome.bar))
         .child(drag_region("toolbar-drag").absolute().inset_0())
         .child(toggle)
         .children(navigation_buttons(model, size, window, cx));
-    if !layout.navigation_only {
-        row = row.child(div().flex_1().min_w_0().flex().flex_row().margin_x(Space::Sm).child(address)).child(
-            IconButton::new("toolbar-extensions", "Extensions", "shippingbox")
-                .tip(Some(TooltipSpec::new("Extensions")))
-                .disabled(tab.is_none())
-                .size(size)
-                .selected(extensions_selected)
-                .on_frame(crate::footer::anchor(model, AnchorName::Extensions))
-                .on_click(on(model, |model, cx| model.toggle_popover(PopoverName::Extensions, cx))),
+    if layout.trailing > 0.0 {
+        let field = div().flex_1().min_w_0().flex().flex_row().margin_x(Space::Sm).children(address);
+        row = row.child(field.opacity(layout.trailing)).child(
+            div().opacity(layout.trailing).child(
+                IconButton::new("toolbar-extensions", "Extensions", "shippingbox")
+                    .tip(Some(TooltipSpec::new("Extensions")))
+                    .disabled(tab.is_none())
+                    .size(size)
+                    .selected(extensions_selected)
+                    .on_frame(crate::footer::anchor(model, AnchorName::Extensions))
+                    .on_click(on(model, |model, cx| model.toggle_popover(PopoverName::Extensions, cx))),
+            ),
         );
     }
     ThemeScope::new(scoped, row).into_any_element()

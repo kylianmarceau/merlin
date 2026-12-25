@@ -59,6 +59,14 @@ class TabStripPointerTest(MerlinTestCase):
         # The overflow case starts many background renderers at once.
         self.wait(lambda: [t["title"] for t in self.browser.tabs()[1:]] == list(names),
                   "the tabs to load", timeout=max(10, len(names)))
+        # A new tab glides open and the ones after it move along.
+        places: list[str] = []
+
+        def still() -> bool:
+            places.append(self.pointer(f"find {names[-1]}"))
+            return len(places) > 2 and places[-1] != "none" and len(set(places[-3:])) == 1
+
+        self.wait(still, "the tabs to stop moving")
         return list(names)
 
     def setUp(self) -> None:

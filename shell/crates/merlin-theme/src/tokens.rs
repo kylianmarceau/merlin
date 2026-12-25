@@ -201,12 +201,14 @@ pub mod geometry {
     pub const PLAYER_CONTROLS: f32 = 36.0;
     /// The link a preview grows out of, about where it was clicked.
     pub const PEEK_LINK: (f32, f32) = (120.0, 20.0);
-    pub const STRIP_PEEK_TOP: f32 = 4.0;
     pub const TOOLTIP: f32 = 280.0;
     pub const HOVER_CARD: f32 = 260.0;
     pub const EDGE_STRIP: f32 = 3.0;
     pub const EDGE_STRIP_WIDE: f32 = 8.0;
-    pub const PEEK_SLACK: f32 = 40.0;
+    /// How far the tabs out of the window's edge shade the page.
+    pub const TABS_SHADE: f32 = 18.0;
+    /// The room Keep Open needs to show its name.
+    pub const KEEP_OPEN: f32 = 104.0;
     pub const RESIZE_HANDLE: f32 = 6.0;
     pub const ENGINE_BADGE: f32 = 11.0;
     pub const TITLE_RUN: f32 = 640.0;
@@ -273,6 +275,9 @@ pub mod opacity {
     pub const DIM: f32 = 0.6;
     pub const GROUP_WASH: f32 = 0.16;
     pub const SLEEPING: f32 = 0.5;
+    /// The tabs out of the window's edge shading the page.
+    pub const TABS_SHADE: f32 = 0.22;
+    pub const TABS_SHADE_DARK: f32 = 0.55;
 }
 pub mod radius {
     pub const NONE: f32 = 0.0;

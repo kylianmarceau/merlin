@@ -161,6 +161,8 @@ static void AnswerVisiblePrompt(void) {
 //   hover LABEL MS the pointer rests on that control's middle for MS ms, then
 //                  leaves the window
 //   move X Y       (GPUI) the pointer rests at that point; at -1 -1 it leaves
+//   leave X Y      (GPUI) the pointer carried out of the window to that point
+//                  beside it, told as the view's tracking area tells it
 //   scroll X Y DY [DX [PHASE]] (GPUI) a trackpad's scroll there; negative DY
 //                  is down, negative DX is right; PHASE (began, changed,
 //                  ended) makes it a step of a two-finger gesture
@@ -787,6 +789,13 @@ static void WatchPointer(NSString* path) {
       BOOL away = words[1].doubleValue < 0 && words[2].doubleValue < 0;
       MoveTestPointer(away ? NSMakePoint(-100000, -100000) : [window convertPointToScreen:point], away ? 0 : window.windowNumber);
       MoveGpuiPointer(root, window, away ? NSMakePoint(-100000, -100000) : point);
+    } else if (gpui && [verb isEqualToString:@"leave"]) {
+      NSPoint point = at();
+      MoveTestPointer([window convertPointToScreen:point], 0);
+      [root mouseExited:[NSEvent enterExitEventWithType:NSEventTypeMouseExited location:point modifierFlags:0
+                                              timestamp:NSProcessInfo.processInfo.systemUptime
+                                           windowNumber:window.windowNumber context:nil
+                                            eventNumber:0 trackingNumber:0 userData:NULL]];
     } else if (gpui && [verb isEqualToString:@"rightclick"]) {
       NSPoint point = at();
       MoveGpuiPointer(root, window, point);

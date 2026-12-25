@@ -317,8 +317,11 @@ pub fn download_flights(model: &Entity<WindowModel>, window: &mut Window, cx: &m
         let snapshot = model.snapshot()?;
         let state = model.state();
         let anchor = state.anchors.get(&AnchorName::Downloads).copied();
-        // The button is in the sidebar or the strip across the top, both hidden with the tabs.
-        let shown = !snapshot.modal.sidebar_hidden.unwrap_or(false) && !snapshot.fullscreen.unwrap_or(false) && anchor.is_some();
+        // The button is in the sidebar or the strip across the top, both
+        // hidden with the tabs unless they are out of the window's edge.
+        let shown = (!snapshot.modal.sidebar_hidden.unwrap_or(false) || state.peeking)
+            && !snapshot.fullscreen.unwrap_or(false)
+            && anchor.is_some();
         let ids: Vec<String> = snapshot.downloads.iter().map(|d| d.id.clone()).collect();
         let started: Vec<(String, String)> = snapshot
             .downloads

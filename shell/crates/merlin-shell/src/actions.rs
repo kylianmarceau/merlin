@@ -6,6 +6,7 @@
 
 use gpui::{Context, WeakEntity};
 use merlin_protocol::{Answer, Call};
+use merlin_state::edge_tabs::{self, Edge};
 use merlin_state::format::page_label;
 use merlin_state::store::{Panel, PopoverName};
 use merlin_ui::menu::{MenuItem, show_menu};
@@ -164,7 +165,7 @@ impl WindowModel {
 
     // The hidden tabs peeking in from the window's edge.
 
-    /// The pointer reached the edge, or came back to the peeking tabs.
+    /// The pointer is on the peeking tabs, or came back to them.
     pub fn peek(&mut self, cx: &mut Context<Self>) {
         self.peek_close = None;
         let hidden = self.snapshot().is_some_and(|s| s.modal.sidebar_hidden == Some(true) && s.fullscreen != Some(true));
@@ -173,28 +174,68 @@ impl WindowModel {
         }
     }
 
-    /// The pointer left the peeking tabs: they slide away shortly, unless
-    /// the address is being typed in.
+    /// The pointer reached the edge, or went just past it: the tabs come
+    /// out, and leave again if it goes on without them.
+    pub fn peek_from_edge(&mut self, cx: &mut Context<Self>) {
+        self.peek(cx);
+        self.unpeek(cx);
+    }
+
+    /// The pointer left the peeking tabs: they slide away shortly, once it
+    /// isn't near them either and nothing opened from them is in use.
     pub fn unpeek(&mut self, cx: &mut Context<Self>) {
         if self.peek_close.is_some() || !self.state().peeking {
             return;
         }
         self.peek_close = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(merlin_theme::motion::duration::PEEK_CLOSE).await;
-            let _ = this.update(cx, |model, cx| {
-                model.peek_close = None;
-                if model.state().omnibox.is_none() && model.state().peeking {
-                    model.update_state(cx, |state| state.peeking = false);
+            loop {
+                cx.background_executor().timer(merlin_theme::motion::duration::PEEK_CLOSE).await;
+                let left = this.update(cx, |model, cx| {
+                    if model.state().peeking && (model.peek_in_use() || model.pointer_near_peek(cx)) {
+                        return false;
+                    }
+                    model.peek_close = None;
+                    if model.state().peeking {
+                        // A tab's card leaves with its tab.
+                        model.close_hover_card(cx);
+                        model.update_state(cx, |state| state.peeking = false);
+                    }
+                    true
+                });
+                if left.unwrap_or(true) {
+                    return;
                 }
-            });
+            }
         }));
     }
 
-    pub fn end_peek(&mut self, cx: &mut Context<Self>) {
-        self.peek_close = None;
-        if self.state().peeking {
-            self.update_state(cx, |state| state.peeking = false);
-        }
+    /// Something opened from the peeking tabs, or a drag in them, isn't
+    /// finished: they stay for it wherever the pointer goes.
+    fn peek_in_use(&self) -> bool {
+        let state = self.state();
+        merlin_macos::menus::is_open()
+            || self.resizing_sidebar
+            || self.showing_popover().is_some()
+            || self.cards.held()
+            || state.omnibox.is_some()
+            || state.open_folder.is_some()
+            || state.group_dialog.is_some()
+            || state.tab_drag.is_some()
+            || self.strip_drags.drag.is_some()
+            || self.row_drags.lifted.is_some()
+            || self.tile_drags.moving.is_some()
+    }
+
+    fn pointer_near_peek(&self, cx: &gpui::App) -> bool {
+        let Some(host) = self.host else { return false };
+        let window = self.state().window_size;
+        let top = self.snapshot().is_some_and(|s| s.modal.tab_layout == Some(merlin_protocol::TabLayout::Top));
+        let (edge, size) = if top {
+            (Edge::Top, f64::from(merlin_theme::tokens::geometry::STRIP))
+        } else {
+            (Edge::Left, f64::from(crate::resize_edge::visible_width(window.0 as f32, crate::prefs::sidebar_width(cx))))
+        };
+        edge_tabs::holds(edge, merlin_macos::window_state::pointer(host), window, size)
     }
 
     // Panels and popovers.

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder,
+    AnyElement, App, Corners, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder,
 };
 use merlin_protocol::{SplitLayout, Tab, TabEngine};
 use merlin_state::format::is_start_url;
@@ -13,8 +13,8 @@ use merlin_state::geometry::Rect;
 use merlin_state::split_motion::{self, Inset};
 use merlin_state::store::AnchorName;
 use merlin_state::tab_drag::pane_rects;
-use merlin_theme::Role;
 use merlin_theme::tokens::geometry;
+use merlin_theme::{Role, Theme};
 use merlin_ui::button::{Button, ButtonVariant, frame_probe};
 use merlin_ui::feedback::empty_state;
 use merlin_ui::popover::Frame;
@@ -34,6 +34,32 @@ pub struct Side {
 pub struct Pages {
     pub sides: Vec<Side>,
     pub split: Option<SplitPlace>,
+}
+
+/// How the pages fit the card they are in: its rounded corners, and what
+/// the sidebar has taken off its near side.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CardFit {
+    /// How much of the pages' near side doesn't show.
+    pub clip: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+impl CardFit {
+    /// The corners a side has in the card, out of `split`'s layout and
+    /// number of sides: only the card's own corners are round.
+    pub fn corners(self, split: Option<(SplitLayout, usize)>, index: usize) -> Corners<f32> {
+        let (first, last) = (index == 0, split.is_none_or(|(_, sides)| index + 1 == sides));
+        let stacked = split.is_some_and(|(layout, _)| layout == SplitLayout::Stacked);
+        let round = |on: bool, corner: f32| if on { corner } else { 0.0 };
+        Corners {
+            top_left: round(first, self.top),
+            top_right: round(if stacked { first } else { last }, self.top),
+            bottom_right: round(last, self.bottom),
+            bottom_left: round(if stacked { last } else { first }, self.bottom),
+        }
+    }
 }
 
 /// How a split's two sides lie, and how far they have come.
@@ -64,6 +90,7 @@ fn placed(area: gpui::Div, layout: SplitLayout, side: &split_motion::Side) -> gp
 pub fn page_area(
     model: &Entity<WindowModel>,
     pages: Pages,
+    fit: CardFit,
     backing: Option<AnyElement>,
     over: Vec<AnyElement>,
     window: &mut Window,
@@ -109,9 +136,23 @@ pub fn page_area(
     let area = div().relative().flex_1().flex().flex_col();
     let mut over = Some(over);
     let mut shown = Vec::with_capacity(pages.sides.len());
+    let split = pages.split.as_ref().map(|split| (split.layout, pages.sides.len()));
     for (index, side) in pages.sides.into_iter().enumerate() {
         let over = if side.active { over.take() } else { None };
-        shown.push(pane(model, index, side, window, cx).children(over.into_iter().flatten()));
+        // A sheet of colour that fills the side where it shows.
+        let corners = fit.corners(split, index).map(|corner| pt(*corner));
+        let clip = if index == 0 || split.is_some_and(|(layout, _)| layout == SplitLayout::Stacked) { fit.clip } else { 0.0 };
+        let sheet = move |role: Role, theme: &Theme| {
+            let mut sheet = div().absolute().inset_0().left(pt(clip)).fill(role, theme);
+            sheet.style().corner_radii = gpui::CornersRefinement {
+                top_left: Some(corners.top_left.into()),
+                top_right: Some(corners.top_right.into()),
+                bottom_right: Some(corners.bottom_right.into()),
+                bottom_left: Some(corners.bottom_left.into()),
+            };
+            sheet
+        };
+        shown.push(pane(model, index, side, sheet, window, cx).children(over.into_iter().flatten()));
     }
     let area = match pages.split {
         Some(split) => {
@@ -132,15 +173,22 @@ pub fn page_area(
 /// with link hints over it. Until a search from the start page has drawn
 /// something, a sheet in the start page's colour covers it, so no white
 /// page flashes.
-fn pane(model: &Entity<WindowModel>, index: usize, side: Side, window: &mut Window, cx: &mut App) -> gpui::Stateful<gpui::Div> {
+fn pane(
+    model: &Entity<WindowModel>,
+    index: usize,
+    side: Side,
+    sheet: impl Fn(Role, &Theme) -> gpui::Div,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Stateful<gpui::Div> {
     let theme = theme(cx);
     let area = div().id(("page-side", index)).relative().flex_1().flex().flex_col();
     let Some(tab) = side.tab else {
         // Closed with its split, on its way out.
-        return area.fill(Role::ContentBackground, &theme);
+        return area.child(sheet(Role::ContentBackground, &theme));
     };
     if tab.crashed == Some(true) {
-        return area.child(crashed_page(model, &tab, window, cx));
+        return area.child(sheet(Role::WindowBackground, &theme)).child(crashed_page(model, &tab, window, cx));
     }
     // Chromium's page behind it, and its link hints, aren't shown.
     if tab.engine == Some(TabEngine::Webkit) {
@@ -157,7 +205,7 @@ fn pane(model: &Entity<WindowModel>, index: usize, side: Side, window: &mut Wind
         .children(side.page)
         .when(start, |area| {
             // The start page itself arrives with phase 3.4.
-            area.child(div().absolute().inset_0().fill(Role::StartBackground, &theme))
+            area.child(sheet(Role::StartBackground, &theme))
         })
         .when(!hints.is_empty(), |area| {
             area.child(div().absolute().inset_0().children(hints.into_iter().map(|hint| {
@@ -176,7 +224,6 @@ fn pane(model: &Entity<WindowModel>, index: usize, side: Side, window: &mut Wind
 
 /// A page whose renderer has gone: say so and offer to load it again.
 fn crashed_page(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let theme = theme(cx);
     let detail = if tab.title.is_empty() {
         "Reload to open it again.".to_owned()
     } else {
@@ -195,7 +242,6 @@ fn crashed_page(model: &Entity<WindowModel>, tab: &Arc<Tab>, window: &mut Window
         .flex()
         .items_center()
         .justify_center()
-        .fill(Role::WindowBackground, &theme)
         .child(empty_state(
             "exclamationmark.triangle",
             "This page stopped working",
