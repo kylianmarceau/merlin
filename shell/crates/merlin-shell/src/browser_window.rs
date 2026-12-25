@@ -29,10 +29,11 @@ use merlin_theme::tokens::{geometry, opacity, radius};
 use merlin_ui::button::IconButton;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
 use merlin_ui::motion::{use_eased, use_presence, use_shown, use_tween};
-use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
+use merlin_ui::style::{CurrentTheme, Radius, Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::surface::{Elevation, Level, Panel, layer};
 
 use crate::model::WindowModel;
+use crate::nudges::Nudged;
 use crate::page_area::{CardFit, page_area};
 use crate::status_line::status_line;
 use crate::toolbar::{ToolbarLayout, toolbar};
@@ -366,6 +367,17 @@ impl BrowserWindow {
             }
             return previewing;
         }
+        let seen = match key {
+            Shortcut::Back => Some(Nudged::Back),
+            Shortcut::Forward => Some(Nudged::Forward),
+            Shortcut::Reload => Some(Nudged::Reload),
+            _ => None,
+        };
+        if let Some(button) = seen {
+            // Chromium or the page acts on it.
+            self.model.update(cx, |model, _| model.nudge_awaited(button));
+            return false;
+        }
         let model = self.model.read(cx);
         let Some(snapshot) = model.snapshot() else { return false };
         if self.onboarding.is_some() || self.failure.is_some() || snapshot.kind == Some(merlin_protocol::WindowKind::Popup) {
@@ -402,8 +414,10 @@ impl BrowserWindow {
             Shortcut::NewTab => {
                 model.tab_cycle_cancel(cx);
                 model.dismiss_for_tab_change(cx);
+                model.nudge(Nudged::NewTab, cx);
                 model.open_new_tab(cx);
             }
+            Shortcut::Back | Shortcut::Forward | Shortcut::Reload => {}
             Shortcut::ToggleTabs => {
                 model.command("sidebar", cx);
             }
@@ -1335,23 +1349,43 @@ impl BrowserWindow {
         if self.model.read(cx).snapshot().is_some_and(|s| s.kind == Some(merlin_protocol::WindowKind::Popup)) {
             return self.popup_window(window, cx);
         }
+        // Much of the window reads the theme as it is put together, before
+        // it is drawn inside the scope, so the space's holds for that too.
+        let Some(scoped) = self.space_look(cx) else { return self.whole_window(window, cx) };
+        let outer = theme(cx);
+        cx.set_global(CurrentTheme(Arc::new(scoped.clone())));
+        let content = self.whole_window(window, cx);
+        cx.set_global(CurrentTheme(outer));
+        merlin_ui::style::ThemeScope::new(scoped, content).into_any_element()
+    }
+
+    /// The theme this window draws with when its space's colour changes it:
+    /// its glass takes the colour, and its highlights the accent beside it.
+    fn space_look(&self, cx: &App) -> Option<merlin_theme::Theme> {
         let base = theme(cx);
         let prefs = crate::prefs::get(cx);
+        let active = self.model.read(cx).state().active_space.clone();
+        let space = merlin_state::workspace_theme::space_theme(&prefs.spaces, active.as_deref(), prefs.workspace_theme.as_ref())?;
+        let glass = merlin_theme::chrome::GlassLook {
+            workspace_color: space.stops.first().and_then(|stop| merlin_theme::color::Rgba::parse(stop)),
+            ..base.glass.clone()
+        };
+        let accent = merlin_state::space_colour::worn(Some(space), base.accent).0.accent;
+        let scoped = base.with_accent(accent).with_glass(glass);
+        (scoped.accent != base.accent || scoped.glass != base.glass).then_some(scoped)
+    }
+
+    fn whole_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = theme(cx);
+        let prefs = crate::prefs::get(cx);
         let state = self.model.read(cx);
-        // Resolve the window's Space once. Some controls choose their glass
-        // here, before the rest of the window draws inside the theme scope.
         let workspace = merlin_state::workspace_theme::space_theme(
             &prefs.spaces,
             state.state().active_space.as_deref(),
             prefs.workspace_theme.as_ref(),
         );
         let colour = workspace.and_then(|space| space.stops.first()).map(String::as_str);
-        let scoped = colour
-            .and_then(merlin_theme::color::Rgba::parse)
-            .map(|colour| merlin_theme::chrome::GlassLook { workspace_color: Some(colour), ..base.glass.clone() })
-            .filter(|glass| *glass != base.glass)
-            .map(|glass| base.with_glass(glass));
-        let theme = scoped.as_ref().unwrap_or(&base);
+        let theme = &*theme;
         let snapshot = state.snapshot().cloned();
         // Unmeasured, it is the strip's middle, as in React.
         let window_buttons_max_center = match state.state().window_buttons_max_center as f32 {
@@ -1423,7 +1457,7 @@ impl BrowserWindow {
         if !top || !tabs.shown() {
             crate::strip_drag::hide_strip(&self.model, cx);
         }
-        let viewport_width = f32::from(viewport.width);
+        let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = crate::resize_edge::visible_width(viewport_width, crate::prefs::sidebar_width(cx));
         // Where the tabs and the page's card are: the card is `across` and
         // `down` from the window's corner, and the tabs have taken `clip`
@@ -1453,6 +1487,7 @@ impl BrowserWindow {
         let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, theme, colour);
         let space = self.model.read(cx).state().active_space.clone();
         let colour_fade = crate::shell_tint::use_shell_fade(space.as_deref(), &chrome, workspace, window, cx);
+        let (chrome, rule) = merlin_ui::melt::use_melting(&chrome, theme, window, cx);
 
         // In the toolbar the field takes the site's colours, as the toolbar does.
         let field_theme = if side && !address_in_toolbar { theme.clone() } else { theme.with_roles(&chrome.roles) };
@@ -1499,11 +1534,7 @@ impl BrowserWindow {
         let away = use_tween("toolbar-away", away, duration::TOOLBAR_AWAY, curve::MOVE, theme.reduce_motion, window, cx) as f32;
         let toolbar_room = (toolbar_height + geometry::HAIRLINE) * (1.0 - away);
         let toolbar = (!fullscreen && away < 1.0).then(|| {
-            let rule = if chrome.seamless {
-                merlin_ui::style::color(chrome.bar)
-            } else {
-                merlin_ui::style::color(theme.colors.get(Role::ToolbarDivider))
-            };
+            let rule = merlin_ui::style::color(rule);
             div().border_b(pt(geometry::HAIRLINE)).border_color(rule).child(toolbar(
                 &self.model,
                 layout,
@@ -1522,6 +1553,8 @@ impl BrowserWindow {
         let pages = self.pages(fit, window, cx);
         let model = self.model.clone();
         let find = self.find.render(&model, window, cx);
+        let finding = model.read(cx).snapshot().is_some_and(|s| s.find.as_ref().is_some_and(|find| find.visible));
+        let zoom = crate::zoom_pill::zoom_pill(&model, finding, window, cx);
         let on_go: crate::address_field::OnEdit = {
             let me = cx.entity().downgrade();
             std::rc::Rc::new(move |_, cx| {
@@ -1552,7 +1585,7 @@ impl BrowserWindow {
                 .child(div().relative().flex_1().child(content))
                 .into_any_element()
         });
-        let over = [start, find, crate::swipe_arrow::swipe_arrow(&self.model, window, cx)]
+        let over = [start, zoom, find, crate::swipe_arrow::swipe_arrow(&self.model, window, cx)]
             .into_iter()
             .flatten()
             .map(IntoElement::into_any_element)
@@ -1765,10 +1798,7 @@ impl BrowserWindow {
             .children(switcher.map(|cards| layer(Level::Activity, cards)))
             .children(self.prompt.render(&self.model.clone(), window, cx))
             .children(crate::downloads::download_flights(&self.model, window, cx));
-        match scoped {
-            Some(theme) => merlin_ui::style::ThemeScope::new(theme, content).into_any_element(),
-            None => content.into_any_element(),
-        }
+        content.into_any_element()
     }
 }
 

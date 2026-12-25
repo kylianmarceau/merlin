@@ -117,9 +117,9 @@ class AppearanceTest(MerlinTestCase):
 
             self.wait(visible, f"{title} to scroll into view")
 
-        reveal("Space colour", "Ruby")
-        self.press("Ruby")
-        self.wait(lambda: self.browser.snapshot()["appearance"]["accent"] == "ruby", "the Ruby accent")
+        reveal("Space colour", "Red")
+        self.press("Red")
+        self.wait(lambda: self.browser.snapshot()["appearance"]["accent"] == "ruby", "the red accent")
         reveal("Tab position", "Top")
         self.assertTrue(self.shown("Address bar"))
         self.press("Space")

@@ -2,7 +2,7 @@
 //! An arrow points at the control; it is Liquid Glass or solid as Settings
 //! says. It grows out of its arrow, closes on Escape, on a press anywhere
 //! outside it (the page included) and when the window loses focus, and
-//! never dims or blocks the page.
+//! never dims or blocks the page. Closing, it folds back into its arrow.
 //!
 //! Where the bubble goes and its outline are adapted from Ardia's
 //! PopoverBubble. Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
@@ -17,6 +17,8 @@ use merlin_theme::tokens::{geometry, space};
 use smallvec::SmallVec;
 
 use crate::dismiss::{self, CloseReason, OnClose};
+use crate::highlight::{Highlight, Wash};
+use crate::leaving::Ghost;
 use crate::motion::use_presence;
 use crate::style::{Radius, ThemeScope, pt, theme};
 use crate::surface::{Arrow, Elevation, Panel, PopoverSurface};
@@ -182,9 +184,11 @@ pub struct Popover {
     on_close: OnClose,
     look: PopoverLook,
     instant: bool,
+    leaving: bool,
     toggled_by_anchor: bool,
     corner_radius: Option<f32>,
     scroll_list: Option<(gpui::ScrollHandle, Option<f32>)>,
+    highlight: Option<Highlight>,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -213,9 +217,11 @@ impl Popover {
             on_close: Rc::new(on_close),
             look: PopoverLook::Bubble,
             instant: false,
+            leaving: false,
             toggled_by_anchor: false,
             corner_radius: None,
             scroll_list: None,
+            highlight: None,
             children: SmallVec::new(),
         }
     }
@@ -260,6 +266,14 @@ impl Popover {
         self
     }
 
+    /// Its owner has let it go but still draws what it showed
+    /// ([`crate::leaving::use_held`]), so it folds back into its arrow,
+    /// and takes no more presses. Without it, closing removes it at once.
+    pub fn leaving(mut self, leaving: bool) -> Self {
+        self.leaving = leaving;
+        self
+    }
+
     pub fn corner_radius(mut self, radius: f32) -> Self {
         self.corner_radius = Some(radius);
         self
@@ -269,6 +283,12 @@ impl Popover {
     /// opening animation. The panel remains responsible for window limits.
     pub fn scroll_list(mut self, handle: gpui::ScrollHandle, max_height: Option<f32>) -> Self {
         self.scroll_list = Some((handle, max_height));
+        self
+    }
+
+    /// The highlight the scrolled list's [`crate::rows::MenuRow`]s share.
+    pub fn highlight(mut self, highlight: Highlight) -> Self {
+        self.highlight = Some(highlight);
         self
     }
 }
@@ -283,15 +303,17 @@ impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let showing = self.open && self.anchor.is_some();
-        // The owner drops the rows on close. Remove the surface in the
-        // same frame so an empty strip cannot flash under the anchor.
-        let reduce = theme.reduce_motion || self.instant || !showing;
+        // An owner that drops its rows on close has the surface removed in
+        // the same frame, so an empty strip cannot flash under the anchor.
+        let reduce = theme.reduce_motion || self.instant || !(showing || self.leaving);
         let progress = use_presence((self.id.clone(), "presence"), showing, self.kind, reduce, window, cx);
         let (Some(progress), Some(mut frame)) = (progress, self.anchor) else {
             return div().into_any_element();
         };
         let close = self.on_close;
-        dismiss::register((self.id.clone(), "dismiss"), !self.instant, close.clone(), window, cx);
+        if !self.leaving {
+            dismiss::register((self.id.clone(), "dismiss"), !self.instant, close.clone(), window, cx);
+        }
         let (bw, bh) = self.bounds;
         let w = self.width.min(bw - 2.0 * space::SM).max(0.0);
         let joined_glass = theme.glass.on && matches!(self.look, PopoverLook::Joined(..));
@@ -382,11 +404,18 @@ impl RenderOnce for Popover {
                             .child(surface)
                             .child(
                                 div()
-                                    .id(scroll_id)
-                                    .overflow_y_scroll()
-                                    .max_h(pt(height))
-                                    .when_some(self.scroll_list, |list, (handle, _)| list.track_scroll(&handle))
-                                    .children(children),
+                                    .relative()
+                                    .children(self.highlight.map(|highlight| {
+                                        highlight.wash(Wash::Fill, Role::SuggestionSelected, Radius::BubbleRow, &theme)
+                                    }))
+                                    .child(
+                                        div()
+                                            .id(scroll_id)
+                                            .overflow_y_scroll()
+                                            .max_h(pt(height))
+                                            .when_some(self.scroll_list, |list, (handle, _)| list.track_scroll(&handle))
+                                            .children(children),
+                                    ),
                             )
                             .into_any_element()
                     }
@@ -404,7 +433,8 @@ impl RenderOnce for Popover {
             body
         };
         let (opacity, shift, scale) = self.kind.style(progress, upward);
-        container
+        let leaving = self.leaving;
+        let popover = container
             .id(self.id)
             .role(AxRole::Group)
             .aria_label(self.label)
@@ -413,6 +443,9 @@ impl RenderOnce for Popover {
             .scale(scale as f32)
             .occlude()
             .on_mouse_down_out(move |event, window, cx| {
+                if leaving {
+                    return;
+                }
                 let button =
                     gpui::Bounds::new(gpui::point(pt(frame.x), pt(frame.y)), gpui::size(pt(frame.width), pt(frame.height)));
                 if !((self.toggled_by_anchor || joined_glass)
@@ -422,8 +455,8 @@ impl RenderOnce for Popover {
                     close(CloseReason::Press, window, cx);
                 }
             })
-            .child(body)
-            .into_any_element()
+            .child(body);
+        Ghost::new(leaving, popover).into_any_element()
     }
 }
 

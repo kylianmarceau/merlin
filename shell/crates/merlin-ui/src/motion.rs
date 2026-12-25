@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{App, ElementId, Window};
-use merlin_theme::motion::{Curve, Presence, Spring, SpringAnimation, curve, duration, spring, timed};
+use merlin_theme::motion::{BOUNCE_TO, Curve, Presence, Spring, SpringAnimation, curve, duration, spring, timed};
 
 /// React Native's first step after a spring starts: one 60 Hz frame.
 const FIRST_FRAME: Duration = Duration::from_micros(16_667);
@@ -653,6 +653,44 @@ pub fn use_since<K: Clone + PartialEq + 'static>(
         }
         since.map(|at| at.elapsed())
     })
+}
+
+/// A badge's bounce as its `count` grows: 1, a third larger, and back.
+pub fn use_bounce(id: impl Into<ElementId>, count: u32, reduce: bool, window: &mut Window, cx: &mut App) -> f64 {
+    let state = window.use_keyed_state(id, cx, |_, _| (count, None::<Instant>));
+    let since = state.update(cx, |(last, since), _| {
+        if count > *last {
+            *since = Some(Instant::now());
+        }
+        *last = count;
+        since.map(|at| at.elapsed())
+    });
+    let Some(since) = since.filter(|since| !reduce && *since < duration::BOUNCE) else { return 1.0 };
+    window.request_animation_frame();
+    let up = duration::BOUNCE.mul_f64(0.3);
+    let up = Segment { to: BOUNCE_TO, length: up, curve: Curve::CubicOut };
+    let back = Segment { to: 1.0, length: duration::BOUNCE.mul_f64(0.7), curve: Curve::CubicOut };
+    sequence(1.0, &[up, back], since).0
+}
+
+/// Turning from one page of an ordered set to another: how far the new one
+/// has arrived, 0 to 1, and which way it comes from, 1 from further on and
+/// -1 from further back.
+pub fn use_travel(id: impl Into<ElementId>, place: usize, reduce: bool, window: &mut Window, cx: &mut App) -> (f64, f64) {
+    let state = window.use_keyed_state(id, cx, |_, _| (place, 0.0, Tween::at(1.0)));
+    let (arrived, way, moving) = state.update(cx, |(last, way, tween), _| {
+        if *last != place {
+            *way = if place > *last { 1.0 } else { -1.0 };
+            *last = place;
+            *tween = Tween::at(0.0);
+            tween.aim(1.0, timed(duration::SLOW, reduce), curve::GLIDE);
+        }
+        (tween.tick(Instant::now()), *way, tween.moving())
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    (arrived, way)
 }
 
 /// Keep pending rows interactive only as long as their existing grace

@@ -1,5 +1,6 @@
 //! Control-Tab's cards, in the order chosen at the start of the gesture.
 //! Render the selection immediately, even while the previews are loading.
+//! One ring glides from card to card.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -15,6 +16,7 @@ use merlin_theme::tokens::{font, geometry, space};
 use merlin_theme::{Role, Theme};
 
 use crate::favicon::Favicon;
+use crate::highlight::{Highlight, Wash};
 use crate::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text};
 use crate::surface::{Elevation, Panel};
 
@@ -74,6 +76,7 @@ fn card_pixels(image: image::DynamicImage) -> image::RgbaImage {
 
 /// A press outside cancels. GPUI delivers Control-click as a right click
 /// on macOS, so both click paths work while the modifier is held.
+#[allow(clippy::too_many_arguments, reason = "what the switcher shows, and where")]
 pub fn overlay(
     state: &BrowserState,
     switcher: &TabSwitcher,
@@ -81,6 +84,7 @@ pub fn overlay(
     images: &HashMap<String, Option<Arc<RenderImage>>>,
     favicon: impl Fn(&Arc<merlin_protocol::Tab>) -> Favicon,
     choose: impl Fn(Option<usize>, &mut App) + Clone + 'static,
+    ring: &Highlight,
     theme: &Theme,
 ) -> AnyElement {
     let theme = &panel_theme(theme);
@@ -116,7 +120,6 @@ pub fn overlay(
                 _ => icon().large(true).into_any_element(),
             };
             let title = tab_title(tab, "New Tab");
-            let edge = if selected { Role::PaletteSelected } else { Role::FillTransparent };
             let hover = color(theme.colors.get(Role::FillHover));
             let select = click(Some(index));
             line = line.child(
@@ -130,10 +133,11 @@ pub fn overlay(
                     .flex()
                     .flex_col()
                     .gap_t(Space::Xs)
-                    .pad(Space::Xs)
                     .radius(Radius::Field)
-                    .border(pt(geometry::FOCUS_RING))
-                    .border_color(color(theme.colors.get(edge)))
+                    .relative()
+                    .children(selected.then(|| ring.mark()))
+                    // The ring's room.
+                    .p(pt(space::XS + geometry::FOCUS_RING))
                     .when(!selected, |card| card.hover(move |card| card.bg(hover)))
                     .on_click(select.clone())
                     .on_aux_click(select)
@@ -181,11 +185,16 @@ pub fn overlay(
                 // A synthetic click at the scrim's centre would hit a card.
                 .on_a11y_action(gpui::accesskit::Action::Click, move |_, _, cx| choose(None, cx)),
         )
-        .child(
-            div().id("tab-switcher").role(gpui::Role::Dialog).aria_label(label).occlude().child(
-                Panel::new().glass(GlassRole::Command).fill(Role::SurfacePalette).elevation(Elevation::Dialog).child(body),
+        .child(div().id("tab-switcher").role(gpui::Role::Dialog).aria_label(label).occlude().child(
+            Panel::new().glass(GlassRole::Command).fill(Role::SurfacePalette).elevation(Elevation::Dialog).child(
+                body.relative().child(ring.wash(
+                    Wash::Ring(geometry::FOCUS_RING as u8),
+                    Role::PaletteSelected,
+                    Radius::Field,
+                    theme,
+                )),
             ),
-        )
+        ))
         .into_any_element()
 }
 

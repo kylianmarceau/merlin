@@ -297,8 +297,17 @@ pub fn text(content: impl Into<SharedString>, variant: TextVariant, tone: Option
 /// How wide `content` is in `variant`, on one line.
 pub fn text_width(content: &SharedString, variant: TextVariant, window: &gpui::Window) -> f32 {
     let style = variant.style();
+    measured(content, style, FontWeight(style.weight), window)
+}
+
+/// [`text_width`] in a weight and size of its own.
+pub fn text_size_width(content: &SharedString, variant: TextVariant, weight: Weight, size: f32, window: &gpui::Window) -> f32 {
+    measured(content, TypeStyle { size, ..variant.style() }, FontWeight(weight.value()), window)
+}
+
+fn measured(content: &SharedString, style: TypeStyle, weight: FontWeight, window: &gpui::Window) -> f32 {
     let mut text = window.text_style();
-    text.font_weight = FontWeight(style.weight);
+    text.font_weight = weight;
     if let Some(family) = style.family {
         text.font_family = family.into();
     }

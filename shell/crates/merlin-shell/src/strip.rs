@@ -238,8 +238,9 @@ pub fn tab_strip(
         div().absolute().top_0().bottom_0().left(pt(shift)).w_full().child(tabs).into_any_element()
     };
     let new_tab = model.clone();
+    let spun = crate::toolbar::plus_nudge(model, "strip-new-tab", window, cx);
     let plus = div().absolute().left(pt(plus_x)).top(pt(ROW_TOP)).h(pt(geometry::STRIP_TAB_HEIGHT)).flex().items_center().child(
-        IconButton::new("strip-new-tab", "New tab", "plus").on_click(move |_, _, cx| {
+        IconButton::new("strip-new-tab", "New tab", "plus").turn(spun.turn).grow(spun.grow).on_click(move |_, _, cx| {
             new_tab.update(cx, |model, cx| model.open_new_tab(cx));
         }),
     );

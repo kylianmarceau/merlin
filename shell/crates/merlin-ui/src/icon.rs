@@ -116,6 +116,14 @@ fn symbol_image(name: &SharedString, request: &SymbolRequest<'_>, cx: &mut App) 
     image
 }
 
+/// A symbol's shape alone, to paint through in any colour: one picture for
+/// every colour it is ever drawn in, so a colour on its way somewhere
+/// doesn't fill the cache.
+fn symbol_mask(name: &SharedString, points: f32, weight: IconWeight, window: &Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let shape = Rgba::BLACK;
+    symbol_image(name, &SymbolRequest { name, points, weight, color: shape, scale: window.scale_factor() }, cx)
+}
+
 /// An SF Symbol tinted with a colour role, in a square of its size.
 pub fn icon(
     name: impl Into<SharedString>,
@@ -164,7 +172,7 @@ pub fn turned_icon(
 ) -> impl IntoElement {
     let name: SharedString = name.into();
     let (points, ink) = (size.points(), theme.colors.get(tone));
-    let image = symbol_image(&name, &SymbolRequest { name: &name, points, weight, color: ink, scale: window.scale_factor() }, cx);
+    let image = symbol_mask(&name, points, weight, window, cx);
     let side = pt(points);
     gpui::div().flex_none().size(side).rotate(gpui::percentage(turns.rem_euclid(1.0))).children(image.map(|image| {
         gpui::canvas(

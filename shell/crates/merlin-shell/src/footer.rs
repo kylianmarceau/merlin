@@ -11,7 +11,7 @@ use merlin_state::store::{AnchorName, Panel, PopoverName};
 use merlin_theme::Role;
 use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{geometry, space};
-use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, frame_probe};
+use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, frame_probe, warmed};
 use merlin_ui::feedback::{BadgeTone, ProgressRing, badge};
 use merlin_ui::motion::use_nudge;
 use merlin_ui::popover::Frame;
@@ -81,14 +81,14 @@ pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window,
                 &theme,
             )))
         });
+    let resting = !selected && !pressed;
+    let warm = warmed(&id, Role::FillTransparent, Role::FillHover, over && resting, &theme, window, cx);
     let fill = if selected {
-        Role::FillShellControl
+        color(theme.colors.get(Role::FillShellControl))
     } else if pressed {
-        Role::FillPressed
-    } else if over {
-        Role::FillHover
+        color(theme.colors.get(Role::FillPressed))
     } else {
-        Role::FillTransparent
+        warm
     };
     let button = div()
         .id(id.clone())
@@ -104,7 +104,7 @@ pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window,
         .flex_none()
         .size(pt(geometry::CONTROL))
         .radius(Radius::Control)
-        .fill(fill, &theme)
+        .bg(fill)
         .child(mark)
         .when(focused, |button| {
             button.child(

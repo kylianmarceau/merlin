@@ -8,6 +8,7 @@ use merlin_state::omnibox::{SearchOwner, current_suggestions, row_highlighted};
 use merlin_state::store::{AnchorName, Panel};
 use merlin_theme::motion::{curve, duration};
 use merlin_theme::tokens::{geometry, radius, space};
+use merlin_ui::highlight::use_highlight;
 use merlin_ui::motion::{use_deadline, use_tween};
 use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, place_popover};
 use merlin_ui::rows::{MenuRow, selection_scroll};
@@ -88,6 +89,7 @@ pub fn suggestions(
     let selected =
         dropdown.items.iter().enumerate().position(|(index, item)| row_highlighted(omnibox.as_ref(), index, item.default, stale));
     let scroll = selection_scroll("address-suggestion-scroll", selected, window, cx);
+    let highlight = use_highlight("address-suggestion-highlight", Some(&scroll), window, cx);
     let rows: Vec<AnyElement> = dropdown
         .items
         .iter()
@@ -103,6 +105,7 @@ pub fn suggestions(
                 .icon(icon(item.kind))
                 .disabled(stale)
                 .selected(selected == Some(index))
+                .highlight(&highlight)
                 .on_click(move |_, window, cx| {
                     if !pending {
                         opener(&index, window, cx);
@@ -124,6 +127,7 @@ pub fn suggestions(
     .corner_radius(if theme(cx).glass.on { radius::FIELD } else { radius::POPOVER })
     .width(dropdown.width)
     .scroll_list(scroll, (unfold < 1.0).then_some(natural * unfold as f32))
+    .highlight(highlight)
     .children(rows)
     .into_any_element()
 }

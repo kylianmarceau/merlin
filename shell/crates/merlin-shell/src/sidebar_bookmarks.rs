@@ -15,12 +15,14 @@ use merlin_state::bookmarks::{
 };
 use merlin_state::prefs::SimpleKey;
 use merlin_theme::Role;
+use merlin_theme::motion::{curve, duration};
 use merlin_theme::tokens::geometry;
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::favicon::PageIcon;
-use merlin_ui::icon::{IconSize, IconWeight, icon};
+use merlin_ui::fold::fold;
+use merlin_ui::icon::{IconSize, IconWeight, icon, turned_icon};
 use merlin_ui::menu::{MenuItem, context_menu, show_menu};
-use merlin_ui::motion::use_hover_fade;
+use merlin_ui::motion::{use_hover_fade, use_tween};
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::tooltip::TooltipSpec;
@@ -273,6 +275,9 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
     let folded = prefs.sidebar_bookmarks_folded;
     let more = items.len().saturating_sub(SIDEBAR_ROWS);
     let library = model.clone();
+    // It rolls up under its heading, whose arrow turns with it.
+    let turn = if folded { 0.0 } else { 0.25 };
+    let turn = use_tween("bookmarks-arrow", turn, duration::SLOW, curve::GLIDE, theme.reduce_motion, window, cx) as f32;
     let heading = div()
         .flex()
         .flex_row()
@@ -296,11 +301,12 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
                 .items_center()
                 .gap(pt(Space::Xs.value()))
                 .child(text("Bookmarks", TextVariant::Group, None, &theme))
-                .child(icon(
-                    if folded { "chevron.right" } else { "chevron.down" },
+                .child(turned_icon(
+                    "chevron.right",
                     Role::IconSecondary,
                     IconSize::Chevron,
                     IconWeight::Medium,
+                    turn,
                     &theme,
                     window,
                     cx,
@@ -318,7 +324,7 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
                 .on_click(move |_, _, cx| library.update(cx, |model, cx| model.open_panel(Panel::Bookmarks, cx))),
         );
     let reload = model.clone();
-    let rows = (!folded).then(|| {
+    let rows = fold("bookmarks-rows", !folded, theme.reduce_motion, window, cx, |window, cx| {
         let library = model.clone();
         div()
             .flex()
@@ -342,6 +348,7 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
                     .on_click(move |_, _, cx| library.update(cx, |model, cx| model.open_panel(Panel::Bookmarks, cx)));
                 interaction.wire(row, true).into_any_element()
             }))
+            .into_any_element()
     });
     Some(
         div()

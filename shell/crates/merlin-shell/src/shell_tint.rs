@@ -11,14 +11,14 @@ use gpui::{
     div, fill, linear_color_stop, linear_gradient, point, prelude::*, visual_effect,
 };
 use merlin_state::workspace_theme::{WorkspaceTheme, stretched_ramp};
-use merlin_theme::Role;
 use merlin_theme::chrome::{SiteChrome, texture_ink, workspace_paint};
 use merlin_theme::color::Rgba;
+use merlin_theme::{Role, Theme};
 use merlin_ui::shell_wash::{FadeState, Look, ShellFade, Wash};
 use merlin_ui::style::{color, pt, theme};
 
-/// The shell's colour fades from one space's to the next as the tabs slide,
-/// but follows a site's own at once, as the toolbar does.
+/// One colour melts into the next: another space's as the tabs slide, a new
+/// one chosen for this space, or a site's own.
 pub fn use_shell_fade(
     active_space: Option<&str>,
     chrome: &SiteChrome,
@@ -26,14 +26,49 @@ pub fn use_shell_fade(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<ShellFade> {
+    use_look_fade("shell-fade", active_space, Look::of(chrome, space), window, cx)
+}
+
+fn use_look_fade(id: &'static str, space: Option<&str>, look: Look, window: &mut Window, cx: &mut App) -> Option<ShellFade> {
     let reduce = theme(cx).reduce_motion;
-    let look = Look::of(chrome, space);
-    let state = window.use_keyed_state("shell-fade", cx, |_, _| FadeState::default());
-    let fade = state.update(cx, |state, _| state.step(active_space, look, reduce, Instant::now()));
+    let state = window.use_keyed_state(id, cx, |_, _| FadeState::default());
+    let fade = state.update(cx, |state, _| state.step(space, look, reduce, Instant::now()));
     if fade.is_some() {
         window.request_animation_frame();
     }
     fade
+}
+
+/// A space's colour as its window will wear it, filling its parent: for the
+/// little window Settings shows it in.
+pub fn colour_sample(id: &'static str, space: Option<&WorkspaceTheme>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let look = Look { space: space.cloned(), site: None };
+    let fade = use_look_fade(id, None, look.clone(), window, cx);
+    let theme = theme(cx);
+    let ink = theme.colors.tab_text;
+    let blending = VisualEffectBlending::BehindWindow;
+    let mut layers = div().absolute().inset_0();
+    if let Some(fade) = &fade {
+        layers = layers.child(painted(fade.from.clone(), &theme, blending, ink, true));
+    }
+    let shown = fade.map_or(1.0, |fade| fade.progress as f32);
+    layers.child(painted(look, &theme, blending, ink, true).opacity(shown)).into_any_element()
+}
+
+/// A look painted rather than composited: its base tint, then its gradient
+/// and texture. `solid` where nothing behind it may show through.
+fn painted(look: Look, theme: &Theme, blending: VisualEffectBlending, ink: Rgba, solid: bool) -> gpui::Div {
+    let [start, end] = look.ends(theme, blending).map(|end| if solid { end.with_alpha(1.0) } else { end });
+    let tint = if start == end {
+        gpui::solid_background(color(start))
+    } else {
+        linear_gradient(135.0, linear_color_stop(color(start), 0.0), linear_color_stop(color(end), 1.0))
+    };
+    div().absolute().inset_0().bg(tint).children(look.space.map(|space| {
+        canvas(|_, _, _| {}, move |bounds, (), window, _| paint_workspace(&space, start, ink, bounds, window))
+            .absolute()
+            .inset_0()
+    }))
 }
 
 /// The shell's colour layers; `inactive` runs 0 to 1 as the window leaves
@@ -67,19 +102,7 @@ pub fn shell_backdrop(
             .inset_0()
             .into_any_element();
     }
-    let painted = |look: Look| {
-        let [start, end] = look.ends(&theme, blending);
-        let tint = if start == end {
-            gpui::solid_background(color(start))
-        } else {
-            linear_gradient(135.0, linear_color_stop(color(start), 0.0), linear_color_stop(color(end), 1.0))
-        };
-        div().absolute().inset_0().bg(tint).children(look.space.map(|space| {
-            canvas(|_, _, _| {}, move |bounds, (), window, _| paint_workspace(&space, start, ink, bounds, window))
-                .absolute()
-                .inset_0()
-        }))
-    };
+    let painted = |look: Look| painted(look, &theme, blending, ink, false);
     let progress = fade.map_or(1.0, |fade| fade.progress as f32);
     // An opaque colour comes in over the last one; one the desktop shows
     // through would be twice as dense with both whole.

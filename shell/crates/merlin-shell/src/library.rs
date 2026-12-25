@@ -4,11 +4,13 @@
 //! renamed, deleted and filed in new folders; downloads list every file,
 //! not only the recent ones.
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable, ListAlignment, ListState, SharedString, Task, Window, div,
-    prelude::*,
+    AnyElement, App, AppContext as _, AsyncApp, Context, Entity, Focusable, ListAlignment, ListState, SharedString, Task, Window,
+    div, prelude::*,
 };
 use merlin_protocol::validate::Answer;
 use merlin_protocol::{BookmarkItem, BookmarkView, HistoryItem, Request};
@@ -18,12 +20,13 @@ use merlin_state::library::{
 };
 use merlin_state::store::Panel;
 use merlin_theme::Role;
-use merlin_theme::motion::duration;
+use merlin_theme::motion::{duration, presence};
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
 use merlin_ui::feedback::{NoticeTone, empty_state, notice, spinner};
 use merlin_ui::field::{Field, FieldEvent, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
+use merlin_ui::leaving::{ROW_LEAVES, departing, use_held};
 use merlin_ui::overlay::{Dialog, Sheet, SheetNav, SheetSection, dialog_theme};
 use merlin_ui::press::Interaction;
 use merlin_ui::rows::{ListRow, RowAction, RowKey, RunAction};
@@ -104,6 +107,10 @@ pub struct LibraryData {
     /// The snapshot's downloads the full list was last read for.
     live_ids: Option<String>,
 
+    /// Visits (by address) and bookmarks (by id) taken out, and when: they
+    /// slide off, and are dropped once they have.
+    leaving: HashMap<String, Instant>,
+
     history_debounce: Option<Task<()>>,
     bookmark_debounce: Option<Task<()>>,
 }
@@ -112,6 +119,8 @@ pub struct Library {
     section: Section,
     /// Open last frame, and the panel it was opened as.
     open: Option<Panel>,
+    /// Its data is to be let go once it has gone.
+    filled: bool,
     pub history_field: Entity<TextField>,
     pub bookmarks_field: Entity<TextField>,
     pub downloads_field: Entity<TextField>,
@@ -134,6 +143,23 @@ enum HistoryRow {
 }
 
 impl LibraryData {
+    /// How long ago a visit or bookmark was taken out.
+    fn left(&self, key: &str) -> Option<Duration> {
+        self.leaving.get(key).map(Instant::elapsed)
+    }
+
+    /// How long ago the last of a day's visits was taken out, once none stay.
+    fn day_left(&self, heading: usize) -> Option<Duration> {
+        self.history_rows[heading + 1..]
+            .iter()
+            .map_while(|row| match row {
+                HistoryRow::Visit { index, .. } => Some(self.left(&self.history[*index].url)),
+                HistoryRow::Day { .. } => None,
+            })
+            .try_fold(Duration::MAX, |least, left| Some(least.min(left?)))
+            .filter(|_| !self.leaving.is_empty())
+    }
+
     /// Index only the new visits. Keep the original data so deleting one URL
     /// can reveal visits previously folded under it as redirects.
     fn index_history(&mut self, start: usize) {
@@ -205,12 +231,40 @@ fn load_history(data: &Data, model: &Entity<WindowModel>, before: Option<f64>, c
     .detach();
 }
 
+/// A row as wide as its list; a `gpui::list` item is otherwise only as wide
+/// as what it holds.
+fn list_item(row: AnyElement) -> AnyElement {
+    div().w_full().flex().flex_col().child(row).into_any_element()
+}
+
+/// Waits until what was taken out `since` has slid off.
+async fn slid_off(since: Instant, still: bool, cx: &mut AsyncApp) {
+    if let Some(left) = ROW_LEAVES.checked_sub(since.elapsed()).filter(|_| !still) {
+        cx.background_executor().timer(left).await;
+    }
+}
+
+/// Takes `key` out of its list, on its way from now.
+fn take_out(data: &Data, key: &str, cx: &mut App) -> Instant {
+    let now = Instant::now();
+    data.update(cx, |d, cx| {
+        d.leaving.insert(key.to_owned(), now);
+        cx.notify();
+    });
+    now
+}
+
 fn remove_history(data: &Data, model: &Entity<WindowModel>, url: String, cx: &mut App) {
+    let (since, still) = (take_out(data, &url, cx), theme(cx).reduce_motion);
     let answer = model.read(cx).engine().clone().request(&Request::HistoryRemove { urls: vec![url.clone()] }, cx);
     let data = data.clone();
     cx.spawn(async move |cx| {
         let answer = answer.await;
+        if answer.is_ok() {
+            slid_off(since, still, cx).await;
+        }
         data.update(cx, |d, cx| {
+            d.leaving.remove(&url);
             match answer {
                 Ok(_) => {
                     d.history.retain(|i| i.url != url);
@@ -286,11 +340,16 @@ fn search_bookmarks(data: &Data, model: &Entity<WindowModel>, cx: &mut App) {
 }
 
 /// Changes the bookmarks with `request`; on success the editor closes and
-/// the list is read again.
+/// the list is read again, once a bookmark taken out has slid off.
 fn mutate(data: &Data, model: &Entity<WindowModel>, request: Request, cx: &mut App) {
     if data.read(cx).busy {
         return;
     }
+    let still = theme(cx).reduce_motion;
+    let taken = match &request {
+        Request::BookmarksRemove { id } => Some((id.clone(), take_out(data, id, cx))),
+        _ => None,
+    };
     data.update(cx, |d, cx| {
         d.busy = true;
         d.action_error = None;
@@ -307,8 +366,18 @@ fn mutate(data: &Data, model: &Entity<WindowModel>, request: Request, cx: &mut A
                 Ok(_) => d.editing = None,
                 Err(error) => d.action_error = Some(error.0),
             }
+            if let Some((id, _)) = taken.as_ref().filter(|_| !ok) {
+                d.leaving.remove(id);
+            }
             cx.notify();
         });
+        if let Some((_, since)) = taken {
+            slid_off(since, still, cx).await;
+            // Another on its way reads the list again itself.
+            if data.read_with(cx, |d, _| d.leaving.values().any(|other| *other > since)) {
+                return;
+            }
+        }
         if ok {
             cx.update(|cx| refresh_bookmarks(&data, &model, cx));
         }
@@ -410,6 +479,7 @@ impl Library {
         Self {
             section: Section::History,
             open: None,
+            filled: false,
             history_field: field("Search history", cx),
             bookmarks_field: field("Search bookmarks", cx),
             downloads_field: field("Search downloads", cx),
@@ -437,12 +507,10 @@ impl Library {
         let section = Section::of(panel);
         let open = section.is_some();
         if panel != self.open {
-            if self.open.is_some() && !open {
-                // Release large folders immediately. Outstanding replies can only
-                // reach the old entity, never a later opening of this sheet.
-                self.data = cx.new(|_| LibraryData::default());
-            }
             if self.open.is_none() && open {
+                // Outstanding replies can only reach the old entity, never a
+                // later opening of this sheet.
+                self.data = cx.new(|_| LibraryData::default());
                 for field in [&self.history_field, &self.bookmarks_field, &self.downloads_field] {
                     field.update(cx, |f, cx| f.set_text("", cx));
                 }
@@ -468,11 +536,18 @@ impl Library {
                 badge: (running > 0).then(|| running.to_string().into()),
             },
         ];
+        let held = use_held("library-held", open.then_some(()), presence::SHEET.exit, theme.reduce_motion, window, cx);
+        if held.is_none() && std::mem::take(&mut self.filled) {
+            // Release large folders as soon as the sheet has gone.
+            self.data = cx.new(|_| LibraryData::default());
+        }
+        self.filled |= open;
         let close = model.clone();
         let picked = model.clone();
         let mut sheet = Sheet::new("library", "Library", open, height, move |_, cx| {
             close.update(cx, |model, cx| model.close_panel(cx));
         })
+        .leaving(held.is_some_and(|held| held.leaving))
         .nav(SheetNav::Segments)
         .sections(sections, self.section.id(), move |id, _, cx| {
             let panel = match id.as_ref() {
@@ -521,7 +596,7 @@ impl Library {
             }
             Section::Downloads => {}
         }
-        if open {
+        if held.is_some() {
             let body = match self.section {
                 Section::History => self.history(model, window, cx),
                 Section::Bookmarks => self.bookmarks(model, window, cx),
@@ -529,8 +604,8 @@ impl Library {
             };
             sheet = sheet.child(div().size_full().flex().flex_col().child(body));
         }
-        let editor = open.then(|| self.editor(model, window, cx)).flatten();
-        div().absolute().inset_0().child(sheet).children(editor).into_any_element()
+        let editor = self.editor(model, window, cx);
+        div().absolute().inset_0().child(sheet).child(editor).into_any_element()
     }
 
     fn history<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
@@ -572,7 +647,10 @@ impl Library {
             Some(HistoryRow::Day { key, long, count }) => {
                 let today = dates.day_key(now_ms());
                 let yesterday = dates.day_key(now_ms() - 86_400_000.0);
-                div()
+                let left = data.read(cx).day_left(index);
+                let id = gpui::ElementId::Name(format!("history-day-{key}").into());
+                let heading = div()
+                    .w_full()
                     .flex_none()
                     .flex()
                     .flex_row()
@@ -580,12 +658,15 @@ impl Library {
                     .pt(pt(space::MD))
                     .pb(pt(space::XS))
                     .child(div().flex_1().child(text(day_label(key, &today, &yesterday, long), TextVariant::Group, None, &theme)))
-                    .child(text(visits(*count), TextVariant::Caption, Some(Role::TextTertiary), &theme))
-                    .into_any_element()
+                    .child(text(visits(*count), TextVariant::Caption, Some(Role::TextTertiary), &theme));
+                departing(id, left, theme.reduce_motion, heading, window, cx)
             }
             Some(HistoryRow::Visit { index, time }) => {
                 let item = data.read(cx).history[*index].clone();
-                Self::history_row(&data, &row_model, &item, time.clone(), window, cx)
+                let left = data.read(cx).left(&item.url);
+                let row = Self::history_row(&data, &row_model, &item, time.clone(), window, cx);
+                let id = gpui::ElementId::Name(format!("history-off-{}-{}", item.url, item.time).into());
+                departing(id, left, theme.reduce_motion, row, window, cx)
             }
             None if loading => {
                 div().flex().justify_center().p(pt(space::MD)).child(spinner("history-loading", false)).into_any_element()
@@ -631,6 +712,7 @@ impl Library {
         let row = div()
             .id(id)
             .track_focus(&scope)
+            .w_full()
             .flex_none()
             .flex()
             .flex_row()
@@ -796,7 +878,7 @@ impl Library {
             let row_model = model.clone();
             let search = self.bookmarks_field.clone();
             let scroll = gpui::list(rows, move |index, window, cx| {
-                Self::bookmark_row(
+                list_item(Self::bookmark_row(
                     &data,
                     &row_model,
                     search.clone(),
@@ -807,7 +889,7 @@ impl Library {
                     searching,
                     window,
                     cx,
-                )
+                ))
             })
             .size_full()
             .px(pt(space::MD))
@@ -925,7 +1007,7 @@ impl Library {
         if item.folder {
             row = row.trailing(text("›", TextVariant::Body, Some(Role::TextTertiary), &theme));
         }
-        row.into_any_element()
+        departing(key("off"), data.read(cx).left(&item.id), theme.reduce_motion, row, window, cx)
     }
 
     fn downloads<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
@@ -1004,7 +1086,7 @@ impl Library {
         let scroll = gpui::list(rows, move |index, window, cx| {
             if let Some(download) = shown.get(index) {
                 let on_removed = (!live.iter().any(|item| item.id == download.id)).then(|| refresh.clone());
-                return crate::downloads::download_row(&row_model, download.as_ref().clone(), on_removed, window, cx);
+                return list_item(crate::downloads::download_row(&row_model, download.as_ref().clone(), on_removed, window, cx));
             }
             let (data, model) = (data.clone(), row_model.clone());
             Button::new("downloads-older", "Show Older")
@@ -1037,7 +1119,7 @@ impl Library {
     }
 
     /// Editing a bookmark, renaming a folder or making one.
-    fn editor<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> Option<AnyElement> {
+    fn editor<T>(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
         let theme = dialog_theme(cx);
         let data = self.data.clone();
         let editing = data.read(cx).editing.clone();
@@ -1056,7 +1138,11 @@ impl Library {
                 window.focus(&self.name_field.focus_handle(cx), cx);
             }
         }
-        editing.as_ref()?;
+        let held = use_held("bookmark-editor-held", editing, presence::DIALOG.exit, theme.reduce_motion, window, cx);
+        let Some(held) = held else {
+            return Dialog::new("bookmark-editor", "", false).into_any_element();
+        };
+        let (editing, leaving) = (Some(held.value), held.leaving);
         let (busy, error) = {
             let d = data.read(cx);
             (d.busy, d.action_error.clone())
@@ -1108,7 +1194,8 @@ impl Library {
                 .child(text(label, TextVariant::Label, Some(Role::TextSecondary), &theme))
                 .child(Field::new(field.clone()))
         };
-        let dialog = Dialog::new("bookmark-editor", title, true)
+        let dialog = Dialog::new("bookmark-editor", title, !leaving)
+            .leaving(leaving)
             .on_close(close)
             .dismiss_on_scrim(true)
             .action(Button::new("bookmark-editor-cancel", "Cancel").on_click(move |_, window, cx| close_button(window, cx)))
@@ -1121,7 +1208,7 @@ impl Library {
             .child(labelled("Name", &self.name_field))
             .when(!folder, |d| d.child(labelled("Address", &self.address_field)))
             .children(error.map(|e| notice("bookmark-editor-error", NoticeTone::Error, e, window, cx)));
-        Some(dialog.into_any_element())
+        dialog.into_any_element()
     }
 
     /// Search as typing pauses, including items outside the loaded pages.

@@ -3,18 +3,13 @@
 //! space at the start of the strip; and a space's own menu, from its
 //! switcher button or heading.
 
+use crate::space_colour::{SPACE_COLOURS, named, worn};
 use crate::spaces::{
     HOME_DATA, MAX_SPACES, SPACE_ICONS, Space, data_left_unused, data_of, list_names, saved_name_for, sharing_with,
 };
 use crate::tab_menu::Entry;
 use crate::workspace_theme::WorkspaceTheme;
-
-/// A colour a space can take from its menu: its name and the theme it gives.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Swatch {
-    pub name: String,
-    pub theme: WorkspaceTheme,
-}
+use merlin_protocol::vocabulary::AppearanceAccent;
 
 /// What a chosen item does.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,12 +27,12 @@ pub enum SpaceAction {
         space: String,
         icon: String,
     },
-    /// A swatch's theme, or none (Appearance's colour).
+    /// One of the colours, in place of whatever it wore.
     Theme {
         space: String,
-        theme: Option<WorkspaceTheme>,
+        theme: WorkspaceTheme,
     },
-    /// Edit Gradient: the space shows, and Settings opens.
+    /// Customise: the space shows, and Settings opens.
     EditTheme(String),
     /// `:space save` under this name.
     Save(String),
@@ -110,7 +105,7 @@ pub fn space_menu(
     spaces: &[Space],
     closed: &[Space],
     active: Option<&str>,
-    swatches: &[Swatch],
+    accent: AppearanceAccent,
 ) -> Option<Vec<Entry>> {
     let at = spaces.iter().position(|s| s.id == space_id)?;
     let space = &spaces[at];
@@ -140,18 +135,13 @@ pub fn space_menu(
             .map(|icon| Entry::action(format!("icon:{icon}"), space_icon_title(icon), icon).checked(space.icon == *icon))
             .collect(),
     ));
-    let first_stop = space.theme.as_ref().and_then(|t| t.stops.first());
-    let mut colours: Vec<Entry> = swatches
+    let (wears, edited) = worn(space.theme.as_ref(), accent);
+    let mut colours: Vec<Entry> = SPACE_COLOURS
         .iter()
-        .enumerate()
-        .map(|(i, swatch)| {
-            Entry::plain(format!("theme:{i}"), swatch.name.clone())
-                .checked(first_stop.is_some() && first_stop == swatch.theme.stops.first())
-        })
+        .map(|colour| Entry::plain(format!("theme:{}", colour.name), colour.name).checked(!edited && colour == wears))
         .collect();
     colours.push(Entry::Separator);
-    colours.push(Entry::plain("theme:none", "Use Appearance’s Colour").checked(space.theme.is_none()));
-    colours.push(Entry::action("theme:edit", "Edit Gradient…", "paintbrush"));
+    colours.push(Entry::action("theme:edit", "Customise…", "paintbrush").checked(edited));
     items.push(Entry::submenu("Colour", Some("paintpalette"), colours));
     items.push(Entry::Separator);
     let saved_title = space.saved.as_ref().map_or_else(|| "Save Space".to_owned(), |name| format!("Saved as {name}"));
@@ -176,7 +166,7 @@ pub fn space_menu(
 
 /// What the item `id` chosen from a menu of `space_id` (or the switch
 /// menu, with the space showing) does.
-pub fn space_action(id: &str, space_id: &str, spaces: &[Space], swatches: &[Swatch]) -> Option<SpaceAction> {
+pub fn space_action(id: &str, space_id: &str, spaces: &[Space]) -> Option<SpaceAction> {
     let space = || space_id.to_owned();
     if let Some(to) = id.strip_prefix("reopen:") {
         return Some(SpaceAction::Reopen(to.to_owned()));
@@ -201,12 +191,8 @@ pub fn space_action(id: &str, space_id: &str, spaces: &[Space], swatches: &[Swat
         "right" => SpaceAction::Move { space: space(), to: at? + 1 },
         "close" => SpaceAction::Close(space()),
         "delete" => SpaceAction::Delete(space()),
-        "theme:none" => SpaceAction::Theme { space: space(), theme: None },
         "theme:edit" => SpaceAction::EditTheme(space()),
-        other => {
-            let swatch = swatches.get(other.strip_prefix("theme:")?.parse::<usize>().ok()?)?;
-            SpaceAction::Theme { space: space(), theme: Some(swatch.theme.clone()) }
-        }
+        other => SpaceAction::Theme { space: space(), theme: named(other.strip_prefix("theme:")?)?.theme() },
     })
 }
 
@@ -229,11 +215,6 @@ pub fn delete_question(space: &Space, tabs: usize, catalog: &[Space]) -> Vec<Ent
     items
 }
 
-/// The colour a new space takes: the next swatch round.
-pub fn next_swatch(spaces: &[Space], swatches: &[Swatch]) -> Option<WorkspaceTheme> {
-    swatches.get(spaces.len() % swatches.len().max(1)).map(|s| s.theme.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,12 +223,7 @@ mod tests {
         vec![Space::new("home", "Home", "house"), Space::new("work", "Work", "briefcase")]
     }
 
-    fn swatches() -> Vec<Swatch> {
-        vec![
-            Swatch { name: "Fern".into(), theme: WorkspaceTheme::new("#00aa00") },
-            Swatch { name: "Ocean".into(), theme: WorkspaceTheme::new("#0000aa") },
-        ]
-    }
+    const ACCENT: AppearanceAccent = AppearanceAccent::Ocean;
 
     fn ids(items: &[Entry]) -> Vec<String> {
         items
@@ -273,26 +249,48 @@ mod tests {
     fn a_spaces_menu_says_whose_data_it_uses_and_where_it_can_move() {
         let mut all = spaces();
         all[1].data = Some("work-data".into());
-        let items = space_menu("work", &all, &[], Some("work"), &swatches()).unwrap();
+        let items = space_menu("work", &all, &[], Some("work"), ACCENT).unwrap();
         assert!(matches!(&items[0], Entry::Action { title, enabled: false, .. } if title == "Keeps its own data"));
         let ids = ids(&items);
         assert!(ids.contains(&"save".to_owned()), "the space showing can be saved");
         assert!(ids.contains(&"left".to_owned()) && ids.contains(&"right-".to_owned()));
         assert_eq!(ids.last().map(String::as_str), Some("delete"));
-        assert_eq!(space_menu("gone", &all, &[], None, &[]), None);
+        assert_eq!(space_menu("gone", &all, &[], None, ACCENT), None);
+    }
+
+    #[test]
+    fn a_spaces_menu_ticks_the_colour_it_wears() {
+        let ticked = |all: &[Space]| {
+            let items = space_menu("work", all, &[], None, ACCENT).unwrap();
+            let colours = items.into_iter().find_map(|item| match item {
+                Entry::Submenu { title, children, .. } if title == "Colour" => Some(children),
+                _ => None,
+            });
+            let ids = ids(&colours.unwrap());
+            assert_eq!(ids.len(), SPACE_COLOURS.len() + 2, "every colour, then Customise");
+            ids.into_iter().filter(|id| id.ends_with('*')).collect::<Vec<_>>()
+        };
+        let mut all = spaces();
+        assert_eq!(ticked(&all), ["theme:Blue*"], "one without its own wears the accent's");
+        all[1].theme = Some(named("Red").unwrap().theme());
+        assert_eq!(ticked(&all), ["theme:Red*"]);
+        all[1].theme = Some(WorkspaceTheme::new("#2F5266"));
+        assert_eq!(ticked(&all), ["theme:edit*"]);
     }
 
     #[test]
     fn choices_name_what_they_do() {
-        let (all, swatches) = (spaces(), swatches());
+        let all = spaces();
         assert_eq!(
-            space_action("theme:1", "work", &all, &swatches),
-            Some(SpaceAction::Theme { space: "work".into(), theme: Some(swatches[1].theme.clone()) })
+            space_action("theme:Orange", "work", &all),
+            Some(SpaceAction::Theme { space: "work".into(), theme: WorkspaceTheme::new("#D87249") })
         );
-        assert_eq!(space_action("left", "work", &all, &swatches), Some(SpaceAction::Move { space: "work".into(), to: 0 }));
-        assert_eq!(space_action("left", "home", &all, &swatches), None);
-        assert_eq!(space_action("save", "work", &all, &swatches), Some(SpaceAction::Save("Work".into())));
-        assert_eq!(space_action("go:home", "work", &all, &swatches), Some(SpaceAction::Go("home".into())));
+        assert_eq!(space_action("theme:edit", "work", &all), Some(SpaceAction::EditTheme("work".into())));
+        assert_eq!(space_action("theme:Beige", "work", &all), None);
+        assert_eq!(space_action("left", "work", &all), Some(SpaceAction::Move { space: "work".into(), to: 0 }));
+        assert_eq!(space_action("left", "home", &all), None);
+        assert_eq!(space_action("save", "work", &all), Some(SpaceAction::Save("Work".into())));
+        assert_eq!(space_action("go:home", "work", &all), Some(SpaceAction::Go("home".into())));
         assert_eq!(space_icon_title("chevron.left.forwardslash.chevron.right"), "Code");
         assert_eq!(space_icon_title("briefcase.fill"), "Briefcase");
     }

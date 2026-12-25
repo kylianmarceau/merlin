@@ -9,12 +9,12 @@ use gpui::{
     linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use merlin_theme::chrome::address_loading_tint;
-use merlin_theme::motion::FLASH_OPACITY;
+use merlin_theme::motion::{Curve, FLASH_OPACITY, duration};
 use merlin_theme::tokens::{geometry, space};
 use merlin_theme::{Role, Theme};
 
 use crate::icon::{IconSize, IconWeight, icon};
-use crate::motion::{area_light_at, equaliser_at, shake_at, use_loading_bar, use_since};
+use crate::motion::{area_light_at, equaliser_at, shake_at, use_loading_bar, use_since, use_tween};
 use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
 
 /// What a notice is about.
@@ -199,7 +199,10 @@ impl RenderOnce for ProgressRing {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let reduce = theme.reduce_motion;
-        let known = self.value.map(|v| v.clamp(0.0, 1.0));
+        // It flows from one report of it to the next.
+        let known = self
+            .value
+            .map(|v| use_tween((self.id.clone(), "flow"), v.clamp(0.0, 1.0), duration::FLOW, Curve::Linear, reduce, window, cx));
         // Circles once a second while the total is unknown.
         let turn = if known.is_none() && !reduce {
             let since = use_since((self.id.clone(), "turn"), (), false, window, cx).unwrap_or_default();

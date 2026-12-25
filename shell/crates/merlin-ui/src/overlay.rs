@@ -19,12 +19,14 @@ use crate::button::{IconButton, RoundButton};
 use crate::dismiss::{self, CloseReason};
 use crate::feedback::shake;
 use crate::field::TextField;
+use crate::highlight::{Highlight, Wash};
 use crate::icon::{IconSize, IconWeight, icon};
+use crate::leaving::Ghost;
 use crate::motion::{use_deadline, use_eased, use_popup, use_presence, use_tween};
 use crate::press::Interaction;
 use crate::rows::POPOVER_INSET;
 use crate::rule::KeyCap;
-use crate::style::{Radius, Space, TextVariant, ThemeScope, Tokens, pt, text, theme};
+use crate::style::{Radius, Space, TextVariant, ThemeScope, Tokens, color, pt, text, theme};
 use crate::surface::{Elevation, Panel};
 
 type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -73,6 +75,7 @@ pub struct Dialog {
     width: f32,
     dismiss_on_scrim: bool,
     bare: bool,
+    leaving: bool,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -91,6 +94,7 @@ impl Dialog {
             width: geometry::DIALOG,
             dismiss_on_scrim: false,
             bare: false,
+            leaving: false,
             children: SmallVec::new(),
         }
     }
@@ -117,6 +121,13 @@ impl Dialog {
     }
     pub fn dismiss_on_scrim(mut self, dismiss: bool) -> Self {
         self.dismiss_on_scrim = dismiss;
+        self
+    }
+    /// Its owner has let it go but still draws what it showed
+    /// ([`crate::leaving::use_held`]), so it fades back and takes no more
+    /// presses. Without it, closing removes it at once.
+    pub fn leaving(mut self, leaving: bool) -> Self {
+        self.leaving = leaving;
         self
     }
     /// The content draws its own heading.
@@ -153,15 +164,17 @@ impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = dialog_theme(cx);
         let kind = if self.place == DialogPlace::Top { presence::POPOVER } else { presence::DIALOG };
-        // A dismissed dialog has already lost its fields and actions. Close
-        // the surface with them to avoid flashing a blank card and scrim.
-        let progress =
-            use_presence((self.id.clone(), "presence"), self.open, kind, theme.reduce_motion || !self.open, window, cx);
+        // An owner that drops the fields and actions on close has the surface
+        // removed with them, so a blank card and scrim cannot flash.
+        let reduce = theme.reduce_motion || !(self.open || self.leaving);
+        let progress = use_presence((self.id.clone(), "presence"), self.open, kind, reduce, window, cx);
         let Some(progress) = progress else {
             return div().into_any_element();
         };
         let (title, subtitle) = (self.title, self.subtitle);
-        escape_closes((self.id.clone(), "escape").into(), &self.on_close, window, cx);
+        if !self.leaving {
+            escape_closes((self.id.clone(), "escape").into(), &self.on_close, window, cx);
+        }
         let scrim_close = self.on_close.clone().filter(|_| self.dismiss_on_scrim);
         let heading = (!self.bare).then(|| {
             div()
@@ -245,7 +258,7 @@ impl RenderOnce for Dialog {
             .scale(scale as f32)
             .occlude()
             .child(panel);
-        div()
+        let dialog = div()
             .absolute()
             .inset_0()
             .flex()
@@ -254,8 +267,8 @@ impl RenderOnce for Dialog {
             .when(self.place == DialogPlace::Center, |frame| frame.justify_center())
             .when(self.place == DialogPlace::Top, |frame| frame.pt(pt(space::SM + space::XS)))
             .child(scrim((self.id, "scrim").into(), progress, scrim_close, &theme))
-            .child(card)
-            .into_any_element()
+            .child(card);
+        Ghost::new(self.leaving, dialog).into_any_element()
     }
 }
 
@@ -296,6 +309,7 @@ pub struct Sheet {
     width: f32,
     height: f32,
     footer: Option<AnyElement>,
+    leaving: bool,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -325,6 +339,7 @@ impl Sheet {
             width: geometry::SHEET_WIDTH,
             height: geometry::SHEET_HEIGHT,
             footer: None,
+            leaving: false,
             children: SmallVec::new(),
         }
     }
@@ -365,6 +380,12 @@ impl Sheet {
     pub fn size(mut self, width: f32, height: f32) -> Self {
         self.width = width;
         self.height = height;
+        self
+    }
+
+    /// As [`Dialog::leaving`].
+    pub fn leaving(mut self, leaving: bool) -> Self {
+        self.leaving = leaving;
         self
     }
 
@@ -509,7 +530,7 @@ impl RenderOnce for Sheet {
             (self.id.clone(), "presence"),
             self.open,
             presence::SHEET,
-            theme.reduce_motion || !self.open,
+            theme.reduce_motion || !(self.open || self.leaving),
             window,
             cx,
         );
@@ -524,7 +545,9 @@ impl RenderOnce for Sheet {
             window.use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         // Takes the keyboard as it opens, and once more after the key or
         // click that opened it has finished.
-        if !*opened.read(cx) {
+        if self.leaving {
+            opened.update(cx, |opened, _| *opened = false);
+        } else if !*opened.read(cx) {
             opened.update(cx, |opened, _| *opened = true);
             window.focus(&focus, cx);
             let again = focus.clone();
@@ -540,7 +563,7 @@ impl RenderOnce for Sheet {
                 })
                 .detach();
         }
-        {
+        if !self.leaving {
             let close = self.on_close.clone();
             dismiss::register(
                 (self.id.clone(), "escape"),
@@ -668,15 +691,15 @@ impl RenderOnce for Sheet {
                     .child(body),
             );
         let close = self.on_close.clone();
-        div()
+        let sheet = div()
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
             .child(scrim((self.id, "scrim").into(), progress, Some(close), &theme))
-            .child(card)
-            .into_any_element()
+            .child(card);
+        Ghost::new(self.leaving, sheet).into_any_element()
     }
 }
 
@@ -827,6 +850,7 @@ pub struct PopupRow {
     keys: Option<SharedString>,
     leading: Option<AnyElement>,
     selected: bool,
+    highlight: Option<Highlight>,
     disabled: bool,
     on_click: OnClick,
 }
@@ -847,6 +871,7 @@ impl PopupRow {
             keys: None,
             leading: None,
             selected,
+            highlight: None,
             disabled: false,
             on_click: Rc::new(on_click),
         }
@@ -863,6 +888,11 @@ impl PopupRow {
         self.leading = Some(leading.into_any_element());
         self
     }
+    /// The highlight its list shares, which [`popup_list`] draws.
+    pub fn highlight(mut self, highlight: &Highlight) -> Self {
+        self.highlight = Some(highlight.clone());
+        self
+    }
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -873,15 +903,17 @@ impl RenderOnce for PopupRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
-        let fill = if self.selected {
+        let mark = self.highlight.as_ref().filter(|_| self.selected).map(Highlight::mark);
+        let fill = if self.selected && mark.is_none() {
             Role::PaletteSelected
-        } else if interaction.hovered(cx) && !self.disabled {
+        } else if interaction.hovered(cx) && !self.disabled && !self.selected {
             Role::FillHover
         } else {
             Role::FillTransparent
         };
-        let tone = if self.selected { Role::PaletteSelectedText } else { Role::TextPrimary };
-        let detail_tone = if self.selected { Role::PaletteSelectedText } else { Role::TextSecondary };
+        // The words change colour as the highlight reaches them.
+        let chosen = use_eased((self.id.clone(), "chosen"), self.selected, theme.reduce_motion, window, cx) as f32;
+        let ink = |role: Role| color(theme.colors.get(role).towards(theme.colors.get(Role::PaletteSelectedText), chosen));
         let label = match &self.detail {
             Some(detail) => SharedString::from(format!("{}, {detail}", self.title)),
             None => self.title.clone(),
@@ -903,11 +935,19 @@ impl RenderOnce for PopupRow {
             .radius(Radius::Field)
             .fill(fill, &theme)
             .when(self.disabled, |row| row.opacity(opacity::DISABLED))
+            .relative()
+            .children(mark)
             .children(self.leading)
-            .child(div().flex_1().min_w_0().child(text(self.title, TextVariant::Body, Some(tone), &theme).truncate()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(text(self.title, TextVariant::Body, None, &theme).text_color(ink(Role::TextPrimary)).truncate()),
+            )
             .children(self.detail.map(|detail| {
                 div().min_w_0().max_w(gpui::relative(0.4)).child(
-                    text(detail, TextVariant::Label, Some(detail_tone), &theme)
+                    text(detail, TextVariant::Label, None, &theme)
+                        .text_color(ink(Role::TextSecondary))
                         .font_weight(FontWeight(font::weight::REGULAR))
                         .truncate(),
                 )
@@ -950,9 +990,11 @@ pub fn popup_footer(accept: impl Into<SharedString>, extra: Vec<AnyElement>, the
 /// them. Its height follows its rows rather than jumping as they change.
 /// While `awaiting` rows it keeps its height a moment, so the pop-up doesn't
 /// shut and open again between one list and the next.
+#[allow(clippy::too_many_arguments, reason = "a list, and what it is drawn with")]
 pub fn popup_list(
     id: &'static str,
     scroll: &gpui::ScrollHandle,
+    highlight: &Highlight,
     gap: f32,
     awaiting: bool,
     rows: Vec<AnyElement>,
@@ -972,7 +1014,10 @@ pub fn popup_list(
     let height =
         height.map(|to| use_tween((id.clone(), "height"), to, duration::GROW, curve::EXPO_OUT, reduce, window, cx) as f32);
     let (measured, laid_out, count) = (natural.clone(), scroll.clone(), rows.len());
+    let wash = highlight.wash(Wash::Fill, Role::PaletteSelected, Radius::Field, &theme(cx));
     div()
+        .relative()
+        .child(wash)
         .min_h_0()
         .overflow_hidden()
         .flex()

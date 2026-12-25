@@ -16,6 +16,7 @@ use merlin_theme::chrome::panel_theme;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::feedback::Refusals;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
+use merlin_ui::highlight::use_highlight;
 use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint, popup_list, popup_progress};
 use merlin_ui::rows::selection_scroll;
 use merlin_ui::rule::KeyCap;
@@ -190,6 +191,7 @@ impl Palette {
     ) -> AnyElement {
         let selected = palette.selected.max(0.0) as usize;
         let list = selection_scroll("palette-selection", (selected < palette.rows.len()).then_some(selected), window, cx);
+        let highlight = use_highlight("palette-highlight", Some(&list), window, cx);
         let theme = panel_theme(&theme(cx));
         let mut rows: Vec<AnyElement> = palette
             .rows
@@ -201,7 +203,8 @@ impl Palette {
                     chooser.update(cx, |model, cx| {
                         model.run(Call::ModalPaletteSelect { index: index as i64, revision }, cx);
                     });
-                });
+                })
+                .highlight(&highlight);
                 if !row.detail.is_empty() {
                     item = item.detail(row.detail.clone());
                 }
@@ -245,7 +248,7 @@ impl Palette {
         .shake(self.refusals.count)
         .child(popup_field(&self.field, open, "magnifyingglass", trailing, &theme, window, cx))
         .children(error)
-        .child(popup_list("palette-list", &list, geometry::HAIRLINE, false, rows, window, cx))
+        .child(popup_list("palette-list", &list, &highlight, geometry::HAIRLINE, false, rows, window, cx))
         .child(popup_footer("Open", move_hint.into_iter().collect(), &theme))
         .into_any_element()
     }

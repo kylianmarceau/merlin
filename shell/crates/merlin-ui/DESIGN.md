@@ -8,15 +8,18 @@ comments cite them: `merlin-theme` holds the tokens (`tokens.rs`,
 
 ## Look: Tide
 
-One tinted shell, a white page card on it, glass popovers. The workspace
-colour (Settings > Appearance: Sage, the default, Ocean or Ember) tints the
+One tinted shell, a white page card on it, glass popovers. Every Space wears
+a colour, one of the nine Ardia offers and in its order (`space_colour.rs`:
+Neutral, Pink, Red, Orange, Yellow, Green, Blue, Purple and Plum) or a mix of
+its own, chosen in Settings > Appearance or the Space's menu. It tints the
 whole window over macOS vibrancy (`shellTint`). Dark ink is used for text and
 primary buttons; the accent is only for focus, selection, switches and
 progress. No icon chips or letter tiles in menus: rows lead with words, and
 icons appear only where they say something (a file type, a device, a site).
 
-The stored accent names predate Tide and stay as the browser saves them:
-`fern` is Sage, `ocean` is Ocean and `iris` is Ember.
+Choosing a Space's colour also picks the accent beside it, which every
+window shares. The stored accent names predate Tide and stay as the browser
+saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
 
 ## Window
 
@@ -50,7 +53,8 @@ The stored accent names predate Tide and stay as the browser saves them:
   preferences by their pinned home pages (`favouriteFolders`). A tile
   whose page title carries an unread count ("(3) …", "Inbox (12)", "5
   unread") shows it as a red badge in the tile's upper-right corner (`unreadIn`),
-  a dot when the title only marks it; a folder adds its tiles' counts.
+  a dot when the title only marks it; a folder adds its tiles' counts. As a
+  count changes its digits roll, and the badge bounces when it grows.
   The optional Bookmarks section follows the tiles. Next come
   the open tabs with New Tab after the last and ⌘T at the trailing edge.
   Rows are 36 pt tall with 4 pt gaps. The selected tab has a translucent
@@ -65,8 +69,8 @@ The stored accent names predate Tide and stay as the browser saves them:
   on WebKit tabs, a small chip at the icon's lower corner when the tab is
   muted or its media is paused, as Dia marks them (a crossed speaker or a
   pause sign, in the opposite of the shell's tone; a muted tab's unmute
-  button then waits for the pointer), and, asleep, a
-  quiet grey square in place of their icon, dimmed. Rows joining or leaving the list, and groups
+  button then waits for the pointer), and, asleep, their
+  icon dimmed and without its colour. Rows joining or leaving the list, and groups
   folding, animate as in Dia (`animateListChange`). A dragged row lifts
   into a white card with a shadow (no scale) and follows the pointer, while
   the rows it passes slide aside on the `snappy` spring with a trackpad tick
@@ -205,6 +209,16 @@ The stored accent names predate Tide and stay as the browser saves them:
   (`TooltipCover`): hover reaches what is drawn over too.
 - **Content card**: `contentBackground`, `radius.window`, `contentBorder`,
   `shadow.card`, inset 8 pt from the window edge (0 on the sidebar side).
+- **Link address** in the page's bottom left corner, on a small solid plate
+  (`link_pill.rs`): where the link under the pointer goes, the site in bold
+  and the rest quiet, with an arrow for one that leaves this site. It waits
+  160 ms, so nothing flickers as the pointer crosses a page, and from one
+  link to the next it stays, its width following the new address on a spring
+  while the words cross-fade. Under the pointer it moves to the other corner.
+- **Page size** under the toolbar on the right (`zoom_pill.rs`), below the
+  find bar when that is open: −, the size, + and Reset. It shows for 1.7 s
+  after the page is zoomed, longer while the pointer is on it, and never for
+  a size a site already had.
 - **Status line** on a small solid plate over the page's bottom left corner:
   the current key mode, pending keys, and the keys that can follow an
   unfinished sequence. A command result or browser error appears there for
@@ -291,7 +305,9 @@ of padding and a 6 pt corner (text 16 pt from the edge), a `row` title at
 13/16 and a `rowDetail` line at 11/14, a half-point `MenuSeparator` and a
 quiet `MenuFooter` ("View all downloads ›"). A download row is 40 pt with
 the file's Finder icon at 24 pt; Show in Finder appears on hover and the
-rest is in its right-click menu. A finished file drags out of its row like
+rest is in its right-click menu. Its bar flows from one report to the next
+over 460 ms; once the file is whole the bar folds away and a green tick pops
+onto the icon. A finished file drags out of its row like
 a file in Finder (`FileDragArea`), to the desktop, Mail or a page.
 
 - **Loading**: a 2 pt bar in `tabLoading` runs along the address field's
@@ -409,7 +425,16 @@ size and space only with tokens. **(tested)**
 All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
 
 - Popovers: 150 ms in with `curve.enter`, 100 ms out with `curve.exit`, from
-  96% scale and 4 pt above.
+  94% scale and 4 pt above.
+- Whatever is closed goes back the way it came with what it showed still in
+  it (`leaving.rs`: `use_held`), but takes no press from the moment it is
+  closed (`Ghost`), so what is under it answers at once.
+- A button that grants a site's question draws a tick, and the question folds
+  back 440 ms after the press; any other answer just folds back. The answer
+  itself goes at once.
+- A row taken out of a list slides 30 pt to the side as it fades (220 ms) and
+  the list closes up behind it 70 ms later (`departing`). Clear sends the
+  rows off 45 ms apart, and the panel folds away with the last.
 - Menus and suggestions: 100 ms, from 98%.
 - Things in the middle of the window grow in from 92% on the `appear`
   spring while they fade in, and fade out in 150 ms: dialogs and sheets
@@ -434,12 +459,39 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
   leaving the tabs or reaching a drop zone, a favourite pinned by drag, the
   sidebar's edge snapping to its default width or reaching a limit.
 - Row hover washes come in over 50 ms and leave over 200 ms (`useHoverFade`),
-  as in Dia; a row's close button fades over 100 ms. Switches use the
-  `snappy` spring.
+  as in Dia; a row's close button fades over 100 ms. A button's fill warms
+  and cools the same way. Switches use the `snappy` spring, and the knob
+  stretches while it is held down.
+- As the pointer reaches a button its icon makes one small move of its own on
+  the `pop` spring (`stir.rs`): a gear turns, a plus spins a quarter, arrows
+  lean the way they point, books tilt. An × and anything that only says
+  something stays still. A new symbol there needs its move in `Stir::of`.
+- A shortcut moves its button as a click would (`nudges.rs`): ⌘[ and ⌘] send
+  the arrows off, ⌘R turns Reload and ⌘T spins the plus. ⌘[, ⌘] and ⌘R can
+  belong to the page, so those wait until the tab has really set off.
+- One highlight slides between the rows of a menu, of the suggestions and of
+  Settings' sections, and one ring between the cards of the tab switcher, on
+  the `snappy` spring (`highlight.rs`). It jumps when the rows themselves
+  change. The choice is made at once; only the highlight travels.
+- A Settings section comes in from the side its row is on: from below for one
+  further down, from above for one further up.
+- The find bar drops in from the toolbar and goes back into it. Numbers roll
+  digit by digit, up as they grow and down as they shrink (`roll.rs`): the
+  find bar's matches, the page's size and unread counts.
+- The keys that open links pop in one after another down the page, all within
+  170 ms and never holding up a key; as one is typed the others shrink away,
+  and the chosen one swells as it goes (`page_hints.rs`).
+- The sidebar's Bookmarks unroll from under their heading as its chevron
+  turns (`fold.rs`).
+- A tab falling asleep loses its colour over 700 ms, and gets it back as it
+  wakes. Its greys keep clear of the window's own shade, light or dark.
 - A tab opened across the top grows out of the gap it makes and a closed one
   shrinks away while the others slide over, in 150 ms (`strip_motion.rs`).
 - Another space's colour fades in over 250 ms as its tabs slide in
-  (`shell_wash.rs`). A site's own colour changes at once, with the toolbar.
+  (`shell_wash.rs`). A colour chosen for it, and a site's own colour along the
+  toolbar and its joined tab, melt the same way (`melt.rs`); going from dark
+  to light the icons change over where the new ink starts to read better, so
+  they are never lost in the bar. Light and dark change all at once.
 - Tooltips and hover cards wait 500 ms, then follow the pointer at once for
   300 ms after one closes. A hover card arrives as Dia's: it fades over
   100 ms while its scale springs from 92% (response 0.25 s, damping 0.75)
@@ -463,6 +515,7 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
   `useEqualiser`) and rest at uneven heights when it stops.
 - "Reduce motion" in Settings makes every transition instant: springs,
   slides and growth become cuts and fades, and shakes become a red flash.
+  Icons, badges and buttons hold still, and what is closed or removed is gone.
 
 ## Icons
 

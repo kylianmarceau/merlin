@@ -13,13 +13,17 @@ use merlin_state::clear_data::ClearRange;
 use merlin_state::settings::{FILTER_LISTS, History, Hit, Navigation, Section, os_name, results_title, search, with_list};
 use merlin_state::store::Panel;
 use merlin_theme::Role;
+use merlin_theme::motion::presence;
 use merlin_theme::tokens::{geometry, settings_art, settings_geometry as size, space};
 use merlin_ui::artwork::{picture, picture_element};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant};
 use merlin_ui::controls::{Checkbox, PopUp, Segment, Segmented, Toggle};
 use merlin_ui::feedback::{NoticeTone, notice};
 use merlin_ui::field::{Field, FieldEvent, TextField};
+use merlin_ui::highlight::{Highlight, Wash, use_highlight};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
+use merlin_ui::leaving::use_held;
+use merlin_ui::motion::use_travel;
 use merlin_ui::overlay::{FormRow, Sheet, form_group, section_header, sheet_body};
 use merlin_ui::press::Interaction;
 use merlin_ui::rows::ListRow;
@@ -74,6 +78,8 @@ pub struct SettingsData {
     /// Whether Merlin is the default browser, and when that was asked.
     pub default_browser: Option<(bool, f64)>,
     pub export: Option<merlin_state::bookmarks::ExportOutcome>,
+    /// The space colour's mixer is open.
+    pub mixing: bool,
 }
 
 pub type Data = Entity<SettingsData>;
@@ -297,6 +303,11 @@ impl SettingsView {
             if panel == Some(Panel::Updates) {
                 self.navigate(Navigation::Open { section: Section::General, highlight: None }, cx);
             }
+            // Or to mix a space's colour.
+            if model.update(cx, |model, _| std::mem::take(&mut model.mixing_colour)) {
+                self.navigate(Navigation::Open { section: Section::Appearance, highlight: Some("Space colour".into()) }, cx);
+                self.data.update(cx, |d, _| d.mixing = true);
+            }
             load_prefs(&self.data, model, cx);
         }
         self.open = open;
@@ -308,12 +319,14 @@ impl SettingsView {
         let scoped = base.settings();
         let height = f32::from(window.viewport_size().height);
         let width = f32::from(window.viewport_size().width);
+        let held = use_held("settings-held", open.then_some(()), presence::SHEET.exit, base.reduce_motion, window, cx);
         let close = model.clone();
         let mut sheet = Sheet::frame("settings", "Settings", open, height, Role::SurfaceSheet, move |_, cx| {
             close.update(cx, |model, cx| model.close_panel(cx));
         })
+        .leaving(held.is_some_and(|held| held.leaving))
         .size(size::WIDTH, size::HEIGHT);
-        if open {
+        if held.is_some() {
             let sheet_width = size::WIDTH.min(width * merlin_ui::overlay::SHEET_WIDTH_LIMIT);
             sheet = sheet.child(self.layout(model, sheet_width, window, cx));
         }
@@ -349,6 +362,9 @@ impl SettingsView {
         let close_model = model.clone();
         let close = close_button(move |cx| close_model.update(cx, |model, cx| model.close_panel(cx)), window, cx);
         let release = release_version();
+        let active = Section::ALL.iter().position(|section| !searching && *section == page.section);
+        let rail = merlin_ui::rows::selection_scroll("settings-section-scroll", active, window, cx);
+        let highlight = use_highlight("settings-section-highlight", Some(&rail), window, cx);
         let categories: Vec<AnyElement> = Section::ALL
             .iter()
             .map(|section| {
@@ -357,7 +373,7 @@ impl SettingsView {
                 category(
                     section,
                     compact,
-                    !searching && section == page.section,
+                    (!searching && section == page.section).then_some(&highlight),
                     release.clone(),
                     move |cx| {
                         go.update(cx, |d, cx| {
@@ -370,8 +386,6 @@ impl SettingsView {
                 )
             })
             .collect();
-        let active = Section::ALL.iter().position(|section| !searching && *section == page.section);
-        let rail = merlin_ui::rows::selection_scroll("settings-section-scroll", active, window, cx);
         let sidebar = div()
             .w(pt(nav_width))
             .flex_none()
@@ -387,6 +401,7 @@ impl SettingsView {
                     .flex_1()
                     .min_h_0()
                     .relative()
+                    .child(highlight.wash(Wash::Fill, Role::FillSelected, Radius::Control, &theme))
                     .child(
                         div()
                             .id("settings-tablist")
@@ -422,6 +437,15 @@ impl SettingsView {
         } else {
             self.section(model, page.section, page.highlight.as_deref(), card_width, window, cx)
         };
+        // A page arrives from the way its category lies: from below for one
+        // further down. The results of a search are above them all.
+        let (arrived, way) = use_travel("settings-page", active.map_or(0, |at| at + 1), theme.reduce_motion, window, cx);
+        let body = div()
+            .relative()
+            .size_full()
+            .top(pt(way as f32 * PAGE_TRAVEL * (1.0 - arrived as f32)))
+            .opacity(arrived as f32)
+            .child(body);
         div()
             .size_full()
             .flex()
@@ -1331,10 +1355,13 @@ pub fn section_icon(section: Section, side: f32, window: &mut Window, cx: &mut A
     }
 }
 
+/// How far a page of Settings slides as it arrives.
+const PAGE_TRAVEL: f32 = 26.0;
+
 fn category(
     section: Section,
     compact: bool,
-    selected: bool,
+    selected: Option<&Highlight>,
     release: Option<String>,
     press: impl Fn(&mut App) + 'static,
     window: &mut Window,
@@ -1349,7 +1376,7 @@ fn category(
     let badge = if about && !compact { geometry::CONTROL_LARGE } else { size::BADGE };
     let label = div().flex_1().flex().flex_col().child(
         text(if about { "Merlin" } else { section.label() }, TextVariant::Body, Some(Role::TabText), &theme)
-            .weight(if selected { Weight::Semibold } else { Weight::Regular }),
+            .weight(if selected.is_some() { Weight::Semibold } else { Weight::Regular }),
     );
     let label = if about {
         label.child(text(
@@ -1365,8 +1392,9 @@ fn category(
         .id(id)
         .role(gpui::Role::Tab)
         .aria_label(section.label())
-        .aria_selected(selected)
+        .aria_selected(selected.is_some())
         .flex_none()
+        .relative()
         .flex()
         .flex_row()
         .items_center()
@@ -1376,16 +1404,8 @@ fn category(
         .when(!compact, |d| d.px(pt(space::SM - space::HAIR)))
         .when(section.starts_group(), |d| d.mt(pt(space::MD)))
         .radius(Radius::Control)
-        .fill(
-            if selected {
-                Role::FillSelected
-            } else if hovered {
-                Role::FillHover
-            } else {
-                Role::FillTransparent
-            },
-            &theme,
-        )
+        .fill(if hovered && selected.is_none() { Role::FillHover } else { Role::FillTransparent }, &theme)
+        .children(selected.map(Highlight::mark))
         .cursor_pointer()
         .on_click(move |_, _, cx| press(cx))
         .child(section_icon(section, badge, window, cx))

@@ -39,8 +39,8 @@ impl Look {
     }
 }
 
-/// The colour the shell is leaving as another space comes in, and how far
-/// along it is.
+/// The colour the shell is leaving as another comes in, and how far along
+/// it is.
 #[derive(Clone, Debug)]
 pub struct ShellFade {
     pub from: Look,
@@ -51,29 +51,42 @@ pub struct ShellFade {
 #[derive(Debug, Default)]
 pub struct FadeState {
     space: Option<String>,
-    look: Look,
+    /// None until the first is shown, which is simply there.
+    look: Option<Look>,
     run: Option<(Look, Tween)>,
 }
 
 impl FadeState {
-    /// The look for `space` at `now`, and the fade to it while there is one.
+    /// The look for `space` at `now`, and the fade to it while there is one:
+    /// from another space's, from the colour it wore before, or from the
+    /// last site's.
     pub fn step(&mut self, space: Option<&str>, look: Look, reduce: bool, now: Instant) -> Option<ShellFade> {
-        if self.space.as_deref() != space {
-            // Another space before the last one's colour was half in: it
-            // still looks more like the one before.
+        let moved = self.space.as_deref() != space;
+        if moved {
+            self.space = space.map(str::to_owned);
+        }
+        let last = self.look.replace(look.clone());
+        if reduce {
+            self.run = None;
+        } else if let Some(last) = last.filter(|last| *last != look) {
             let from = match self.run.take() {
-                Some((from, run)) if run.value() < 0.5 => from,
-                _ => self.look.clone(),
+                // A colour being dragged about: the fade already on its way
+                // goes on, to wherever the colour is now.
+                Some((from, run)) if !moved => {
+                    self.run = Some((from, run));
+                    None
+                }
+                // Another space before the last one's colour was half in:
+                // it still looks more like the one before.
+                Some((from, run)) if run.value() < 0.5 => Some(from),
+                _ => Some(last),
             };
-            // The first one is simply there.
-            if self.space.is_some() && !reduce && from != look {
+            if let Some(from) = from.filter(|from| *from != look) {
                 let mut run = Tween::at(0.0);
                 run.aim(1.0, duration::SPACE_COLOR, curve::MOVE);
                 self.run = Some((from, run));
             }
-            self.space = space.map(str::to_owned);
         }
-        self.look = look;
         let (from, run) = self.run.as_mut()?;
         let progress = run.tick(now);
         if !run.moving() {
@@ -212,20 +225,34 @@ mod tests {
     }
 
     #[test]
-    fn another_space_fades_in_and_a_site_doesnt() {
+    fn another_space_fades_in() {
         let (mut state, start) = (FadeState::default(), Instant::now());
         let at = |ms: u64| start + Duration::from_millis(ms);
         assert!(state.step(Some("home"), look("#ff0000"), false, start).is_none(), "the first is simply there");
-        let site = Look { space: None, site: Some(Rgba::WHITE) };
-        assert!(state.step(Some("home"), site.clone(), false, at(10)).is_none());
         let fade = state.step(Some("work"), look("#0000ff"), false, at(20)).unwrap();
-        assert_eq!((fade.from, fade.progress), (site.clone(), 0.0));
+        assert_eq!((fade.from, fade.progress), (look("#ff0000"), 0.0));
         let fade = state.step(Some("work"), look("#0000ff"), false, at(60)).unwrap();
         assert!(fade.progress > 0.0 && fade.progress < 0.5);
         // A third before the second was half in still leaves the first.
-        assert_eq!(state.step(Some("read"), look("#00ff00"), false, at(70)).unwrap().from, site);
+        assert_eq!(state.step(Some("read"), look("#00ff00"), false, at(70)).unwrap().from, look("#ff0000"));
         assert!(state.step(Some("read"), look("#00ff00"), false, at(400)).is_none());
         assert!(state.step(Some("home"), look("#ff0000"), true, at(410)).is_none(), "with Reduce Motion it changes at once");
+    }
+
+    #[test]
+    fn a_colour_or_a_site_melts_in_and_one_being_dragged_keeps_up() {
+        let (mut state, start) = (FadeState::default(), Instant::now());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let site = Look { space: None, site: Some(Rgba::WHITE) };
+        let mut step = |look: &Look, ms| state.step(Some("home"), look.clone(), false, at(ms));
+        assert!(step(&look("#ff0000"), 0).is_none());
+        assert_eq!(step(&look("#0000ff"), 10).unwrap().from, look("#ff0000"), "a new colour for the same space");
+        // Dragged on before it got there: it doesn't start again from the first.
+        let early = step(&look("#0000ee"), 60).unwrap().progress;
+        let later = step(&look("#0000dd"), 120).unwrap();
+        assert!(later.progress > early && later.from == look("#ff0000"));
+        assert!(step(&look("#0000dd"), 400).is_none());
+        assert_eq!(step(&site, 410).unwrap().from, look("#0000dd"), "and a site's own");
     }
 
     #[test]

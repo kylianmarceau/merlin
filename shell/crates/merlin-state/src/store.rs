@@ -754,7 +754,8 @@ impl BrowserStore {
                     return vec![Effect::PanicInTimer];
                 }
             }
-            EngineEvent::Reply { .. } => {}
+            // The window model keeps the link under the pointer.
+            EngineEvent::Reply { .. } | EngineEvent::PageLink { .. } => {}
         }
         Vec::new()
     }

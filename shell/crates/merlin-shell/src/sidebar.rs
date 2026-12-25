@@ -36,6 +36,7 @@ use merlin_ui::motion::{use_eased, use_shown};
 use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
 use merlin_ui::scroll_calm::ScrollCalm;
+use merlin_ui::stir::{stirred_icon, use_stir};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::{Elevation, Panel, control_plate, shadow_of};
 use merlin_ui::tooltip::TooltipSpec;
@@ -993,6 +994,8 @@ pub fn new_tab_row(model: &Entity<WindowModel>, window: &mut Window, cx: &mut Ap
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
     let tone = if pending { Role::AccentSoftText } else { Role::TextSecondary };
+    let stir = use_stir(id.clone(), "plus", hovered, theme.reduce_motion, window, cx);
+    let spun = crate::toolbar::plus_nudge(model, "new-tab", window, cx);
     let press = model.clone();
     let row = div()
         .id(id)
@@ -1012,11 +1015,12 @@ pub fn new_tab_row(model: &Entity<WindowModel>, window: &mut Window, cx: &mut Ap
         .border_color(merlin_ui::style::color(theme.colors.get(if pending { Role::FocusRing } else { Role::FillTransparent })))
         .when(hovered || pending, |row| row.child(div().absolute().inset_0().radius(Radius::Row).fill(Role::TabHover, &theme)))
         .when(pressed, |row| row.child(div().absolute().inset_0().radius(Radius::Row).fill(Role::TabPressed, &theme)))
-        .child(sidebar_icon(icon(
+        .child(sidebar_icon(stirred_icon(
             "plus",
             if pending { Role::AccentSoftText } else { Role::IconSecondary },
             IconSize::Small,
             IconWeight::Medium,
+            stir.and(spun),
             &theme,
             window,
             cx,

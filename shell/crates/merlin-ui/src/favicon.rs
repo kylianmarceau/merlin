@@ -1,7 +1,7 @@
 //! A tab's icon (`Favicon.tsx`): the page's own icon, sharp on Retina; a
 //! symbol until it arrives. Icons that are all one dark or light colour
-//! are drawn in the ink colour where they would vanish. A sleeping tab
-//! shows an empty slot; WebKit tabs and muted or paused ones carry a
+//! are drawn in the ink colour where they would vanish. A sleeping tab's
+//! has lost its colour; WebKit tabs and muted or paused ones carry a
 //! badge.
 
 use crate::image_cache::{ImageCache, retire};
@@ -21,13 +21,51 @@ use merlin_theme::{Mode, Rgba, Role};
 use smallvec::SmallVec;
 
 use crate::icon::{IconSize, IconWeight, icon};
-use crate::motion::use_shown;
+use crate::motion::{use_shown, use_tween};
 use crate::style::{Radius, Space, Tokens, pt, theme};
 
 const CACHE_LIMIT: usize = 600;
 
-/// An image's hash, and the ink a template is drawn in.
-type ImageKey = (u64, Option<[u8; 4]>);
+/// The shades an icon passes through on its way to grey.
+const DOZE_STEPS: u8 = 24;
+
+/// How an icon's pixels are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Paint {
+    /// As the site drew them.
+    Own,
+    /// A template, in this ink.
+    Ink([u8; 4]),
+    /// A sleeping tab's: greys that show on a light or a dark window, or
+    /// the shade this many of `DOZE_STEPS` on the way to them.
+    Asleep { dark: bool, step: u8 },
+}
+
+impl Paint {
+    fn new(ink: Option<Rgba>) -> Self {
+        ink.map_or(Self::Own, |c| Self::Ink([c.r, c.g, c.b, (c.a * 255.0) as u8]))
+    }
+
+    /// One pixel, in the blue, green, red and alpha GPUI draws from.
+    fn pixel(self, [r, g, b, a]: [u8; 4]) -> [u8; 4] {
+        match self {
+            Self::Own => [b, g, r, a],
+            Self::Ink([red, green, blue, strength]) => {
+                [blue, green, red, (f32::from(a) * f32::from(strength) / f32::from(u8::MAX)) as u8]
+            }
+            Self::Asleep { dark, step } => {
+                let (from, to) = if dark { opacity::SLEEPING_GREYS_DARK } else { opacity::SLEEPING_GREYS };
+                let light = imageops::grayscale(&RgbaImage::from_pixel(1, 1, image::Rgba([r, g, b, a]))).as_raw()[0];
+                let grey = f32::from(light) * (to - from) + f32::from(u8::MAX) * from;
+                let gone = f32::from(step) / f32::from(DOZE_STEPS);
+                let shade = |own: u8| (f32::from(own) + (grey - f32::from(own)) * gone).round() as u8;
+                [shade(b), shade(g), shade(r), a]
+            }
+        }
+    }
+}
+
+type ImageKey = (u64, Paint);
 
 #[derive(Default)]
 struct Decoded {
@@ -77,35 +115,31 @@ impl PreparedIcon {
         if let Some(data) = icon.data.as_deref() {
             let theme = theme(cx);
             let ink = is_template(icon.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
-            let _ = cached_image(data, ink, cx, || pixels);
+            let _ = cached_image(data, Paint::new(ink), cx, || pixels);
         }
         icon
     }
 }
 
-/// The icon ready to draw, in `ink` when it is a template.
-fn render_image(data: &IconData, ink: Option<Rgba>, cx: &mut App) -> Option<Arc<RenderImage>> {
-    cached_image(data, ink, cx, || decode(data.bytes()))
+/// The icon ready to draw.
+fn render_image(data: &IconData, paint: Paint, cx: &mut App) -> Option<Arc<RenderImage>> {
+    cached_image(data, paint, cx, || decode(data.bytes()))
 }
 
 fn cached_image(
     data: &IconData,
-    ink: Option<Rgba>,
+    paint: Paint,
     cx: &mut App,
     load: impl FnOnce() -> Option<RgbaImage>,
 ) -> Option<Arc<RenderImage>> {
-    let key = (data.cache_key(), ink.map(|c| [c.r, c.g, c.b, (c.a * 255.0) as u8]));
+    let key = (data.cache_key(), paint);
     let decoded = cx.default_global::<Decoded>();
     if let Some(image) = decoded.images.get(&key) {
         return image.clone();
     }
     let image = load().map(|mut pixels| {
         for pixel in pixels.pixels_mut() {
-            let [r, g, b, a] = pixel.0;
-            pixel.0 = match ink {
-                Some(ink) => [ink.b, ink.g, ink.r, (f32::from(a) * ink.a) as u8],
-                None => [b, g, r, a],
-            };
+            pixel.0 = paint.pixel(pixel.0);
         }
         Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(pixels), 1)))
     });
@@ -156,7 +190,8 @@ impl Favicon {
         self
     }
 
-    /// The WebKit and sound badges, and the sleeping slot for unpinned tabs.
+    /// The WebKit and sound badges, and a sleeping tab's icon without its
+    /// colour, unless it is pinned.
     pub fn badges(mut self, badges: bool) -> Self {
         self.badges = badges;
         self
@@ -170,9 +205,15 @@ impl RenderOnce for Favicon {
         let side = pt(if self.large { geometry::ICON_LARGE } else { geometry::FAVICON });
         let symbol_size = if self.large { IconSize::Regular } else { IconSize::Small };
         let sleeping = self.badges && tab.discarded == Some(true) && !tab.pinned;
+        // Its colour goes as it falls asleep, and comes back as it wakes.
+        let asleep = if self.badges {
+            let id = gpui::SharedString::from(format!("doze-{}", tab.id));
+            use_tween(id, if sleeping { 1.0 } else { 0.0 }, duration::DOZE, curve::MOVE, theme.reduce_motion, window, cx) as f32
+        } else {
+            0.0
+        };
         let mut slot = div().size(side).flex().items_center().justify_center();
-        if !sleeping
-            && tab.symbol.is_none()
+        if tab.symbol.is_none()
             && let Some(load) = self.on_visible
         {
             slot = slot.on_children_prepainted(move |children, window, cx| {
@@ -182,13 +223,17 @@ impl RenderOnce for Favicon {
                 }
             });
         }
-        let face = if sleeping {
-            slot.radius(Radius::Xs).fill(Role::IconDisabled, &theme).into_any_element()
-        } else if let Some(symbol) = tab.symbol.clone() {
+        let face = if let Some(symbol) = tab.symbol.clone() {
             slot.child(icon(symbol, Role::IconPrimary, symbol_size, IconWeight::Medium, &theme, window, cx)).into_any_element()
         } else {
-            let ink = is_template(self.icon.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
-            match self.icon.data.as_deref().and_then(|data| render_image(data, ink, cx)) {
+            let dark = theme.mode == Mode::Dark;
+            let ink = is_template(self.icon.tone, dark).then(|| theme.colors.get(Role::IconPrimary));
+            // One image all the way: two over each other would show through
+            // while the window's tabs are faded, and look brighter. An icon in
+            // ink has no colour to lose.
+            let step = (asleep * f32::from(DOZE_STEPS)).round() as u8;
+            let paint = if ink.is_none() && step > 0 { Paint::Asleep { dark, step } } else { Paint::new(ink) };
+            match self.icon.data.as_deref().and_then(|data| render_image(data, paint, cx)) {
                 Some(image) => {
                     slot.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)).into_any_element()
                 }
@@ -225,13 +270,8 @@ impl RenderOnce for Favicon {
                 .opacity(shown as f32)
                 .scale((GLYPH_FROM + (1.0 - GLYPH_FROM) * shown) as f32)
         });
-        let dim = if sleeping {
-            opacity::SLEEPING
-        } else if self.busy {
-            opacity::DIM
-        } else {
-            1.0
-        };
+        let dim = if self.busy { opacity::DIM } else { 1.0 };
+        let dim = dim + (opacity::SLEEPING - dim) * asleep;
         div().relative().flex_none().opacity(dim).child(face).children(engine).children(sound)
     }
 }
@@ -277,7 +317,7 @@ impl RenderOnce for PageIcon {
             });
         }
         let ink = is_template(self.icon.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
-        match self.icon.data.as_deref().and_then(|data| render_image(data, ink, cx)) {
+        match self.icon.data.as_deref().and_then(|data| render_image(data, Paint::new(ink), cx)) {
             Some(image) => slot.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),
             None => slot.child(icon("globe", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx)),
         }
@@ -302,6 +342,26 @@ mod tests {
         assert!(invalid.icon.data.is_some());
         assert!(invalid.icon.tone.is_none());
         assert!(invalid.pixels.is_none());
+    }
+
+    #[test]
+    fn a_sleeping_icon_shows_on_either_window() {
+        for colour in [[255, 0, 0, 255], [0, 0, 0, 255], [255, 255, 255, 255], [20, 30, 90, 255]] {
+            let asleep = |dark| Paint::Asleep { dark, step: DOZE_STEPS };
+            let [grey, green, red, alpha] = asleep(true).pixel(colour);
+            assert!(grey == green && green == red && alpha == 255);
+            assert!(grey > 110, "{colour:?} is lost on a dark window at {grey}");
+            let [grey, ..] = asleep(false).pixel(colour);
+            assert!(grey < 160, "{colour:?} is lost on a light window at {grey}");
+        }
+        assert_eq!(Paint::Asleep { dark: true, step: DOZE_STEPS }.pixel([255, 0, 0, 90])[3], 90);
+        // It starts from the icon's own colours, and never jumps on the way.
+        let shade = |step| Paint::Asleep { dark: true, step }.pixel([200, 40, 90, 255]);
+        assert_eq!(shade(0), Paint::Own.pixel([200, 40, 90, 255]));
+        for step in 0..DOZE_STEPS {
+            let (from, to) = (shade(step), shade(step + 1));
+            assert!(from.iter().zip(to).all(|(from, to)| from.abs_diff(to) <= 8), "a jump at {step}");
+        }
     }
 
     #[test]
@@ -338,11 +398,11 @@ mod tests {
                     let installed = prepared.install(cx);
                     let data = installed.data.as_deref().unwrap();
                     let ink = template.then(|| theme(cx).colors.get(Role::IconPrimary));
-                    let frame = cached_image(data, ink, cx, || panic!("decoded twice")).unwrap();
+                    let frame = cached_image(data, Paint::new(ink), cx, || panic!("decoded twice")).unwrap();
                     let [r, g, b, a] = pixel;
                     let expected = ink.map_or([b, g, r, a], |c| [c.b, c.g, c.r, (f32::from(a) * c.a) as u8]);
                     assert_eq!(frame.as_bytes(0).unwrap(), expected.repeat(32 * 32));
-                    let again = render_image(data, ink, cx).unwrap();
+                    let again = render_image(data, Paint::new(ink), cx).unwrap();
                     assert!(Arc::ptr_eq(&frame, &again));
                 }
             }

@@ -39,6 +39,14 @@ pub struct WindowModel {
     /// The sidebar and bar share the read for each bookmark model revision.
     pub(crate) bar_bookmarks: Option<Rc<[merlin_protocol::BookmarkItem]>>,
     pub(crate) bar_marks: Option<crate::sidebar_bookmarks::BookmarkVersion>,
+    /// Downloads taken out of their list, and when: they slide off first.
+    pub(crate) departing_downloads: std::collections::HashMap<String, std::time::Instant>,
+    /// The link under the pointer in one of the pages.
+    pub(crate) page_link: Option<crate::link_pill::Link>,
+    /// Buttons moved by a click or their shortcut.
+    pub(crate) nudges: crate::nudges::Nudges,
+    /// Settings opens at the space colour's mixer.
+    pub(crate) mixing_colour: bool,
     pub(crate) media_player: merlin_state::media_player::Player,
     pub(crate) chromium_routes: merlin_state::webkit_model::ChromiumRoutes,
     /// Numbers the address field's queries.
@@ -91,6 +99,10 @@ impl WindowModel {
                 resizing_sidebar: false,
                 bar_bookmarks: None,
                 bar_marks: None,
+                departing_downloads: Default::default(),
+                page_link: None,
+                nudges: Default::default(),
+                mixing_colour: false,
                 media_player: Default::default(),
                 chromium_routes: Default::default(),
                 query_counter: 0,
@@ -204,6 +216,10 @@ impl WindowModel {
     /// One engine event for this window.
     pub fn handle_event(&mut self, mut event: EngineEvent, cx: &mut Context<Self>) {
         if self.engine.receive(&event) {
+            return;
+        }
+        if let EngineEvent::PageLink { tab_id, text, .. } = &event {
+            self.point_at_link(tab_id, text, cx);
             return;
         }
         let mut window_only = false;

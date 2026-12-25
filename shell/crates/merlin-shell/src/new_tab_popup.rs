@@ -18,6 +18,7 @@ use merlin_theme::Role;
 use merlin_theme::chrome::panel_theme;
 use merlin_theme::tokens::space;
 use merlin_ui::field::{FieldEvent, FieldKey};
+use merlin_ui::highlight::use_highlight;
 use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint, popup_list, popup_progress};
 use merlin_ui::rows::selection_scroll;
 use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, pt, text, theme};
@@ -156,11 +157,14 @@ impl NewTabPopup {
     ) -> AnyElement {
         let theme = panel_theme(&theme(cx));
         let Shown { location, typing, .. } = *content;
+        // Which row it scrolls to isn't known until the rows are.
+        let highlight = use_highlight("new-tab-highlight", None, window, cx);
         let (rows, selected) = if typing {
             let opener = model.clone();
             self.search.rows(
                 "new-tab-row",
                 content.omnibox.as_ref(),
+                &highlight,
                 move |index, _, cx| {
                     opener.update(cx, |model, cx| {
                         model.open_suggestion(index, !location, cx);
@@ -191,6 +195,7 @@ impl NewTabPopup {
                             });
                         },
                     )
+                    .highlight(&highlight)
                     .detail("Switch to tab")
                     .leading(favicon)
                     .into_any_element()
@@ -199,6 +204,7 @@ impl NewTabPopup {
             (rows, content.picked)
         };
         let list = selection_scroll("new-tab-selection", selected, window, cx);
+        let highlight = highlight.scrolled_by(&list);
         let move_hint = (!rows.is_empty()).then(|| popup_hint("↑↓", "Move".into(), &theme).into_any_element());
         let badge =
             div().px(pt(space::XS + space::HAIR)).py(pt(space::HAIR)).radius(Radius::Sm).fill(Role::FillControl, &theme).child(
@@ -217,7 +223,7 @@ impl NewTabPopup {
         })
         .moving(open, progress)
         .child(popup_field(&self.search.field, open, "magnifyingglass", Some(badge.into_any_element()), &theme, window, cx))
-        .child(popup_list("new-tab-list", &list, space::HAIR, awaiting, rows, window, cx))
+        .child(popup_list("new-tab-list", &list, &highlight, space::HAIR, awaiting, rows, window, cx))
         .child(popup_footer("Open", move_hint.into_iter().collect(), &theme))
         .into_any_element()
     }

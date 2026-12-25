@@ -9,12 +9,14 @@ use gpui::{
     MouseUpEvent, Pixels, Role as AxRole, SharedString, Toggled, Window, canvas, div, fill, prelude::*,
 };
 use merlin_theme::Role;
-use merlin_theme::motion::spring;
+use merlin_theme::motion::{Curve, duration, press_scale, spring};
 use merlin_theme::tokens::{font, geometry, opacity, settings_geometry, space};
 
+use crate::button::warmed;
+use crate::glyph::{tick, tick_at};
 use crate::icon::{IconSize, IconWeight, icon};
 use crate::menu::{MenuItem, show_menu};
-use crate::motion::use_spring;
+use crate::motion::{use_spring, use_tween};
 use crate::press::Interaction;
 use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
 use crate::surface::{Elevation, drop_shadow};
@@ -71,8 +73,12 @@ impl RenderOnce for Toggle {
         } else {
             (geometry::TOGGLE_WIDTH, geometry::TOGGLE_HEIGHT)
         };
-        let (thumb, offset) = switch_thumb(width, height, position as f32);
+        // Held down, the thumb reaches towards the other end.
+        let down = if self.disabled { 0.0 } else { 1.0 - interaction.scale(0.0, window, cx) };
+        let (thumb, long, offset) = switch_thumb(width, height, position as f32, down);
         let value = self.value;
+        // The track fills as the thumb crosses it.
+        let track = theme.colors.get(Role::FillTrack).towards(theme.colors.get(Role::Accent), position.clamp(0.0, 1.0) as f32);
         let toggle = div()
             .id(self.id.clone())
             .role(AxRole::Switch)
@@ -86,13 +92,14 @@ impl RenderOnce for Toggle {
             .pad(Space::Hair)
             .flex()
             .items_center()
-            .fill(if value { Role::Accent } else { Role::FillTrack }, &theme)
+            .bg(color(track))
             .when(self.disabled, |t| t.opacity(opacity::DISABLED))
             .when(!self.disabled, |t| t.cursor_pointer())
             .child(
                 div()
                     .flex_none()
-                    .size(pt(thumb))
+                    .w(pt(long))
+                    .h(pt(thumb))
                     .radius(Radius::Pill)
                     .fill(Role::FillThumb, &theme)
                     .shadow(drop_shadow(Elevation::Tab, &theme))
@@ -106,10 +113,20 @@ impl RenderOnce for Toggle {
     }
 }
 
-/// Equal insets at both ends, including the overshoot of the spring.
-fn switch_thumb(width: f32, height: f32, position: f32) -> (f32, f32) {
-    (height - space::HAIR * 2.0, (width - height) * position.clamp(0.0, 1.0))
+/// How much longer a switch's thumb is while it is held down.
+const THUMB_REACH: f32 = 0.27;
+
+/// The thumb's height, its length and where it starts, `down` of the way
+/// into a press: equal insets at both ends, including the overshoot of the
+/// springs.
+fn switch_thumb(width: f32, height: f32, position: f32, down: f32) -> (f32, f32, f32) {
+    let thumb = height - space::HAIR * 2.0;
+    let reach = thumb * THUMB_REACH * down.clamp(0.0, 1.0);
+    (thumb, thumb + reach, (width - height - reach) * position.clamp(0.0, 1.0))
 }
+
+/// How large a checkbox's fill is as it starts to spread.
+const CHECK_FROM: f32 = 0.4;
 
 /// A checkbox with its label; the whole row toggles it.
 #[derive(IntoElement)]
@@ -143,7 +160,16 @@ impl RenderOnce for Checkbox {
         let interaction = Interaction::of(&self.id, window, cx);
         let value = self.value;
         let side = pt(geometry::ICON_SMALL + space::XS);
-        let tick = value.then(|| icon("checkmark", Role::TextOnAccent, IconSize::Small, IconWeight::Bold, &theme, window, cx));
+        let reduce = theme.reduce_motion;
+        // The box fills from its middle, then the tick draws itself.
+        let filled = use_spring((self.id.clone(), "fill"), spring::pop(), if value { 1.0 } else { 0.0 }, reduce, window, cx);
+        let length = if value { duration::TICK_DELAY + duration::TICK } else { duration::FAST };
+        let drawn =
+            use_tween((self.id.clone(), "tick"), if value { 1.0 } else { 0.0 }, length, Curve::Linear, reduce, window, cx);
+        let drawn = if value { tick_at(length.mul_f64(drawn), reduce).0 } else { drawn };
+        let shown = filled.clamp(0.0, 1.0) as f32;
+        let edge = theme.colors.get(Role::BorderStrong).towards(theme.colors.get(Role::Accent), shown);
+        let press = if self.disabled { 1.0 } else { interaction.scale(press_scale::ICON, window, cx) };
         let row = div()
             .id(self.id.clone())
             .role(AxRole::CheckBox)
@@ -160,14 +186,27 @@ impl RenderOnce for Checkbox {
                 div()
                     .flex_none()
                     .size(side)
+                    .relative()
                     .radius(Radius::Xs)
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .justify_center()
                     .border(pt(geometry::HAIRLINE))
-                    .border_color(color(theme.colors.get(if value { Role::Accent } else { Role::BorderStrong })))
-                    .fill(if value { Role::Accent } else { Role::FillTransparent }, &theme)
-                    .children(tick),
+                    .border_color(color(edge))
+                    .scale(press)
+                    .when(shown > 0.0, |square| {
+                        square.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .radius(Radius::Xs)
+                                .fill(Role::Accent, &theme)
+                                .opacity((shown * 2.0).min(1.0))
+                                .scale(CHECK_FROM + (1.0 - CHECK_FROM) * filled as f32),
+                        )
+                    })
+                    .child(div().relative().child(tick(drawn, IconSize::Small, Role::TextOnAccent, &theme))),
             )
             .child(text(self.label.clone(), TextVariant::Body, None, &theme).min_w_0());
         let row = interaction.wire(row, !self.disabled);
@@ -277,11 +316,14 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
         )
         .absolute()
         .inset_0();
-        let hover = color(theme.colors.get(Role::FillHover));
         let mut segments: Vec<AnyElement> = Vec::with_capacity(self.options.len());
         for (index, option) in self.options.iter().enumerate() {
             let selected = Some(index) == chosen_index;
             let segment_id = ElementId::from(index);
+            let warm_id = ElementId::from((self.id.clone(), SharedString::from(format!("segment-{index}"))));
+            let interaction = Interaction::of(&warm_id, window, cx);
+            let over = !self.disabled && !selected && interaction.hovered(cx);
+            let warm = warmed(&warm_id, Role::FillTransparent, Role::FillHover, over, &theme, window, cx);
             let mut segment = div()
                 .id(segment_id)
                 .role(AxRole::RadioButton)
@@ -298,7 +340,9 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
                 .justify_center()
                 .gap_t(Space::Xs)
                 .radius(Radius::Pill)
-                .when(!self.disabled && !selected, |d| d.cursor_pointer().hover(move |style| style.bg(hover)));
+                .bg(warm)
+                .when(!self.disabled && !selected, Styled::cursor_pointer);
+            segment = interaction.watch_hover(segment);
             if let Some(symbol) = &option.icon {
                 segment = segment.child(icon(
                     symbol.clone(),
@@ -393,11 +437,10 @@ impl RenderOnce for PopUp {
             .find(|(value, _)| *value == self.value)
             .map(|(_, title)| title.clone())
             .unwrap_or_else(|| self.value.clone());
-        let plate_rest = color(theme.colors.get(Role::FillControl));
-        let plate_hover = color(theme.colors.get(Role::FillControlHover));
+        let over = !self.disabled && interaction.hovered(cx);
+        let plate = warmed(&self.id, Role::FillControl, Role::FillControlHover, over, &theme, window, cx);
         let button = div()
             .id(self.id.clone())
-            .group("popup")
             .role(AxRole::ComboBox)
             .aria_label(SharedString::from(format!("{}: {current}", self.label)))
             .aria_disabled(self.disabled)
@@ -427,8 +470,7 @@ impl RenderOnce for PopUp {
                     .items_center()
                     .justify_center()
                     .radius(Radius::Pill)
-                    .bg(plate_rest)
-                    .when(!self.disabled, |d| d.group_hover("popup", move |s| s.bg(plate_hover)))
+                    .bg(plate)
                     .child(icon(
                         "chevron.up.chevron.down",
                         Role::IconPrimary,
@@ -745,11 +787,14 @@ mod tests {
             (settings_geometry::SWITCH_WIDTH, settings_geometry::SWITCH_HEIGHT),
             (geometry::TOGGLE_WIDTH, geometry::TOGGLE_HEIGHT),
         ] {
-            let (thumb, start) = switch_thumb(width, height, -0.02);
-            let (_, end) = switch_thumb(width, height, 1.02);
-            assert_eq!(start, 0.0);
-            assert_eq!(thumb + 2.0 * space::HAIR, height);
-            assert_eq!(end + thumb + 2.0 * space::HAIR, width);
+            for down in [0.0, 0.5, 1.1] {
+                let (thumb, long, start) = switch_thumb(width, height, -0.02, down);
+                let (_, _, end) = switch_thumb(width, height, 1.02, down);
+                assert_eq!(start, 0.0);
+                assert_eq!(thumb + 2.0 * space::HAIR, height);
+                assert!((end + long + 2.0 * space::HAIR - width).abs() < 1e-3);
+                assert_eq!(long == thumb, down == 0.0, "only a press reaches");
+            }
         }
     }
 

@@ -543,6 +543,8 @@ class PageServer:
                 </script>""",
             "/video": VIDEO_HTML,
             "/form": FORM_HTML,
+            "/all-link": '<!doctype html><title>One link</title><a href="/one?from=here" style="position:fixed;inset:0">All of it</a>',
+            "/no-link": "<!doctype html><title>No link</title><p>Nothing to follow.</p>",
             "/frame": CROSS_FRAME_HTML,
             "/frames": FRAMES_HTML.replace("CROSS", self.url("/frame", "b.test")),
             "/ads": ADS_HTML.replace("AD_URL", self.url("/pagead/js/adsbygoogle.js",

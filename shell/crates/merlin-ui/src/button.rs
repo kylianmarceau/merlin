@@ -3,19 +3,18 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Role as AxRole, SharedString, Stateful, Window, div, prelude::*,
-};
-use merlin_theme::motion::press_scale;
+use gpui::{AnyElement, App, ClickEvent, ElementId, FontWeight, Role as AxRole, SharedString, Window, div, prelude::*};
+use merlin_theme::motion::{duration, press_scale};
 use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
 
-use crate::glyph::{swap, tick};
-use crate::icon::{IconSize, IconWeight, icon, turned_icon};
-use crate::motion::use_hover_fade;
+use crate::glyph::{swap, tick, tick_at, use_swap};
+use crate::icon::{IconSize, IconWeight, icon};
+use crate::motion::{use_hover_fade, use_since};
 use crate::popover::Frame;
 use crate::press::Interaction;
 use crate::rows::row_state;
+use crate::stir::{Stir, stirred_icon, use_stir};
 use crate::style::{Radius, TextVariant, Tokens, color, pt, text, theme};
 use crate::surface::control_plate;
 use crate::tooltip::{TooltipSpec, with_tooltip};
@@ -76,24 +75,19 @@ fn fill(look: Look, selected: Option<Role>, pressed: bool) -> Role {
     selected.unwrap_or(if pressed { look.pressed } else { look.fill })
 }
 
-/// Transparent controls on glass fade a single wash in and out. Press and
-/// selection take effect immediately, as they do on the solid buttons.
-fn hover_wash(
-    button: Stateful<Div>,
+/// The fill under a pointer that isn't pressing: it warms as the pointer
+/// arrives and cools as it leaves. Press and selection show at once.
+pub fn warmed(
     id: &ElementId,
-    look: Look,
+    rest: Role,
+    hover: Role,
     hovered: bool,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
-) -> Stateful<Div> {
-    let mut hover = color(theme.colors.get(look.hover));
-    if theme.glass.on && look.fill == Role::FillTransparent {
-        hover.a *= use_hover_fade((id.clone(), "wash"), hovered, theme.reduce_motion, window, cx) as f32;
-        button.bg(hover)
-    } else {
-        button.hover(move |s| s.bg(hover))
-    }
+) -> gpui::Hsla {
+    let warmth = use_hover_fade((id.clone(), "warmth"), hovered, theme.reduce_motion, window, cx) as f32;
+    color(theme.colors.get(rest).towards(theme.colors.get(hover), warmth))
 }
 
 /// What a click does. One made with the keyboard dips the control too: no
@@ -130,6 +124,7 @@ pub struct Button {
     selected: bool,
     stretch: bool,
     disabled: bool,
+    done: bool,
     on_click: Option<OnClick>,
 }
 
@@ -147,6 +142,7 @@ impl Button {
             selected: false,
             stretch: false,
             disabled: false,
+            done: false,
             on_click: None,
         }
     }
@@ -168,6 +164,11 @@ impl Button {
     }
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+    /// What it asked for is done: a tick draws itself where its label was.
+    pub fn done(mut self, done: bool) -> Self {
+        self.done = done;
         self
     }
     pub fn stretch(mut self, stretch: bool) -> Self {
@@ -205,9 +206,23 @@ impl RenderOnce for Button {
         let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let label_variant = if self.size == ButtonSize::Small { TextVariant::Label } else { TextVariant::Body };
 
+        let over = !self.disabled && interaction.hovered(cx);
+        let warm = warmed(&self.id, look.fill, look.hover, over && !pressed && selected.is_none(), &theme, window, cx);
+        let plate = if pressed || selected.is_some() { color(theme.colors.get(fill(look, selected, pressed))) } else { warm };
+
         let mut contents = div().min_w_0().flex().flex_row().items_center().gap(gap).scale(scale);
         if let Some(symbol) = &self.icon {
-            contents = contents.child(icon(symbol.clone(), look.icon, IconSize::Small, IconWeight::Medium, &theme, window, cx));
+            let stir = use_stir((self.id.clone(), "icon"), symbol, over, theme.reduce_motion, window, cx);
+            contents = contents.child(stirred_icon(
+                symbol.clone(),
+                look.icon,
+                IconSize::Small,
+                IconWeight::Medium,
+                stir,
+                &theme,
+                window,
+                cx,
+            ));
         }
         contents = contents.child(
             text(self.label.clone(), label_variant, Some(look.text), &theme)
@@ -218,6 +233,18 @@ impl RenderOnce for Button {
         if let Some(symbol) = &self.trailing_icon {
             contents = contents.child(icon(symbol.clone(), look.icon, IconSize::Small, IconWeight::Medium, &theme, window, cx));
         }
+
+        let done = use_swap((self.id.clone(), "done"), self.done, theme.reduce_motion, window, cx);
+        let since = use_since((self.id.clone(), "done-since"), self.done, true, window, cx);
+        let contents = if done > 0.0 {
+            let (drawn, drawing) = tick_at(since.unwrap_or(duration::PROMPT_DONE), theme.reduce_motion);
+            if drawing {
+                window.request_animation_frame();
+            }
+            swap(contents, tick(drawn, IconSize::Regular, look.text, &theme), done)
+        } else {
+            contents.into_any_element()
+        };
 
         let button = div()
             .id(self.id.clone())
@@ -237,7 +264,7 @@ impl RenderOnce for Button {
             .gap(gap)
             .when(!self.stretch, |b| b.self_center())
             .when(self.stretch, |b| b.self_stretch())
-            .bg(color(theme.colors.get(fill(look, selected, pressed))))
+            .bg(plate)
             // The ring changes colour without shifting the label or its neighbours.
             .border(pt(geometry::HAIRLINE))
             .border_color(color(theme.colors.get(if focused {
@@ -248,9 +275,6 @@ impl RenderOnce for Button {
                 Role::FillTransparent
             })))
             .when(self.disabled, |b| b.opacity(opacity::DISABLED))
-            .when(!self.disabled && selected.is_none() && !pressed, |b| {
-                hover_wash(b, &self.id, look, interaction.hovered(cx), &theme, window, cx)
-            })
             .child(contents);
         let button = interaction.wire(button, !self.disabled);
         match (self.on_click, self.disabled) {
@@ -312,6 +336,7 @@ pub struct IconButton {
     symbol: SharedString,
     shift: f32,
     turn: f32,
+    grow: f32,
     becoming: Option<Becoming>,
     variant: ButtonVariant,
     size: IconButtonSize,
@@ -337,6 +362,7 @@ impl IconButton {
             symbol: symbol.into(),
             shift: 0.0,
             turn: 0.0,
+            grow: 0.0,
             becoming: None,
             variant: ButtonVariant::Ghost,
             size: IconButtonSize::default(),
@@ -388,12 +414,17 @@ impl IconButton {
         self.turn = turns;
         self
     }
-    /// Tab hover-card actions share the material used by the pinned tiles.
+    /// Draws the glyph this much larger, 0 for its own size.
+    pub fn grow(mut self, by: f32) -> Self {
+        self.grow = by;
+        self
+    }
     /// The symbol gives way to another (Reload to Stop).
     pub fn becoming(mut self, other: Option<Becoming>) -> Self {
         self.becoming = other;
         self
     }
+    /// Tab hover-card actions share the material used by the pinned tiles.
     pub fn glass(mut self, enabled: bool) -> Self {
         self.glass = enabled;
         self
@@ -436,13 +467,13 @@ impl RenderOnce for IconButton {
         let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let selected = self.selected.then_some(self.selected_fill);
         let tone = self.tone.unwrap_or(if self.disabled { Role::IconDisabled } else { look.icon });
+        let over = !self.disabled && interaction.hovered(cx);
+        let stir = use_stir((self.id.clone(), "icon"), &self.symbol, over, theme.reduce_motion, window, cx);
+        // Where its own state has it already, on top of what the pointer does.
+        let stir = stir.and(Stir { turn: self.turn, shift: (self.shift, 0.0), grow: self.grow });
         let glyph: AnyElement = match self.art {
             Some(art) => art,
-            None if self.turn != 0.0 => {
-                turned_icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, self.turn, &theme, window, cx)
-                    .into_any_element()
-            }
-            None => icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, &theme, window, cx).into_any_element(),
+            None => stirred_icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, stir, &theme, window, cx),
         };
         let glyph = match self.becoming {
             Some(Becoming::Symbol { symbol, shown }) => {
@@ -453,6 +484,7 @@ impl RenderOnce for IconButton {
         };
         let side = pt(self.size.side());
         let glass = self.glass && theme.glass.on;
+        let warm = warmed(&self.id, look.fill, look.hover, over && !pressed && selected.is_none(), &theme, window, cx);
         let button = div()
             .id(self.id.clone())
             .role(AxRole::Button)
@@ -467,19 +499,18 @@ impl RenderOnce for IconButton {
             .justify_center()
             .map(|b| {
                 if glass {
-                    let state = row_state(!self.disabled && interaction.hovered(cx), pressed, self.selected);
+                    let state = row_state(over, pressed, self.selected);
                     b.relative().child(control_plate(Radius::Control.value(), state, None, &theme))
-                } else {
+                } else if pressed || selected.is_some() {
                     b.fill(fill(look, selected, pressed), &theme)
+                } else {
+                    b.bg(warm)
                 }
             })
             .border(pt(geometry::FOCUS_RING))
             .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
             .when(self.disabled, |b| b.opacity(opacity::DISABLED))
-            .when(!glass && !self.disabled && selected.is_none() && !pressed, |b| {
-                hover_wash(b, &self.id, look, interaction.hovered(cx), &theme, window, cx)
-            })
-            .child(div().relative().left(pt(self.shift)).scale(scale).child(glyph))
+            .child(div().scale(scale).child(glyph))
             .when_some(self.on_frame, |button, report| button.child(frame_probe(report)));
         let button = interaction.wire(button, !self.disabled);
         let button = with_tooltip(button, (self.id.clone(), "tip"), self.tip, window, cx);
@@ -531,6 +562,8 @@ impl RenderOnce for RoundButton {
         let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let side = pt(geometry::ROUND);
         let (rest, glyph) = if self.soft { (Role::RoundSoft, Role::RoundSoftGlyph) } else { (Role::RoundFill, Role::RoundGlyph) };
+        let over = self.soft && !self.disabled && interaction.hovered(cx);
+        let plate = warmed(&self.id, rest, Role::FillControlHover, over, &theme, window, cx);
         let button = div()
             .id(self.id.clone())
             .role(AxRole::Button)
@@ -543,11 +576,7 @@ impl RenderOnce for RoundButton {
             .items_center()
             .justify_center()
             .scale(scale)
-            .bg(color(theme.colors.get(rest)))
-            .when(self.soft && !self.disabled, |b| {
-                let hover = color(theme.colors.get(Role::FillControlHover));
-                b.hover(move |s| s.bg(hover))
-            })
+            .bg(plate)
             .border(pt(geometry::HAIRLINE))
             .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
             .opacity(if self.disabled {

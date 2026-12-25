@@ -56,6 +56,7 @@ thread_local! {
     static HOOKED: RefCell<Vec<Hooked>> = const { RefCell::new(Vec::new()) };
     static ON_PANIC: RefCell<Option<PanicHandler>> = const { RefCell::new(None) };
     static CLICK: Cell<Option<Click>> = const { Cell::new(None) };
+    static KEY: Cell<Option<Key>> = const { Cell::new(None) };
     static SHORTCUTS: RefCell<HashMap<NonNull<c_void>, Rc<ShortcutHandler>>> = RefCell::new(HashMap::new());
 }
 
@@ -64,6 +65,14 @@ thread_local! {
 struct Click {
     window: NonNull<c_void>,
     at: (f32, f32),
+    when: Instant,
+}
+
+/// The last letter typed in a window.
+#[derive(Clone, Copy)]
+struct Key {
+    window: NonNull<c_void>,
+    letter: char,
     when: Instant,
 }
 
@@ -85,12 +94,33 @@ fn note_click(window: &AnyObject, event: &NSEvent) {
     CLICK.set(Some(Click { window: non_null(window), at, when: Instant::now() }));
 }
 
+/// The last letter typed in a window, wherever it went, and when: the key
+/// that opens a link goes to Chromium's own key layer. Nothing before it is
+/// kept, nor anything typed with Command or Control.
+pub fn last_key(window: HostWindow) -> Option<(char, Instant)> {
+    KEY.get().filter(|key| key.window == window.as_non_null()).map(|key| (key.letter, key.when))
+}
+
+fn note_key(window: &AnyObject, event: &NSEvent) {
+    if event.r#type() != NSEventType::KeyDown {
+        return;
+    }
+    let plain = !event.modifierFlags().intersects(Flags::Command | Flags::Control);
+    let typed = event.charactersIgnoringModifiers().filter(|_| plain).map(|typed| typed.to_string());
+    let letter = typed.and_then(|typed| typed.chars().next()).filter(char::is_ascii_alphanumeric);
+    KEY.set(letter.map(|letter| Key { window: non_null(window), letter, when: Instant::now() }));
+}
+
 /// Window commands that must work across changes of first responder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     NewTab,
     ToggleTabs,
     CommandMenu,
+    /// ⌘[, ⌘] and ⌘R, which are the page's and Chromium's: only seen here.
+    Back,
+    Forward,
+    Reload,
     Cycle {
         forward: bool,
         letter: bool,
@@ -156,6 +186,9 @@ fn shortcut(code: u16, flags: Flags, letter: impl FnOnce() -> String) -> Option<
             "t" => Some(Shortcut::NewTab),
             "s" => Some(Shortcut::ToggleTabs),
             "k" => Some(Shortcut::CommandMenu),
+            "[" => Some(Shortcut::Back),
+            "]" => Some(Shortcut::Forward),
+            "r" => Some(Shortcut::Reload),
             _ => None,
         };
     }
@@ -311,6 +344,7 @@ fn send_event_inner(this: &AnyObject, sel: Sel, event: *mut AnyObject) {
     // calls the class's own implementation exactly as AppKit would.
     unsafe {
         note_click(this, event_ptr.cast().as_ref());
+        note_key(this, event_ptr.cast().as_ref());
         if route_shortcut(this, event_ptr.cast().as_ref(), false) {
             return;
         }
@@ -468,6 +502,8 @@ mod tests {
         assert_eq!(shortcut(2, Flags::Command, || "T".into()), Some(Shortcut::NewTab));
         assert_eq!(shortcut(1, Flags::Command, || "s".into()), Some(Shortcut::ToggleTabs));
         assert_eq!(shortcut(40, Flags::Command, || "k".into()), Some(Shortcut::CommandMenu));
+        assert_eq!(shortcut(33, Flags::Command, || "[".into()), Some(Shortcut::Back));
+        assert_eq!(shortcut(33, Flags::Command | Flags::Shift, || "[".into()), None, "that one is the last tab");
         assert_eq!(shortcut(17, control, || "t".into()), Some(Shortcut::Cycle { forward: true, letter: true }));
     }
 

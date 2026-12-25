@@ -100,7 +100,7 @@ mod tests {
 
     fn form() -> Value {
         json!({
-            "tabs":"Sidebar", "mode":"Dark", "color":"Sage", "design":"Merlin 98",
+            "tabs":"Sidebar", "mode":"Dark", "color":"Green", "design":"Merlin 98",
             "pins":["GitHub","Figma","GitHub"], "engine":"DuckDuckGo", "block":true,
             "filters":false, "updates":true, "modal":false, "restore":true
         })

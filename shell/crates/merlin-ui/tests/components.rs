@@ -260,6 +260,7 @@ fn tab_switcher_shows_the_highlight_and_clicks_use_absolute_indices(cx: &mut Tes
             &Default::default(),
             |tab| merlin_ui::favicon::Favicon::new(tab.clone(), None),
             move |index, _| *picked.borrow_mut() = index,
+            &Default::default(),
             &Theme::default(),
         )
     });
@@ -406,18 +407,20 @@ impl Render for PopupHarness {
         *self.progress.borrow_mut() = progress;
         let theme = Theme::default();
         let list = merlin_ui::rows::selection_scroll("selection", Some(0), window, cx);
+        let highlight = merlin_ui::highlight::use_highlight("highlight", Some(&list), window, cx);
         div().size_full().children(progress.map(|progress| {
             let rows = (0..self.rows)
                 .map(|row| {
                     let chosen = self.chosen.clone();
                     PopupRow::new(("row", row), format!("Row {row}"), row == 0, move |_, _, _| chosen.borrow_mut().push(row))
+                        .highlight(&highlight)
                         .into_any_element()
                 })
                 .collect();
             CenteredPopup::new("popup", "New tab", 600.0, |_, _| {})
                 .moving(self.open, progress)
                 .child(popup_field(&self.field, self.open, "magnifyingglass", None, &theme, window, cx))
-                .child(popup_list("list", &list, 0.0, false, rows, window, cx))
+                .child(popup_list("list", &list, &highlight, 0.0, false, rows, window, cx))
                 .child(Button::new("under", "Under the list"))
         }))
     }

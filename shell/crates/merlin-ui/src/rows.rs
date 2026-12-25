@@ -14,6 +14,7 @@ use merlin_theme::tokens::{font, geometry, opacity, space};
 use merlin_theme::{Role, Theme};
 use smallvec::SmallVec;
 
+use crate::highlight::Highlight;
 use crate::icon::{IconSize, IconWeight, icon};
 use crate::motion::use_eased;
 use crate::press::Interaction;
@@ -88,6 +89,7 @@ pub struct MenuRow {
     disabled: bool,
     destructive: bool,
     selected: bool,
+    highlight: Option<Highlight>,
     on_click: Option<OnClick>,
 }
 
@@ -105,6 +107,7 @@ impl MenuRow {
             disabled: false,
             destructive: false,
             selected: false,
+            highlight: None,
             on_click: None,
         }
     }
@@ -136,6 +139,11 @@ impl MenuRow {
         self.selected = selected;
         self
     }
+    /// The highlight its list shares, which its popover draws.
+    pub fn highlight(mut self, highlight: &Highlight) -> Self {
+        self.highlight = Some(highlight.clone());
+        self
+    }
     pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
@@ -147,7 +155,9 @@ impl RenderOnce for MenuRow {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
         let enabled = !self.disabled;
-        let state = row_state(interaction.hovered(cx) && enabled, interaction.pressed(cx), self.selected);
+        let mark = self.highlight.as_ref().filter(|_| self.selected).map(Highlight::mark);
+        let hovered = interaction.hovered(cx) && enabled && mark.is_none();
+        let state = row_state(hovered, interaction.pressed(cx), self.selected && mark.is_none());
         let tone = if self.destructive {
             Role::TextDanger
         } else if self.selected {
@@ -169,6 +179,7 @@ impl RenderOnce for MenuRow {
             .px(pt(geometry::PANEL_ROW_PADDING))
             .when(self.detail.is_some(), |row| row.pad_y(Space::Xs))
             .radius(Radius::BubbleRow)
+            .children(mark)
             .children(row_fill(state, Role::SuggestionSelected, &theme))
             .when_some(self.icon.clone(), |row, name| {
                 row.child(icon(

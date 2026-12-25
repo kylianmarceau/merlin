@@ -44,7 +44,7 @@ class OnboardingTest(unittest.TestCase):
         snapshot = self.browser.snapshot()
         self.assertFalse(snapshot["onboarding"])
         self.assertEqual(snapshot["appearance"]["mode"], "dark")
-        self.assertEqual(snapshot["appearance"]["accent"], "iris")  # Ember
+        self.assertEqual(snapshot["appearance"]["accent"], "iris")  # Orange
         self.assertFalse(snapshot["modal"]["modalBrowsing"])
         prefs = self.browser.shell_call("settings.get")["result"]
         self.assertEqual(prefs["tabs"], "side")
@@ -59,6 +59,8 @@ class OnboardingTest(unittest.TestCase):
         design = subprocess.run(["defaults", "read", E2E_BUNDLE_ID, "MerlinShell.newTabDesign"],
                                 capture_output=True, text=True)
         self.assertEqual(design.stdout.strip(), "keycap")
+        spaces = subprocess.run(["defaults", "read", E2E_BUNDLE_ID, "MerlinShell.spaces"], capture_output=True, text=True)
+        self.assertIn("#d87249", spaces.stdout.lower())  # the Space wears Orange
         return True
 
     def test_interrupted_setup_returns_and_reviewed_choices_persist(self):
@@ -70,7 +72,7 @@ class OnboardingTest(unittest.TestCase):
         self.assert_setup_open()
         original = self.browser.snapshot()
         self.assertEqual(original["appearance"]["mode"], "system")
-        for action in ("next", "sidebar", "dark", "ember", "keycap", "next", "github", "next"):
+        for action in ("next", "sidebar", "dark", "orange", "keycap", "next", "github", "next"):
             self.assertEqual(self.drive(action), "ok", action)
         prefs = self.browser.shell_call("settings.get")["result"]
         self.engine = None

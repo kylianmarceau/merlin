@@ -173,6 +173,8 @@ static void AnswerVisiblePrompt(void) {
 //                  held at that point for MS ms, then let go (or taken away)
 //   pageclick X Y [shift] (GPUI) a click sent through the window, to reach a
 //                  page there
+//   pagelink X Y [URL] (GPUI) the WebKit page there tells of the link under the
+//                  pointer, or without a URL that the pointer has left it
 //   clipboard      the text last copied, on the instance's own clipboard
 //   windowdrags    how many times a press has gone on to drag the window
 //   type TEXT      (GPUI) TEXT typed, a key at a time, into what has focus
@@ -662,7 +664,7 @@ static void DriveOnboarding(NSString* command, NSString* answer) {
          "  return next.text;"
          "}"
          "const buttons = {next:'[data-do=next]', sidebar:'[data-value=Sidebar]', dark:'[data-value=Dark]',"
-         "  ember:'[data-value=Ember]', keycap:'[data-value=Keycap]', github:'[data-value=GitHub]',"
+         "  orange:'[data-value=Orange]', keycap:'[data-value=Keycap]', github:'[data-value=GitHub]',"
          "  block:'[data-name=block]', modal:'[data-name=modal]', restore:'[data-name=restore]',"
          "  finish:'[data-do=finish]', defaults:'[data-do=defaults]'};"
          "const button = q(buttons[command]);"
@@ -867,6 +869,21 @@ static void WatchPointer(NSString* path) {
         [window sendEvent:[NSEvent mouseEventWithType:event.type location:point modifierFlags:held
                                             timestamp:event.timestamp windowNumber:window.windowNumber context:nil
                                           eventNumber:0 clickCount:event.clickCount pressure:event.pressure]];
+      }
+    } else if (gpui && [verb isEqualToString:@"pagelink"] && words.count >= 3) {
+      // As the page's own script tells it. WebKit gives a page the pointer
+      // only in a key window, which a test's never is.
+      NSPoint point = at();
+      NSView* frame = window.contentView.superview;
+      NSView* page = [frame hitTest:[frame convertPoint:point fromView:nil]];
+      if ([page isKindOfClass:WKWebView.class]) {
+        [(WKWebView*)page callAsyncJavaScript:@"window.webkit.messageHandlers.linkHover.postMessage(address)"
+                                    arguments:@{@"address": words.count > 3 ? words[3] : @""}
+                                      inFrame:nil
+                               inContentWorld:[WKContentWorld worldWithName:@"MerlinEditorFocus"]
+                            completionHandler:nil];
+      } else {
+        result = @"none";
       }
     } else if ([verb isEqualToString:@"clipboard"]) {
       result = [TestClipboard() stringForType:NSPasteboardTypeString] ?: @"none";

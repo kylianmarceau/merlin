@@ -81,7 +81,6 @@ pub struct Shades {
 /// A workspace colour: its name in Settings and its shades.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scale {
-    pub label: &'static str,
     pub light: Shades,
     pub dark: Shades,
 }
@@ -95,8 +94,8 @@ impl Scale {
     }
 }
 
-/// The workspace colours in the order Settings shows them. Saved
-/// appearances keep the original IDs: Sage is `fern`, Ember is `iris`.
+/// The accents, by the IDs saved appearances keep. Each Space colour goes
+/// with one of them (`merlin-state`'s `space_colour.rs`).
 pub const ACCENTS: [Accent; 10] = [
     Accent::Graphite,
     Accent::Fern,
@@ -113,7 +112,6 @@ pub const ACCENTS: [Accent; 10] = [
 fn build_scale(accent: Accent) -> Scale {
     match accent {
         Accent::Graphite => Scale {
-            label: "Graphite",
             light: Shades {
                 base: c("#555555"),
                 hover: c("#484848"),
@@ -136,7 +134,6 @@ fn build_scale(accent: Accent) -> Scale {
             },
         },
         Accent::Fern => Scale {
-            label: "Sage",
             light: Shades {
                 base: c("#2F6B58"),
                 hover: c("#285D4C"),
@@ -159,7 +156,6 @@ fn build_scale(accent: Accent) -> Scale {
             },
         },
         Accent::Ocean => Scale {
-            label: "Ocean",
             light: Shades {
                 base: c("#1F6688"),
                 hover: c("#1A5875"),
@@ -182,7 +178,6 @@ fn build_scale(accent: Accent) -> Scale {
             },
         },
         Accent::Iris => Scale {
-            label: "Ember",
             light: Shades {
                 base: c("#A4532E"),
                 hover: c("#8F4727"),
@@ -205,7 +200,6 @@ fn build_scale(accent: Accent) -> Scale {
             },
         },
         Accent::Gold => Scale {
-            label: "Gold",
             light: Shades {
                 base: c("#795400"),
                 hover: c("#694800"),
@@ -228,7 +222,6 @@ fn build_scale(accent: Accent) -> Scale {
             },
         },
         Accent::Teal => Scale {
-            label: "Teal",
             light: Shades {
                 base: c("#006765"),
                 hover: c("#005856"),
@@ -251,7 +244,6 @@ fn build_scale(accent: Accent) -> Scale {
             },
         },
         Accent::Indigo => Scale {
-            label: "Indigo",
             light: Shades {
                 base: c("#414CA2"),
                 hover: c("#37408C"),
@@ -274,7 +266,6 @@ fn build_scale(accent: Accent) -> Scale {
             },
         },
         Accent::Lavender => Scale {
-            label: "Lavender",
             light: Shades {
                 base: c("#70449B"),
                 hover: c("#603985"),
@@ -297,7 +288,6 @@ fn build_scale(accent: Accent) -> Scale {
             },
         },
         Accent::Rose => Scale {
-            label: "Rose",
             light: Shades {
                 base: c("#98416C"),
                 hover: c("#84365D"),
@@ -320,7 +310,6 @@ fn build_scale(accent: Accent) -> Scale {
             },
         },
         Accent::Ruby => Scale {
-            label: "Ruby",
             light: Shades {
                 base: c("#A13749"),
                 hover: c("#8B2E3E"),
@@ -351,11 +340,6 @@ pub fn scale(accent: Accent) -> &'static Scale {
     let scales = SCALES.get_or_init(|| ACCENTS.iter().map(|a| build_scale(*a)).collect());
     let index = ACCENTS.iter().position(|a| *a == accent).expect("every accent has a scale");
     &scales[index]
-}
-
-/// The name Settings shows.
-pub fn accent_label(accent: Accent) -> &'static str {
-    scale(accent).label
 }
 
 /// The colours a workspace swatch shows: (fill, accent).

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, App, Context, Entity, RenderImage, WeakEntity, Window};
 use merlin_protocol::{Answer, Call, TabEngine};
+use merlin_ui::highlight::use_highlight;
 use merlin_ui::style::theme;
 use merlin_ui::tab_switcher::{self, Grid};
 
@@ -102,6 +103,7 @@ pub fn overlay(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -
         this.queue = missing.into_iter().map(|i| switcher.tabs[i].clone()).collect();
         this.schedule(model.downgrade(), window, cx);
     });
+    let ring = use_highlight("switcher-ring", None, window, cx);
     let source = model.read(cx);
     let pick = model.clone();
     Some(tab_switcher::overlay(
@@ -119,6 +121,7 @@ pub fn overlay(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -
                 }
             });
         },
+        &ring,
         &theme(cx),
     ))
 }

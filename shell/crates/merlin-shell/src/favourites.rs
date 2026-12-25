@@ -22,14 +22,16 @@ use merlin_state::prefs::TabGlow;
 use merlin_state::store::CardSide;
 use merlin_state::unread::{Unread, unread_in, unread_label};
 use merlin_theme::chrome::{GlassState, glass_pin_tint, pinned_tile_ring, pinned_tile_tint};
-use merlin_theme::motion::{press_scale, spring};
+use merlin_theme::motion::{GLYPH_FROM, curve, duration, presence, press_scale, spring};
 use merlin_theme::tokens::{geometry, radius, shadow};
 use merlin_theme::{Rgba, Role, Theme};
 use merlin_ui::button::frame_probe;
+use merlin_ui::leaving::use_held;
 use merlin_ui::menu::context_menu;
-use merlin_ui::motion::{use_arrival, use_spring};
+use merlin_ui::motion::{use_arrival, use_bounce, use_shown, use_spring};
 use merlin_ui::popover::{Frame, Placement, Popover};
 use merlin_ui::press::Interaction;
+use merlin_ui::roll::{Face, rolling};
 use merlin_ui::rows::row_state;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::{Elevation, Level, Panel, control_plate, inset_control_plate, layer, shadow_of};
@@ -388,10 +390,29 @@ impl PinLayout {
 }
 
 /// A count at the tile's corner leaves the centred icon unobstructed.
-fn unread_badge(unread: Unread, theme: &Theme) -> AnyElement {
+/// It grows in and shrinks out; its number rolls to the next, and it
+/// bounces once as more comes.
+fn unread_badge(id: &str, unread: Option<Unread>, theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let reduce = theme.reduce_motion;
+    let key = |part: &str| ElementId::from(SharedString::from(format!("unread-{id}-{part}")));
+    let count = if let Some(Unread::Count(n)) = unread { n } else { 0 };
+    let bounce = use_bounce(key("bounce"), count, reduce, window, cx);
+    let (unread, shown) = use_shown(key("shown"), unread, (duration::BASE, duration::FAST), curve::GLIDE, reduce, window, cx)?;
     let dot = unread == Unread::Dot;
+    let number = if let Unread::Count(n) = unread {
+        let face = Face {
+            variant: TextVariant::Micro,
+            tone: Role::TextOnUnread,
+            weight: Weight::Semibold,
+            size: Some((geometry::UNREAD_BADGE_TYPE, geometry::UNREAD_BADGE)),
+        };
+        Some(rolling(key("number"), unread_label(n), face, theme, window, cx))
+    } else {
+        None
+    };
+    let scale = bounce * (GLYPH_FROM + (1.0 - GLYPH_FROM) * shown);
     let size = if dot { geometry::DOT } else { geometry::UNREAD_BADGE };
-    div()
+    let badge = div()
         .absolute()
         .top(pt(geometry::UNREAD_BADGE_INSET))
         .right(pt(Space::Xs.value()))
@@ -404,15 +425,10 @@ fn unread_badge(unread: Unread, theme: &Theme) -> AnyElement {
         .items_center()
         .justify_center()
         .fill(Role::UnreadBadge, theme)
-        .when_some(if let Unread::Count(n) = unread { Some(n) } else { None }, |badge, n| {
-            badge.child(
-                text(unread_label(n), TextVariant::Micro, Some(Role::TextOnUnread), theme)
-                    .weight(Weight::Semibold)
-                    .text_size(pt(geometry::UNREAD_BADGE_TYPE))
-                    .line_height(pt(geometry::UNREAD_BADGE)),
-            )
-        })
-        .into_any_element()
+        .opacity(shown as f32)
+        .when(scale != 1.0, |badge| badge.scale(scale as f32))
+        .children(number);
+    Some(badge.into_any_element())
 }
 
 #[allow(clippy::too_many_arguments, reason = "a tile's facts, each read once")]
@@ -432,7 +448,7 @@ fn favourite_tile(
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
     let favicon = crate::actions::tab_icon(model, tab, cx);
     let dip = interaction.scale(press_scale::FAVICON, window, cx);
-    let unread = unread_in(Some(&tab.title));
+    let unread = unread_badge(&tab.id, unread_in(Some(&tab.title)), &theme, window, cx);
     let (press, tab_id) = (model.clone(), tab.id.clone());
     let (lift, lift_id) = (model.clone(), tab.id.clone());
     let tile = div()
@@ -449,7 +465,7 @@ fn favourite_tile(
         .justify_center()
         .child(layout.face(active.then_some(tab.as_ref()), hovered, pressed, crate::prefs::get(cx).selected_tab_glow, &theme))
         .child(div().flex_none().scale(dip).child(favicon.busy(tab.loading && !active).badges(true)))
-        .children(unread.map(|unread| unread_badge(unread, &theme)))
+        .children(unread)
         // A tile that has left its pinned page says so with a dot under the icon.
         .when(away, |tile| {
             tile.child(
@@ -516,6 +532,7 @@ fn folder_tile(
     let counts: Vec<Option<Unread>> = tabs.iter().map(|t| unread_in(Some(&t.title))).collect();
     let total: u32 = counts.iter().map(|u| if let Some(Unread::Count(n)) = u { *n } else { 0 }).sum();
     let unread = if total > 0 { Some(Unread::Count(total)) } else { counts.contains(&Some(Unread::Dot)).then_some(Unread::Dot) };
+    let unread = unread_badge(id, unread, &theme, window, cx);
     let icons: Vec<AnyElement> =
         tabs.iter().take(4).map(|tab| crate::actions::tab_icon(model, tab, cx).into_any_element()).collect();
     let tile = div()
@@ -538,7 +555,7 @@ fn folder_tile(
             &theme,
         ))
         .child(div().scale(dip).w(pt(grid)).flex().flex_row().flex_wrap().gap(pt(Space::Hair.value())).children(icons))
-        .children(unread.map(|unread| unread_badge(unread, &theme)));
+        .children(unread);
     // Where the tile is, for the pop-over to open under.
     let frame = window.use_keyed_state(SharedString::from(format!("folder-frame-{id}")), cx, |_, _| Frame::default());
     let (seen, opened) = (frame.clone(), frame);
@@ -607,20 +624,24 @@ pub fn folder_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut
         let model = model.clone();
         cx.defer(move |cx| model.update(cx, |model, cx| model.close_favourite_folder(cx)));
     }
-    let kept = merlin_ui::motion::use_latest("folder-popover-kept", item.clone(), window, cx);
     let anchor = open.as_ref().map(|o| Frame {
         x: o.anchor.x as f32,
         y: o.anchor.y as f32,
         width: o.anchor.width as f32,
         height: o.anchor.height as f32,
     });
+    let open = anchor.is_some() && item.is_some();
+    let reduce = theme(cx).reduce_motion;
+    let held = use_held("folder-popover-held", anchor.zip(item), presence::POPOVER.exit, reduce, window, cx);
+    let leaving = held.as_ref().is_some_and(|held| held.leaving);
+    let (anchor, kept) = held.map(|held| held.value).unzip();
     let closing = model.clone();
-    let mut popover =
-        Popover::new("folder-popover", "Folder", open.is_some() && item.is_some(), anchor, bounds, move |_, _, cx| {
-            closing.update(cx, |model, cx| model.close_favourite_folder(cx));
-        })
-        .placement(Placement::BelowStart)
-        .width(geometry::POPOVER);
+    let mut popover = Popover::new("folder-popover", "Folder", open, anchor, bounds, move |_, _, cx| {
+        closing.update(cx, |model, cx| model.close_favourite_folder(cx));
+    })
+    .placement(Placement::BelowStart)
+    .leaving(leaving)
+    .width(geometry::POPOVER);
     if let Some((folder, tabs)) = kept {
         let theme = theme(cx);
         let columns = FOLDER_COLUMNS.min(tabs.len().max(1));

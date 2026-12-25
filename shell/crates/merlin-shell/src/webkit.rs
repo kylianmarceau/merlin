@@ -719,6 +719,10 @@ fn on_page_event(name: &str, body: &str, cx: &mut App) {
                 let _ = with_window(&window_id, cx, |model, cx| model.new_tab(Some(event.url), cx));
             }
         }
+        "linkHover" => {
+            let address = merlin_state::format::display_address(&event.url);
+            let _ = with_window(&window_id, cx, |model, cx| model.point_at_link(&tab_id, &address, cx));
+        }
         "toolbarDirection" => patch(&tab_id, |r| r.toolbar_hidden = Some(event.down), cx),
         "pageKey" => {
             run_page_command(&tab_id, &event.command, cx);

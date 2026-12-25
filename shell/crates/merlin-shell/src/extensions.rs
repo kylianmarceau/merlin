@@ -11,10 +11,11 @@ use merlin_state::store::{AnchorName, PopoverName};
 use merlin_state::surfaces::PopoverLayer;
 use merlin_theme::Role;
 use merlin_theme::chrome::panel_theme;
-use merlin_theme::motion::duration;
+use merlin_theme::motion::{duration, presence};
 use merlin_theme::tokens::geometry;
 use merlin_ui::controls::Toggle;
 use merlin_ui::feedback::{NoticeTone, notice, spinner};
+use merlin_ui::leaving::use_held;
 use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, auto_placement};
 use merlin_ui::rows::{MenuTextButton, PopoverRow, menu_section, menu_separator, popover_body};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
@@ -118,16 +119,26 @@ pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: 
     if opened {
         load(&listing, model, cx);
     }
+    let held = use_held(
+        "extensions-held",
+        (open && anchor.is_some()).then_some(anchor),
+        presence::POPOVER.exit,
+        theme.reduce_motion,
+        window,
+        cx,
+    );
+    let Some(held) = held else {
+        return Popover::new("extensions-popover", "Extensions", false, None, bounds, |_, _, _| {}).into_any_element();
+    };
+    let anchor = held.value;
     let close = model.clone();
     let mut popover = Popover::new("extensions-popover", "Extensions", open, anchor, bounds, move |_, _, cx| {
         close.update(cx, |model, cx| model.close_popover(cx));
     })
     .toggled_by_anchor()
     .placement(placement)
+    .leaving(held.leaving)
     .width(geometry::POPOVER);
-    if !open {
-        return popover.into_any_element();
-    }
     let (loading, data, error, busy) = {
         let l = listing.read(cx);
         (l.loading, l.data.clone(), l.error.clone().or_else(|| l.action_error.clone()), l.busy)

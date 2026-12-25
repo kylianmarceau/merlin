@@ -114,6 +114,11 @@ pub mod geometry {
     /// The pill that leads back to the selected tab, over the list's edge.
     /// A short message over the page.
     pub const MESSAGE: f32 = 36.0;
+    /// The address of the link under the pointer: its most, and its height.
+    pub const LINK_PILL: f32 = 460.0;
+    pub const LINK_PILL_TALL: f32 = 28.0;
+    /// Room for a page's size in per cent, between the steps either way.
+    pub const ZOOM_SIZE: f32 = 48.0;
     /// The line where something dropped on a list would go.
     pub const INSERTION: f32 = 2.0;
     pub const TAB_PILL: f32 = 28.0;
@@ -176,6 +181,8 @@ pub mod geometry {
     pub const PANEL_SEPARATOR_GAP: f32 = 5.0;
     pub const DOWNLOAD_ROW: f32 = 40.0;
     pub const FILE_ICON: f32 = 24.0;
+    /// The tick on a file that has just arrived.
+    pub const ARRIVED_MARK: f32 = 13.0;
     /// A file dragged out of a row, as Finder shows it.
     pub const FILE_DRAG: f32 = 32.0;
     pub const ROW_BUTTON: f32 = 22.0;
@@ -275,6 +282,10 @@ pub mod opacity {
     pub const DIM: f32 = 0.6;
     pub const GROUP_WASH: f32 = 0.16;
     pub const SLEEPING: f32 = 0.5;
+    /// The greys a sleeping tab's icon keeps to, from its darkest to its
+    /// lightest: never so near the tabs' own shade that it is lost there.
+    pub const SLEEPING_GREYS: (f32, f32) = (0.15, 0.6);
+    pub const SLEEPING_GREYS_DARK: (f32, f32) = (0.45, 0.95);
     /// The tabs out of the window's edge shading the page.
     pub const TABS_SHADE: f32 = 0.22;
     pub const TABS_SHADE_DARK: f32 = 0.55;
@@ -324,6 +335,8 @@ pub mod settings_geometry {
     pub const GALLERY_WIDTH: f32 = 420.0;
     pub const PREVIEW: f32 = 82.0;
     pub const PREVIEW_HEIGHT: f32 = 60.0;
+    pub const SAMPLE: f32 = 124.0;
+    pub const SAMPLE_SIDEBAR: f32 = 92.0;
     pub const MINI_WINDOW: f32 = 45.0;
     pub const MINI_HEIGHT: f32 = 41.0;
     pub const MATERIAL: f32 = 41.0;

@@ -9,11 +9,12 @@ use gpui::{
 };
 use merlin_protocol::Request;
 use merlin_state::favourite_folders::forget_data_folders;
-use merlin_state::space_menu::{SpaceAction, Swatch, delete_question, next_swatch, space_action, space_menu, switch_menu};
+use merlin_state::prefs::SimpleKey;
+use merlin_state::space_colour::for_new_space;
+use merlin_state::space_menu::{SpaceAction, delete_question, space_action, space_menu, switch_menu};
 use merlin_state::spaces::{SPACE_ICONS, Space, data_left_unused, data_of};
 use merlin_state::store::{GroupDialog, Panel};
 use merlin_state::workspace_theme::WorkspaceTheme;
-use merlin_theme::palette::{ACCENTS, accent_label, accent_swatch};
 use merlin_theme::tokens::{geometry, space};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::IconButton;
@@ -36,15 +37,9 @@ pub(crate) struct DeletingData(pub(crate) HashSet<String>);
 
 impl Global for DeletingData {}
 
-/// The colours a space can take from its menu: Merlin's accent swatches.
-pub fn space_swatches(theme: &Theme) -> Vec<Swatch> {
-    ACCENTS
-        .iter()
-        .map(|accent| Swatch {
-            name: accent_label(*accent).to_owned(),
-            theme: WorkspaceTheme::new(accent_swatch(theme.mode, *accent).0.to_hex()),
-        })
-        .collect()
+/// The colour a Space made now takes.
+pub fn new_space_theme(cx: &App) -> WorkspaceTheme {
+    for_new_space(&prefs::get(cx).spaces, theme(cx).accent).theme()
 }
 
 /// A space's icon: its symbol, or the emoji it was given.
@@ -63,10 +58,6 @@ pub fn space_icon(name: &str, tone: Role, size: IconSize, theme: &Theme, window:
 }
 
 impl WindowModel {
-    fn swatches(cx: &App) -> Vec<Swatch> {
-        space_swatches(&theme(cx))
-    }
-
     /// Shows space `id`.
     pub fn switch_space(&mut self, id: String, cx: &mut Context<Self>) {
         self.with_spaces(cx, |manager, facts| manager.switch_to(facts, &id, None));
@@ -84,8 +75,8 @@ impl WindowModel {
     pub fn space_menu(&mut self, space_id: String, cx: &mut Context<Self>) {
         let prefs = prefs::get(cx);
         let active = self.state().active_space.clone();
-        let swatches = Self::swatches(cx);
-        let Some(items) = space_menu(&space_id, &prefs.spaces, &prefs.closed_spaces, active.as_deref(), &swatches) else {
+        let accent = theme(cx).accent;
+        let Some(items) = space_menu(&space_id, &prefs.spaces, &prefs.closed_spaces, active.as_deref(), accent) else {
             return;
         };
         self.space_choice(items.into_iter().map(menu_item).collect(), space_id, cx);
@@ -98,9 +89,8 @@ impl WindowModel {
             move |choice, cx| {
                 let Some(choice) = choice else { return };
                 let _ = this.update(cx, |model, cx| {
-                    let swatches = Self::swatches(cx);
                     let spaces = prefs::get(cx).spaces.clone();
-                    if let Some(action) = space_action(&choice, &space_id, &spaces, &swatches) {
+                    if let Some(action) = space_action(&choice, &space_id, &spaces) {
                         model.apply_space_action(action, cx);
                     }
                 });
@@ -109,11 +99,20 @@ impl WindowModel {
         );
     }
 
+    /// Colours the space showing, or the window's own without one.
+    pub(crate) fn wear(&mut self, theme: WorkspaceTheme, cx: &mut Context<Self>) {
+        let showing = self.state().active_space.clone();
+        match showing.filter(|id| prefs::get(cx).spaces.iter().any(|space| space.id == *id)) {
+            Some(id) => self.with_spaces(cx, |manager, facts| manager.update(facts, &id, |s| s.theme = Some(theme))),
+            None => prefs::set(cx, SimpleKey::workspace_theme, |p| p.workspace_theme = Some(theme)),
+        }
+    }
+
     fn apply_space_action(&mut self, action: SpaceAction, cx: &mut Context<Self>) {
         match action {
             SpaceAction::Go(id) => self.switch_space(id, cx),
             SpaceAction::New { own_data } => {
-                let theme = next_swatch(&prefs::get(cx).spaces, &Self::swatches(cx));
+                let theme = Some(new_space_theme(cx));
                 self.name_group(GroupDialog::NewSpace { theme, own_data }, cx);
             }
             SpaceAction::Reopen(id) => self.with_spaces(cx, |manager, facts| manager.reopen(facts, &id)),
@@ -123,10 +122,11 @@ impl WindowModel {
                 self.with_spaces(cx, |manager, facts| manager.update(facts, &space, |s| s.icon = icon));
             }
             SpaceAction::Theme { space, theme } => {
-                self.with_spaces(cx, |manager, facts| manager.update(facts, &space, |s| s.theme = theme));
+                self.with_spaces(cx, |manager, facts| manager.update(facts, &space, |s| s.theme = Some(theme)));
             }
             SpaceAction::EditTheme(id) => {
                 self.switch_space(id, cx);
+                self.mixing_colour = true;
                 self.open_panel(Panel::Settings, cx);
             }
             SpaceAction::Save(name) => {

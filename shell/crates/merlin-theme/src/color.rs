@@ -80,6 +80,20 @@ impl Rgba {
         Self::new(lerp(self.r, other.r), lerp(self.g, other.g), lerp(self.b, other.b), 1.0)
     }
 
+    /// `self` on its way to `other`, 0 to 1, with its strength: one that is
+    /// clear brings no colour of its own.
+    pub fn towards(self, other: Self, t: f32) -> Self {
+        if t <= 0.0 || self == other {
+            return self;
+        }
+        if t >= 1.0 {
+            return other;
+        }
+        let alpha = self.a + (other.a - self.a) * t;
+        let share = if alpha > 0.0 { other.a * t / alpha } else { t };
+        self.mix(other, f64::from(share)).with_alpha(alpha)
+    }
+
     /// WCAG relative luminance, ignoring alpha.
     pub fn luminance(self) -> f64 {
         let linear = |v: u8| {

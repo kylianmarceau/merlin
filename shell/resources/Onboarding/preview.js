@@ -1,18 +1,18 @@
 // The window surfaces are 2× GPUI captures from an empty Merlin test profile.
 // The layers move independently, with the macOS buttons and user's pins on top.
 const voyagerSetup=(()=>{
-  // merlin-theme/src/palette.rs, in Settings order. Light fill, dot and shell, then dark fill and dot.
+  // merlin-state/src/space_colour.rs, in Settings order: the colour, its light accent and the
+  // window in it, then the same for the dark theme, whose accent is lighter.
   const shades={
-    Graphite:['C8C8C8','555555','E4E4E4','575757','C3C3C3'],
-    Sage:    ['B8D4C3','2F6B58','DEE8E1','3C5A4C','86C5A9'],
-    Ocean:   ['9FD0EA','1F6688','DBE7EF','2F5266','79BCDD'],
-    Ember:   ['F6B49A','A4532E','F0E5DC','6B4232','E59A72'],
-    Gold:    ['EDCF80','795400','F4EBD6','635022','E9BE62'],
-    Teal:    ['9DD8CF','006765','D8EBE8','2C6259','68CDBF'],
-    Indigo:  ['B5BFF1','414CA2','E0E4F5','424974','A5ADF8'],
-    Lavender:['D9BAED','70449B','EAE0F2','584068','C7A3EF'],
-    Rose:    ['ECB2D2','98416C','F4E0EB','633D55','E8A0CA'],
-    Ruby:    ['EDADB5','A13749','F5E0E2','6B3B45','F299A8']
+    Neutral:['8E8E93','555555','CACACC','8E8E93','C3C3C3'],
+    Pink:   ['D37B8B','98416C','EAC2CE','D37B8B','E8A0CA'],
+    Red:    ['C1575C','A13749','E5B7BA','C1575C','F299A8'],
+    Orange: ['D87249','A4532E','E9C2B0','D87249','E59A72'],
+    Yellow: ['E3AC38','795400','EFD8A7','E3AC38','E9BE62'],
+    Green:  ['3EB489','2F6B58','AED8C7','3EB489','86C5A9'],
+    Blue:   ['4691C3','1F6688','AECDE2','4691C3','79BCDD'],
+    Purple: ['7873AF','414CA2','C1C2E0','7873AF','A5ADF8'],
+    Plum:   ['C07A98','98416C','E4C1D2','C07A98','E8A0CA']
   };
   const designs=['Echo','Keycap','Merlin 98','Signal'];
   const art='assets/previews';
@@ -199,5 +199,5 @@ const voyagerSetup=(()=>{
     updatePins(win,pins);
     loadArtwork(win,theme,design);
   }
-  return {defaults:{tabs:'Top',color:'Sage'},appearance,updateAppearance,preview};
+  return {defaults:{tabs:'Top',color:'Green'},appearance,updateAppearance,preview};
 })();

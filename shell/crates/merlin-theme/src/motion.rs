@@ -72,6 +72,33 @@ pub mod duration {
     pub const STATE_REPORT: Duration = ms(1000);
     /// Native prompts ignore answers for their first half second.
     pub const PROMPT_ARM: Duration = ms(550);
+    /// A row taken out of a list slides off, and a moment later the list
+    /// closes up behind it.
+    pub const ROW_OFF: Duration = ms(220);
+    pub const ROW_CLOSE_DELAY: Duration = ms(70);
+    /// Between one row of a cleared list setting off and the next.
+    pub const ROW_STAGGER: Duration = ms(45);
+    /// How long the browser may take to drop a row that has left its list.
+    pub const FORGOTTEN: Duration = ms(5000);
+    /// How long a tab has to set off after Back, Forward or Reload was typed.
+    pub const NUDGE_WAIT: Duration = ms(1200);
+    /// A download's bar flowing from one report of it to the next.
+    pub const FLOW: Duration = ms(460);
+    /// From answering a question to its folding back: its button's tick
+    /// draws, and is there a moment.
+    pub const PROMPT_DONE: Duration = ms(440);
+    /// A badge bouncing as its count grows.
+    pub const BOUNCE: Duration = ms(420);
+    /// The pointer rests on a link this long before its address shows, and
+    /// the address stays this long after, on the way to the next.
+    pub const LINK_REST: Duration = ms(160);
+    pub const LINK_STAY: Duration = ms(180);
+    /// How long a page's new size shows.
+    pub const ZOOM_STAY: Duration = ms(1700);
+    /// A page just come to may still be taking its site's size.
+    pub const ZOOM_SETTLE: Duration = ms(600);
+    /// A tab's icon losing its colour as it falls asleep, and getting it back.
+    pub const DOZE: Duration = ms(700);
     /// The address glow waits for a lasting load, then sweeps out when it ends.
     pub const LOAD_DELAY: Duration = ms(150);
     pub const LOAD_SHOW: Duration = ms(200);
@@ -196,6 +223,28 @@ pub const MARQUEE_SPEED: f64 = 30.0;
 /// How far to the side Back's and Forward's arrows start as they are
 /// clicked, in points, before springing back.
 pub const NUDGE_REACH: f64 = 5.0;
+/// How far a row slides as it is taken out of its list.
+pub const ROW_OFF_REACH: f64 = 30.0;
+/// How large a badge gets for a moment as its count grows.
+pub const BOUNCE_TO: f64 = 1.32;
+
+/// The keys that open a page's links.
+pub mod hint {
+    use std::time::Duration;
+
+    /// Each comes a moment after the one before, all of them within `SPREAD`.
+    pub const STAGGER: Duration = super::ms(28);
+    pub const SPREAD: Duration = super::ms(170);
+    /// How large one starts, how small it ends when another is typed, and
+    /// how large the chosen one swells as it goes.
+    pub const FROM: f64 = 0.3;
+    pub const AWAY: f64 = 0.5;
+    pub const CHOSEN: f64 = 1.9;
+    /// How strongly the letters already typed still show.
+    pub const TYPED: f32 = 0.35;
+    /// How long after a key a hint still belongs to it.
+    pub const KEY: Duration = super::ms(400);
+}
 
 /// A tab's hover card fading in and growing from 92%.
 pub mod hover_card {
@@ -460,6 +509,10 @@ pub mod spring {
     pub fn pop() -> Spring {
         Spring::response(0.32, 0.45)
     }
+    /// A link's keys popping in over the page.
+    pub fn hint() -> Spring {
+        Spring::response(0.28, 0.62)
+    }
     /// The new tab page's search card settling as the page opens.
     pub fn settle() -> Spring {
         Spring::response(0.7, 0.85)
@@ -564,6 +617,15 @@ pub mod presence {
         Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 8.0, spring_in: true };
     pub const FADE: Presence =
         Presence { enter: duration::BASE, exit: duration::FAST, scale_from: 1.0, shift_from: 0.0, spring_in: false };
+    /// Find in page dropping in from the toolbar.
+    pub const FIND: Presence =
+        Presence { enter: duration::SLOW, exit: duration::FAST, scale_from: 0.97, shift_from: -14.0, spring_in: true };
+    /// A page's new size, at its corner.
+    pub const ZOOM: Presence =
+        Presence { enter: duration::SLOW, exit: duration::FAST, scale_from: 0.9, shift_from: 0.0, spring_in: true };
+    /// The address of the link under the pointer, up from the page's foot.
+    pub const LINK: Presence =
+        Presence { enter: duration::SLOW, exit: duration::FAST, scale_from: 0.96, shift_from: 6.0, spring_in: false };
     pub const DROP_ZONE: Presence =
         Presence { enter: duration::DROP_ZONE, exit: duration::DROP_ZONE, scale_from: 1.0, shift_from: 0.0, spring_in: false };
 }

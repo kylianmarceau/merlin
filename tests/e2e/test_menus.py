@@ -120,7 +120,7 @@ class MenusTest(MerlinTestCase):
     def test_a_space_menu_has_submenus_ticks_and_disabled_items(self) -> None:
         items = self.menu_from("Space Home", secondary=True)
         for line in ("Rename Space… [symbol]", "Change Icon [symbol]", "  ✓ House [symbol]", "  Star [symbol]",
-                     "Colour [symbol]", "  ✓ Use Appearance’s Colour", "  Edit Gradient… [symbol]",
+                     "Colour [symbol]", "  ✓ Green", "  Plum", "  Customise… [symbol]",
                      "Move Left (off) [symbol]", "Move Right [symbol]", "-", "Close Space",
                      "Delete Space… [symbol]"):
             self.assertIn(line, items)

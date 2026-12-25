@@ -136,6 +136,45 @@ pub struct SiteChrome {
     pub seamless: bool,
 }
 
+/// Inks this far apart in luminance are one dark and one light.
+const OPPOSITE_INKS: f64 = 0.3;
+
+impl SiteChrome {
+    /// This chrome `bar` of the way to `next`, its words and icons `ink` of
+    /// it. Dark ones on their way to light ones would be lost in the bar as
+    /// both pass the same grey, so they change over where the new ones
+    /// start to read better. What is under them, `theme`, stands in for a
+    /// role only one of them has. The shell melts on its own.
+    pub fn towards(&self, next: &Self, bar: f32, ink: f32, theme: &Theme) -> Self {
+        let of = |chrome: &Self, role: Role| {
+            chrome.roles.iter().find(|(r, _)| *r == role).map_or_else(|| theme.colors.get(role), |(_, colour)| *colour)
+        };
+        let mut roles: Vec<Role> = next.roles.iter().map(|(role, _)| *role).collect();
+        roles.extend(self.roles.iter().map(|(role, _)| *role).filter(|role| !next.roles.iter().any(|(r, _)| r == role)));
+        let bar = self.bar.towards(next.bar, bar);
+        let between = |from: Rgba, to: Rgba| {
+            if (from.luminance() - to.luminance()).abs() < OPPOSITE_INKS {
+                from.towards(to, ink)
+            } else if contrast_ratio(from, bar) >= contrast_ratio(to, bar) {
+                from
+            } else {
+                to
+            }
+        };
+        Self {
+            bar,
+            shell: next.shell,
+            roles: roles.into_iter().map(|role| (role, between(of(self, role), of(next, role)))).collect(),
+            seamless: next.seamless,
+        }
+    }
+
+    /// The line under the toolbar.
+    pub fn rule(&self, theme: &Theme) -> Rgba {
+        if self.seamless { self.bar } else { theme.colors.get(Role::ToolbarDivider) }
+    }
+}
+
 /// Space mode takes the first stop of this window's gradient, just like
 /// the glass controls. A workspace without a gradient uses the accent.
 pub fn workspace_chrome(theme: &Theme, first_stop: Option<&str>) -> SiteChrome {

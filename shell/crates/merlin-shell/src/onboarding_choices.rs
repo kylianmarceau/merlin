@@ -9,7 +9,6 @@ use merlin_protocol::vocabulary::{BooleanOption, PreferenceKey};
 use merlin_protocol::{Answer, Call, Request};
 use merlin_state::onboarding::{Choices, engine_change};
 use merlin_state::prefs::SimpleKey;
-use merlin_theme::palette::{ACCENTS, accent_label};
 use serde_json::{Value, json};
 
 use crate::engine::Engine;
@@ -21,8 +20,7 @@ async fn ask(engine: &Rc<Engine>, request: Request, cx: &mut AsyncApp) -> Result
 
 pub async fn apply(model: &Entity<WindowModel>, choices: &Value, cx: &mut AsyncApp) -> Result<(), String> {
     let choices = Choices::parse(choices)?;
-    // The Settings labels Sage and Ember still have the original fern and iris IDs.
-    let accent = ACCENTS.into_iter().find(|&id| accent_label(id) == choices.color).ok_or("Choose a Space colour.")?;
+    let colour = merlin_state::space_colour::named(choices.color).ok_or("Choose a Space colour.")?;
     let engine = cx.update(|cx| model.read(cx).engine().clone());
     let Answer::Snapshot(initial) = engine
         .call(&Call::WindowSnapshot { tab_updates: false, tab_splices: false, tab_ranges: false })
@@ -64,11 +62,12 @@ pub async fn apply(model: &Entity<WindowModel>, choices: &Value, cx: &mut AsyncA
 
     let mut look = initial.appearance;
     look.mode = choices.mode;
-    look.accent = accent;
+    look.accent = colour.accent;
     if look != initial.appearance {
         engine.call(&Call::AppearanceSet(look)).map_err(|error| error.0)?;
     }
     let pins = cx.update(|cx| {
+        model.update(cx, |model, cx| model.wear(colour.theme(), cx));
         crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = choices.design);
         crate::prefs::set(cx, SimpleKey::update_checks, |p| p.update_checks = choices.updates);
         // The batch handles open URLs. Keep retries idempotent even when

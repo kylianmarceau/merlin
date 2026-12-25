@@ -9,6 +9,7 @@ use merlin_state::omnibox::{Omnibox, SearchOwner, search_rows, suggestion_detail
 use merlin_theme::Role;
 use merlin_theme::motion::duration;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
+use merlin_ui::highlight::Highlight;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::motion::use_deadline;
 use merlin_ui::overlay::PopupRow;
@@ -176,6 +177,7 @@ impl SearchField {
         &self,
         id: &'static str,
         omnibox: Option<&Omnibox>,
+        highlight: &Highlight,
         on_open: impl Fn(usize, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
@@ -206,6 +208,7 @@ impl SearchField {
                         }
                     })
                     .leading(leading)
+                    .highlight(highlight)
                     .disabled(stale);
                 if let Some(detail) = suggestion_detail(item, &display_host(&item.url)) {
                     row = row.detail(detail);

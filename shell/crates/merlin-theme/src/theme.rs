@@ -93,6 +93,11 @@ impl Theme {
         }
     }
 
+    /// The theme with another accent: a space's highlights go with its colour.
+    pub fn with_accent(&self, accent: Accent) -> Self {
+        Self { colors: palette(self.mode, accent).clone(), accent, ..self.clone() }
+    }
+
     /// The theme with another glass look, such as Settings' preview of Glass.
     pub fn with_glass(&self, glass: GlassLook) -> Self {
         Self { glass, ..self.clone() }

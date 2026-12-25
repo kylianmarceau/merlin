@@ -35,6 +35,9 @@ pub enum EngineEvent {
     OmniboxResults { window_id: String, query_id: String, items: Vec<Suggestion> },
     #[serde(rename = "history.swipe", rename_all = "camelCase")]
     HistorySwipe { window_id: String, direction: SwipeDirection, progress: f64, ready: bool, ended: bool },
+    /// The pointer came to a link in a tab's page, or left it (no text).
+    #[serde(rename = "page.link", rename_all = "camelCase")]
+    PageLink { window_id: String, tab_id: String, text: String },
     #[serde(rename = "space.command", rename_all = "camelCase")]
     SpaceCommand { window_id: String, verb: String, arg: String, space_id: String },
     /// Tests only: fail while drawing, or from a timer.
@@ -92,6 +95,7 @@ impl EngineEvent {
             | Self::Reply { window_id, .. }
             | Self::OmniboxResults { window_id, .. }
             | Self::HistorySwipe { window_id, .. }
+            | Self::PageLink { window_id, .. }
             | Self::SpaceCommand { window_id, .. }
             | Self::TestThrow { window_id, .. } => window_id,
         }

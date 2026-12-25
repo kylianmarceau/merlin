@@ -58,6 +58,17 @@ fn strip_port(host: &str) -> &str {
     }
 }
 
+/// The site and the rest of an address shown without its scheme; one that
+/// has none (`mailto:`) is all rest.
+pub fn split_address(address: &str) -> (&str, &str) {
+    let end = address.find(['/', '?', '#']).unwrap_or(address.len());
+    let (host, rest) = address.split_at(end);
+    match host.split_once(':') {
+        Some((_, port)) if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) => ("", address),
+        _ => (host, rest),
+    }
+}
+
 /// The address as the field shows it while not editing, when the engine
 /// sent no `display_url`.
 pub fn display_address(url: &str) -> String {
@@ -361,5 +372,15 @@ mod tests {
     fn addresses_read_left_to_right() {
         assert_eq!(left_to_right("\u{05E9}\u{05DC}\u{05D5}\u{05DD}.test/a"), "\u{200E}\u{05E9}\u{05DC}\u{05D5}\u{05DD}.test/a");
         assert_eq!(left_to_right(""), "");
+    }
+
+    #[test]
+    fn an_address_splits_at_the_end_of_its_site() {
+        assert_eq!(split_address("example.com/a/b?c"), ("example.com", "/a/b?c"));
+        assert_eq!(split_address("example.com"), ("example.com", ""));
+        assert_eq!(split_address("localhost:8080/a"), ("localhost:8080", "/a"));
+        assert_eq!(split_address("example.com?q=a:b"), ("example.com", "?q=a:b"));
+        assert_eq!(split_address("mailto:me@example.com"), ("", "mailto:me@example.com"));
+        assert_eq!(split_address("file:///a"), ("", "file:///a"));
     }
 }

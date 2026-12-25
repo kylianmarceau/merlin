@@ -185,7 +185,11 @@ use Section::{Appearance as A, Blocking as B, General as G, Keys as K, Performan
 
 pub const INDEX: &[Hit] = &[
     hit(A, "Colour scheme", "appearance theme auto system dark light mode color colour scheme"),
-    hit(A, "Space colour", "tint accent graphite sage ocean ember gold teal indigo lavender rose ruby"),
+    hit(
+        A,
+        "Space colour",
+        "window tint accent gradient customise sidebar neutral pink red orange yellow green blue purple plum grey",
+    ),
     hit(A, "Reduce motion", "animation accessibility"),
     hit(A, "Interface style", "glass classic liquid frosted transparency blur"),
     hit(A, "Tint glass with the space colour", ""),

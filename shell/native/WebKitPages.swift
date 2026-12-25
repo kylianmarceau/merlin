@@ -550,6 +550,32 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     })();
     """
 
+  private static let linkHoverMessage = "linkHover"
+  /// Tells the address of the link the pointer is on, in any frame, and an
+  /// empty one once it has left.
+  private static let linkHoverScript = """
+    (() => {
+      let last = '';
+      const tell = (address) => {
+        if (address === last) return;
+        last = address;
+        window.webkit.messageHandlers.linkHover.postMessage(address.slice(0, 1024));
+      };
+      const address = (link) => {
+        try { return new URL(link.href.baseVal ?? link.href, document.baseURI).href; } catch { return ''; }
+      };
+      addEventListener('mouseover', (event) => {
+        if (!event.isTrusted) return;
+        const link = event.composedPath().find((node) => node.localName === 'a' && node.href);
+        tell(link ? address(link) : '');
+      }, { capture: true, passive: true });
+      addEventListener('mouseout', (event) => {
+        if (event.isTrusted && !event.relatedTarget) tell('');
+      }, { capture: true, passive: true });
+      addEventListener('pagehide', () => tell(''));
+    })();
+    """
+
   let tabId: String
   let ephemeral: Bool
   /// The space data whose store it uses.
@@ -585,6 +611,9 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     webView.navigationDelegate = self
     webView.uiDelegate = self
     configuration.userContentController.add(self, contentWorld: Self.editFocusWorld, name: Self.editFocusMessage)
+    configuration.userContentController.add(self, contentWorld: Self.editFocusWorld, name: Self.linkHoverMessage)
+    configuration.userContentController.addUserScript(WKUserScript(source: Self.linkHoverScript,
+      injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.editFocusWorld))
     // Keep edited documents awake, including edits in cross-origin frames.
     configuration.userContentController.addUserScript(WKUserScript(source: """
       (() => {
@@ -647,6 +676,10 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   }
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    if message.name == Self.linkHoverMessage {
+      if let address = message.body as? String { emit("linkHover", ["url": address]) }
+      return
+    }
     if message.name == Self.editFocusMessage, message.body as? String == "edited" {
       hadEdits = true
       editedEntry = webView.backForwardList.currentItem
@@ -667,6 +700,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     observations = []
     webView.onKey = nil
     webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.editFocusMessage, contentWorld: Self.editFocusWorld)
+    webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.linkHoverMessage, contentWorld: Self.editFocusWorld)
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
     webView.stopLoading()

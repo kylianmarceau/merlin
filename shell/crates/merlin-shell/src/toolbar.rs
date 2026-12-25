@@ -14,11 +14,13 @@ use merlin_ui::gesture::drag_region;
 use merlin_ui::glyph::use_swap;
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::{use_kick, use_since};
+use merlin_ui::stir::Stir;
 use merlin_ui::style::{Space, ThemeScope, Tokens, pt, theme};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::actions::Direction;
 use crate::model::WindowModel;
+use crate::nudges::Nudged;
 
 /// A control's tooltip as Dia writes it, its name and its shortcut as keys,
 /// with Merlin's Normal-mode keys on a second line while modal browsing is
@@ -106,19 +108,6 @@ pub fn toolbar(
     ThemeScope::new(scoped, row).into_any_element()
 }
 
-/// How often a button here has been clicked, for its icon's own move, and
-/// what counts a click.
-fn clicks(id: &'static str, window: &mut Window, cx: &mut App) -> (u64, impl Fn(&mut App) + 'static) {
-    let count = window.use_keyed_state((gpui::ElementId::from(id), "clicks"), cx, |_, _| 0_u64);
-    let now = *count.read(cx);
-    (now, move |cx: &mut App| {
-        count.update(cx, |count, cx| {
-            *count += 1;
-            cx.notify();
-        });
-    })
-}
-
 #[derive(Default)]
 struct HistoryHold {
     pending: Option<gpui::Task<()>>,
@@ -133,7 +122,8 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window:
     // Reload's arrow turns away into Stop as it is clicked, and turns back
     // once the page is ready. It goes the whole way even for a page that is
     // ready sooner, so a click always shows.
-    let (reloads, count_reload) = clicks("toolbar-reload", window, cx);
+    let nudged = |button: Nudged, cx: &mut App| model.update(cx, |model, cx| model.nudged(button, cx));
+    let reloads = nudged(Nudged::Reload, cx);
     let clicked = use_since("toolbar-reload-clicked", reloads, true, window, cx);
     let leaving = !reduce && clicked.is_some_and(|since| since < duration::BASE);
     if leaving {
@@ -157,11 +147,11 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window:
         let release = hold.clone();
         let tip = if history && enabled { tip.detail("Hold to see history") } else { tip };
         // The arrow sets off the way it points, then settles back.
-        let (count, count_click) = clicks(id, window, cx);
-        let reach = match direction {
-            Direction::Back => -NUDGE_REACH,
-            Direction::Forward => NUDGE_REACH,
+        let (arrow, reach) = match direction {
+            Direction::Back => (Nudged::Back, -NUDGE_REACH),
+            Direction::Forward => (Nudged::Forward, NUDGE_REACH),
         };
+        let count = nudged(arrow, cx);
         let shift = use_kick((gpui::ElementId::from(id), "nudge"), count, reach, spring::nudge(), reduce, window, cx);
         let pressed = model.clone();
         let button = IconButton::new(id, tip.text.clone(), symbol)
@@ -173,8 +163,8 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window:
                 if history && matches!(event, gpui::ClickEvent::Mouse(_)) && release.read(cx).opened {
                     return;
                 }
-                count_click(cx);
                 pressed.update(cx, |model, cx| {
+                    model.nudge(arrow, cx);
                     match direction {
                         Direction::Back => model.back(cx),
                         Direction::Forward => model.forward(cx),
@@ -250,12 +240,21 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window:
                         model.reload_or_stop(cx);
                     });
                 } else if let Some(id) = &reload_id {
-                    count_reload(cx);
                     reload.update(cx, |model, cx| {
+                        model.nudge(Nudged::Reload, cx);
                         model.reload_tab(id.clone(), cx);
                     });
                 }
             })
             .into_any_element(),
     ]
+}
+
+/// The New Tab plus as its shortcut leaves it: a quarter turn and a swell,
+/// settling back.
+pub fn plus_nudge(model: &Entity<WindowModel>, id: &'static str, window: &mut Window, cx: &mut App) -> Stir {
+    let reduce = theme(cx).reduce_motion;
+    let count = model.update(cx, |model, cx| model.nudged(Nudged::NewTab, cx));
+    let left = use_kick((gpui::ElementId::from(id), "nudge"), count, 1.0, spring::nudge(), reduce, window, cx) as f32;
+    Stir { turn: -0.25 * left, shift: (0.0, 0.0), grow: 0.15 * left }
 }

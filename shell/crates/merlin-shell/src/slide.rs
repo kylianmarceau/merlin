@@ -12,7 +12,6 @@ use gpui::{
     AnyElement, App, ElementId, Entity, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder,
 };
 use merlin_macos::system::{Haptic, haptic};
-use merlin_state::space_menu::next_swatch;
 use merlin_state::spaces::{SlideGo, SlideHint, slide_hint, swipe_end, swipe_offset};
 use merlin_theme::Role;
 use merlin_theme::motion::spring;
@@ -24,7 +23,7 @@ use merlin_ui::style::{Radius, TextVariant, Tokens, pt, spoken, text, theme};
 
 use crate::model::WindowModel;
 use crate::prefs;
-use crate::spaces::{space_icon, space_swatches};
+use crate::spaces::{new_space_theme, space_icon};
 
 /// One area's slide: where the space is, the hint at its edge, and a
 /// swipe's space waiting until the one showing has slid out.
@@ -51,7 +50,7 @@ fn go(model: &Entity<WindowModel>, to: SlideGo, cx: &mut App) {
             model.with_spaces(cx, |manager, facts| manager.switch_to(facts, &id, Some(direction)));
         }
         SlideGo::Create => {
-            let theme = next_swatch(&prefs::get(cx).spaces, &space_swatches(&theme(cx)));
+            let theme = Some(new_space_theme(cx));
             model.with_spaces(cx, |manager, facts| manager.create(facts, None, theme, None));
         }
     });

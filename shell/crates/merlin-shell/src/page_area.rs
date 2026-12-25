@@ -11,6 +11,7 @@ use merlin_protocol::{SplitLayout, Tab, TabEngine};
 use merlin_state::format::is_start_url;
 use merlin_state::geometry::Rect;
 use merlin_state::split_motion::{self, Inset};
+use merlin_state::status_line::StatusLine;
 use merlin_state::store::AnchorName;
 use merlin_state::tab_drag::pane_rects;
 use merlin_theme::tokens::geometry;
@@ -18,7 +19,7 @@ use merlin_theme::{Role, Theme};
 use merlin_ui::button::{Button, ButtonVariant, frame_probe};
 use merlin_ui::feedback::empty_state;
 use merlin_ui::popover::Frame;
-use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
+use merlin_ui::style::{Space, Tokens, pt, theme};
 
 use crate::model::WindowModel;
 
@@ -190,15 +191,17 @@ fn pane(
     if tab.crashed == Some(true) {
         return area.child(sheet(Role::WindowBackground, &theme)).child(crashed_page(model, &tab, window, cx));
     }
+    let status = model.read(cx).state();
+    let status = status.snapshot.as_ref().is_some_and(|s| StatusLine::of(&s.modal, status.status_message.as_ref()).is_some());
+    // Above the status line while there is one.
+    let lift = if status { geometry::MESSAGE + Space::Sm.value() } else { 0.0 };
+    let links = crate::link_pill::link_pills(model, &tab, lift, window, cx);
     // Chromium's page behind it, and its link hints, aren't shown.
     if tab.engine == Some(TabEngine::Webkit) {
-        return area.children(side.page);
+        return area.children(side.page).children(links);
     }
     let start = tab.start.unwrap_or_else(|| is_start_url(Some(&tab.url)));
-    let modal = model.read(cx).snapshot().filter(|_| side.active && !start).map(|s| s.modal.clone());
-    let prefix = modal.as_ref().and_then(|m| m.hint_prefix.clone()).unwrap_or_default();
-    let hints: Vec<_> =
-        modal.and_then(|m| m.hints).unwrap_or_default().into_iter().filter(|hint| hint.label.starts_with(&prefix)).collect();
+    let hints = if side.active && !start { crate::hints::hints(model, &tab, window, cx) } else { None };
     area
         // Preserve the native holder's geometry even when it is empty.
         // sync_page() still detaches the previous WebContents on Start.
@@ -207,19 +210,8 @@ fn pane(
             // The start page itself arrives with phase 3.4.
             area.child(sheet(Role::StartBackground, &theme))
         })
-        .when(!hints.is_empty(), |area| {
-            area.child(div().absolute().inset_0().children(hints.into_iter().map(|hint| {
-                div()
-                    .absolute()
-                    .left(pt(hint.x as f32))
-                    .top(pt(hint.y as f32))
-                    .pad_x(Space::Xs)
-                    .radius(Radius::Xs)
-                    .fill(Role::HintFill, &theme)
-                    .edge(Role::HintBorder, &theme)
-                    .child(text(hint.label, TextVariant::Label, Some(Role::HintText), &theme))
-            })))
-        })
+        .children(hints)
+        .children(links)
 }
 
 /// A page whose renderer has gone: say so and offer to load it again.
