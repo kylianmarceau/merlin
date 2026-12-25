@@ -1,3 +1,53 @@
+## Merlin 0.6.16
+
+**Space colours work again, and Merlin answers everything you do.** Choosing
+a colour now recolours your tabs and sidebar, and nineteen finishing touches
+give clicks, shortcuts and panels a small response of their own.
+
+* **Space colours.** Pick from nine: Neutral, Pink, Red, Orange, Yellow,
+  Green, Blue, Purple and Plum. The colour belongs to the Space you are in and
+  shows at once. Mix your own under **Customise**. New Spaces each start with
+  a different one, and existing Spaces take the colour you had chosen in
+  Settings.
+* **Links.** Rest the pointer on a link to see where it goes, at the bottom of
+  the page. An arrow marks links that leave the site.
+* **Zoom.** Zooming a page shows its size, with buttons to go further or back
+  to normal.
+* **Find in page.** The bar slides out of the toolbar and its count rolls as
+  you step through matches.
+* **Buttons and shortcuts.** Icons move a little under the pointer, switches
+  stretch as you press them, and ⌘R, ⌘T, ⌘[ and ⌘] move the button they
+  stand for.
+* **Lists.** One highlight glides between results in the command menu, the
+  address suggestions, the tab switcher and Settings. Removed history,
+  bookmarks and downloads slide away and the list closes up.
+* **Panels and questions.** Menus, dialogs, Settings and the Library fold away
+  instead of vanishing. Allowing a site's request shows a tick first.
+* **Downloads.** Progress flows instead of jumping, and a finished file gets a
+  green tick.
+* **Tabs.** Sleeping tabs keep their icon in grey instead of a blank square,
+  unread counts bounce as they grow, and a site's own colour melts into the
+  toolbar.
+* **Link keys and bookmarks.** The letters for opening links pop in one after
+  another, and the sidebar's bookmarks unroll from their heading.
+
+Fixed: rows in the Library were only as wide as their text, so dates and
+buttons sat right beside it.
+
+Reduce Motion makes all of these changes instant.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.15, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.16/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.15
 
 **The hidden sidebar now slides out as part of the window.** Point at the
