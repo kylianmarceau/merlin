@@ -1,16 +1,24 @@
 ## Merlin 0.6.20
 
-**Fixes Merlin quitting when you send an address in a form.** It
-could happen at a checkout, a delivery page or a sign-up. Update now.
+**Fixes more ways a page could close Merlin**, including sending your address
+at a checkout, a delivery page or a sign-up. Update now.
 
 Fixed:
 
 * Sending a form with a full postal address in it closed Merlin. We have
-  seen it from 0.6.11 to 0.6.19. Chromium tried to offer to save the address from a window Merlin doesn't have.
-  Merlin no longer makes that offer. Addresses you already saved still fill
-  in, and Merlin still offers to save cards.
+  seen it from 0.6.11 to 0.6.19. Chromium tried to offer to save the address
+  from a window Merlin doesn't have. Merlin no longer makes that offer.
+  Addresses you already saved still fill in, and Merlin still offers to save
+  cards.
+* A page that asked to connect to a USB, HID, serial or Bluetooth device
+  closed Merlin. Merlin has no picker for these devices yet, so pages now see
+  them as unsupported.
 * In rare cases, quitting or closing a window just after looking at hidden
   tabs could end in a crash.
+
+Still open: if your Mac has less than 2% of its disk free and a page can't
+save its data, Chromium's low-storage warning closes Merlin. The fix needs a
+new engine build. Until then, keep more than that free.
 
 0.6.19, released earlier the same day, fixed Merlin quitting when the mouse
 moves over the bird on a new tab.
