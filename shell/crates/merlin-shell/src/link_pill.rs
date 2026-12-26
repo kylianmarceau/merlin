@@ -63,9 +63,8 @@ impl WindowModel {
 
     /// The pointer is where the pill would be.
     fn pointer_in_corner(&self, tab_id: &str) -> bool {
-        let Some(host) = self.host else { return false };
+        let Some((x, y)) = self.host.and_then(merlin_macos::window_state::pointer) else { return false };
         let Some((_, page)) = self.state().panes.iter().find(|(id, _)| id == tab_id) else { return false };
-        let (x, y) = merlin_macos::window_state::pointer(host);
         let reach = f64::from(geometry::LINK_PILL_TALL + 2.0 * Space::Md.value());
         x < page.x + f64::from(geometry::LINK_PILL) && y > page.y + page.height - reach
     }

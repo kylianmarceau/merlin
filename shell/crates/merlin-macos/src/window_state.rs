@@ -285,12 +285,21 @@ impl Drop for WindowWatch {
     }
 }
 
+/// Whether a watch still holds `window`. A timer can outlive its window, and
+/// the address it kept then points at nothing.
+fn watched(window: *mut AnyObject) -> bool {
+    WATCHES.with_borrow(|watches| watches.values().any(|watch| watch.try_borrow().is_ok_and(|watch| watch.window == window)))
+}
+
 /// Where the pointer is, in points from the top left of `window`'s content,
-/// whether or not it is over the window.
-pub fn pointer(window: HostWindow) -> (f64, f64) {
+/// whether or not it is over the window. `None` once the window has closed.
+pub fn pointer(window: HostWindow) -> Option<(f64, f64)> {
     let window = window.as_non_null().as_ptr().cast::<AnyObject>();
-    // SAFETY: A live NSWindow, asked on the main thread; the class method
-    // reads the pointer's place on the screen.
+    if !watched(window) {
+        return None;
+    }
+    // SAFETY: An NSWindow its watch retains, asked on the main thread; the
+    // class method reads the pointer's place on the screen.
     unsafe {
         let screen: NSPoint = msg_send![class!(NSEvent), mouseLocation];
         let at: NSPoint = msg_send![window, convertPointFromScreen: screen];
@@ -302,7 +311,7 @@ pub fn pointer(window: HostWindow) -> (f64, f64) {
             let frame: NSRect = msg_send![content, frame];
             frame.size.height
         };
-        (at.x, height - at.y)
+        Some((at.x, height - at.y))
     }
 }
 
@@ -473,5 +482,25 @@ mod tests {
         assert_eq!(uncovered(20.0, 14.0, 27.0), 0.5);
         assert_eq!(uncovered(20.0, 14.0, 20.0), 0.0);
         assert_eq!(uncovered(20.0, 14.0, 8.0), 0.0);
+    }
+
+    #[test]
+    fn a_window_is_only_asked_about_while_a_watch_holds_it() {
+        // Never sent a message: only its address is compared.
+        let window = std::ptr::dangling_mut::<u64>().cast::<AnyObject>();
+        assert!(!watched(window));
+        let watch = Rc::new(RefCell::new(Watch {
+            window,
+            listener: Box::new(|_| {}),
+            buttons: WindowButtons::default(),
+            title: None,
+            last: None,
+            placed: HashMap::new(),
+            watched_buttons: HashMap::new(),
+        }));
+        WATCHES.with_borrow_mut(|watches| watches.insert(1, watch));
+        assert!(watched(window));
+        WATCHES.with_borrow_mut(|watches| watches.remove(&1));
+        assert!(!watched(window), "the window closed");
     }
 }

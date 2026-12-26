@@ -8,7 +8,7 @@
 //! framework, checks its ABI and hands the process to `ChromeMain`, which owns
 //! `NSApplication` and the UI run loop. The host never creates either.
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 
 use crate::ffi::{ChromeMain, EngineGetApi};
 use crate::host::ShellHost;
@@ -122,7 +122,7 @@ unsafe fn run_in_pool(argc: c_int, argv: *const *const c_char, host: impl FnOnce
     }
 
     let mut arguments = args.clone();
-    if arguments.try_reserve(2).is_err() {
+    if arguments.try_reserve(3).is_err() {
         return EXIT_NO_MEMORY;
     }
     // Chromium switches into shell mode on this flag (merlin_shell_bridge_mac.mm,
@@ -137,6 +137,11 @@ unsafe fn run_in_pool(argc: c_int, argv: *const *const c_char, host: impl FnOnce
         arguments.push(c"--disable-stack-profiler".as_ptr());
     }
 
+    let features = features_with_addresses_left_alone((1..count).map(arg));
+    if let Some(features) = &features {
+        arguments.push(features.as_ptr());
+    }
+
     crate::engine::install(engine);
     crate::host::install(host());
 
@@ -149,4 +154,30 @@ unsafe fn run_in_pool(argc: c_int, argv: *const *const c_char, host: impl FnOnce
     // Chromium may retain thread-local framework data until process exit.
     // Don't dlclose its image after ChromeMain returns.
     result
+}
+
+/// The `--enable-features` switch that stops Chromium offering to save an
+/// address typed into a form, or `None` when the command line names the
+/// feature itself. Chromium looks for the offer's window among its own
+/// (`address_bubbles_controller.cc`), finds none in Merlin and dereferences
+/// null, so submitting an address ended the browser. Saved addresses still
+/// fill in. The last `--enable-features` wins, so this one repeats the
+/// features the command line enabled.
+fn features_with_addresses_left_alone<'a>(args: impl Iterator<Item = &'a CStr>) -> Option<CString> {
+    const FEATURE: &[u8] = b"AutofillDisableAddressImport";
+    let mut enabled: &[u8] = b"";
+    let mut disabled: &[u8] = b"";
+    for arg in args.map(CStr::to_bytes) {
+        if let Some(list) = arg.strip_prefix(b"--enable-features=") {
+            enabled = list;
+        } else if let Some(list) = arg.strip_prefix(b"--disable-features=") {
+            disabled = list;
+        }
+    }
+    let names = |list: &[u8]| list.split(|&byte| byte == b',').any(|feature| feature.starts_with(FEATURE));
+    if names(enabled) || names(disabled) {
+        return None;
+    }
+    let separator: &[u8] = if enabled.is_empty() { b"" } else { b"," };
+    CString::new([b"--enable-features=", enabled, separator, FEATURE].concat()).ok()
 }

@@ -189,7 +189,7 @@ impl WindowModel {
         let Some(host) = self.host else { return };
         let top = self.snapshot().is_some_and(|s| s.modal.tab_layout == Some(merlin_protocol::TabLayout::Top));
         let edge = if top { Edge::Top } else { Edge::Left };
-        let pointer = merlin_macos::window_state::pointer(host);
+        let Some(pointer) = merlin_macos::window_state::pointer(host) else { return };
         self.edge_waits = edge_tabs::on_edge(edge, pointer, self.state().window_size, f64::from(self.edge_band(top)));
     }
 
@@ -247,7 +247,8 @@ impl WindowModel {
     }
 
     fn pointer_near_peek(&self, cx: &gpui::App) -> bool {
-        let Some(host) = self.host else { return false };
+        // The window can close while its tabs wait to slide away.
+        let Some(pointer) = self.host.and_then(merlin_macos::window_state::pointer) else { return false };
         let window = self.state().window_size;
         let top = self.snapshot().is_some_and(|s| s.modal.tab_layout == Some(merlin_protocol::TabLayout::Top));
         let (edge, size) = if top {
@@ -255,7 +256,7 @@ impl WindowModel {
         } else {
             (Edge::Left, f64::from(crate::resize_edge::visible_width(window.0 as f32, crate::prefs::sidebar_width(cx))))
         };
-        edge_tabs::holds(edge, merlin_macos::window_state::pointer(host), window, size)
+        edge_tabs::holds(edge, pointer, window, size)
     }
 
     // Panels and popovers.
