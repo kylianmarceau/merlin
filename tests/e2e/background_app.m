@@ -886,6 +886,18 @@ static void WatchPointer(NSString* path) {
       } else {
         result = @"none";
       }
+    } else if ([verb isEqualToString:@"front"]) {
+      // From here on the instance takes itself for the app in front, with its
+      // window key and in sight, which it never is: motion plays only there.
+      IMP yes = imp_implementationWithBlock(^BOOL(id self) { return YES; });
+      IMP no = imp_implementationWithBlock(^BOOL(id self) { return NO; });
+      IMP visible = imp_implementationWithBlock(^NSUInteger(id self) { return NSWindowOcclusionStateVisible; });
+      method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(isActive)), yes);
+      method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(isKeyWindow)), yes);
+      method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(occlusionState)), visible);
+      method_setImplementation(class_getInstanceMethod(NSProcessInfo.class, @selector(isLowPowerModeEnabled)), no);
+      [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification object:window];
+      [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification object:window];
     } else if ([verb isEqualToString:@"clipboard"]) {
       result = [TestClipboard() stringForType:NSPasteboardTypeString] ?: @"none";
     } else if ([verb isEqualToString:@"windowdrags"]) {

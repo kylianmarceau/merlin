@@ -7,9 +7,14 @@
 //! - A panic elsewhere (input, a deferred task, an engine event) rebuilds
 //!   every window, as the React host reloaded its bridge, at most three
 //!   times a minute; past that every window shows its boundary.
-//! - FFI entries catch their own panics (`merlin-abi`, `merlin-macos`).
+//! - FFI entries catch their own panics (`merlin-abi`, `merlin-macos`), and
+//!   GPUI contains those in its input handlers and tasks
+//!   (`gpui::on_handler_panic`): one that reached AppKit would end Merlin.
+//! - Every panic is written to `~/Library/Logs/Merlin/interface-errors.log`,
+//!   as neither macOS's crash report nor Chromium's says what it was.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::App;
@@ -27,9 +32,20 @@ pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Remembers where each panic happened, for the diagnostics, then reports
-/// it as Rust does.
+/// Where panics are written. Only the installed app keeps a log: a test copy
+/// fails on purpose.
+fn error_log() -> Option<PathBuf> {
+    if merlin_macos::system::bundle_id()? != "io.github.kylianmarceau.merlin" {
+        return None;
+    }
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Logs/Merlin/interface-errors.log"))
+}
+
+/// Remembers where each panic happened, for the diagnostics, and writes it
+/// to the error log, then reports it as Rust does.
 pub fn install_hook() {
+    let log = error_log();
+    let version = merlin_macos::system::release_version().unwrap_or_default();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let location = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
@@ -39,6 +55,15 @@ pub fn install_hook() {
                 *last = location;
             }
         });
+        if let Some(log) = &log {
+            let entry = format!(
+                "{} Merlin {version}: {info}\n{}\n",
+                merlin_state::recovery::iso_time(now_ms()),
+                std::backtrace::Backtrace::force_capture(),
+            );
+            // Nothing more can be done about a failure here.
+            let _ = merlin_state::recovery::append_to_log(log, &entry);
+        }
         previous(info);
     }));
 }

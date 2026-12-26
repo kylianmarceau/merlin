@@ -9,6 +9,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::mem::ManuallyDrop;
 
 use gpui::{AnyWindowHandle, App, ApplicationHandle, AsyncApp, ForegroundExecutor, Global, WeakEntity};
 use merlin_protocol::EngineEvent;
@@ -22,7 +23,9 @@ struct Gpui {
 }
 
 thread_local! {
-    static GPUI: OnceCell<Gpui> = const { OnceCell::new() };
+    // Never dropped: a panic while the thread's storage is torn down at exit
+    // aborts, which reported a normal quit as a crash.
+    static GPUI: ManuallyDrop<OnceCell<Gpui>> = const { ManuallyDrop::new(OnceCell::new()) };
     static EVENTS: RefCell<EventQueue> = RefCell::new(EventQueue::default());
 }
 
@@ -52,6 +55,9 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         }
         crate::recovery::install_hook();
         merlin_macos::input::on_panic(crate::recovery::failed_outside_drawing);
+        gpui::on_handler_panic(|payload| {
+            crate::recovery::failed_outside_drawing(merlin_macos::input::panic_message(payload.as_ref()));
+        });
         merlin_ui::field::bind_keys(cx);
         merlin_ui::icon::install_symbols(crate::platform::draw_symbol, cx);
         merlin_ui::menu::install_menus(crate::platform::show_menu, cx);
@@ -101,15 +107,7 @@ pub fn later(work: impl FnOnce(&mut App) + 'static) {
             return;
         };
         let app = gpui.app.clone();
-        gpui.executor
-            .spawn(async move {
-                app.update(|cx| {
-                    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(cx))) {
-                        crate::recovery::failed_outside_drawing(merlin_macos::input::panic_message(payload.as_ref()));
-                    }
-                })
-            })
-            .detach();
+        gpui.executor.spawn(async move { app.update(work) }).detach();
     });
 }
 

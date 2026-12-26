@@ -6,6 +6,7 @@ use std::{
     marker::PhantomData,
     mem::{self, DropGuard},
     ops::{Deref, DerefMut},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::Arc,
@@ -167,7 +168,7 @@ impl AppCell {
             let thread_id = std::thread::current().id();
             eprintln!("borrowed {thread_id:?}");
         }
-        let borrow = match self.app.try_borrow_mut() {
+        let mut borrow = match self.app.try_borrow_mut() {
             Ok(borrow) => borrow,
             Err(_error) => {
                 return Err(AppBorrowError {
@@ -180,6 +181,10 @@ impl AppCell {
         };
         self.borrow_origin
             .set(Some((std::panic::Location::caller(), "mutable")));
+        // Nothing else holds the app, so no update is under way: what is left
+        // here is from one that panicked, and would keep effects from flushing.
+        borrow.pending_updates = 0;
+        borrow.window_update_stack.clear();
         Ok(AppRefMut(borrow))
     }
 }
@@ -3484,7 +3489,10 @@ impl App {
                 bounds: window.last_window_bounds(),
                 display_id: window.display_id(),
             });
-            update(Some((root_view, &mut window, cx)));
+            // A panic that is contained mustn't take the window with it.
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                update(Some((root_view, &mut window, cx)))
+            }));
             fn trail(window_id: WindowId, window: Box<Window>, cx: &mut App) -> Option<()> {
                 cx.window_update_stack.pop();
 
@@ -3524,7 +3532,11 @@ impl App {
                 }
                 Some(())
             }
-            if trail(window_id, window, cx).is_none() {
+            let trailed = trail(window_id, window, cx);
+            if let Err(payload) = result {
+                resume_unwind(payload);
+            }
+            if trailed.is_none() {
                 update(None);
             }
         });
@@ -3539,8 +3551,14 @@ impl App {
     ) {
         self.update(|cx| {
             let mut lease = cx.entities.lease_erased(handle, entity_type);
-            update(lease.entity.as_deref_mut().unwrap(), cx);
+            // A panic that is contained mustn't take the entity with it.
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                update(lease.entity.as_deref_mut().unwrap(), cx)
+            }));
             cx.entities.end_lease_erased(handle.entity_id, lease);
+            if let Err(payload) = result {
+                resume_unwind(payload);
+            }
         });
     }
 
@@ -3911,7 +3929,6 @@ mod test {
 
     #[gpui::test]
     fn app_borrow_diagnostics(cx: &mut TestAppContext) {
-        use std::panic::{AssertUnwindSafe, catch_unwind};
 
         let app = cx.app.clone();
         let first_line = line!() + 1;

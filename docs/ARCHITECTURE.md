@@ -14,7 +14,10 @@ Chromium releases the window's root and creates another
 (`shell.reloadWindow`, `RemountReactShell`). A panic elsewhere in the shell
 (input, a deferred task, an engine event) rebuilds every window from its
 latest snapshot, at most three times a minute; past that every window shows
-its boundary. A panic during GPUI's own layout or paint has no point to
+its boundary. GPUI contains panics in its input handlers and tasks for this
+(`gpui::on_handler_panic`): AppKit calls them through C functions, where one
+would end the browser. Every panic is written, with where it came from, to
+`~/Library/Logs/Merlin/interface-errors.log`. A panic during GPUI's own layout or paint has no point to
 recover at and ends the browser, as a crash in Chromium would.
 
 A Chromium fork with a Rust core for the parts that make this browser

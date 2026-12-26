@@ -2812,13 +2812,16 @@ impl Window {
             Box::new(move |event| {
                 let frame_demand_before = invalidator.frame_demand();
                 let interactive_input = drives_interactive_motion(&event);
-                let mut result = handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
-                    .with_context(|| {
-                        format!("dispatching input for window {:?}", handle.window_id())
-                    })
-                    .log_err()
-                    .unwrap_or(DispatchEventResult::default());
+                let mut result = crate::contain_panic(|| {
+                    handle
+                        .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                        .with_context(|| {
+                            format!("dispatching input for window {:?}", handle.window_id())
+                        })
+                        .log_err()
+                })
+                .flatten()
+                .unwrap_or_default();
                 if !result.invalidated && invalidator.frame_demand() != frame_demand_before {
                     result.invalidated = true;
                     let mut tracker = input_rate_tracker.borrow_mut();
@@ -3775,9 +3778,15 @@ impl Window {
     /// which automatically respects [`App::reduce_motion`]. When using this
     /// method directly for decorative motion, check [`App::reduce_motion`]
     /// and skip the frame request when it is set.
+    ///
+    /// An event handler has no current view, so from one the whole window is
+    /// drawn again; notify the view instead to draw only that.
     #[track_caller]
     pub fn request_animation_frame(&self) {
-        let entity = self.current_view();
+        let Some(entity) = self.rendered_entity_stack.last().copied() else {
+            self.on_next_frame(|window, _| window.refresh());
+            return;
+        };
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
 

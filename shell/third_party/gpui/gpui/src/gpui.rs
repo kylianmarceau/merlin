@@ -33,6 +33,7 @@ mod asset_cache;
 mod assets;
 mod bounds_tree;
 mod color;
+mod containment;
 mod element;
 mod elements;
 mod executor;
@@ -120,6 +121,7 @@ pub use app::*;
 pub use asset_cache::*;
 pub use assets::*;
 pub use color::*;
+pub use containment::{contain_panic, on_handler_panic};
 pub use element::*;
 pub use elements::*;
 pub use executor::*;
@@ -160,7 +162,11 @@ pub(crate) use arena::*;
 pub(crate) use platform_scheduler::PlatformScheduler;
 pub(crate) use tab_stop::*;
 
-use std::{any::Any, future::Future};
+use std::{
+    any::Any,
+    future::Future,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+};
 
 use key_dispatch::*;
 
@@ -328,9 +334,9 @@ where
         G: Global,
     {
         let mut global = self.borrow_mut().lease_global::<G>();
-        let result = f(&mut global, self);
+        let result = catch_unwind(AssertUnwindSafe(|| f(&mut global, self)));
         self.borrow_mut().end_global_lease(global);
-        result
+        result.unwrap_or_else(|payload| resume_unwind(payload))
     }
 
     fn update_default_global<G, R>(&mut self, f: impl FnOnce(&mut G, &mut Self) -> R) -> R

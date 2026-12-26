@@ -4,6 +4,8 @@
 //! rebuilding forever. Time is passed in milliseconds.
 
 use std::collections::VecDeque;
+use std::io::Write;
+use std::path::Path;
 
 /// Automatic recoveries allowed in [`WINDOW_MS`].
 pub const LIMIT: usize = 3;
@@ -28,6 +30,20 @@ impl Recoveries {
         self.made.push_back(now);
         true
     }
+}
+
+/// The error log starts again past this size.
+pub const LOG_LIMIT: u64 = 256 * 1024;
+
+/// Adds `entry` to the error log, making its folder if need be.
+pub fn append_to_log(log: &Path, entry: &str) -> std::io::Result<()> {
+    if let Some(folder) = log.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    if std::fs::metadata(log).is_ok_and(|file| file.len() > LOG_LIMIT) {
+        std::fs::remove_file(log)?;
+    }
+    std::fs::OpenOptions::new().create(true).append(true).open(log)?.write_all(entry.as_bytes())
 }
 
 /// `ms` since the Unix epoch as ISO 8601 in UTC, as JavaScript's
@@ -95,5 +111,19 @@ mod tests {
             "Merlin 0.6.0: the interface failed in window w1\nAt 1970-01-01T00:00:00.000Z\n\npanic: boom\n\nAt:\n  src/x.rs:1:2"
         );
         assert!(interface_diagnostics("w1", None, "boom", 0, None).starts_with("Merlin (development build)"));
+    }
+
+    #[test]
+    fn the_error_log_gathers_entries_and_starts_again_when_it_is_full() {
+        let folder = std::env::temp_dir().join(format!("merlin-error-log-{}", std::process::id()));
+        let log = folder.join("Logs/interface-errors.log");
+        let read = || std::fs::read_to_string(&log).unwrap();
+        append_to_log(&log, "one\n").unwrap();
+        append_to_log(&log, "two\n").unwrap();
+        assert_eq!(read(), "one\ntwo\n");
+        append_to_log(&log, &"x".repeat(LOG_LIMIT as usize)).unwrap();
+        append_to_log(&log, "after\n").unwrap();
+        assert_eq!(read(), "after\n");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

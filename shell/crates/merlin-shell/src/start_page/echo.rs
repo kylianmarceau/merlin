@@ -75,6 +75,9 @@ pub(super) fn render(
     let interaction = Interaction::of(&id, window, cx);
     let top = window.use_keyed_state("echo-top", cx, |_, _| Pixels::default());
     let track = !still && !ready;
+    // The bird looks at the pointer, so it is drawn again as the pointer
+    // moves. A mouse event has no current view to ask a frame of.
+    let page = window.current_view();
     let spread = if ready {
         0.
     } else if track && interaction.hovered(cx) {
@@ -103,7 +106,7 @@ pub(super) fn render(
                 .size_full(),
         )
         .child(falcon(mark, Stance { turns: pose.turns, fold, down: design::FALCON_RISE * pose.rise }, inks))
-        .when(track, |bird| bird.on_mouse_move(|_, window, _| window.request_animation_frame()))
+        .when(track, |bird| bird.on_mouse_move(move |_, _, cx| cx.notify(page)))
         .on_click(move |_, window, cx| window.focus(&focus, cx));
     let focus = field.focus_handle(cx);
     let edge = if focus.is_focused(window) { colors.focused } else { colors.border };

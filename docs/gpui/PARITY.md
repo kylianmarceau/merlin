@@ -137,8 +137,8 @@ paths on `main`.
 - **Gradients** with more than two stops and radial ones (the loading bar's
   glow, the area light) are drawn as quad grids and concentric ellipses.
 - **Recovery after a panic during layout or paint** isn't possible: GPUI's
-  frame has no unwinding point, so only the window's render and the shell's
-  own entry points recover. A panic there ends the browser, as one in
+  frame has no unwinding point, so only the window's render, input handlers,
+  tasks and the shell's own entry points recover. A panic there ends the browser, as one in
   Chromium would.
 - **Hidden windows** stop drawing until they are on screen; a test instance
   (`--merlin-test-shell-api`) keeps drawing them, as React did.

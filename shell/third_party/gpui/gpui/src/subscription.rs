@@ -4,6 +4,7 @@ use std::{
     cell::{Cell, RefCell},
     fmt::Debug,
     mem,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::Rc,
 };
 
@@ -140,7 +141,21 @@ where
             return;
         };
 
-        subscribers.retain(|_, subscriber| subscriber.retain(&mut f));
+        // The subscribers go back even if a callback panics.
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            subscribers.retain(|_, subscriber| subscriber.retain(&mut f))
+        }));
+        self.put_back(emitter, subscribers);
+        if let Err(payload) = result {
+            resume_unwind(payload);
+        }
+    }
+
+    fn put_back(
+        &self,
+        emitter: &EmitterKey,
+        mut subscribers: BTreeMap<usize, Subscriber<Callback>>,
+    ) {
         let mut lock = self.0.borrow_mut();
 
         if subscribers.is_empty() {
@@ -243,8 +258,13 @@ impl<Callback: 'static> SingleSubscriberSet<Callback> {
     /// Invokes each active callback, removing subscriptions for which `f` returns false.
     pub fn retain(&self, mut f: impl FnMut(&mut Callback) -> bool) {
         let mut subscribers = mem::take(&mut self.0.borrow_mut().subscribers);
-        subscribers.retain(|_, subscriber| subscriber.retain(&mut f));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            subscribers.retain(|_, subscriber| subscriber.retain(&mut f))
+        }));
         self.0.borrow_mut().subscribers.append(&mut subscribers);
+        if let Err(payload) = result {
+            resume_unwind(payload);
+        }
     }
 }
 

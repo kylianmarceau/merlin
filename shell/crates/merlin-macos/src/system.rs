@@ -131,7 +131,17 @@ pub fn liquid_glass() -> bool {
 /// The release this app is (`MerlinVersion` in its Info.plist), or `None`
 /// for a development build.
 pub fn release_version() -> Option<String> {
-    let key = NSString::from_str("MerlinVersion");
+    info_string("MerlinVersion")
+}
+
+/// The app's bundle ID, which a test copy or a development build changes.
+pub fn bundle_id() -> Option<String> {
+    info_string("CFBundleIdentifier")
+}
+
+/// The text Info.plist holds under `key`.
+fn info_string(key: &str) -> Option<String> {
+    let key = NSString::from_str(key);
     // SAFETY: `mainBundle` returns the process's bundle; reading an
     // Info.plist key returns an object or nil, which is checked to be a
     // string before it is read as one.
