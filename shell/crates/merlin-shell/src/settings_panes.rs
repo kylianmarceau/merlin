@@ -24,7 +24,7 @@ use merlin_state::prefs::{
 };
 use merlin_theme::Theme;
 use merlin_theme::tokens::{font, settings_art, settings_geometry};
-use merlin_ui::artwork::{picture, picture_element};
+use merlin_ui::artwork::{picture, picture_element, picture_in_space};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant};
 use merlin_ui::controls::Slider;
 use merlin_ui::motion::{use_eased, use_hover_fade};
@@ -1009,15 +1009,21 @@ fn preview_tile(
     let chosen = use_eased((id.clone(), "chosen"), selected, theme.reduce_motion, window, cx) as f32;
     let ring = theme.colors.get(Role::FillTransparent).towards(theme.colors.get(Role::BorderDefault), near);
     let ring = ring.towards(theme.colors.get(Role::Accent), chosen);
-    let (name, bytes, fit, surface, art) = match preview {
+    let (name, bytes, fit, page, art) = match preview {
         Preview::Wallpaper(art) => ("settings-wallpaper", WALLPAPER, gpui::ObjectFit::Fill, None, art),
         Preview::Page(design) => {
             let (name, bytes) = new_tab_preview(design, theme.mode);
-            let surface = merlin_theme::color::c(crate::start_page::palette(design, theme.mode).surface);
-            (name, bytes, gpui::ObjectFit::Contain, Some(surface), None)
+            // As the page will be in the Space this window shows.
+            let tint = merlin_ui::worn::tint(&theme, false);
+            let surface = crate::start_page::palette(design, theme.mode, tint).surface;
+            (name, bytes, gpui::ObjectFit::Contain, Some((surface, tint)), None)
         }
     };
-    let background = picture(name, bytes, None, cx).map(|image| {
+    let background = match page {
+        Some((_, tint)) => picture_in_space(name, bytes, tint, window, cx),
+        None => picture(name, bytes, None, cx),
+    };
+    let background = background.map(|image| {
         gpui::img(gpui::ImageSource::Render(image))
             .object_fit(fit)
             .rounded(pt(radius::CARD))
@@ -1041,7 +1047,7 @@ fn preview_tile(
                 div()
                     .relative()
                     .h(pt(settings_geometry::PREVIEW_HEIGHT))
-                    .when_some(surface, |d, surface| d.bg(color(surface)))
+                    .when_some(page, |d, (surface, _)| d.bg(color(surface)))
                     .rounded(pt(radius::CARD))
                     .overflow_hidden()
                     .flex()

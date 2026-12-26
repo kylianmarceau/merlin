@@ -1484,7 +1484,8 @@ impl BrowserWindow {
             watch.set_title(active_tab.as_deref().map(|tab| merlin_state::format::tab_title(tab, "New Tab")).as_deref());
         }
         let sidebar_header = toolbar_top + toolbar_height;
-        let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, theme, colour);
+        let private = snapshot.as_ref().is_some_and(|s| s.private);
+        let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, theme, colour, private);
         let space = self.model.read(cx).state().active_space.clone();
         let colour_fade = crate::shell_tint::use_shell_fade(space.as_deref(), &chrome, workspace, window, cx);
         let (chrome, rule) = merlin_ui::melt::use_melting(&chrome, theme, window, cx);

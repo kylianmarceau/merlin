@@ -1,4 +1,5 @@
 //! The native New Tab dialog, sized on a two-point pixel grid.
+use crate::space_tint::SpaceTint;
 use crate::{Mode, Rgba};
 
 pub const FONT: &str = "Pixelated MS Sans Serif";
@@ -42,7 +43,29 @@ impl Colors {
     }
 }
 
-pub const fn colors(mode: Mode) -> Colors {
+/// The dialog in a Space's hue: its title bar, its choice and whatever isn't
+/// plain grey. A tip stays the yellow of its day.
+pub fn colors(mode: Mode, tint: SpaceTint) -> Colors {
+    let own = drawn(mode);
+    Colors {
+        face: tint.wear(own.face),
+        field: tint.wear(own.field),
+        ink: tint.wear(own.ink),
+        detail: tint.wear(own.detail),
+        disabled: tint.wear(own.disabled),
+        outline: tint.wear(own.outline),
+        title_start: tint.wear(own.title_start),
+        title_end: tint.wear(own.title_end),
+        selected: tint.wear(own.selected),
+        tip: own.tip,
+        highlight: tint.wear(own.highlight),
+        light: tint.wear(own.light),
+        shade: tint.wear(own.shade),
+        shadow: tint.wear(own.shadow),
+    }
+}
+
+const fn drawn(mode: Mode) -> Colors {
     match mode {
         Mode::Light => Colors {
             face: Rgba::hex(0xC0C0C0),
@@ -126,19 +149,22 @@ mod tests {
 
     #[test]
     fn both_dialogs_keep_legible_controls_and_recessed_fields() {
-        let light = colors(Mode::Light);
-        let dark = colors(Mode::Dark);
-        assert!(dark.field.luminance() < dark.face.luminance());
-        assert!(light.field.luminance() > light.face.luminance());
-        for paint in [light, dark] {
-            assert!(contrast_ratio(paint.ink, paint.face) >= 4.5);
-            assert!(contrast_ratio(paint.ink, paint.tip) >= 4.5);
-            assert!(contrast_ratio(paint.detail, paint.field) >= 4.5);
-            assert!(contrast_ratio(WHITE, paint.selected) >= 4.5);
-            assert!(contrast_ratio(WHITE, paint.title_end) >= 3.);
-            let [upper, lower, _, _] = paint.inset();
-            assert!(upper.luminance() < paint.face.luminance());
-            assert!(lower.luminance() > paint.face.luminance());
+        for space in [0x4691C3, 0xC1575C, 0xE3AC38, 0x3EB489, 0x8E8E93, 0xFFFF00, 0x0000FF, 0x000000] {
+            let tint = SpaceTint::of(Rgba::hex(space));
+            let light = colors(Mode::Light, tint);
+            let dark = colors(Mode::Dark, tint);
+            assert!(dark.field.luminance() < dark.face.luminance());
+            assert!(light.field.luminance() > light.face.luminance());
+            for paint in [light, dark] {
+                assert!(contrast_ratio(paint.ink, paint.face) >= 4.5);
+                assert!(contrast_ratio(paint.ink, paint.tip) >= 4.5);
+                assert!(contrast_ratio(paint.detail, paint.field) >= 4.5);
+                assert!(contrast_ratio(WHITE, paint.selected) >= 4.5);
+                assert!(contrast_ratio(WHITE, paint.title_end) >= 3.);
+                let [upper, lower, _, _] = paint.inset();
+                assert!(upper.luminance() < paint.face.luminance());
+                assert!(lower.luminance() > paint.face.luminance());
+            }
         }
     }
 

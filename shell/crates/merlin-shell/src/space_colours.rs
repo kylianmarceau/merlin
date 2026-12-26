@@ -77,8 +77,10 @@ pub fn group(pane: &Pane, card_width: f32, top: bool, window: &mut Window, cx: &
     let whose = active.as_ref().map_or_else(
         || "Colours this window’s sidebar, top bar and highlights.".to_owned(),
         |space| match alone {
-            true => "Colours the sidebar, the top bar and highlights.".to_owned(),
-            false => format!("Colours the sidebar, the top bar and highlights in {}. Each Space has its own.", space.name),
+            true => "Colours the sidebar, the top bar, new tabs and highlights.".to_owned(),
+            false => {
+                format!("Colours the sidebar, the top bar, new tabs and highlights in {}. Each Space has its own.", space.name)
+            }
         },
     );
     let body = div()

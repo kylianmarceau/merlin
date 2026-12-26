@@ -217,12 +217,12 @@ current view are sleeping and when the count was taken.
 **New tabs.** Echo is the default. Choose Echo, Keycap, Merlin 98 or Signal
 in **Settings › Appearance › New Tab design**. Each design has its own search
 suggestions list. In Keycap, press ⌥ and the number on a result to open it.
-Turn on **Quiet New Tab** to
-reduce motion. If ⌘T opens a search over the current page, turn off
-**Open new tabs as a pop-up** to see the full design.
+The page takes the colour of the Space you are in; private windows stay grey.
+Turn on **Quiet New Tab** to reduce motion. If ⌘T opens a search over the
+current page, turn off **Open new tabs as a pop-up** to see the full design.
 
-**Looks.** **Settings › Appearance** offers ten workspace colours, Glass (Liquid
-Glass, on macOS 26) or Classic surfaces (macOS 14 and 15 always draw
+**Looks.** **Settings › Appearance** offers nine Space colours or your own
+mix, Glass (Liquid Glass, on macOS 26) or Classic surfaces (macOS 14 and 15 always draw
 Classic panels, over a translucent window), the address bar in the sidebar or the
 toolbar, toolbars that take the site's colour, a bookmarks bar, a frame
 around the page, and eight painted falcon app icons. Ice Blue is the default.

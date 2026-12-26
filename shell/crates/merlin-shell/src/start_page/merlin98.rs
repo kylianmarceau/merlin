@@ -1,4 +1,4 @@
-//! A beveled search dialog on the teal desktop. All edits, suggestions and
+//! A beveled search dialog on a desktop in the Space's colour. All edits, suggestions and
 //! navigation still go through the start page's native field.
 
 use std::{borrow::Cow, rc::Rc};
@@ -10,6 +10,7 @@ use gpui::{
 use merlin_protocol::SuggestionKind;
 use merlin_theme::{
     Rgba,
+    space_tint::SpaceTint,
     tokens::{font, geometry, merlin98::*, space},
 };
 use merlin_ui::artwork::{picture, picture_element};
@@ -202,6 +203,7 @@ pub(super) fn render(
     field: &Entity<TextField>,
     ready: bool,
     on_go: OnEdit,
+    tint: SpaceTint,
     width: f32,
     suggestions: Option<AnyElement>,
     still: bool,
@@ -210,7 +212,7 @@ pub(super) fn render(
 ) -> AnyElement {
     load_fonts(cx);
     let appearance = theme(cx).mode;
-    let paint = colors(appearance);
+    let paint = colors(appearance, tint);
     let state = window.use_keyed_state("merlin98-dialog", cx, |_, _| Mode::Open);
     let mode = *state.read(cx);
     let focus = field.focus_handle(cx);

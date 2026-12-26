@@ -1,11 +1,14 @@
 //! All new-tab designs share the same native field, focus lifecycle and
 //! Chromium suggestions. Only the presentation and local animation change.
+//! Each wears the Space's colour (`worn.rs`).
 
 mod echo;
 mod keycap;
 mod merlin98;
 mod signal;
 mod suggestions;
+
+use std::time::Instant;
 
 use gpui::{AnyElement, App, Context, Div, Entity, Focusable, Stateful, Window, div, prelude::*, rgb, rgba};
 use merlin_protocol::Tab;
@@ -14,21 +17,24 @@ use merlin_state::prefs::NewTabDesign;
 use merlin_state::store::AnchorName;
 use merlin_theme::Mode;
 use merlin_theme::motion::new_tab as motion;
+use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{font, keycap as key, merlin98 as retro, new_tab as design, space};
 use merlin_ui::field::{FieldEvent, FieldInk};
 use merlin_ui::motion::use_since;
 use merlin_ui::style::{color, pt, theme};
+use merlin_ui::surface::shadow_of;
+use merlin_ui::worn::{Arrivals, Wardrobe, tint};
 
 use crate::address_field::OnEdit;
 use crate::model::WindowModel;
 use crate::search_field::{SearchField, SearchOutcome};
 
-pub(crate) fn palette(design: NewTabDesign, mode: Mode) -> design::Palette {
+pub(crate) fn palette(design: NewTabDesign, mode: Mode, tint: SpaceTint) -> design::Palette {
     match design {
-        NewTabDesign::Echo => design::echo::colors(mode).page,
-        NewTabDesign::Keycap => design::keycap::colors(mode).page,
-        NewTabDesign::Merlin98 => design::retro(mode),
-        NewTabDesign::Signal => design::signal::colors(mode).page,
+        NewTabDesign::Echo => design::echo::colors(mode, tint).page,
+        NewTabDesign::Keycap => design::keycap::colors(mode, tint).page,
+        NewTabDesign::Merlin98 => design::retro(mode, tint),
+        NewTabDesign::Signal => design::signal::colors(mode, tint).page,
     }
 }
 
@@ -38,6 +44,8 @@ pub struct StartPage {
     /// The tab shown, and the address-focus count last acted on.
     shown: Option<(String, u64)>,
     edits: u64,
+    wardrobe: Wardrobe,
+    arrivals: Arrivals,
 }
 
 impl std::fmt::Debug for StartPage {
@@ -54,7 +62,13 @@ pub fn on_start_page(tab: &Tab) -> bool {
 
 impl StartPage {
     pub fn new(cx: &mut App) -> Self {
-        Self { search: SearchField::new("Search or enter an address", false, cx), shown: None, edits: 0 }
+        Self {
+            search: SearchField::new("Search or enter an address", false, cx),
+            shown: None,
+            edits: 0,
+            wardrobe: Wardrobe::default(),
+            arrivals: Arrivals::default(),
+        }
     }
 
     /// The page over the page area while the active tab is on it; `on_go`
@@ -67,18 +81,23 @@ impl StartPage {
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> Option<AnyElement> {
-        let (tab, focus, page, private, ambient) = {
+        let now = Instant::now();
+        let (tab, focus, page, private, ambient, space) = {
             let model = model.read(cx);
             let state = model.state();
             let tab = model.active_tab().filter(|t| on_start_page(t)).cloned();
             let page = state.anchors.get(&AnchorName::Page).map_or((0.0, 0.0), |r| (r.width as f32, r.height as f32));
             let private = model.snapshot().is_some_and(|s| s.private);
-            (tab, state.address_focus, page, private, state.window_key && state.ambient_motion)
+            if let Some(snapshot) = model.snapshot() {
+                self.arrivals.greet(snapshot.tabs.iter().map(|tab| tab.id.as_str()));
+            }
+            (tab, state.address_focus, page, private, state.window_key && state.ambient_motion, state.active_space.clone())
         };
         let Some(tab) = tab else {
             if self.shown.take().is_some() {
                 self.search.reset(model, cx);
             }
+            self.wardrobe.leave();
             return None;
         };
         // Chromium asks for the address to be focused as a new tab opens; on
@@ -96,8 +115,19 @@ impl StartPage {
         let prefs = crate::prefs::get(cx);
         let theme = theme(cx);
         let style = prefs.new_tab_design;
-        let ink = palette(style, theme.mode);
+        let (worn, melting) = self.wardrobe.wear(space.as_deref(), tint(&theme, private), theme.reduce_motion, now);
+        let tint = worn.tint();
+        let ink = palette(style, theme.mode, tint);
+        // The toolbar above melts from one page's colour into the other's.
+        let surface =
+            palette(style, theme.mode, worn.from).surface.towards(palette(style, theme.mode, worn.to).surface, worn.progress);
         let still = theme.reduce_motion || prefs.quiet_new_tab || !ambient;
+        let (light, lighting) = self.arrivals.light(&tab.id, now);
+        // The light goes round a bar: the other two designs have none.
+        let lit = !still && !private && matches!(style, NewTabDesign::Echo | NewTabDesign::Keycap);
+        if melting || lit && lighting {
+            window.request_animation_frame();
+        }
         let ready = self.search.typing();
         let field = &self.search.field;
         let max_width = match style {
@@ -132,11 +162,11 @@ impl StartPage {
                 cx,
             );
         });
-        let mut results = suggestions::render(&self.search, model, style, (width, height), still, window, cx);
+        let mut results = suggestions::render(&self.search, model, style, tint, (width, height), still, window, cx);
         let (center, content) = match style {
             NewTabDesign::Echo => {
                 let mark = echo::mark_width(height);
-                (echo::baseline(mark), echo::render(field, ready, on_go, mark, results.take(), still, window, cx))
+                (echo::baseline(mark), echo::render(field, ready, on_go, tint, mark, results.take(), still, window, cx))
             }
             NewTabDesign::Keycap => {
                 let elapsed = use_since("keycap-edit", self.edits, true, window, cx);
@@ -147,22 +177,50 @@ impl StartPage {
                 } else {
                     0.
                 };
-                (keycap::height(width) / 2., keycap::render(field, ready, on_go, width, press, window, cx))
+                (keycap::height(width) / 2., keycap::render(field, ready, on_go, worn, width, press, window, cx))
             }
             NewTabDesign::Merlin98 => {
                 let namespace = gpui::SharedString::from(format!("merlin98-{}-{focus}", tab.id));
                 (
                     retro::search_center(width),
                     window.with_element_namespace(namespace, |window| {
-                        merlin98::render(field, ready, on_go, width, results.take(), still, window, cx)
+                        merlin98::render(field, ready, on_go, tint, width, results.take(), still, window, cx)
                     }),
                 )
             }
-            NewTabDesign::Signal => (signal::baseline(width), signal::render(field, ready, on_go, width, still, window, cx)),
+            NewTabDesign::Signal => {
+                (signal::baseline(width), signal::render(field, ready, on_go, tint, width, still, window, cx))
+            }
         };
         let top = (design::field_center(height) - center).max(space::SM);
-        let mut column =
-            div().w(pt(width)).max_w_full().flex_none().flex().flex_col().items_center().child(content).children(results);
+        let glow = (lit && light > 0.).then(|| {
+            let (tall, radius) = match style {
+                NewTabDesign::Keycap => (keycap::height(width), design::results::TRAY_RADIUS),
+                _ => (design::echo::HEIGHT, design::echo::RADIUS),
+            };
+            let (shape, ink) = design::glow(theme.mode, tint, light);
+            div()
+                .absolute()
+                .top(pt(center - tall / 2.))
+                .left_0()
+                .right_0()
+                .h(pt(tall))
+                .rounded(pt(radius))
+                .shadow(shadow_of(shape, ink, false))
+        });
+        let mut column = div()
+            .relative()
+            .w(pt(width))
+            .max_w_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            // A new window's first frame comes before its page is measured.
+            .when(page_width <= 0., |column| column.invisible())
+            .children(glow)
+            .child(content)
+            .children(results);
         if private {
             let note = "Private window. Its history, cookies and site data go when you close the last private window. \
                 Downloads and bookmarks you save stay.";
@@ -193,7 +251,7 @@ impl StartPage {
                 .absolute()
                 .inset_0()
                 .overflow_hidden()
-                .bg(color(merlin_theme::color::c(ink.surface)))
+                .bg(color(surface))
                 .child(
                     div()
                         .id("start-scroll")

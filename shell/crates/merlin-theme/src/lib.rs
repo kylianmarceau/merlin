@@ -9,6 +9,7 @@ pub mod color;
 pub mod design;
 pub mod motion;
 pub mod palette;
+pub mod space_tint;
 pub mod theme;
 pub mod tokens;
 

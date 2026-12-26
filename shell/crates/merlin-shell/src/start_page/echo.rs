@@ -6,6 +6,7 @@ use gpui::{
     point, prelude::*, rgb, rgba,
 };
 use merlin_theme::motion::new_tab as motion;
+use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{
     font,
     new_tab::{echo as token, field_center},
@@ -29,7 +30,7 @@ pub(super) fn baseline(mark: f32) -> f32 {
     mark * 1.25 + token::MARK_GAP + token::HEIGHT / 2.
 }
 
-fn falcon(mark: f32, spread: f32, fold: f32, top: Entity<Pixels>, colors: &'static token::Colors) -> impl IntoElement {
+fn falcon(mark: f32, spread: f32, fold: f32, top: Entity<Pixels>, colors: token::Colors) -> impl IntoElement {
     canvas(
         move |bounds, _, cx| top.update(cx, |y, _| *y = bounds.top()),
         move |bounds: Bounds<Pixels>, (), window, _| {
@@ -116,6 +117,7 @@ pub(super) fn render(
     field: &Entity<TextField>,
     ready: bool,
     on_go: OnEdit,
+    tint: SpaceTint,
     mark: f32,
     suggestions: Option<AnyElement>,
     still: bool,
@@ -123,7 +125,7 @@ pub(super) fn render(
     cx: &mut App,
 ) -> AnyElement {
     let mode = theme(cx).mode;
-    let colors = token::colors(mode);
+    let colors = token::colors(mode, tint);
     let id = gpui::ElementId::from("echo-falcon");
     let interaction = Interaction::of(&id, window, cx);
     let top = window.use_keyed_state("echo-top", cx, |_, _| Pixels::default());

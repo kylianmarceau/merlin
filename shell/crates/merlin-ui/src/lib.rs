@@ -52,4 +52,5 @@ pub mod surface;
 pub mod tab_switcher;
 pub mod tabs_motion;
 pub mod tooltip;
+pub mod worn;
 pub mod zoom;

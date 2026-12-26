@@ -5,13 +5,15 @@ use gpui::{
     AnyElement, App, CursorStyle, Entity, Focusable, ImageSource, Img, MouseButton, ObjectFit, Window, div, img, prelude::*,
 };
 use merlin_theme::Mode;
+use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{font, keycap as key};
-use merlin_ui::artwork::picture;
+use merlin_ui::artwork::picture_in_space;
 use merlin_ui::field::TextField;
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Tokens, Weight, pt, theme};
 
 use crate::address_field::OnEdit;
+use merlin_ui::worn::Worn;
 
 // Transparent 2× layers rendered from the Keycap study, with the input
 // omitted. At full size the two keys are 478×84 and 88×84, 8 points apart.
@@ -30,15 +32,25 @@ pub(super) fn height(width: f32) -> f32 {
     (width * key::HEIGHT / key::WIDTH).round().clamp(key::MIN_HEIGHT, key::HEIGHT)
 }
 
-fn layer((name, bytes): Art, cx: &mut App) -> Option<Img> {
-    picture(name, bytes, None, cx).map(|image| img(ImageSource::Render(image)).object_fit(ObjectFit::Fill))
+fn layer((name, bytes): Art, tint: SpaceTint, window: &mut Window, cx: &mut App) -> Option<Img> {
+    picture_in_space(name, bytes, tint, window, cx).map(|image| img(ImageSource::Render(image)).object_fit(ObjectFit::Fill))
+}
+
+/// A face in the Space's hue, the next one coming in over the last. It is
+/// solid, so nothing shows through the two meanwhile.
+fn face(art: Art, worn: Worn, window: &mut Window, cx: &mut App) -> Vec<Img> {
+    let last = (worn.progress < 1.).then(|| layer(art, worn.from, window, cx)).flatten();
+    let next = layer(art, worn.to, window, cx).map(|image| image.opacity(worn.progress));
+    last.into_iter().chain(next).collect()
 }
 
 // The base art has room on each side for its shadow. Keep that bleed
 // outside the key so the full visible face remains clickable.
-fn base(art: Art, width: f32, natural_width: f32, scale: f32, cx: &mut App) -> Option<Img> {
+//
+// Two shadows at once would be too dark, so a base changes hue half way.
+fn base(art: Art, worn: Worn, (width, natural_width): (f32, f32), scale: f32, window: &mut Window, cx: &mut App) -> Option<Img> {
     let bleed = key::BLEED_SIDE * width / natural_width;
-    layer(art, cx).map(|image| {
+    layer(art, if worn.progress < 0.5 { worn.from } else { worn.to }, window, cx).map(|image| {
         image
             .absolute()
             .top(pt(-key::BLEED_TOP * scale))
@@ -48,10 +60,12 @@ fn base(art: Art, width: f32, natural_width: f32, scale: f32, cx: &mut App) -> O
     })
 }
 
+#[allow(clippy::too_many_arguments, reason = "the design's facts, each read once")]
 pub(super) fn render(
     field: &Entity<TextField>,
     ready: bool,
     on_go: OnEdit,
+    worn: Worn,
     width: f32,
     press: f32,
     window: &mut Window,
@@ -79,7 +93,7 @@ pub(super) fn render(
         .h(pt(h))
         .cursor(CursorStyle::IBeam)
         .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&search_focus, cx))
-        .children(base(rim, space_width, key::SPACE_WIDTH, scale, cx))
+        .children(base(rim, worn, (space_width, key::SPACE_WIDTH), scale, window, cx))
         .child(
             div()
                 .id("keycap-surface")
@@ -94,9 +108,9 @@ pub(super) fn render(
                 .px(pt(inset))
                 .pb(pt(key::FACE_BOTTOM * scale))
                 .gap(pt(key::LOUPE_GAP * scale))
-                .children(layer(surface, cx).map(|image| image.absolute().inset_0().size_full()))
+                .children(face(surface, worn, window, cx).into_iter().map(|image| image.absolute().inset_0().size_full()))
                 .when(!compact, |face| {
-                    face.children(layer(loupe, cx).map(|image| image.flex_none().size(pt(key::LOUPE * scale))))
+                    face.children(layer(loupe, worn.to, window, cx).map(|image| image.flex_none().size(pt(key::LOUPE * scale))))
                 })
                 .child(
                     div()
@@ -129,9 +143,10 @@ pub(super) fn render(
         .w(pt(go_width))
         .h(pt(h))
         .when(ready, |key| key.cursor_pointer())
-        .children(base(GO_BASE, go_width, key::GO_WIDTH, scale, cx))
+        .children(base(GO_BASE, worn, (go_width, key::GO_WIDTH), scale, window, cx))
         .children(
-            layer(if ready { RETURN } else { FALCON }, cx)
+            face(if ready { RETURN } else { FALCON }, worn, window, cx)
+                .into_iter()
                 .map(|image| image.absolute().left_0().top(pt(travel * scale)).size_full()),
         )
         .on_click(move |_, window, cx| {

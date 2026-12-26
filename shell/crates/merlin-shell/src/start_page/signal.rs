@@ -3,6 +3,7 @@
 
 use gpui::{AnyElement, App, Bounds, Entity, Focusable, Pixels, Window, canvas, div, fill, point, prelude::*, rgb, size};
 use merlin_theme::motion::new_tab as motion;
+use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{
     font,
     new_tab::{COMPACT_WIDTH, signal as token},
@@ -99,17 +100,19 @@ fn display(width: f32, progress: f32, tail: Vec<char>, accent: u32) -> impl Into
     .h(pt(width * token::ROWS / token::COLUMNS))
 }
 
+#[allow(clippy::too_many_arguments, reason = "the design's facts, each read once")]
 pub(super) fn render(
     field: &Entity<TextField>,
     ready: bool,
     on_go: OnEdit,
+    tint: SpaceTint,
     width: f32,
     still: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let mode = theme(cx).mode;
-    let accent = token::colors(mode).page.caret;
+    let accent = token::colors(mode, tint).page.caret;
     let tail = field.read(cx).text().chars().rev().take(48).collect();
     let progress = use_tween("signal-query", if ready { 1. } else { 0. }, motion::SIGNAL, motion::GLIDE, still, window, cx);
     let focus = field.focus_handle(cx);

@@ -144,15 +144,21 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   hidden, or the address in the toolbar). The colour comes from the engine
   (`Tab.color`: the page's theme-color, else its icon's main colour). *Soft* (default) mixes it with
   86% white and draws ink from the same hue; *Vivid* darkens it until white
-  text reaches 4.5:1; *White* ignores it. New tab and crashed pages are
-  always white. "Tint the window with the site colour" replaces the
+  text reaches 4.5:1; *White* ignores it. Crashed pages are always white and
+  a new tab takes the Space's colour. "Tint the window with the site colour" replaces the
   workspace tint of the shell too. `siteChrome()` (`merlin-theme`'s `chrome.rs`) turns the
   colour into roles that `PaletteScope` patches over the toolbar and the
   active tab, so components still only name roles.
-- **New tab page** keeps the search card just above the center of the viewport.
-  The unframed Ice Blue falcon peeks over the card's top edge.
-  The round Go button carries the `>_` prompt. “Jump to a tab or file” sits
-  beside it, with the window’s other pages below.
+- **New tab page** keeps the search field just above the center of the
+  viewport, in one of four designs: Echo, Keycap, Merlin 98 or Signal.
+- **The new tab page wears the Space's colour**, as in Ardia. Each design is
+  drawn once, in its own colours, and `SpaceTint` turns them to the Space's
+  hue: page, falcon, field, Go button, chosen result and caret, and the
+  previews in Settings. A colour keeps its own brightness, so text reads as
+  well in every Space; only a light accent on a dark page may dim, for a hue
+  that would wash out to white. Neutral gives greys, and so does a private
+  window whatever Space it came from. The toolbar above takes the page's
+  colour. **(tested)**
 - **Open in this window**, under the new tab page's card: each of the
   window's other pages on a soft pill of its own (hover and pressed fills),
   4 pt apart, a long title shrinking to an ellipsis inside it.
@@ -491,7 +497,8 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
   (`shell_wash.rs`). A colour chosen for it, and a site's own colour along the
   toolbar and its joined tab, melt the same way (`melt.rs`); going from dark
   to light the icons change over where the new ink starts to read better, so
-  they are never lost in the bar. Light and dark change all at once.
+  they are never lost in the bar. Light and dark change all at once. The new
+  tab page melts along with them (`worn.rs`).
 - Tooltips and hover cards wait 500 ms, then follow the pointer at once for
   300 ms after one closes. A hover card arrives as Dia's: it fades over
   100 ms while its scale springs from 92% (response 0.25 s, damping 0.75)
@@ -509,8 +516,9 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
   and its text hold still.
 - A segmented control's thumb slides to the new choice on the `snappy`
   spring.
-- The new tab page settles in from 99% as it fades in (`useSettle`), and a
-  soft light behind its card breathes over 3.2 s (`AreaLight`).
+- As a new tab opens in Echo or Keycap, a light in the Space's colour comes up
+  round its bar over 280 ms and fades over 1.1 s, once for each tab. Quiet New
+  Tab, Low Power Mode, private windows and a window not in front go without.
 - A playing tab's three bars bounce at their own pace (380, 520 and 440 ms;
   `useEqualiser`) and rest at uneven heights when it stops.
 - "Reduce motion" in Settings makes every transition instant: springs,

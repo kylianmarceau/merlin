@@ -10,6 +10,7 @@ use merlin_state::format::display_host;
 use merlin_state::omnibox::{current_suggestions, suggestion_detail};
 use merlin_state::prefs::NewTabDesign::{self, Echo, Keycap, Merlin98, Signal};
 use merlin_theme::motion::{duration, new_tab::GLIDE};
+use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{
     font, geometry, merlin98 as retro,
     new_tab::{self, results as t},
@@ -37,6 +38,7 @@ pub(super) fn key_index(key: &Keystroke) -> Option<usize> {
 struct Layout {
     design: NewTabDesign,
     mode: Mode,
+    tint: SpaceTint,
     compact: bool,
     step: f32,
     inset: f32,
@@ -47,7 +49,7 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(design: NewTabDesign, mode: Mode, width: f32, height: f32) -> Self {
+    fn new(design: NewTabDesign, mode: Mode, tint: SpaceTint, width: f32, height: f32) -> Self {
         let compact = if design == Merlin98 { retro::layout(width).globe_scale < 1. } else { width < new_tab::COMPACT_WIDTH };
         let title = if compact { font::size::CALLOUT } else { font::size::TITLE };
         let small = if width < new_tab::COMPACT_WIDTH - space::XL { font::size::CAPTION } else { font::size::BODY };
@@ -92,7 +94,7 @@ impl Layout {
         };
         let available = height - new_tab::field_center(height) - trim - space::LG;
         let visible = ((available / step).floor() as usize).max(2);
-        Self { design, mode, compact, step, inset, gap, title, detail, visible }
+        Self { design, mode, tint, compact, step, inset, gap, title, detail, visible }
     }
 
     fn row(
@@ -122,19 +124,19 @@ impl Layout {
             .when(self.design != Merlin98, |row| row.cursor_pointer());
         let (ink, secondary) = match self.design {
             Echo => {
-                let colors = new_tab::echo::colors(self.mode);
+                let colors = new_tab::echo::colors(self.mode, self.tint);
                 let symbol = if active { colors.accent } else { colors.symbol };
                 row = row.child(icon_ink(kind_icon(item.kind), symbol, t::LOUPE, IconWeight::Regular, window, cx));
                 if active { (colors.active, colors.accent) } else { (colors.text, colors.detail) }
             }
             Keycap => {
-                let colors = new_tab::keycap::colors(self.mode);
+                let colors = new_tab::keycap::colors(self.mode, self.tint);
                 let travel = use_eased(("start-key", index), active, still, window, cx);
-                row = row.child(number_key(index, active, travel as f32, colors));
+                row = row.child(number_key(index, active, travel as f32, &colors));
                 (if active { colors.active } else { colors.text }, colors.detail)
             }
             Merlin98 => {
-                let colors = retro::colors(self.mode);
+                let colors = retro::colors(self.mode, self.tint);
                 row = row
                     .when(active, |row| {
                         row.bg(color(colors.selected)).child(
@@ -150,7 +152,7 @@ impl Layout {
                 if active { (retro::WHITE, retro::WHITE) } else { (colors.ink, colors.detail) }
             }
             Signal => {
-                let colors = new_tab::signal::colors(self.mode);
+                let colors = new_tab::signal::colors(self.mode, self.tint);
                 let accent = Rgba::hex(colors.page.caret);
                 row = row.font_family(font::MONO).child(cursor(active, colors));
                 if active { (accent, accent) } else { (colors.text, colors.detail) }
@@ -187,10 +189,10 @@ impl Layout {
                     .left(pt(new_tab::echo::INSET))
                     .right(pt(new_tab::echo::INSET))
                     .h(pt(geometry::HAIRLINE))
-                    .bg(rgba(new_tab::echo::colors(self.mode).rule)),
+                    .bg(rgba(new_tab::echo::colors(self.mode, self.tint).rule)),
             ),
             Keycap => {
-                let colors = new_tab::keycap::colors(self.mode);
+                let colors = new_tab::keycap::colors(self.mode, self.tint);
                 panel
                     .mt(pt(t::TRAY_GAP))
                     .px(pt(if self.compact { space::MD } else { t::TRAY_GAP }))
@@ -204,11 +206,11 @@ impl Layout {
                     )
             }
             Merlin98 => {
-                let colors = retro::colors(self.mode);
+                let colors = retro::colors(self.mode, self.tint);
                 panel.p(pt(space::XS)).child(merlin98::bevel(colors.inset(), colors.field))
             }
             Signal => {
-                let line = new_tab::signal::colors(self.mode).line;
+                let line = new_tab::signal::colors(self.mode, self.tint).line;
                 panel
                     .max_w(pt(new_tab::signal::RESULT_WIDTH))
                     .mt(pt(space::MD))
@@ -228,7 +230,7 @@ fn gradient(degrees: f32, [a, b]: [u32; 2]) -> gpui::Background {
 
 fn number_key(index: usize, active: bool, travel: f32, colors: &new_tab::keycap::Colors) -> Div {
     let (face, base, ink) =
-        if active { (t::KEY_ACTIVE, t::KEY_BASE_BLUE, Rgba::WHITE) } else { (colors.face, colors.base, colors.digit) };
+        if active { (colors.action, colors.action_base, Rgba::WHITE) } else { (colors.face, colors.base, colors.digit) };
     div()
         .flex_none()
         .relative()
@@ -250,7 +252,7 @@ fn number_key(index: usize, active: bool, travel: f32, colors: &new_tab::keycap:
         .child((index + 1).to_string())
 }
 
-fn cursor(active: bool, colors: &'static new_tab::signal::Colors) -> impl IntoElement {
+fn cursor(active: bool, colors: new_tab::signal::Colors) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -292,10 +294,12 @@ fn rule(ink: u32) -> impl IntoElement + Styled {
     .h(pt(space::HAIR))
 }
 
+#[allow(clippy::too_many_arguments, reason = "the list's facts, each read once")]
 pub(super) fn render(
     search: &SearchField,
     model: &Entity<WindowModel>,
     design: NewTabDesign,
+    tint: SpaceTint,
     (width, height): (f32, f32),
     still: bool,
     window: &mut Window,
@@ -309,7 +313,7 @@ pub(super) fn render(
         return None;
     }
     let omnibox = omnibox.as_ref()?;
-    let layout = Layout::new(design, theme(cx).mode, width, height);
+    let layout = Layout::new(design, theme(cx).mode, tint, width, height);
     let mut list = div()
         .id("start-suggestions")
         .role(Role::Menu)
@@ -331,7 +335,7 @@ pub(super) fn render(
                 .top(pt(position as f32 * layout.step))
                 .h(pt(layout.step))
                 .rounded(pt(t::RADIUS))
-                .bg(gradient(103., new_tab::echo::colors(layout.mode).highlight)),
+                .bg(gradient(103., new_tab::echo::colors(layout.mode, layout.tint).highlight)),
         );
     }
     if rows.items.len() > layout.visible {
@@ -399,8 +403,8 @@ mod tests {
     #[test]
     fn short_windows_scroll_the_results_instead_of_moving_the_field() {
         for design in [Echo, Keycap, Merlin98, Signal] {
-            assert_eq!(Layout::new(design, Mode::Dark, 320., 240.).visible, 2);
-            assert!(Layout::new(design, Mode::Light, 560., 900.).visible >= 8);
+            assert_eq!(Layout::new(design, Mode::Dark, SpaceTint::GREY, 320., 240.).visible, 2);
+            assert!(Layout::new(design, Mode::Light, SpaceTint::GREY, 560., 900.).visible >= 8);
         }
     }
 }

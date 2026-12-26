@@ -765,4 +765,17 @@ pub mod new_tab {
     pub const PRESS: Duration = ms(132);
     pub const SIGNAL: Duration = ms(410);
     pub const GLIDE: Curve = Curve::Bezier(0.22, 0.91, 0.26, 1.);
+    /// The light around the field as a tab opens: up, then away.
+    pub const GLOW_IN: Duration = ms(280);
+    pub const GLOW_OUT: Duration = ms(1100);
+
+    /// How bright that light is `since` the tab opened, 0 to 1.
+    pub fn glow(since: Duration) -> f32 {
+        let part = |at: Duration, of: Duration| (at.as_secs_f32() / of.as_secs_f32()).clamp(0., 1.);
+        let t = match since.checked_sub(GLOW_IN) {
+            None => part(since, GLOW_IN),
+            Some(after) => 1. - part(after, GLOW_OUT),
+        };
+        t * t * (3. - 2. * t)
+    }
 }
