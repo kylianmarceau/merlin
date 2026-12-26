@@ -122,7 +122,7 @@ unsafe fn run_in_pool(argc: c_int, argv: *const *const c_char, host: impl FnOnce
     }
 
     let mut arguments = args.clone();
-    if arguments.try_reserve(3).is_err() {
+    if arguments.try_reserve(4).is_err() {
         return EXIT_NO_MEMORY;
     }
     // Chromium switches into shell mode on this flag (merlin_shell_bridge_mac.mm,
@@ -137,10 +137,8 @@ unsafe fn run_in_pool(argc: c_int, argv: *const *const c_char, host: impl FnOnce
         arguments.push(c"--disable-stack-profiler".as_ptr());
     }
 
-    let features = features_with_addresses_left_alone((1..count).map(arg));
-    if let Some(features) = &features {
-        arguments.push(features.as_ptr());
-    }
+    let features = windowless_features((1..count).map(arg));
+    arguments.extend(features.iter().map(|switch| switch.as_ptr()));
 
     crate::engine::install(engine);
     crate::host::install(host());
@@ -156,28 +154,39 @@ unsafe fn run_in_pool(argc: c_int, argv: *const *const c_char, host: impl FnOnce
     result
 }
 
-/// The `--enable-features` switch that stops Chromium offering to save an
-/// address typed into a form, or `None` when the command line names the
-/// feature itself. Chromium looks for the offer's window among its own
-/// (`address_bubbles_controller.cc`), finds none in Merlin and dereferences
-/// null, so submitting an address ended the browser. Saved addresses still
-/// fill in. The last `--enable-features` wins, so this one repeats the
-/// features the command line enabled.
-fn features_with_addresses_left_alone<'a>(args: impl Iterator<Item = &'a CStr>) -> Option<CString> {
-    const FEATURE: &[u8] = b"AutofillDisableAddressImport";
-    let mut enabled: &[u8] = b"";
-    let mut disabled: &[u8] = b"";
-    for arg in args.map(CStr::to_bytes) {
-        if let Some(list) = arg.strip_prefix(b"--enable-features=") {
-            enabled = list;
-        } else if let Some(list) = arg.strip_prefix(b"--disable-features=") {
-            disabled = list;
+/// Chromium features that open a window anchored to Chromium's own browser
+/// window. Merlin's isn't one: the lookup finds nothing, Chromium
+/// dereferences null and the browser ends. So the offer to save an address
+/// typed into a form is off (`address_bubbles_controller.cc`; saved addresses
+/// still fill in), and pages have no USB, HID, serial or Bluetooth device to
+/// choose (`chooser_bubble_ui.cc`).
+const WINDOWLESS_ON: [&str; 1] = ["AutofillDisableAddressImport"];
+const WINDOWLESS_OFF: [&str; 4] = ["WebUSB", "WebHID", "WebSerialAPI", "WebBluetooth"];
+
+/// The switches for the features above, less any the command line names
+/// itself. The last switch of a name wins, so each repeats what the command
+/// line gave it.
+fn windowless_features<'a>(args: impl Iterator<Item = &'a CStr>) -> Vec<CString> {
+    const ENABLE: &str = "--enable-features=";
+    const DISABLE: &str = "--disable-features=";
+    let (mut enabled, mut disabled) = (String::new(), String::new());
+    for arg in args.map(CStr::to_string_lossy) {
+        if let Some(list) = arg.strip_prefix(ENABLE) {
+            enabled = list.to_owned();
+        } else if let Some(list) = arg.strip_prefix(DISABLE) {
+            disabled = list.to_owned();
         }
     }
-    let names = |list: &[u8]| list.split(|&byte| byte == b',').any(|feature| feature.starts_with(FEATURE));
-    if names(enabled) || names(disabled) {
-        return None;
-    }
-    let separator: &[u8] = if enabled.is_empty() { b"" } else { b"," };
-    CString::new([b"--enable-features=", enabled, separator, FEATURE].concat()).ok()
+    // An entry can carry a trial and parameters: `Name<Trial:key/value`.
+    let named = |feature: &str| {
+        let mut names = enabled.split(',').chain(disabled.split(',')).filter_map(|entry| entry.split(['<', ':']).next());
+        names.any(|name| name.trim_start_matches('*') == feature)
+    };
+    let switch = |name: &str, given: &str, features: &[&str]| {
+        let wanted: Vec<&str> = features.iter().copied().filter(|feature| !named(feature)).collect();
+        let given = Some(given).filter(|given| !given.is_empty());
+        let list: Vec<&str> = given.into_iter().chain(wanted).collect();
+        CString::new(format!("{name}{}", list.join(","))).ok()
+    };
+    [switch(ENABLE, &enabled, &WINDOWLESS_ON), switch(DISABLE, &disabled, &WINDOWLESS_OFF)].into_iter().flatten().collect()
 }

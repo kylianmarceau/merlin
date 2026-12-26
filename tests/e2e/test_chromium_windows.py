@@ -1,8 +1,9 @@
-"""An address typed into a page's form and sent.
+"""What Chromium would answer from a window anchored to its own browser window.
 
-Chromium offers to save it from a window of its own, which Merlin hasn't
-got: up to 0.6.19 sending one ended the browser. The shell starts the engine
-with the offer off (entry.rs).
+Merlin's isn't one, and up to 0.6.19 each of these ended the browser: the
+offer to save an address sent in a form, and a page asking for a USB, HID,
+serial or Bluetooth device. The shell starts the engine without them
+(merlin-abi's entry.rs).
 """
 
 from __future__ import annotations
@@ -28,7 +29,28 @@ FORM = "<form action='/doc'>" + "".join(
 ) + "<button id='send'>Send</button></form>"
 
 
-class AddressFormTest(MerlinTestCase):
+# Each device API, and how a page asks it for a device.
+DEVICES = {
+    "usb": "requestDevice({filters: []})",
+    "hid": "requestDevice({filters: []})",
+    "serial": "requestPort()",
+    "bluetooth": "requestDevice({acceptAllDevices: true})",
+}
+
+
+class ChromiumWindowsTest(MerlinTestCase):
+    def test_pages_find_no_device_to_ask_for(self) -> None:
+        self.browser.open("/page")
+        session = self.browser.active_session()
+        for device, ask in DEVICES.items():
+            with self.subTest(device):
+                # As a click would: without one Chromium refuses before it asks.
+                answer = self.browser.cdp.call("Runtime.evaluate", {
+                    "expression": f"navigator.{device} ? (navigator.{device}.{ask}, 'asked') : 'none'",
+                    "userGesture": True, "returnByValue": True}, session)
+                self.assertEqual(answer["result"]["value"], "none")
+                self.assertTrue(self.browser.browserctl("ping").get("ok"), "Merlin to carry on")
+
     def test_sending_an_address_leaves_the_browser_running(self) -> None:
         self.browser.open("/page")
         session = self.browser.active_session()
@@ -50,10 +72,10 @@ class AddressFormTest(MerlinTestCase):
         self.assertTrue(self.browser.browserctl("ping").get("ok"), "Merlin to carry on")
 
 
-class AddressFormWithFeaturesTest(AddressFormTest):
-    """Features named on the command line don't bring the offer back."""
+class ChromiumWindowsWithFeaturesTest(ChromiumWindowsTest):
+    """Features named on the command line don't bring the windows back."""
 
-    extra_args = ["--enable-features=ApproximateGeolocationPermission"]
+    extra_args = ["--enable-features=ApproximateGeolocationPermission", "--disable-features=SystemLoopbackAsAecReference"]
 
 
 if __name__ == "__main__":
