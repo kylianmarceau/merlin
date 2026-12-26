@@ -1,3 +1,44 @@
+## Merlin 0.6.18
+
+**Mix your Space's colours, and watch them everywhere.** A new colour panel
+opens from any new tab, and hiding your tabs is now smooth from start to
+finish.
+
+* **Space colours.** Choose the palette button at the bottom right of a new
+  tab. Mix up to three colours on the wheel, pick one of twelve blends or nine
+  single colours, and set their strength, texture and direction. Shuffle
+  tries something new, and ⌘Z or Undo takes a change back. The panel also
+  switches light and dark, and moves your tabs to the side or the top. It
+  opens by itself once, on your first new tab.
+* **From any page.** Right-click a Space, then choose **Colour** and its
+  **colours…** item to open the same panel.
+* **One blend.** A Space's colours now flow into each other around the whole
+  window instead of running in a line.
+* **New tabs.** In Echo, the page, toolbar and bookmarks bar wear the full
+  blend, and the falcon has a feather for each part of it. Its wing opens
+  as the tab does, and a light runs round the search bar and meets at the
+  bottom. After you press Return, the light keeps going until the page
+  arrives. Reduce Motion, Quiet New Tab and Low Power Mode leave the
+  movement out.
+* **Hiding and showing tabs.** With ⌘S or the toolbar's button, the page now
+  grows and shrinks along with the tabs, beside the sidebar and under top
+  tabs. It used to jump to its new size at one end.
+
+Fixed: hiding the tabs with the pointer resting on the window's edge could
+bring them straight back out.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.17, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.18/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.17
 
 **New tabs take on your Space's colour.** Every New Tab design now wears the
