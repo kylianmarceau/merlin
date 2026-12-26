@@ -26,6 +26,9 @@ pub struct TabsFrame {
     pub docked: f64,
     /// 0 in to 1 out of the edge.
     pub out: f64,
+    /// They move with the edge they came out of. Otherwise they lie still
+    /// and the page slides over them or off them.
+    pub edge: bool,
     /// Another frame follows.
     pub moving: bool,
 }
@@ -48,8 +51,12 @@ pub struct TabsMotion(Option<State>);
 #[derive(Debug)]
 struct State {
     top: bool,
+    hidden: bool,
     docked: SpringValue,
     out: Tween,
+    /// Hidden again while the page was still making room for tabs kept from
+    /// the edge: they leave by the edge, and stay out of sight from there.
+    fled: bool,
 }
 
 impl State {
@@ -59,7 +66,7 @@ impl State {
         let spring = if facts.top { spring::dock_strip() } else { spring::dock_sidebar() };
         // The last fifth of a point isn't worth another half dozen frames.
         let docked = SpringValue::at(spring, docked).resting_within(0.001, 0.05);
-        Self { top: facts.top, docked, out: Tween::at(out) }
+        Self { top: facts.top, hidden: facts.hidden, docked, out: Tween::at(out), fled: false }
     }
 }
 
@@ -75,7 +82,11 @@ impl TabsMotion {
         if facts.reduce || self.0.as_ref().is_none_or(|state| state.top != facts.top) {
             self.0 = Some(State::at_rest(facts));
         }
-        let State { docked, out, .. } = self.0.get_or_insert_with(|| State::at_rest(facts));
+        let State { hidden, docked, out, fled, .. } = self.0.get_or_insert_with(|| State::at_rest(facts));
+        if *hidden != facts.hidden {
+            *hidden = facts.hidden;
+            *fled = facts.hidden && out.value() > 0.0;
+        }
         docked.aim(if facts.hidden { 0.0 } else { 1.0 });
         let at = docked.tick(now).clamp(0.0, 1.0);
         let peek = if !facts.hidden {
@@ -92,7 +103,8 @@ impl TabsMotion {
         if !facts.hidden && !docked.moving() {
             *out = Tween::at(0.0);
         }
-        TabsFrame { docked: at, out: out.value(), moving: docked.moving() || out.moving() }
+        *fled &= docked.moving();
+        TabsFrame { docked: at, out: out.value(), edge: out.value() > 0.0 || *fled, moving: docked.moving() || out.moving() }
     }
 }
 
@@ -105,6 +117,10 @@ mod tests {
     const DOCKED: TabsFacts = TabsFacts { top: false, hidden: false, peeking: false, reduce: false };
     const HIDDEN: TabsFacts = TabsFacts { hidden: true, ..DOCKED };
     const PEEKING: TabsFacts = TabsFacts { peeking: true, ..HIDDEN };
+
+    fn at_rest(docked: f64, out: f64) -> TabsFrame {
+        TabsFrame { docked, out, edge: out > 0.0, moving: false }
+    }
 
     struct Clock(TabsMotion, Instant);
 
@@ -134,7 +150,7 @@ mod tests {
     #[test]
     fn a_window_opens_at_rest_and_so_does_another_layout() {
         for (facts, docked, out) in [(DOCKED, 1.0, 0.0), (HIDDEN, 0.0, 0.0), (PEEKING, 0.0, 1.0)] {
-            assert_eq!(Clock::new().frame(facts), TabsFrame { docked, out, moving: false });
+            assert_eq!(Clock::new().frame(facts), at_rest(docked, out));
         }
         let mut clock = Clock::new();
         clock.frame(DOCKED);
@@ -147,7 +163,7 @@ mod tests {
         clock.frame(HIDDEN);
         let out = clock.run(PEEKING);
         assert!(out.windows(2).all(|pair| pair[0].out <= pair[1].out));
-        assert_eq!(out.last(), Some(&TabsFrame { docked: 0.0, out: 1.0, moving: false }));
+        assert_eq!(out.last(), Some(&at_rest(0.0, 1.0)));
         // 150 ms, and the frame that starts it.
         assert!((9..=11).contains(&out.len()), "{} frames", out.len());
         let back = clock.run(HIDDEN);
@@ -164,7 +180,7 @@ mod tests {
         let (last, moving) = kept.split_last().unwrap();
         assert!(moving.iter().all(|frame| frame.out == 1.0));
         assert!(kept.windows(2).all(|pair| pair[0].docked <= pair[1].docked));
-        assert_eq!(*last, TabsFrame { docked: 1.0, out: 0.0, moving: false });
+        assert_eq!(*last, at_rest(1.0, 0.0));
     }
 
     #[test]
@@ -198,8 +214,22 @@ mod tests {
         let still = |facts| TabsFacts { reduce: true, ..facts };
         let mut clock = Clock::new();
         clock.frame(still(DOCKED));
-        assert_eq!(clock.frame(still(HIDDEN)), TabsFrame::default());
-        assert_eq!(clock.frame(still(PEEKING)), TabsFrame { docked: 0.0, out: 1.0, moving: false });
-        assert_eq!(clock.frame(still(DOCKED)), TabsFrame { docked: 1.0, out: 0.0, moving: false });
+        assert_eq!(clock.frame(still(HIDDEN)), at_rest(0.0, 0.0));
+        assert_eq!(clock.frame(still(PEEKING)), at_rest(0.0, 1.0));
+        assert_eq!(clock.frame(still(DOCKED)), at_rest(1.0, 0.0));
+    }
+
+    #[test]
+    fn hidden_before_they_were_kept_they_leave_by_the_edge_and_stay_away() {
+        let mut clock = Clock::new();
+        clock.frame(HIDDEN);
+        clock.run(PEEKING);
+        while clock.frame(DOCKED).docked < 0.9 {}
+        let away = clock.run(HIDDEN);
+        assert!(away.windows(2).all(|pair| pair[0].out >= pair[1].out));
+        // Out of sight before the page is back: still the edge's, not in place under it.
+        assert!(away.iter().any(|frame| frame.out == 0.0 && frame.docked > 0.0));
+        assert!(away.iter().all(|frame| frame.edge || frame.docked == 0.0));
+        assert_eq!(away.last(), Some(&at_rest(0.0, 0.0)));
     }
 }

@@ -2,6 +2,7 @@
 //! holds them, and where they and the page's card are on the way. They come
 //! out as part of the window: the card gives up its room to them, and the
 //! page inside it neither moves nor resizes until they are kept open.
+//! Hidden or shown they lie still, and the card slides over them or off them.
 
 /// The window's edge the tabs are hidden at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +16,10 @@ pub enum Edge {
 pub const OVERSHOOT: f64 = 24.0;
 /// How far past the tabs, over the page, it can stray before they leave.
 pub const SLACK: f64 = 40.0;
+/// Tabs along the top fade over this much of the card's way at its end.
+const STRIP_FADE: f64 = 6.0;
+/// How far the selected one sinks into the toolbar that covers it.
+const STRIP_SINK: f64 = 3.0;
 
 impl Edge {
     /// How far in from this edge a point is, and how far along it, with the
@@ -32,6 +37,13 @@ impl Edge {
 pub fn brings_out(edge: Edge, pointer: (f64, f64), window: (f64, f64)) -> bool {
     let (depth, along, length) = edge.measure(pointer, window);
     (-OVERSHOOT..=0.0).contains(&depth) && (0.0..=length).contains(&along)
+}
+
+/// Whether the pointer is on the edge, `band` deep into the window or a
+/// little past it.
+pub fn on_edge(edge: Edge, pointer: (f64, f64), window: (f64, f64), band: f64) -> bool {
+    let (depth, along, length) = edge.measure(pointer, window);
+    (-OVERSHOOT..=band).contains(&depth) && (0.0..=length).contains(&along)
 }
 
 /// Whether the pointer is on tabs `size` deep, or near enough to them that
@@ -59,19 +71,35 @@ impl EdgePlace {
     pub fn taken(&self) -> f64 {
         self.shows - self.card
     }
+
+    /// With the card on a whole point: a row of tabs is too thin to see
+    /// half of one go by.
+    pub fn whole(self) -> Self {
+        let card = self.card.round();
+        Self { card, shows: self.shows.max(card), ..self }
+    }
+}
+
+/// How tabs along the top look with the card's top at `card`, on its way
+/// between `rest` and `size`: how strongly they show, and how far the
+/// selected one has sunk.
+pub fn covered_strip(size: f64, rest: f64, card: f64) -> (f64, f64) {
+    let risen = ((size - card) / (size - rest).max(1.0)).clamp(0.0, 1.0);
+    let sink = STRIP_SINK * (1.0 - (1.0 - risen).powi(2));
+    (((card - rest) / STRIP_FADE).clamp(0.0, 1.0), sink)
 }
 
 /// Tabs `size` deep, `docked` of the way to being kept in the window and
 /// `out` of the way out of the edge, beside a card that rests at `rest`
 /// with the tabs hidden.
 ///
-/// Out of the edge they slide, the card uncovered as they come. Kept, they
+/// At the `edge` they slide, the card uncovered as they come. Kept, they
 /// stay still and the card moves over to them; hidden from there, the card
 /// moves back over them.
-pub fn place(size: f64, rest: f64, docked: f64, out: f64) -> EdgePlace {
+pub fn place(size: f64, rest: f64, docked: f64, out: f64, edge: bool) -> EdgePlace {
     let card = rest + (size - rest) * docked;
-    let tabs = if out > 0.0 { -size * (1.0 - out) } else { 0.0 };
-    let shows = if out > 0.0 { card.max(size + tabs) } else { card };
+    let tabs = if edge { -size * (1.0 - out) } else { 0.0 };
+    let shows = if edge { card.max(size + tabs) } else { card };
     EdgePlace { tabs, card, shows, shade: (out * 3.0).min(1.0) * (1.0 - docked) }
 }
 
@@ -107,12 +135,12 @@ mod tests {
 
     #[test]
     fn out_of_the_edge_the_tabs_uncover_themselves_and_the_card_stays() {
-        assert_eq!(place(250.0, 8.0, 0.0, 0.0), EdgePlace { tabs: 0.0, card: 8.0, shows: 8.0, shade: 0.0 });
+        assert_eq!(place(250.0, 8.0, 0.0, 0.0, false), EdgePlace { tabs: 0.0, card: 8.0, shows: 8.0, shade: 0.0 });
         // The first few points come out beside the card, in the frame.
-        assert_eq!(place(250.0, 8.0, 0.0, 0.02).shows, 8.0);
-        let half = place(250.0, 8.0, 0.0, 0.5);
+        assert_eq!(place(250.0, 8.0, 0.0, 0.02, true).shows, 8.0);
+        let half = place(250.0, 8.0, 0.0, 0.5, true);
         assert_eq!((half.tabs, half.card, half.shows), (-125.0, 8.0, 125.0));
-        let out = place(250.0, 8.0, 0.0, 1.0);
+        let out = place(250.0, 8.0, 0.0, 1.0, true);
         assert_eq!((out.tabs, out.card, out.shows, out.shade), (0.0, 8.0, 250.0, 1.0));
         assert_eq!(out.taken(), 242.0);
     }
@@ -120,24 +148,50 @@ mod tests {
     #[test]
     fn kept_open_only_the_card_moves() {
         for step in 0..=10 {
-            let kept = place(250.0, 8.0, f64::from(step) / 10.0, 1.0);
+            let kept = place(250.0, 8.0, f64::from(step) / 10.0, 1.0, true);
             assert_eq!((kept.tabs, kept.shows), (0.0, 250.0));
         }
-        let docked = place(250.0, 8.0, 1.0, 1.0);
+        let docked = place(250.0, 8.0, 1.0, 1.0, true);
         assert_eq!((docked.card, docked.taken(), docked.shade), (250.0, 0.0, 0.0));
         // At rest it is all the same whether they came out of the edge.
-        assert_eq!(docked, place(250.0, 8.0, 1.0, 0.0));
+        assert_eq!(docked, place(250.0, 8.0, 1.0, 0.0, false));
     }
 
     #[test]
     fn hidden_the_card_moves_back_over_still_tabs() {
         let mut last = f64::INFINITY;
         for step in (0..=10).rev() {
-            let hiding = place(250.0, 8.0, f64::from(step) / 10.0, 0.0);
+            let hiding = place(250.0, 8.0, f64::from(step) / 10.0, 0.0, false);
             assert_eq!((hiding.tabs, hiding.taken(), hiding.shade), (0.0, 0.0, 0.0));
             assert!(hiding.card < last);
             last = hiding.card;
         }
         assert_eq!(last, 8.0);
+    }
+
+    #[test]
+    fn back_past_the_edge_the_tabs_are_not_under_the_card() {
+        let fled = place(250.0, 8.0, 0.4, 0.0, true);
+        assert_eq!((fled.tabs, fled.taken()), (-250.0, 0.0));
+    }
+
+    #[test]
+    fn the_strip_sinks_as_it_is_covered_and_fades_at_the_end() {
+        assert_eq!(covered_strip(46.0, 8.0, 46.0), (1.0, 0.0));
+        assert_eq!(covered_strip(46.0, 8.0, 27.0), (1.0, 2.25));
+        assert_eq!(covered_strip(46.0, 8.0, 11.0).0, 0.5);
+        assert_eq!(covered_strip(46.0, 8.0, 8.0), (0.0, 3.0));
+        let half = place(46.0, 8.0, 0.33, 0.0, false).whole();
+        assert_eq!((half.card, half.taken()), (21.0, 0.0));
+    }
+
+    #[test]
+    fn a_pointer_left_on_the_edge_is_on_it_a_little_past_it_too() {
+        for on in [(0.0, 300.0), (8.0, 300.0), (-20.0, 300.0)] {
+            assert!(on_edge(Edge::Left, on, WINDOW, 8.0), "{on:?}");
+        }
+        for off in [(9.0, 300.0), (-30.0, 300.0), (2.0, -4.0), (400.0, 2.0)] {
+            assert!(!on_edge(Edge::Left, off, WINDOW, 8.0), "{off:?}");
+        }
     }
 }

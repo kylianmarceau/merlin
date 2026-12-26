@@ -27,7 +27,7 @@ use merlin_state::tab_groups::group_title;
 use merlin_theme::chrome::{GlassState, SiteChrome, glass_tab_edges, tab_wash};
 use merlin_theme::motion::{presence, press_scale, spring};
 use merlin_theme::tokens::{geometry, opacity, radius, space};
-use merlin_theme::{Role, Theme};
+use merlin_theme::{Rgba, Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::gesture::drag_region;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
@@ -39,6 +39,7 @@ use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, te
 use merlin_ui::surface::{Elevation, Panel, control_plate};
 use merlin_ui::tooltip::TooltipSpec;
 
+use crate::chrome::PageColours;
 use crate::favourites::PinLayout;
 use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
@@ -118,18 +119,31 @@ fn tab_label(tab: &Tab, title: &str) -> String {
     )
 }
 
-/// The strip, `width` wide, across the top of the window. `floating` is it
-/// out of the window's edge over the page: the same strip, but with no
-/// toolbar to join, so the active tab is a pill.
+/// How the active tab meets the toolbar.
+#[derive(Clone, Copy, Debug)]
+pub enum Joined {
+    /// It grows out of it, sunk this far into it as the page covers the
+    /// strip, and shows the colours a new tab page has there.
+    Sunk(f32, Option<PageColours>),
+    /// Out of the window's edge over the page there is no toolbar to join:
+    /// the active tab is a pill.
+    Floating,
+}
+
+/// The strip, `width` wide, across the top of the window.
 pub fn tab_strip(
     model: &Entity<WindowModel>,
     chrome: &SiteChrome,
     width: f32,
-    floating: bool,
+    meets: Joined,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let theme = theme(cx);
+    let (floating, sink, page) = match meets {
+        Joined::Sunk(sink, page) => (false, sink, page),
+        Joined::Floating => (true, 0.0, None),
+    };
     let state = model.read(cx);
     let Some(snapshot) = state.snapshot().cloned() else { return div().into_any_element() };
     let active_id = &snapshot.active_tab_id;
@@ -187,6 +201,8 @@ pub fn tab_strip(
         lifted,
         joined_key: joined_item.map(|i| i.key.as_str()),
         floating,
+        sink,
+        page,
         shown: (f32::MIN, f32::MAX),
         settled,
         glide: glide.as_ref(),
@@ -344,6 +360,10 @@ struct Drawn<'a> {
     /// The item on the joined shape.
     joined_key: Option<&'a str>,
     floating: bool,
+    /// How far the joined item has sunk into the toolbar.
+    sink: f32,
+    /// The colours it and the toolbar have over a new tab page.
+    page: Option<PageColours>,
     /// Across the strip, the tabs drawn: the rest are scrolled far out of view.
     shown: (f32, f32),
     /// Where the tabs are going while they glide.
@@ -406,7 +426,7 @@ fn tabs_drawn(
         layer = layer.child(band(chip.x, chip.end - chip.x).radius(Radius::Tab).bg(wash).opacity(opacity::GROUP_WASH));
     }
     if let Some(slot) = joined {
-        layer = layer.child(joined_shape(slot, color(chrome.bar), theme));
+        layer = layer.child(sunk(drawn.sink, joined_shape(slot, chrome.bar, drawn.page, theme)));
     }
     if !layout.pinned.is_empty() && !theme.glass.on {
         layer = layer.child(
@@ -464,16 +484,25 @@ fn tabs_drawn(
                 settled: drawn.settled.slots.get(&tab.id).map_or(slot.width, |slot| slot.width),
                 opening: drawn.glide.filter(|glide| glide.opening.contains(&tab.id)).map(|glide| glide.progress),
             };
-            layer = layer.child(strip_tab(model, tab, slot, active, &marks, look, window, cx));
+            let tab = strip_tab(model, tab, slot, active, &marks, look, window, cx);
+            layer = layer.child(if on_joined { sunk(drawn.sink, tab) } else { tab });
         }
     }
     layer.into_any_element()
 }
 
+/// `part` of the joined tab, `sink` lower than the strip.
+fn sunk(sink: f32, part: AnyElement) -> AnyElement {
+    if sink <= 0.0 {
+        return part;
+    }
+    div().absolute().size_full().left_0().top(pt(sink)).child(part).into_any_element()
+}
+
 /// The active tab's outline, in the toolbar's colour, joined to the toolbar
 /// with a concave ear at each bottom corner, so tab and toolbar read as one
 /// piece. It reaches a point below the strip to cover the card's top edge.
-fn joined_shape(slot: Slot, fill: gpui::Hsla, theme: &Theme) -> AnyElement {
+fn joined_shape(slot: Slot, bar: Rgba, page: Option<PageColours>, theme: &Theme) -> AnyElement {
     let glass = theme.glass.on;
     let rim_color = color(if glass { glass_tab_edges(theme.dark())[0] } else { theme.colors.get(Role::StripTabRim) });
     let top = geometry::STRIP - geometry::JOINED_TAB;
@@ -500,6 +529,8 @@ fn joined_shape(slot: Slot, fill: gpui::Hsla, theme: &Theme) -> AnyElement {
             shape.cubic_bezier_to(p(rr + e, b), p(rr, b - e + k * e), p(rr + e - k * e, b));
             shape.close();
             if let Ok(path) = shape.build() {
+                let whole = Bounds::from_corners(p(l - e, t), p(rr + e, b));
+                let fill = page.map_or_else(|| color(bar).into(), |page| page.along(bar, whole, window));
                 window.paint_path(path, fill);
             }
             // A fine rim along the top, as on a folder's tab.

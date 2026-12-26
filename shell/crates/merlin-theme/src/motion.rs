@@ -513,6 +513,19 @@ pub mod spring {
     pub fn hint() -> Spring {
         Spring::response(0.28, 0.62)
     }
+    /// A feather of the new tab page's falcon turning about the shoulder,
+    /// from the topmost: each a little slower than the one above, with a swing.
+    pub fn feather(index: usize) -> Spring {
+        Spring::response(std::f64::consts::TAU / (15.0 - index as f64), 0.55)
+    }
+    /// The same feather taking a new colour.
+    pub fn feather_colour(index: usize) -> Spring {
+        Spring::response(std::f64::consts::TAU / (19.0 - 2.1 * index as f64), 1.0)
+    }
+    /// That falcon coming up into place.
+    pub fn falcon_rise() -> Spring {
+        Spring::response(std::f64::consts::TAU / 12.0, 1.0)
+    }
     /// The new tab page's search card settling as the page opens.
     pub fn settle() -> Spring {
         Spring::response(0.7, 0.85)
@@ -580,6 +593,12 @@ impl SpringAnimation {
 
     /// Sends it towards `to` from where it is, keeping its speed, as a
     /// redirected React Native spring does.
+    /// A knock: faster by `velocity`, still on its way to where it was going.
+    pub fn push(&mut self, velocity: f64) {
+        self.velocity += velocity;
+        self.retarget(self.to);
+    }
+
     pub fn retarget(&mut self, to: f64) {
         *self = Self { to, ..Self::new(self.spring, self.value, to, self.velocity) }
             .resting_within(self.rest_displacement, self.rest_speed);
@@ -626,6 +645,9 @@ pub mod presence {
     /// The address of the link under the pointer, up from the page's foot.
     pub const LINK: Presence =
         Presence { enter: duration::SLOW, exit: duration::FAST, scale_from: 0.96, shift_from: 6.0, spring_in: false };
+    /// A Space's colours, up from their button.
+    pub const COLOURS: Presence =
+        Presence { enter: duration::SLOW, exit: duration::FAST, scale_from: 0.86, shift_from: -8.0, spring_in: true };
     pub const DROP_ZONE: Presence =
         Presence { enter: duration::DROP_ZONE, exit: duration::DROP_ZONE, scale_from: 1.0, shift_from: 0.0, spring_in: false };
 }
@@ -757,25 +779,118 @@ mod tests {
     }
 }
 
+/// The panel a Space's colours are mixed in.
+pub mod colour_panel {
+    use super::{Duration, Spring, ms};
+    use std::f64::consts::TAU;
+
+    /// A new tab shows it by itself this long after it opened, once ever.
+    pub const MEET: Duration = ms(1150);
+    /// A change spreads across the wheel's dots.
+    pub const RIPPLE: Duration = ms(850);
+    /// One change after another of the same kind this soon is one to undo.
+    pub const STROKE: Duration = ms(600);
+
+    /// A colour's handle on its way to a new place, and under the pointer.
+    pub fn handle() -> Spring {
+        Spring::response(TAU / 15.0, 1.0)
+    }
+    pub fn held() -> Spring {
+        Spring::response(TAU / 34.0, 1.0)
+    }
+    /// One coming or going, with a little swing.
+    pub fn shown() -> Spring {
+        Spring::response(TAU / 20.0, 0.7)
+    }
+    /// The wheel's dots coming out from its middle.
+    pub fn bloom() -> Spring {
+        Spring::response(TAU / 9.0, 1.0)
+    }
+    pub fn slider() -> Spring {
+        Spring::response(TAU / 17.0, 1.0)
+    }
+    pub fn dial() -> Spring {
+        Spring::response(TAU / 13.0, 1.0)
+    }
+}
+
 /// The new-tab designs settle without a repeating idle animation.
 pub mod new_tab {
     use super::{Curve, Duration, ms};
-    pub const FEATHERS: Duration = ms(580);
     pub const FOLD: Duration = ms(520);
     pub const PRESS: Duration = ms(132);
     pub const SIGNAL: Duration = ms(410);
     pub const GLIDE: Curve = Curve::Bezier(0.22, 0.91, 0.26, 1.);
-    /// The light around the field as a tab opens: up, then away.
-    pub const GLOW_IN: Duration = ms(280);
-    pub const GLOW_OUT: Duration = ms(1100);
+    /// How far apart the falcon's feathers are at rest, in degrees.
+    pub const SPREAD: f64 = 8.;
+    /// A new tab's falcon holds its wing shut this long, then opens it.
+    pub const UNFOLD: Duration = ms(90);
+    /// Its field rises into place.
+    pub const RISE: Duration = ms(380);
+    /// The light round the field as a tab opens, from first to last.
+    pub const LIGHT: Duration = ms(1500);
+    /// Once round while the page asked for is on its way.
+    pub const LAP: Duration = ms(820);
 
-    /// How bright that light is `since` the tab opened, 0 to 1.
-    pub fn glow(since: Duration) -> f32 {
-        let part = |at: Duration, of: Duration| (at.as_secs_f32() / of.as_secs_f32()).clamp(0., 1.);
-        let t = match since.checked_sub(GLOW_IN) {
-            None => part(since, GLOW_IN),
-            Some(after) => 1. - part(after, GLOW_OUT),
-        };
+    /// How fast feather `index` starts as the wing opens, in degrees a second.
+    pub fn unfurl(index: usize) -> f64 {
+        26. + 4. * index as f64
+    }
+
+    /// How much wider the wing is ruffled by colours running through it at
+    /// `speed`, in degrees.
+    pub fn ruffle(speed: f64) -> f64 {
+        (speed * 0.45).min(7.)
+    }
+
+    /// A light running round the field both ways at once, from the middle
+    /// of its top (0) to the middle of its foot (1).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Light {
+        /// How far it has come.
+        pub head: f32,
+        /// How far behind it the glow reaches.
+        pub tail: f32,
+        /// How bright it is, 0 to 1.
+        pub glow: f32,
+    }
+
+    fn part(at: Duration, of: Duration) -> f32 {
+        (at.as_secs_f32() / of.as_secs_f32()).clamp(0., 1.)
+    }
+
+    fn eased(t: f32) -> f32 {
         t * t * (3. - 2. * t)
+    }
+
+    impl Light {
+        /// `since` a tab opened, until it has gone.
+        pub fn opening(since: Duration) -> Option<Self> {
+            let t = part(since, LIGHT);
+            if t >= 1. {
+                return None;
+            }
+            // Round by three quarters of the time; then it fades.
+            let way = (t / 0.74).min(1.);
+            let round = if way < 0.5 { 2. * way * way } else { 1. - (2. - 2. * way).powi(2) / 2. };
+            Some(Self {
+                head: -0.05 + 1.07 * round,
+                tail: 0.3 + 0.32 * way,
+                glow: (t * 9.).min(1.) * (1. - eased(((t - 0.68) / 0.32).clamp(0., 1.))),
+            })
+        }
+
+        /// `since` a page was asked for: round and round until it comes.
+        pub fn waiting(since: Duration) -> Self {
+            let lap = (since.as_secs_f32() / LAP.as_secs_f32()).fract();
+            Self { head: -0.04 + 1.54 * lap, tail: 0.5, glow: 1. }
+        }
+
+        /// How bright the edge is at `t`: a soft front, then the tail.
+        pub fn at(self, t: f32) -> f32 {
+            let behind = self.head - t;
+            let shape = if behind < 0. { (-(behind / 0.03).powi(2)).exp() } else { (1. - behind / self.tail).max(0.).powf(1.5) };
+            shape * self.glow
+        }
     }
 }

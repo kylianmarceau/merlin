@@ -177,8 +177,28 @@ impl WindowModel {
     /// The pointer reached the edge, or went just past it: the tabs come
     /// out, and leave again if it goes on without them.
     pub fn peek_from_edge(&mut self, cx: &mut Context<Self>) {
-        self.peek(cx);
-        self.unpeek(cx);
+        if !self.edge_waits {
+            self.peek(cx);
+            self.unpeek(cx);
+        }
+    }
+
+    /// The tabs were just hidden: a pointer that is on their edge already
+    /// didn't come for them.
+    pub(crate) fn tabs_went(&mut self) {
+        let Some(host) = self.host else { return };
+        let top = self.snapshot().is_some_and(|s| s.modal.tab_layout == Some(merlin_protocol::TabLayout::Top));
+        let edge = if top { Edge::Top } else { Edge::Left };
+        let pointer = merlin_macos::window_state::pointer(host);
+        self.edge_waits = edge_tabs::on_edge(edge, pointer, self.state().window_size, f64::from(self.edge_band(top)));
+    }
+
+    /// How deep the edge that brings the tabs out is: thinner where the
+    /// screen stops the pointer.
+    pub fn edge_band(&self, top: bool) -> f32 {
+        let (left, above) = self.state().screen_edges;
+        let stops = if top { above } else { left };
+        if stops { merlin_theme::tokens::geometry::EDGE_STRIP } else { merlin_theme::tokens::geometry::EDGE_STRIP_WIDE }
     }
 
     /// The pointer left the peeking tabs: they slide away shortly, once it
@@ -248,7 +268,7 @@ impl WindowModel {
         });
     }
 
-    fn showing_popover(&self) -> Option<PopoverName> {
+    pub(crate) fn showing_popover(&self) -> Option<PopoverName> {
         self.state().popover.or_else(|| self.snapshot().and_then(|s| s.extension_popup.as_ref()).map(|_| PopoverName::Extensions))
     }
 

@@ -151,14 +151,33 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   active tab, so components still only name roles.
 - **New tab page** keeps the search field just above the center of the
   viewport, in one of four designs: Echo, Keycap, Merlin 98 or Signal.
-- **The new tab page wears the Space's colour**, as in Ardia. Each design is
-  drawn once, in its own colours, and `SpaceTint` turns them to the Space's
-  hue: page, falcon, field, Go button, chosen result and caret, and the
-  previews in Settings. A colour keeps its own brightness, so text reads as
-  well in every Space; only a light accent on a dark page may dim, for a hue
-  that would wash out to white. Neutral gives greys, and so does a private
-  window whatever Space it came from. The toolbar above takes the page's
-  colour. **(tested)**
+- **The new tab page wears the Space's colours**. Each design is drawn once,
+  in its own colours, and `SpaceTint` turns them to the Space's first hue:
+  field, Go button, chosen result and caret, and the previews in Settings. A
+  colour keeps its own brightness, so text reads as well in every Space;
+  only a light accent on a dark page may dim, for a hue that would wash out
+  to white. Echo's page is the window's own blend run on under
+  a veil (`new_tab::veil`), and the toolbar above it is the same picture.
+  Neutral gives greys, and so does a private window whatever Space it came
+  from. **(tested)**
+- **The falcon** has the whole blend, a colour or a shade of it to each
+  feather (`new_tab::feather`), and opens its wing as a tab opens: six
+  feathers on springs, one after another (`Quills`).
+- **The light round the field** (`FieldLight`) sets out from the top as a
+  tab opens, runs round both ways and meets at the bottom. After Return it
+  keeps going round until the page arrives. Reduce Motion, Quiet New Tab and
+  Low Power Mode leave it, the wing and the rise out.
+- **Space colours** are mixed on the panel the palette button opens, at the
+  lower right of a new tab page, or from the Space's menu. A wheel of 640
+  dots takes one to three colours; twelve blends named for birds are shown as
+  the falcon each would give; the nine single colours are below them. Strength
+  is a feather, texture is sand, and the dial says which way the colours run,
+  its notch on the first colour's side. Every change goes on at once. Undo
+  (Command-Z in the panel) takes back up to 60, one stroke of a slider or
+  the wheel counting as one. It opens by itself once, on the first new tab.
+- **A blend** (`merlin-theme`'s `blend.rs`) gives each colour its own side of
+  the window. Strength changes how rich the colours are and never how light
+  they are past the point where text reads at 4.5:1. **(tested)**
 - **Open in this window**, under the new tab page's card: each of the
   window's other pages on a soft pill of its own (hover and pressed fills),
   4 pt apart, a long title shrinking to an ellipsis inside it.
@@ -178,12 +197,17 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   (the default) or Never): under the toolbar, or at the top of the card when
   there is none. The Bookmarks Bar folder with each page's icon, then Other
   Bookmarks as a folder.
-- **Command-S** hides the tabs in either layout. The sidebar keeps still
-  while the page's card glides over it, on a spring that never overshoots
+- **Command-S** hides the tabs in either layout. The tabs keep still
+  while the page's card glides over them, on a spring that never overshoots
   (`spring::dock_sidebar`: response 0.215 s; `dock_strip`, 0.13 s, on top);
   pressed again on the way it turns back from where it is. The card keeps
-  its frame and round corners, and the traffic lights go with the tabs.
-  The page is laid out once, for the size it ends with, never on the way.
+  its frame and round corners, and the traffic lights fade as one group as
+  it reaches them. The page takes the card's size on every frame, so nothing
+  jumps at either end; Chromium has one resize under way at a time, so a
+  slow page takes fewer sizes and the card doesn't wait for it. On top, the
+  card moves by whole points, the selected tab sinks 3 pt into the toolbar
+  that covers it and the row fades over the last 6 pt
+  (`edge_tabs::covered_strip`).
 - **Hidden tabs** come out of the window's own edge, in the window's own
   colour: no plate, border or shadow of their own. The page's card gives
   way to them and keeps its round corners, under a soft shade along the
@@ -194,7 +218,8 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   each way, stay while the pointer is within 40 pt of them, and leave 200 ms
   after it does. Typing in the address, an open pop-over or menu, a tab's
   preview card under the pointer, a drag and resizing the sidebar all hold
-  them. **Keep open** in the sidebar's foot,
+  them. A pointer that was already at the edge when the tabs went brings
+  nothing out until it has left the edge. **Keep open** in the sidebar's foot,
   or Command-S, docks them where they are: only the page moves.
 - **Hover cards**: half a second's rest on a tab, a strip tab or a pinned
   tile shows its card (`HoverCardOverlay`): the whole title, the address and

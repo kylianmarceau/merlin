@@ -45,11 +45,13 @@ pub struct WindowButtons {
     /// The page covers the window from here on, across and down. They are
     /// drawn over all content, so each fades as the page would cover it.
     pub covered: (f64, f64),
+    /// Across, they fade as one group rather than each in turn.
+    pub together: bool,
 }
 
 impl Default for WindowButtons {
     fn default() -> Self {
-        Self { shown: true, center: None, shift: 0.0, covered: (f64::INFINITY, f64::INFINITY) }
+        Self { shown: true, center: None, shift: 0.0, covered: (f64::INFINITY, f64::INFINITY), together: false }
     }
 }
 
@@ -388,6 +390,20 @@ fn apply_buttons(watch: &Rc<RefCell<Watch>>, restore: bool) {
         let full_screen = style & FULL_SCREEN != 0;
         let wanted = state.buttons;
         let hide = !wanted.shown && !full_screen;
+        // From the first one's near side to the last one's far side.
+        let mut group: Option<(f64, f64)> = None;
+        if wanted.together {
+            for kind in BUTTONS {
+                let button: *mut AnyObject = msg_send![window, standardWindowButton: kind];
+                if button.is_null() {
+                    continue;
+                }
+                let bounds: NSRect = msg_send![button, bounds];
+                let at: NSRect = msg_send![button, convertRect: bounds, toView: content];
+                let (near, far) = (at.origin.x, at.origin.x + at.size.width);
+                group = Some(group.map_or((near, far), |(start, end)| (start.min(near), end.max(far))));
+            }
+        }
         for kind in BUTTONS {
             let button: *mut AnyObject = msg_send![window, standardWindowButton: kind];
             if button.is_null() {
@@ -438,7 +454,8 @@ fn apply_buttons(watch: &Rc<RefCell<Watch>>, restore: bool) {
                 let () = msg_send![button, setFrameOrigin: origin];
             }
             let left: NSPoint = msg_send![parent, convertPoint: origin, toView: content];
-            let across = uncovered(left.x - bounds.origin.x, frame.size.width, wanted.covered.0);
+            let (start, size) = group.map_or((left.x, frame.size.width), |(start, end)| (start, end - start));
+            let across = uncovered(start - bounds.origin.x, size, wanted.covered.0);
             let down = uncovered(middle - frame.size.height / 2.0, frame.size.height, wanted.covered.1);
             set_alpha(across.min(down));
         }

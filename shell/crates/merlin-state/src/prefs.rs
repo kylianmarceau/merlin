@@ -240,6 +240,8 @@ shell_prefs! {
     /// The full New Tab page keeps its design even when the pop-up is enabled.
     new_tab_design: NewTabDesign = NewTabDesign::Echo, "newTabDesign", OneOf;
     quiet_new_tab: bool = false, "quietNewTab", Flag;
+    /// A new tab has shown the panel its colours are mixed in, as it does once.
+    colours_met: bool = false, "coloursMet", Flag;
     // Unset is Match. Soft was the default before and saved nothing.
     toolbar_color: ToolbarColor = ToolbarColor::Match, "toolbarColor", OneOf;
     /// The window shell takes the site's colour, not the workspace's.

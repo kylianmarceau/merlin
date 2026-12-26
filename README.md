@@ -217,12 +217,20 @@ current view are sleeping and when the count was taken.
 **New tabs.** Echo is the default. Choose Echo, Keycap, Merlin 98 or Signal
 in **Settings › Appearance › New Tab design**. Each design has its own search
 suggestions list. In Keycap, press ⌥ and the number on a result to open it.
-The page takes the colour of the Space you are in; private windows stay grey.
+The page and its falcon take the colours of the Space you are in; private
+windows stay grey. The palette button at the lower right opens the Space's
+colours.
 Turn on **Quiet New Tab** to reduce motion. If ⌘T opens a search over the
 current page, turn off **Open new tabs as a pop-up** to see the full design.
 
-**Looks.** **Settings › Appearance** offers nine Space colours or your own
-mix, Glass (Liquid Glass, on macOS 26) or Classic surfaces (macOS 14 and 15 always draw
+**Space colours.** Choose the palette button on a new tab, or right-click a
+Space and choose **Colour**, then its **colours…** item. Mix one to three
+colours on the wheel, or pick one of twelve blends or nine single colours.
+**Strength** makes them richer, the slider under it adds texture, and the
+dial turns the direction they run in. Changes show at once; ⌘Z or **Undo**
+takes them back.
+
+**Looks.** **Settings › Appearance** offers the same Space colours, Glass (Liquid Glass, on macOS 26) or Classic surfaces (macOS 14 and 15 always draw
 Classic panels, over a translucent window), the address bar in the sidebar or the
 toolbar, toolbars that take the site's colour, a bookmarks bar, a frame
 around the page, and eight painted falcon app icons. Ice Blue is the default.

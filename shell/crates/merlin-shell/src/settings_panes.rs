@@ -38,6 +38,7 @@ use merlin_ui::field::{Field, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::overlay::{FormRow, section_header};
 use merlin_ui::style::{pt, theme};
+use merlin_ui::worn::Dress;
 
 use crate::settings::{
     Pane, ask, ask_within, load_config, now_ms, open_page, page_link, popup_row, row_id, segmented_row, set, set_option,
@@ -597,7 +598,7 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
     parts.push(pane.group("appearance", Some("Appearance"), None, rows, window, cx));
 
     let new_tab = vec![
-        new_tab_designs(prefs.new_tab_design, window, cx),
+        new_tab_designs(prefs.new_tab_design, &pane.model, window, cx),
         toggle_row(
             pane,
             "Open new tabs as a pop-up",
@@ -988,7 +989,8 @@ pub(crate) fn set_look(model: &Entity<WindowModel>, cx: &mut App, edit: impl FnO
 /// preview fills the tile with the page's own background.
 enum Preview {
     Wallpaper(Option<AnyElement>),
-    Page(NewTabDesign),
+    /// In what the page wears in the Space this window shows.
+    Page(NewTabDesign, Dress),
 }
 
 /// A picture to choose, with a ring when chosen or hovered and its title below.
@@ -1011,12 +1013,10 @@ fn preview_tile(
     let ring = ring.towards(theme.colors.get(Role::Accent), chosen);
     let (name, bytes, fit, page, art) = match preview {
         Preview::Wallpaper(art) => ("settings-wallpaper", WALLPAPER, gpui::ObjectFit::Fill, None, art),
-        Preview::Page(design) => {
+        Preview::Page(design, dress) => {
             let (name, bytes) = new_tab_preview(design, theme.mode);
-            // As the page will be in the Space this window shows.
-            let tint = merlin_ui::worn::tint(&theme, false);
-            let surface = crate::start_page::palette(design, theme.mode, tint).surface;
-            (name, bytes, gpui::ObjectFit::Contain, Some((surface, tint)), None)
+            let surface = crate::start_page::surface(design, theme.mode, &dress);
+            (name, bytes, gpui::ObjectFit::Contain, Some((surface, dress.tint)), None)
         }
     };
     let background = match page {
@@ -1090,7 +1090,11 @@ fn new_tab_preview(design: NewTabDesign, mode: merlin_theme::Mode) -> (&'static 
     }
 }
 
-fn new_tab_designs(chosen: NewTabDesign, window: &mut Window, cx: &mut App) -> AnyElement {
+fn new_tab_designs(chosen: NewTabDesign, model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let prefs = crate::prefs::get(cx);
+    let space = model.read(cx).state().active_space.clone();
+    let space = merlin_state::workspace_theme::space_theme(&prefs.spaces, space.as_deref(), prefs.workspace_theme.as_ref());
+    let dress = Dress::of(&theme(cx), space, false);
     let mut tile = |&design: &NewTabDesign| {
         let title = match design {
             NewTabDesign::Echo => "Echo",
@@ -1102,7 +1106,7 @@ fn new_tab_designs(chosen: NewTabDesign, window: &mut Window, cx: &mut App) -> A
             title,
             design == chosen,
             true,
-            Preview::Page(design),
+            Preview::Page(design, dress),
             move |cx| crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = design),
             window,
             cx,

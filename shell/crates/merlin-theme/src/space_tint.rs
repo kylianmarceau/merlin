@@ -122,24 +122,29 @@ const SHINE_HOLDS: f32 = 0.92;
 /// A picture is painted afresh for tints this far apart.
 const PICTURE_STEP: f32 = 0.01;
 
-fn linear(color: Rgba) -> [f32; 3] {
+pub(crate) fn linear(color: Rgba) -> [f32; 3] {
     [color.r, color.g, color.b].map(|v| {
         let v = f32::from(v) / 255.0;
         if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
     })
 }
 
-fn encode(v: f32) -> u8 {
+pub(crate) fn encode(v: f32) -> u8 {
+    encoded(v).round() as u8
+}
+
+/// The same before it is rounded to what a screen can show, 0 to 255.
+pub(crate) fn encoded(v: f32) -> f32 {
     let v = v.clamp(0.0, 1.0);
     let v = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-    (v * 255.0).round() as u8
+    v * 255.0
 }
 
 fn luminance([r, g, b]: [f32; 3]) -> f32 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-fn oklab([r, g, b]: [f32; 3]) -> [f32; 3] {
+pub(crate) fn oklab([r, g, b]: [f32; 3]) -> [f32; 3] {
     let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
     let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
     let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
@@ -150,7 +155,7 @@ fn oklab([r, g, b]: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-fn from_oklab([l, a, b]: [f32; 3]) -> [f32; 3] {
+pub(crate) fn from_oklab([l, a, b]: [f32; 3]) -> [f32; 3] {
     let x = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
     let y = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
     let z = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);

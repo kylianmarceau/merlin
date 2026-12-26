@@ -32,7 +32,7 @@ pub enum SpaceAction {
         space: String,
         theme: WorkspaceTheme,
     },
-    /// Customise: the space shows, and Settings opens.
+    /// The space shows, and its colours open over it.
     EditTheme(String),
     /// `:space save` under this name.
     Save(String),
@@ -141,7 +141,7 @@ pub fn space_menu(
         .map(|colour| Entry::plain(format!("theme:{}", colour.name), colour.name).checked(!edited && colour == wears))
         .collect();
     colours.push(Entry::Separator);
-    colours.push(Entry::action("theme:edit", "Customise…", "paintbrush").checked(edited));
+    colours.push(Entry::action("theme:edit", format!("{} colours…", space.name), "paintpalette").checked(edited));
     items.push(Entry::submenu("Colour", Some("paintpalette"), colours));
     items.push(Entry::Separator);
     let saved_title = space.saved.as_ref().map_or_else(|| "Save Space".to_owned(), |name| format!("Saved as {name}"));
@@ -267,7 +267,7 @@ mod tests {
                 _ => None,
             });
             let ids = ids(&colours.unwrap());
-            assert_eq!(ids.len(), SPACE_COLOURS.len() + 2, "every colour, then Customise");
+            assert_eq!(ids.len(), SPACE_COLOURS.len() + 2, "every colour, then the panel they are mixed in");
             ids.into_iter().filter(|id| id.ends_with('*')).collect::<Vec<_>>()
         };
         let mut all = spaces();

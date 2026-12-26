@@ -15,6 +15,7 @@ mod app_icon;
 mod bookmarks_bar;
 mod browser_window;
 mod chrome;
+mod colour_panel;
 mod copied;
 mod downloads;
 mod drop_overlay;

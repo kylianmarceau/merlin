@@ -303,11 +303,6 @@ impl SettingsView {
             if panel == Some(Panel::Updates) {
                 self.navigate(Navigation::Open { section: Section::General, highlight: None }, cx);
             }
-            // Or to mix a space's colour.
-            if model.update(cx, |model, _| std::mem::take(&mut model.mixing_colour)) {
-                self.navigate(Navigation::Open { section: Section::Appearance, highlight: Some("Space colour".into()) }, cx);
-                self.data.update(cx, |d, _| d.mixing = true);
-            }
             load_prefs(&self.data, model, cx);
         }
         self.open = open;

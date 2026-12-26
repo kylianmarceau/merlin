@@ -460,6 +460,7 @@ static NSString* SendShortcuts(NSWindow* window, NSArray<NSString*>* strokes) {
       @"cmd-s": @[@"s", @1, @(NSEventModifierFlagCommand)],
       @"cmd-t": @[@"t", @17, @(NSEventModifierFlagCommand)],
       @"cmd-k": @[@"k", @40, @(NSEventModifierFlagCommand)],
+      @"cmd-z": @[@"z", @6, @(NSEventModifierFlagCommand)],
       @"alt-1": @[@"1", @18, @(NSEventModifierFlagOption)],
       @"t": @[@"t", @17, @0],
       @"z": @[@"z", @6, @0],

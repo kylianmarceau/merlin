@@ -15,14 +15,19 @@ macro_rules! debug_fields {
 }
 
 pub mod artwork;
+pub mod blend_picture;
 pub mod button;
+pub mod colour_mix;
+pub mod colour_wheel;
 pub mod controls;
 pub mod dismiss;
 pub mod editing;
 pub mod fade;
+pub mod falcon;
 pub mod favicon;
 pub mod feedback;
 pub mod field;
+pub mod field_light;
 pub mod fold;
 pub mod gallery;
 pub mod gesture;
@@ -39,6 +44,7 @@ pub mod overlay;
 pub mod page_hints;
 pub mod popover;
 pub mod press;
+pub mod quills;
 pub mod roll;
 pub mod rows;
 pub mod rule;

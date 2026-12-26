@@ -1,7 +1,8 @@
 """Hidden tabs coming out of the window's edge: the sidebar, or the strip
 across the top, is brought out by the pointer at the edge or just past it,
-stays while it is in use, and can be kept open from there. The page is laid
-out once for each change, never on the way, and not at all for a look.
+stays while it is in use, and can be kept open from there. The page takes
+the room as the tabs give it up, a frame at a time, and isn't laid out at
+all for a look.
 
 The pointer is the instance's own (background_app.m, MERLIN_E2E_POINTER).
 """
@@ -31,6 +32,9 @@ SETTLED = 0.8
 
 
 class HiddenTabsTest(MerlinTestCase):
+    # Whether the page is seen on its way.
+    moves = True
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.server = PageServer()
@@ -109,18 +113,38 @@ class HiddenTabsTest(MerlinTestCase):
         time.sleep(SETTLED)
         return self.browser.eval("sizes.splice(0)")
 
-    def test_the_page_is_laid_out_once(self) -> None:
+    def grown(self, side: str, grows: bool, message: str) -> None:
+        """The page went one way only, and ended there."""
+        axis = 0 if side == "on" else 1
+        sizes = [int(size.split("x")[axis]) for size in self.sizes()]
+        self.assertGreaterEqual(len(sizes), 1, message)
+        if self.moves:
+            self.assertGreater(len(sizes), 1, f"{message}: the page jumped to its size")
+        self.assertEqual(sizes, sorted(sizes, reverse=not grows), message)
+        self.assertEqual(sizes[-1], self.browser.eval("innerHeight" if axis else "innerWidth"), message)
+
+    def test_the_page_grows_and_shrinks_with_the_tabs(self) -> None:
         for side, edge, inside in (("on", "move 1 300", "move 100 300"), ("off", "move 500 1", "move 500 20")):
             with self.subTest(sidebar=side):
                 self.layout(side, hidden=False)
                 self.browser.eval(WATCH)
                 self.hide()
-                self.assertEqual(len(self.sizes()), 1, "hiding")
+                self.grown(side, True, "hiding")
                 self.bring_out(edge, inside)
                 self.assertEqual(self.sizes(), [], "a look")
                 self.hide(False)
-                self.assertEqual(len(self.sizes()), 1, "keeping them open")
+                self.grown(side, False, "keeping them open")
                 self.browser.open("/page")
+
+    def test_a_pointer_left_at_the_edge_brings_nothing_out(self) -> None:
+        self.pointer("move 1 300")
+        self.hide()
+        time.sleep(SETTLED)
+        self.assertFalse(self.shown("New tab"), "the sidebar came straight back")
+        # Away and back again, it does.
+        self.pointer("move 700 400")
+        self.bring_out()
+        self.stays_out()
 
     def test_the_sidebar_comes_out_past_the_edge_too(self) -> None:
         self.hide()
@@ -211,6 +235,7 @@ class HiddenTabsTest(MerlinTestCase):
 class StillHiddenTabsTest(HiddenTabsTest):
     """The same with Reduce motion on: each move is at once."""
 
+    moves = False
     preferences = {"merlin": {"shell": {"appearance": {"mode": "light", "accent": "graphite", "reduceMotion": True}}}}
 
     def test_motion_is_reduced(self) -> None:

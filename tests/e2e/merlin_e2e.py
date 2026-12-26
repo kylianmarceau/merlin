@@ -915,7 +915,7 @@ class Merlin:
         subprocess.run(["defaults", "delete", E2E_BUNDLE_ID], capture_output=True)
         # Keep fixture preferences in the isolated bundle domain. Passing
         # their values on the command line makes Chromium open them as URLs.
-        for key, value in {"newTabPopup": "off", **(shell_preferences or {})}.items():
+        for key, value in {"newTabPopup": "off", "coloursMet": "on", **(shell_preferences or {})}.items():
             subprocess.run(["defaults", "write", E2E_BUNDLE_ID, f"MerlinShell.{key}", "-string", value], check=True)
         try:
             if first_run or implicit_start:

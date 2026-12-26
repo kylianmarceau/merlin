@@ -43,6 +43,8 @@ pub enum Panel {
 pub enum PopoverName {
     Extensions,
     Downloads,
+    /// The Space's colours, over the page's corner.
+    Colours,
 }
 
 /// Places popovers attach to; `Page` is where pages show.

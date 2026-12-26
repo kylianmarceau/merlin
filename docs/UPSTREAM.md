@@ -31,6 +31,7 @@ newest first:
 
 | Date | From | Change |
 |---|---|---|
+| 2026-12-26 | Merlin | `VisualEffectLayers::picture` puts a small picture, 24 by 15 colours stretched smoothly over the window, between a window backdrop's gradient and its overlay gradient, for a Space of several colours: a gradient layer has one direction, and each colour has a side of its own. See `gpui/src/scene/visual_effect.rs` and `gpui_macos/src/window/backdrop.rs`. |
 | 2026-12-24 | Merlin | `Window::start_window_move` part way through a press (the address field waits to see whether it is dragged) hands AppKit a press made at the pointer, as `performWindowDragWithEvent:` asks for one. See `gpui_macos/src/window.rs`. |
 | 2026-12-18 | Merlin | Stored titlebar drag ownership on the view so AppKit can read it during an occlusion change without taking the window lock twice. See `gpui_macos/src/window.rs`. |
 | 2026-12-18 | Merlin | Added an interactive clear style for native glass controls, resetting interaction on reused views. Older systems keep the clear fallback. See `gpui/src/scene.rs`, `gpui/src/window/liquid_glass.rs` and `gpui_macos/src/window/liquid_glass.rs`. |

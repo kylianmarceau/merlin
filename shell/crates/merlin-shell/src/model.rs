@@ -34,6 +34,9 @@ pub struct WindowModel {
     pub(crate) host: Option<merlin_macos::root::HostWindow>,
     /// Watches for the peeking tabs to be left alone.
     pub(crate) peek_close: Option<gpui::Task<()>>,
+    /// Hidden with the pointer on the edge already, the tabs wait for it to
+    /// leave the edge once before it brings them out.
+    pub(crate) edge_waits: bool,
     /// The sidebar's edge is being dragged.
     pub(crate) resizing_sidebar: bool,
     /// The sidebar and bar share the read for each bookmark model revision.
@@ -45,8 +48,6 @@ pub struct WindowModel {
     pub(crate) page_link: Option<crate::link_pill::Link>,
     /// Buttons moved by a click or their shortcut.
     pub(crate) nudges: crate::nudges::Nudges,
-    /// Settings opens at the space colour's mixer.
-    pub(crate) mixing_colour: bool,
     pub(crate) media_player: merlin_state::media_player::Player,
     pub(crate) chromium_routes: merlin_state::webkit_model::ChromiumRoutes,
     /// Numbers the address field's queries.
@@ -96,13 +97,13 @@ impl WindowModel {
                 card_timer: None,
                 host: None,
                 peek_close: None,
+                edge_waits: false,
                 resizing_sidebar: false,
                 bar_bookmarks: None,
                 bar_marks: None,
                 departing_downloads: Default::default(),
                 page_link: None,
                 nudges: Default::default(),
-                mixing_colour: false,
                 media_player: Default::default(),
                 chromium_routes: Default::default(),
                 query_counter: 0,
@@ -184,7 +185,9 @@ impl WindowModel {
     pub fn read_snapshot(&mut self, cx: &mut Context<Self>) -> bool {
         match self.engine.call(&Call::WindowSnapshot { tab_updates: true, tab_splices: true, tab_ranges: true }) {
             Ok(Answer::Snapshot(snapshot)) => {
+                let shown = self.tabs_shown();
                 let accepted = self.store.accept_snapshot(*snapshot, &prefs::get(cx));
+                self.follow_tabs(shown);
                 cx.notify();
                 self.sync_spaces(cx);
                 self.finish_joining(cx);
@@ -247,7 +250,9 @@ impl WindowModel {
                 | EngineEvent::EngineError { .. }
         );
         let before = self.store.state.engine_snapshot.clone();
+        let shown = self.tabs_shown();
         let effects = self.store.handle_event(event, &prefs::get(cx));
+        self.follow_tabs(shown);
         self.heed_copied(cx);
         cx.notify();
         if local || window_only {
@@ -270,6 +275,17 @@ impl WindowModel {
         self.finish_link_drop(cx);
         self.follow_downloads(cx);
         self.drop_lost_card(cx);
+    }
+
+    fn tabs_shown(&self) -> bool {
+        self.snapshot().is_some_and(|s| s.modal.sidebar_hidden != Some(true))
+    }
+
+    /// Notices the tabs being hidden, which `shown` says they weren't.
+    fn follow_tabs(&mut self, shown: bool) {
+        if shown && !self.tabs_shown() {
+            self.tabs_went();
+        }
     }
 
     /// Holds the downloads ring full for a moment after the last one ends.

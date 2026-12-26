@@ -103,15 +103,38 @@ pub struct GrainLayer {
     pub seed: u32,
 }
 
+/// A small opaque picture stretched smoothly over a [`VisualEffectLayers`]
+/// stack, for colors that run in more ways than a gradient does. Its outer
+/// pixels lie on the region's edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BackdropPicture {
+    /// Rows from the top, each pixel its red, green and blue in sRGB, all
+    /// of a `u16` for each: rounded to a screen's 256 shades, so few pixels
+    /// would show their edges once stretched.
+    pub pixels: [[[u16; 3]; Self::WIDTH]; Self::HEIGHT],
+    /// How opaque the picture is, from 0 to 1.
+    pub opacity: f32,
+}
+
+impl BackdropPicture {
+    /// How many pixels a row has.
+    pub const WIDTH: usize = 24;
+    /// How many rows there are.
+    pub const HEIGHT: usize = 15;
+}
+
 /// Layers drawn inside a visual effect, above its material and beneath
 /// everything painted after it, like the window backdrop's layers: a base
 /// tint, then the gradients as one group at their opacity, then the grain.
+/// A picture lies between the group's two gradients.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VisualEffectLayers {
     /// A color filling the region over the material.
     pub tint: Option<Rgba>,
     /// Gradients drawn over the tint, in the unit space of the region.
     pub gradients: BackdropGradients,
+    /// A picture drawn over the base gradient and under the overlay one.
+    pub picture: Option<BackdropPicture>,
     /// A grain drawn over the gradients.
     pub grain: Option<GrainLayer>,
     /// Whether the gradient colors are Display P3 values rather than sRGB.
@@ -123,6 +146,7 @@ impl VisualEffectLayers {
     pub fn is_empty(&self) -> bool {
         self.tint.is_none_or(|tint| tint.a <= 0.)
             && self.gradients.is_empty()
+            && self.picture.is_none_or(|picture| picture.opacity <= 0.)
             && self.grain.is_none_or(|grain| grain.intensity <= 0.)
     }
 }

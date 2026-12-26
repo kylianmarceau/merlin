@@ -249,6 +249,12 @@ impl Popover {
         self
     }
 
+    /// Comes and goes in its own way.
+    pub fn presence(mut self, kind: Presence) -> Self {
+        self.kind = kind;
+        self
+    }
+
     pub fn fill(mut self, fill: Role) -> Self {
         self.fill = Some(fill);
         self

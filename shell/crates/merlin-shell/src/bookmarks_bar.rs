@@ -12,6 +12,7 @@ use merlin_state::bookmarks::{bar_range, bookmark_title};
 use merlin_state::prefs::{BarSize, BookmarksBarWhen, ShellPrefs};
 use merlin_theme::Role;
 use merlin_theme::tokens::{geometry, space};
+use merlin_ui::blend_picture::blend_page;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::use_hover_fade;
@@ -61,7 +62,14 @@ impl BarLayout {
     }
 }
 
-pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// `page` is the new tab page the bar is part of.
+pub fn bookmarks_bar(
+    model: &Entity<WindowModel>,
+    large: bool,
+    page: Option<crate::chrome::PageColours>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let theme = theme(cx);
     model.update(cx, |model, cx| model.bar_bookmarks_due(cx));
     let items = model.read(cx).bar_bookmarks.clone();
@@ -101,6 +109,8 @@ pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Wind
             }
         });
     }
+    // One sheet with the page under it, without a line between them.
+    let rule = theme.colors.get(Role::ToolbarDivider).a * page.map_or(1.0, |page| 1.0 - page.shown);
     div()
         .id("bookmarks-bar")
         .min_w_0()
@@ -109,8 +119,14 @@ pub fn bookmarks_bar(model: &Entity<WindowModel>, large: bool, window: &mut Wind
         .h(pt(height(large)))
         .flex_none()
         .border_b(pt(geometry::HAIRLINE))
-        .border_color(merlin_ui::style::color(theme.colors.get(Role::ToolbarDivider)))
+        .relative()
+        .border_color(merlin_ui::style::color(theme.colors.get(Role::ToolbarDivider).with_alpha(rule)))
         .fill(Role::ToolbarBackground, &theme)
+        .children(page.map(|page| {
+            let picture = blend_page(&page.blend, page.mode, gpui::Corners::default(), cx);
+            // Over the rule too.
+            div().absolute().top_0().left_0().right_0().bottom(pt(-geometry::HAIRLINE)).opacity(page.shown).child(picture)
+        }))
         .on_hover(move |over, _, cx| {
             if *over {
                 reload.update(cx, |model, cx| model.check_bar_on_hover(cx));

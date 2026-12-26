@@ -39,8 +39,8 @@ fn layer((name, bytes): Art, tint: SpaceTint, window: &mut Window, cx: &mut App)
 /// A face in the Space's hue, the next one coming in over the last. It is
 /// solid, so nothing shows through the two meanwhile.
 fn face(art: Art, worn: Worn, window: &mut Window, cx: &mut App) -> Vec<Img> {
-    let last = (worn.progress < 1.).then(|| layer(art, worn.from, window, cx)).flatten();
-    let next = layer(art, worn.to, window, cx).map(|image| image.opacity(worn.progress));
+    let last = (worn.progress < 1.).then(|| layer(art, worn.from.tint, window, cx)).flatten();
+    let next = layer(art, worn.to.tint, window, cx).map(|image| image.opacity(worn.progress));
     last.into_iter().chain(next).collect()
 }
 
@@ -50,7 +50,7 @@ fn face(art: Art, worn: Worn, window: &mut Window, cx: &mut App) -> Vec<Img> {
 // Two shadows at once would be too dark, so a base changes hue half way.
 fn base(art: Art, worn: Worn, (width, natural_width): (f32, f32), scale: f32, window: &mut Window, cx: &mut App) -> Option<Img> {
     let bleed = key::BLEED_SIDE * width / natural_width;
-    layer(art, if worn.progress < 0.5 { worn.from } else { worn.to }, window, cx).map(|image| {
+    layer(art, if worn.progress < 0.5 { worn.from.tint } else { worn.to.tint }, window, cx).map(|image| {
         image
             .absolute()
             .top(pt(-key::BLEED_TOP * scale))
@@ -110,7 +110,9 @@ pub(super) fn render(
                 .gap(pt(key::LOUPE_GAP * scale))
                 .children(face(surface, worn, window, cx).into_iter().map(|image| image.absolute().inset_0().size_full()))
                 .when(!compact, |face| {
-                    face.children(layer(loupe, worn.to, window, cx).map(|image| image.flex_none().size(pt(key::LOUPE * scale))))
+                    face.children(
+                        layer(loupe, worn.to.tint, window, cx).map(|image| image.flex_none().size(pt(key::LOUPE * scale))),
+                    )
                 })
                 .child(
                     div()

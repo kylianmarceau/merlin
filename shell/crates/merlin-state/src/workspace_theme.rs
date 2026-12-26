@@ -44,9 +44,15 @@ pub fn parse_workspace_theme(value: &serde_json::Value) -> Option<WorkspaceTheme
 }
 
 impl WorkspaceTheme {
-    /// How strongly it shows over the shell (`WorkspaceTint`).
+    /// How much it covers what is behind the window. Its strength is in
+    /// its colours, which stay as deep whatever shows through.
     pub fn opacity(&self) -> f64 {
-        self.intensity * (1.0 - self.translucency * 0.4)
+        1.0 - self.translucency * 0.2
+    }
+
+    /// How strongly its texture shows.
+    pub fn grain(&self) -> f64 {
+        self.noise * 0.5
     }
 
     /// The diagonal lines its texture draws over a `width` by `height` area,
@@ -93,32 +99,6 @@ pub fn space_theme<'a>(
     fallback: Option<&'a WorkspaceTheme>,
 ) -> Option<&'a WorkspaceTheme> {
     active.and_then(|id| spaces.iter().find(|s| s.id == id)).and_then(|s| s.theme.as_ref()).or(fallback)
-}
-
-/// The workspace gradient runs between points in the area's unit square,
-/// `angle` degrees clockwise from pointing up, so on an area that isn't
-/// square its ramp leans with the area's shape: along it the colour moves
-/// `0.5 + dx·sin(angle)/width − dy·cos(angle)/height` from the middle.
-/// This gives that ramp as an angle and two stops in the convention of a
-/// renderer that, like GPUI's, stretches the angle's direction to the long
-/// side and measures stops along that side.
-pub fn stretched_ramp(angle: f64, width: f64, height: f64) -> (f64, f64, f64) {
-    let (sin, cos) = angle.to_radians().sin_cos();
-    if width <= 0.0 || height <= 0.0 {
-        return (angle, 0.0, 1.0);
-    }
-    // The ramp's own direction and how fast it climbs.
-    let along = (sin / width, -cos / height);
-    let rise = (along.0 * along.0 + along.1 * along.1).sqrt();
-    if rise == 0.0 {
-        return (angle, 0.0, 1.0);
-    }
-    let turned = (sin * height * height).atan2(cos * width * width);
-    let (tsin, tcos) = turned.sin_cos();
-    let direction = if width > height { (tsin, -tcos * height / width) } else { (tsin * width / height, -tcos) };
-    let extent = if direction.0.abs() > direction.1.abs() { width } else { height };
-    let span = 1.0 / (extent * rise);
-    (turned.to_degrees().rem_euclid(360.0), 0.5 - span / 2.0, 0.5 + span / 2.0)
 }
 
 /// `#rrggbb` from a hue in degrees and saturation and lightness from 0 to 1
@@ -210,46 +190,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn close(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool {
-        (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6 && (a.2 - b.2).abs() < 1e-6
-    }
-
-    /// A renderer's colour fraction at a point, as GPUI's shader works it out.
-    fn shaded(ramp: (f64, f64, f64), width: f64, height: f64, x: f64, y: f64) -> f64 {
-        let r = (ramp.0 - 90.0).to_radians();
-        let mut d = (r.cos(), r.sin());
-        if width > height {
-            d.1 *= height / width;
-        } else {
-            d.0 *= width / height;
-        }
-        let extent = if d.0.abs() > d.1.abs() { width } else { height };
-        let len = (d.0 * d.0 + d.1 * d.1).sqrt();
-        let span = ramp.2 - ramp.1;
-        let t = ((x - width / 2.0) * d.0 + (y - height / 2.0) * d.1) / (len * extent * span) + (0.5 - ramp.1) / span;
-        t.clamp(0.0, 1.0)
-    }
-
-    #[test]
-    fn a_straight_ramp_spans_the_area() {
-        assert!(close(stretched_ramp(90.0, 260.0, 900.0), (90.0, 0.0, 1.0)));
-        assert!(close(stretched_ramp(180.0, 260.0, 900.0), (180.0, 0.0, 1.0)));
-        assert!(close(stretched_ramp(0.0, 900.0, 260.0), (0.0, 0.0, 1.0)));
-    }
-
-    #[test]
-    fn a_slanted_ramp_matches_the_unit_square_everywhere() {
-        for (angle, width, height) in [(135.0, 260.0, 900.0), (135.0, 1200.0, 44.0), (30.0, 500.0, 500.0), (300.0, 700.0, 90.0)] {
-            let ramp = stretched_ramp(angle, width, height);
-            let (sin, cos) = f64::to_radians(angle).sin_cos();
-            for (x, y) in [(0.0, 0.0), (width, height), (width * 0.3, height * 0.8), (width / 2.0, height / 2.0)] {
-                let want = (0.5 + (x - width / 2.0) * sin / width - (y - height / 2.0) * cos / height).clamp(0.0, 1.0);
-                let got = shaded(ramp, width, height, x, y);
-                assert!((want - got).abs() < 1e-6, "{angle}° on {width}×{height} at ({x}, {y}): {got}, not {want}");
-            }
-        }
-    }
-
     #[test]
     fn the_space_shown_picks_its_theme() {
         let mut home = crate::spaces::first_space(Some("home".into()));
@@ -269,7 +209,10 @@ mod tests {
         theme.texture = "tweed".into();
         let stripes = theme.stripes().unwrap();
         assert!(stripes.crossed && stripes.spacing == 6.0 && (stripes.alpha - 0.11).abs() < 1e-9);
-        assert!((theme.opacity() - 0.55 * (1.0 - 0.7 * 0.4)).abs() < 1e-9);
+        assert_eq!(theme.grain(), 0.25);
+        // However strong its colours are, no more of the desktop shows.
+        assert!((theme.opacity() - 0.86).abs() < 1e-9);
+        assert_eq!(WorkspaceTheme { intensity: 0.1, ..theme.clone() }.opacity(), theme.opacity());
     }
 
     #[test]

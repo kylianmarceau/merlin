@@ -52,6 +52,8 @@ pub struct BrowserWindow {
     split: SplitView,
     /// The sidebar or top tabs hiding, peeking and docking.
     tabs_motion: TabsMotion,
+    /// Where the pointer was as the page began to slide over them or off them.
+    slide_pointer: Option<gpui::Point<gpui::Pixels>>,
     /// The slot whose page last had the keyboard.
     focused_slot: Option<usize>,
     /// The peeked page's holder and view, and whether its page is in it.
@@ -77,6 +79,7 @@ pub struct BrowserWindow {
     palette: crate::palette::Palette,
     /// The new tab page's search field.
     start: crate::start_page::StartPage,
+    colours: Entity<crate::colour_panel::ColourPanel>,
     /// The new-tab pop-up's field.
     new_tab: crate::new_tab_popup::NewTabPopup,
     /// The browser's current question.
@@ -197,6 +200,7 @@ impl BrowserWindow {
         let find = crate::find_bar::FindBar::new(cx);
         let palette = crate::palette::Palette::new(cx);
         let start = crate::start_page::StartPage::new(cx);
+        let colours = cx.new(|cx| crate::colour_panel::ColourPanel::new(&model, cx));
         let new_tab = crate::new_tab_popup::NewTabPopup::new(cx);
         let prompt = crate::prompt::PromptView::new(cx);
         let library = crate::library::Library::new(cx);
@@ -206,6 +210,7 @@ impl BrowserWindow {
             cx.subscribe_in(&naming.field, window, |this, _, event, _, cx| this.naming.on_event(&this.model, event, cx)),
             cx.subscribe_in(&find.field, window, |this, _, event, _, cx| this.find.on_event(&this.model, event, cx)),
             cx.subscribe_in(&palette.field, window, |this, _, event, _, cx| this.palette.on_field_event(&this.model, event, cx)),
+            cx.observe(&colours, |_, _, cx| cx.notify()),
             cx.subscribe_in(&start.search.field, window, |this, _, event, _, cx| this.start.on_event(&this.model, event, cx)),
             cx.subscribe_in(&new_tab.search.field, window, |this, _, event, _, cx| this.new_tab.on_event(&this.model, event, cx)),
             cx.subscribe_in(&prompt.input, window, |this, _, event, window, cx| {
@@ -252,12 +257,14 @@ impl BrowserWindow {
         let this = Self {
             window_id,
             model: model.clone(),
+            colours,
             onboarding: None,
             slots,
             main_slot: 0,
             shown: ShownPages::default(),
             split: SplitView::default(),
             tabs_motion: TabsMotion::default(),
+            slide_pointer: None,
             focused_slot: None,
             peek_holder,
             peek_page,
@@ -1408,6 +1415,15 @@ impl BrowserWindow {
         if tabs.moving {
             window.request_animation_frame();
         }
+        let state = self.model.read(cx);
+        // What the page uncovers under a still pointer doesn't light up on the way.
+        let hushed = if tabs.gliding() {
+            let at = window.mouse_position();
+            *self.slide_pointer.get_or_insert(at) == at
+        } else {
+            self.slide_pointer = None;
+            false
+        };
         let docked = tabs.docked as f32;
         // Settings › Appearance › Page frame: the room around the page card.
         // At 0 the page goes edge to edge with square corners.
@@ -1463,7 +1479,12 @@ impl BrowserWindow {
         // `down` from the window's corner, and the tabs have taken `clip`
         // off its near side.
         let depth = if top { geometry::STRIP } else { sidebar_width };
-        let place = edge_tabs::place(f64::from(depth), f64::from(hidden_frame), tabs.docked, tabs.out);
+        let place = edge_tabs::place(f64::from(depth), f64::from(hidden_frame), tabs.docked, tabs.out, tabs.edge);
+        let place = if top { place.whole() } else { place };
+        // Lying still, they show only as far as the page has uncovered them:
+        // nothing of them is left in the frame around it once it is back.
+        let sliding = !tabs.edge && tabs.gliding();
+        let uncovered = if sliding { sidebar_width * docked } else { sidebar_width };
         let (tabs_shift, clip) = (place.tabs as f32, place.taken() as f32);
         let (across, down) = if fullscreen {
             (0.0, 0.0)
@@ -1479,14 +1500,31 @@ impl BrowserWindow {
                 shown: fullscreen || full || tabs.shown(),
                 center: (!fullscreen).then_some(f64::from(center)),
                 shift: if top { 0.0 } else { f64::from(tabs_shift) },
-                covered: if top { (f64::INFINITY, place.shows) } else { (place.shows, f64::INFINITY) },
+                covered: match (top, sliding) {
+                    (true, _) => (f64::INFINITY, place.shows),
+                    (false, true) => (f64::from(uncovered), f64::INFINITY),
+                    (false, false) => (place.shows, f64::INFINITY),
+                },
+                together: sliding,
             });
             watch.set_title(active_tab.as_deref().map(|tab| merlin_state::format::tab_title(tab, "New Tab")).as_deref());
         }
         let sidebar_header = toolbar_top + toolbar_height;
         let private = snapshot.as_ref().is_some_and(|s| s.private);
-        let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, theme, colour, private);
         let space = self.model.read(cx).state().active_space.clone();
+        let dress = merlin_ui::worn::Dress::of(theme, workspace, private);
+        if on_start {
+            self.start.wear(space.as_deref(), dress, theme, window);
+        }
+        let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, theme, colour, &dress);
+        // Over a new tab the toolbar is part of the page, and its colours
+        // come and go as the toolbar's own melt.
+        let sheet =
+            crate::chrome::on_page_sheet(active_tab.as_deref(), &prefs) && crate::start_page::blended(prefs.new_tab_design);
+        let shown = if sheet { 1.0 } else { 0.0 };
+        let shown = use_tween("page-colours", shown, duration::SPACE_COLOR, curve::MOVE, theme.reduce_motion, window, cx) as f32;
+        let page_colours =
+            self.start.blend().filter(|_| shown > 0.0).map(|blend| crate::chrome::PageColours { blend, mode: theme.mode, shown });
         let colour_fade = crate::shell_tint::use_shell_fade(space.as_deref(), &chrome, workspace, window, cx);
         let (chrome, rule) = merlin_ui::melt::use_melting(&chrome, theme, window, cx);
 
@@ -1535,7 +1573,9 @@ impl BrowserWindow {
         let away = use_tween("toolbar-away", away, duration::TOOLBAR_AWAY, curve::MOVE, theme.reduce_motion, window, cx) as f32;
         let toolbar_room = (toolbar_height + geometry::HAIRLINE) * (1.0 - away);
         let toolbar = (!fullscreen && away < 1.0).then(|| {
-            let rule = merlin_ui::style::color(rule);
+            // None between it and a page it is part of.
+            let part = page_colours.map_or(0.0, |page| page.shown);
+            let rule = merlin_ui::style::color(rule.with_alpha(rule.a * (1.0 - part)));
             div().border_b(pt(geometry::HAIRLINE)).border_color(rule).child(toolbar(
                 &self.model,
                 layout,
@@ -1572,8 +1612,19 @@ impl BrowserWindow {
         let start_bar = show_bar && !crate::bookmarks_bar::shows(&prefs, false, fullscreen);
         let large_bar = crate::bookmarks_bar::large(&prefs);
         let inset = if start_bar { crate::bookmarks_bar::height(large_bar) } else { 0.0 };
-        let mut bookmarks_bar = show_bar.then(|| crate::bookmarks_bar::bookmarks_bar(&self.model, large_bar, window, cx));
-        let start = self.start.render(&model, on_go, inset, window, cx).map(|content| {
+        // On a new tab page alone, it is as much of it as the page is.
+        let bar_page = if start_bar && crate::start_page::blended(prefs.new_tab_design) {
+            self.start.blend().map(|blend| crate::chrome::PageColours { blend, mode: theme.mode, shown: 1.0 })
+        } else {
+            page_colours
+        };
+        let mut bookmarks_bar =
+            show_bar.then(|| crate::bookmarks_bar::bookmarks_bar(&self.model, large_bar, bar_page, window, cx));
+        // The page's own corners, where the card has some.
+        let split = pages.split.as_ref().map(|split| (split.layout, pages.sides.len()));
+        let shown_side = pages.sides.iter().position(|side| side.active).unwrap_or(0);
+        let start_corners = fit.corners(split, shown_side).map(|corner| pt(*corner));
+        let start = self.start.render(&model, on_go, inset, start_corners, window, cx).map(|content| {
             if !start_bar {
                 return content;
             }
@@ -1608,25 +1659,15 @@ impl BrowserWindow {
         // On its way the page already has the size it will have without the
         // toolbar, past the card's foot, so it is laid out again only once.
         let spare = if away > 0.0 { toolbar_room } else { 0.0 };
-        // The same as the tabs dock or hide: until they are docked it has
-        // the size it has without them, past the card's far side.
-        let (spare_across, spare_down) = if tabs.gliding() {
-            let hidden_down = if top { hidden_frame } else { below_buttons(hidden_frame) };
-            (across + frame - 2.0 * hidden_frame, down + frame - hidden_down - hidden_frame)
-        } else {
-            (0.0, 0.0)
-        };
-        let page_area = div().relative().flex_1().min_h_0().overflow_hidden().child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right(pt(-spare_across))
-                .bottom(pt(-spare - spare_down))
-                .flex()
-                .flex_col()
-                .child(page_area),
-        );
+        // As the tabs dock or hide it changes size with the card instead, so
+        // that nothing in it jumps at either end. Chromium gives a page its
+        // next size once it has answered the last: a slow one takes fewer.
+        let page_area = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(div().absolute().top_0().left_0().right_0().bottom(pt(-spare)).flex().flex_col().child(page_area));
         let status = (!fullscreen).then(|| status_line(&self.model, window, cx)).flatten();
         let card = div().absolute().left(pt(across + clip_across)).top(pt(down + clip_down)).right(pt(frame)).bottom(pt(frame));
         let content = div()
@@ -1655,7 +1696,12 @@ impl BrowserWindow {
                 .when(bar_height > 0.0, |card| {
                     // Cut from one tall enough for whole corners.
                     let bar = div().h(pt(bar_height.max(corner * 2.0))).rounded_t(pt(corner));
-                    let bar = bar.bg(merlin_ui::style::color(chrome.bar));
+                    let bar = bar.bg(merlin_ui::style::color(chrome.bar)).children(page_colours.map(|page| {
+                        let mut corners = gpui::Corners::default();
+                        (corners.top_left, corners.top_right) = (pt(corner), pt(corner));
+                        let picture = merlin_ui::blend_picture::blend_page(&page.blend, page.mode, corners, cx);
+                        div().absolute().inset_0().opacity(page.shown).child(picture)
+                    }));
                     card.child(div().absolute().top_0().left_0().right_0().h(pt(bar_height)).overflow_hidden().child(bar))
                 })
                 .child(
@@ -1680,25 +1726,28 @@ impl BrowserWindow {
         );
         // While the window isn't in front its tabs fade back and the shell turns opaque, as macOS sidebars do.
         let tabs_fade = (1.0 - inactive * (1.0 - f64::from(merlin_theme::tokens::INACTIVE_TABS))) as f32;
-        // Hidden behind the page, they fade out of what little of them the
-        // frame around it would leave showing.
-        let covered = if tabs.out > 0.0 { 1.0 } else { (docked * TABS_FADE).min(1.0) };
         // Out of the edge they stay while the pointer is on them.
         let watch = self.model.clone();
+        let out = tabs.out > 0.0;
         let hover = move |over: &bool, _: &mut Window, cx: &mut App| {
-            watch.update(cx, |model, cx| if *over { model.peek(cx) } else { model.unpeek(cx) });
+            watch.update(cx, |model, cx| match *over {
+                true if out => model.peek(cx),
+                true => {}
+                false => model.unpeek(cx),
+            });
         };
+        let hush = || hushed.then(|| div().absolute().inset_0().block_mouse_except_scroll());
         let sidebar = (!top && tabs.shown()).then(|| {
             // Its way to stay fades once it is staying.
             let keep = if tabs.out > 0.0 { 1.0 - docked } else { 0.0 };
-            div()
+            let sidebar = div()
                 .id("sidebar")
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left(pt(tabs_shift))
                 .w(pt(sidebar_width))
-                .opacity(tabs_fade * covered)
+                .opacity(tabs_fade)
                 .on_hover(hover.clone())
                 .child(
                     sidebar_column(
@@ -1719,23 +1768,48 @@ impl BrowserWindow {
                         cx,
                     )),
                 )
-        });
-        let strip = (top && tabs.shown()).then(|| {
-            // Only docked tabs grow out of the toolbar: over the page the
-            // selected one is a pill.
-            let floating = peekable && tabs.out > 0.0;
+                .children(hush());
+            // The clip is there at rest too, so the sidebar keeps its state.
             div()
-                .id("strip")
                 .absolute()
-                .top(pt(tabs_shift))
+                .top_0()
+                .bottom_0()
                 .left_0()
-                .right_0()
-                .h(pt(geometry::STRIP))
-                .opacity(covered)
-                .on_hover(hover)
-                .child(crate::strip::tab_strip(&self.model, &chrome, viewport_width, floating, window, cx))
+                .map(|clip| if sliding { clip.w(pt(uncovered)).overflow_hidden() } else { clip.w_full() })
+                .child(sidebar)
         });
+        let strip =
+            (top && tabs.shown()).then(|| {
+                // Only docked tabs grow out of the toolbar: over the page the
+                // selected one is a pill.
+                let floating = peekable && tabs.edge;
+                let (shows, sink) = if sliding {
+                    edge_tabs::covered_strip(f64::from(depth), f64::from(hidden_frame), place.card)
+                } else {
+                    (1.0, 0.0)
+                };
+                let meets =
+                    if floating { crate::strip::Joined::Floating } else { crate::strip::Joined::Sunk(sink as f32, page_colours) };
+                let strip = div()
+                    .id("strip")
+                    .absolute()
+                    .top(pt(tabs_shift))
+                    .left_0()
+                    .right_0()
+                    .h(pt(geometry::STRIP))
+                    .opacity(shows as f32)
+                    .on_hover(hover)
+                    .child(crate::strip::tab_strip(&self.model, &chrome, viewport_width, meets, window, cx))
+                    .children(hush());
+                // As far down as the toolbar's own line, which the selected tab joins.
+                let clip = div().absolute().top_0().left_0().right_0();
+                clip.map(|clip| {
+                    if sliding { clip.h(pt(down + geometry::HAIRLINE)).overflow_hidden() } else { clip.h(pt(geometry::STRIP)) }
+                })
+                .child(strip)
+            });
         // The hidden tabs come in from the edge the pointer reaches.
+        // Reached before the page has covered them, it has them out after that.
         let edge = peekable.then(|| tabs_edge(&self.model, top, peeking, cx));
         let shell = !fullscreen && (framed || tabs.shown());
         let backdrop = shell.then(|| {
@@ -1782,6 +1856,7 @@ impl BrowserWindow {
             .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
             .child(crate::favourites::folder_popover(&self.model, window, cx))
             .child(crate::downloads::downloads_popover(&self.model, window, cx))
+            .child(crate::colour_panel::colour_panel(&self.colours, &self.model, window, cx))
             .child(crate::extensions::extensions_popover(&self.model, window, cx))
             .child(self.extension_popup(window, cx))
             .child(crate::suggestions::suggestions(
@@ -1802,9 +1877,6 @@ impl BrowserWindow {
         content.into_any_element()
     }
 }
-
-/// How much faster the tabs fade than the page covers them.
-const TABS_FADE: f32 = 6.0;
 
 /// What sits above the sidebar's content: room for the toolbar's line.
 #[derive(Clone, Copy)]
@@ -1948,22 +2020,37 @@ fn sidebar_column(
 /// while the pointer is on them or near them, or something they opened is
 /// in use (`WindowModel::unpeek`).
 fn tabs_edge(model: &Entity<WindowModel>, top: bool, peeking: bool, cx: &App) -> AnyElement {
-    let edges = model.read(cx).state().screen_edges;
-    let at_edge = if top { edges.1 } else { edges.0 };
-    let depth = if at_edge { geometry::EDGE_STRIP } else { geometry::EDGE_STRIP_WIDE };
-    let (reach, leaving) = (model.clone(), model.clone());
+    let depth = model.read(cx).edge_band(top);
+    let waits = model.read(cx).edge_waits;
+    let (reach, leaving, left) = (model.clone(), model.clone(), model.clone());
     let watch = gpui::canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             let size = (f64::from(f32::from(bounds.size.width)), f64::from(f32::from(bounds.size.height)));
+            let edge = if top { Edge::Top } else { Edge::Left };
+            if waits {
+                // A quick hand leaves the strip without a move inside it.
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                    let at = (f64::from(f32::from(event.position.x)), f64::from(f32::from(event.position.y)));
+                    if phase == gpui::DispatchPhase::Capture && !edge_tabs::on_edge(edge, at, size, f64::from(depth)) {
+                        left.update(cx, |model, _| model.edge_waits = false);
+                    }
+                });
+            }
             window.on_mouse_event(move |event: &gpui::MouseExitEvent, phase, _, cx| {
                 if phase != gpui::DispatchPhase::Capture || event.pressed_button.is_some() {
                     return;
                 }
                 let at = (f64::from(f32::from(event.position.x)), f64::from(f32::from(event.position.y)));
-                let edge = if top { Edge::Top } else { Edge::Left };
                 let out = edge_tabs::brings_out(edge, at, size);
-                leaving.update(cx, |model, cx| if out { model.peek_from_edge(cx) } else { model.unpeek(cx) });
+                leaving.update(cx, |model, cx| {
+                    if out {
+                        model.peek_from_edge(cx)
+                    } else {
+                        model.unpeek(cx)
+                    }
+                    model.edge_waits = false;
+                });
             });
         },
     )
@@ -1982,9 +2069,7 @@ fn tabs_edge(model: &Entity<WindowModel>, top: bool, peeking: bool, cx: &App) ->
                     .left_0()
                     .map(|strip| if top { strip.right_0().h(pt(depth)) } else { strip.bottom_0().w(pt(depth)) })
                     .on_hover(move |over, _, cx| {
-                        if *over {
-                            reach.update(cx, |model, cx| model.peek_from_edge(cx));
-                        }
+                        reach.update(cx, |model, cx| if *over { model.peek_from_edge(cx) } else { model.edge_waits = false });
                     }),
             )
         })

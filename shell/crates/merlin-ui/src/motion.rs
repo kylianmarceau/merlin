@@ -30,6 +30,16 @@ impl SpringValue {
         self.animation.to
     }
 
+    pub fn velocity(&self) -> f64 {
+        self.animation.velocity
+    }
+
+    /// A knock: it speeds up by `velocity` a second and swings back.
+    pub fn push(&mut self, velocity: f64) {
+        self.animation.push(velocity);
+        self.last = None;
+    }
+
     pub fn moving(&self) -> bool {
         !self.animation.done
     }

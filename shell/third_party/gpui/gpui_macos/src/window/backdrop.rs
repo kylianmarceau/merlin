@@ -2,8 +2,8 @@ use super::liquid_glass::{
     appearance, new_layer, ns_color, set_layer_color, transparent_class, with_disabled_actions,
 };
 use gpui::{
-    BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, DEFAULT_GRAIN_SEED,
-    GrainLayer, GrainTexture, Rgba, VisualEffectLayers,
+    BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, BackdropPicture,
+    DEFAULT_GRAIN_SEED, GrainLayer, GrainTexture, Rgba, VisualEffectLayers,
 };
 use objc2::{
     AnyThread, class, msg_send,
@@ -17,7 +17,7 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextCreateImage, CGBitmapContextGetBytesPerRow,
-    CGBitmapContextGetData, CGColor, CGColorSpace, CGImageAlphaInfo,
+    CGBitmapContextGetData, CGColor, CGColorSpace, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo,
     kCGColorSpaceExtendedDisplayP3, kCGColorSpaceExtendedSRGB, kCGColorSpaceSRGB,
 };
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
@@ -108,10 +108,12 @@ pub(super) struct LayerStack {
     pub(super) content: Retained<AnyObject>,
     pub(super) base: Retained<AnyObject>,
     pub(super) gradient: Retained<AnyObject>,
+    pub(super) picture: Retained<AnyObject>,
     pub(super) overlay_gradient: Retained<AnyObject>,
     pub(super) gradient_group: Retained<AnyObject>,
     pub(super) grain: Retained<AnyObject>,
     grain_key: Option<(GrainTexture, u32, u64, bool)>,
+    shown_picture: Option<BackdropPicture>,
     backing_fill: Cell<Option<Rgba>>,
 }
 
@@ -119,6 +121,7 @@ pub(super) struct LayerStack {
 pub(super) struct LayerContent {
     pub(super) tint: Option<Rgba>,
     pub(super) base: Option<BackdropGradient>,
+    pub(super) picture: Option<BackdropPicture>,
     pub(super) overlay: Option<BackdropGradient>,
     pub(super) group_opacity: f32,
     pub(super) grain: GrainLayer,
@@ -137,6 +140,7 @@ impl LayerContent {
         Self {
             tint: layers.tint,
             base: gradients.base,
+            picture: layers.picture,
             overlay: gradients.overlay,
             group_opacity: gradients.opacity,
             grain: GrainLayer {
@@ -301,6 +305,7 @@ impl Overlay {
             &LayerContent {
                 tint: Some(spec.base_tint),
                 base: Some(base),
+                picture: None,
                 overlay: self.gradients.overlay,
                 group_opacity: self.gradients.opacity,
                 grain: GrainLayer {
@@ -334,11 +339,26 @@ impl LayerStack {
         let content = unsafe { new_layer() };
         let base = unsafe { new_layer() };
         let gradient: Retained<AnyObject> = unsafe { msg_send![class!(CAGradientLayer), layer] };
+        let picture = unsafe { new_layer() };
+        unsafe {
+            // The outer pixels' middles lie on the edges, so the colors run
+            // all the way there.
+            let (across, down) = (
+                1. / BackdropPicture::WIDTH as f64,
+                1. / BackdropPicture::HEIGHT as f64,
+            );
+            let shown = NSRect::new(
+                NSPoint::new(across / 2., down / 2.),
+                NSSize::new(1. - across, 1. - down),
+            );
+            let _: () = msg_send![&*picture, setContentsRect: shown];
+            let _: () = msg_send![&*picture, setHidden: Bool::YES];
+        }
         let overlay_gradient: Retained<AnyObject> =
             unsafe { msg_send![class!(CAGradientLayer), layer] };
         let gradient_group = unsafe { new_layer() };
         let grain = unsafe { new_layer() };
-        for sublayer in [&gradient, &overlay_gradient] {
+        for sublayer in [&gradient, &picture, &overlay_gradient] {
             unsafe {
                 let _: () = msg_send![&**sublayer, setAutoresizingMask: SIZABLE_LAYER];
                 let _: () = msg_send![&*gradient_group, addSublayer: &**sublayer];
@@ -364,10 +384,12 @@ impl LayerStack {
             content,
             base,
             gradient,
+            picture,
             overlay_gradient,
             gradient_group,
             grain,
             grain_key: None,
+            shown_picture: None,
             backing_fill: Cell::new(None),
         }
     }
@@ -401,6 +423,7 @@ impl LayerStack {
             &self.base,
             &self.gradient_group,
             &self.gradient,
+            &self.picture,
             &self.overlay_gradient,
             &self.grain,
         ] {
@@ -424,6 +447,26 @@ impl LayerStack {
                 content.display_p3,
             );
         }
+        if self.shown_picture != content.picture {
+            let pixels = content.picture.map(|picture| picture.pixels);
+            if self.shown_picture.map(|picture| picture.pixels) != pixels {
+                let image = pixels.as_ref().and_then(picture_image);
+                let contents: *const CGImage =
+                    image.as_deref().map_or(ptr::null(), |image| image as *const _);
+                unsafe {
+                    let _: () = msg_send![&*self.picture, setContents: contents.cast::<AnyObject>()];
+                }
+            }
+            let opacity = content
+                .picture
+                .map_or(0., |picture| picture.opacity)
+                .clamp(0., 1.);
+            unsafe {
+                let _: () = msg_send![&*self.picture, setOpacity: opacity];
+                let _: () = msg_send![&*self.picture, setHidden: Bool::new(opacity <= 0.)];
+            }
+            self.shown_picture = content.picture;
+        }
         let grain = content.grain;
         let grain_key = (
             grain.texture,
@@ -442,6 +485,39 @@ impl LayerStack {
             let _: () = msg_send![&*self.grain, setHidden: Bool::new(grain.intensity <= 0.)];
         }
     }
+}
+
+/// A picture's pixels as an image for a layer to stretch.
+fn picture_image(
+    pixels: &[[[u16; 3]; BackdropPicture::WIDTH]; BackdropPicture::HEIGHT],
+) -> Option<impl Deref<Target = CGImage> + use<>> {
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+    let (width, height) = (BackdropPicture::WIDTH, BackdropPicture::HEIGHT);
+    let context = unsafe {
+        CGBitmapContextCreate(
+            ptr::null_mut(),
+            width,
+            height,
+            16,
+            width * 8,
+            Some(&space),
+            CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order16Little.0,
+        )
+    }?;
+    let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
+    let row = CGBitmapContextGetBytesPerRow(Some(&context));
+    if data.is_null() || row < width * 8 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts_mut(data, row * height) };
+    for (line, colors) in bytes.chunks_exact_mut(row).zip(pixels) {
+        for (pixel, [red, green, blue]) in line.chunks_exact_mut(8).zip(colors) {
+            for (part, value) in pixel.chunks_exact_mut(2).zip([*red, *green, *blue, u16::MAX]) {
+                part.copy_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+    CGBitmapContextCreateImage(Some(&context))
 }
 
 fn cached_grain_pattern(
@@ -887,6 +963,51 @@ mod tests {
         assert_eq!(content, 1.);
         assert!(!backing_is_opaque_and_shown(&backdrop));
         backdrop.remove();
+    }
+
+    #[test]
+    fn a_picture_lies_between_the_gradients_and_goes_with_its_layers() {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(200., 100.));
+        let mut stack = LayerStack::new(frame);
+        let mut pixels = [[[0; 3]; BackdropPicture::WIDTH]; BackdropPicture::HEIGHT];
+        pixels[0][0] = [u16::MAX, 0, 0];
+        let layers = |picture| VisualEffectLayers {
+            picture,
+            ..VisualEffectLayers::default()
+        };
+        let shown = layers(Some(BackdropPicture {
+            pixels,
+            opacity: 0.5,
+        }));
+        assert!(!shown.is_empty());
+        let state = |stack: &LayerStack| unsafe {
+            let hidden: Bool = msg_send![&*stack.picture, isHidden];
+            let opacity: f32 = msg_send![&*stack.picture, opacity];
+            let contents: *const AnyObject = msg_send![&*stack.picture, contents];
+            (hidden.as_bool(), opacity, !contents.is_null())
+        };
+        assert_eq!(state(&stack), (true, 1., false));
+        stack.set_content(
+            &LayerContent::for_effect(&shown, BackdropAppearance::Dark),
+            2.,
+        );
+        assert_eq!(state(&stack), (false, 0.5, true));
+        let order: Retained<NSArray<AnyObject>> =
+            unsafe { msg_send![&*stack.gradient_group, sublayers] };
+        let at = |layer: &Retained<AnyObject>| {
+            order
+                .iter()
+                .position(|sublayer| Retained::as_ptr(&sublayer) == Retained::as_ptr(layer))
+        };
+        assert_eq!(
+            [&stack.gradient, &stack.picture, &stack.overlay_gradient].map(at),
+            [Some(0), Some(1), Some(2)]
+        );
+        stack.set_content(
+            &LayerContent::for_effect(&layers(None), BackdropAppearance::Dark),
+            2.,
+        );
+        assert_eq!(state(&stack), (true, 0., false));
     }
 
     #[test]

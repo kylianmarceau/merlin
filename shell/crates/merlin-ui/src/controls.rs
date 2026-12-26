@@ -526,6 +526,11 @@ pub fn slider_value_at(x: f32, width: f32) -> f64 {
     f64::from((x - thumb / 2.0) / (width - thumb).max(1.0)).clamp(0.0, 1.0)
 }
 
+/// Where a slider's thumb is at `value`, from its left edge.
+pub fn slider_place(value: f32, width: f32) -> f32 {
+    geometry::SLIDER_THUMB / 2.0 + (width - geometry::SLIDER_THUMB) * value
+}
+
 /// A 0 to 1 slider. It reports while dragged; `label` and `value_text` are
 /// read by VoiceOver, and the arrow keys move it by a tenth.
 #[derive(IntoElement)]
@@ -535,8 +540,12 @@ pub struct Slider {
     value: f64,
     value_text: SharedString,
     disabled: bool,
+    face: Option<(f32, f32, SliderFace)>,
     on_change: Option<OnChange<f64>>,
 }
+
+/// Draws a slider at its value over its bounds, in place of track and thumb.
+type SliderFace = Rc<dyn Fn(Bounds<Pixels>, &mut Window)>;
 
 debug_fields!(Slider { id, label, value, value_text, disabled });
 
@@ -547,10 +556,24 @@ impl Slider {
         value: f64,
         value_text: impl Into<SharedString>,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), value, value_text: value_text.into(), disabled: false, on_change: None }
+        Self {
+            id: id.into(),
+            label: label.into(),
+            value,
+            value_text: value_text.into(),
+            disabled: false,
+            face: None,
+            on_change: None,
+        }
     }
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+    /// Draws itself, `width` by `height`. The value runs between half a
+    /// thumb from either end, as a plain one's does (`slider_place`).
+    pub fn face(mut self, width: f32, height: f32, paint: impl Fn(Bounds<Pixels>, &mut Window) + 'static) -> Self {
+        self.face = Some((width, height, Rc::new(paint)));
         self
     }
     pub fn on_change(mut self, handler: impl Fn(f64, &mut Window, &mut App) + 'static) -> Self {
@@ -563,8 +586,8 @@ impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
-        let width = geometry::SLIDER;
         let thumb = geometry::SLIDER_THUMB;
+        let (width, height) = self.face.as_ref().map_or((geometry::SLIDER, thumb), |(width, height, _)| (*width, *height));
         let travel = (width - thumb).max(1.0);
         let value = self.value.clamp(0.0, 1.0) as f32;
         let slider = div()
@@ -580,31 +603,37 @@ impl RenderOnce for Slider {
             .relative()
             .flex_none()
             .w(pt(width))
-            .h(pt(thumb))
+            .h(pt(height))
             .flex()
             .flex_col()
             .justify_center()
-            .when(self.disabled, |s| s.opacity(opacity::DISABLED))
-            .child(
-                div().h(pt(geometry::SLIDER_TRACK)).radius(Radius::Pill).fill(Role::FillTrack, &theme).child(
+            .when(self.disabled, |s| s.opacity(opacity::DISABLED));
+        let slider = match self.face {
+            Some((_, _, paint)) => {
+                slider.child(canvas(|_, _, _| {}, move |bounds, (), window, _| paint(bounds, window)).absolute().inset_0())
+            }
+            None => slider
+                .child(
+                    div().h(pt(geometry::SLIDER_TRACK)).radius(Radius::Pill).fill(Role::FillTrack, &theme).child(
+                        div()
+                            .w(pt(thumb / 2.0 + travel * value))
+                            .h(pt(geometry::SLIDER_TRACK))
+                            .radius(Radius::Pill)
+                            .fill(Role::Accent, &theme),
+                    ),
+                )
+                .child(
                     div()
-                        .w(pt(thumb / 2.0 + travel * value))
-                        .h(pt(geometry::SLIDER_TRACK))
+                        .absolute()
+                        .top_0()
+                        .left(pt(travel * value))
+                        .size(pt(thumb))
                         .radius(Radius::Pill)
-                        .fill(Role::Accent, &theme),
+                        .fill(Role::FillThumb, &theme)
+                        .border(pt(geometry::HAIRLINE))
+                        .border_color(color(theme.colors.get(Role::BorderStrong))),
                 ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(pt(travel * value))
-                    .size(pt(thumb))
-                    .radius(Radius::Pill)
-                    .fill(Role::FillThumb, &theme)
-                    .border(pt(geometry::HAIRLINE))
-                    .border_color(color(theme.colors.get(Role::BorderStrong))),
-            );
+        };
         let slider = slider.track_focus(&interaction.focus);
         let (Some(change), false) = (self.on_change, self.disabled) else {
             return slider;

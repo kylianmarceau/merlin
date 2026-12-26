@@ -126,8 +126,8 @@ impl WindowModel {
             }
             SpaceAction::EditTheme(id) => {
                 self.switch_space(id, cx);
-                self.mixing_colour = true;
-                self.open_panel(Panel::Settings, cx);
+                self.close_panel(cx);
+                self.show_colours(cx);
             }
             SpaceAction::Save(name) => {
                 self.command(format!("space save {name}"), cx);
