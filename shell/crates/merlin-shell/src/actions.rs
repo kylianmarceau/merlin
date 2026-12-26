@@ -174,6 +174,20 @@ impl WindowModel {
         }
     }
 
+    /// The pointer is on the folded sidebar: its names come out if it stays.
+    pub fn peek_soon(&mut self, cx: &mut Context<Self>) {
+        if self.state().peeking {
+            return self.peek(cx);
+        }
+        self.peek_open = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(merlin_theme::motion::duration::RAIL_OPEN).await;
+            let _ = this.update(cx, |model, cx| {
+                model.peek_open = None;
+                model.peek(cx);
+            });
+        }));
+    }
+
     /// The pointer reached the edge, or went just past it: the tabs come
     /// out, and leave again if it goes on without them.
     pub fn peek_from_edge(&mut self, cx: &mut Context<Self>) {
@@ -204,6 +218,7 @@ impl WindowModel {
     /// The pointer left the peeking tabs: they slide away shortly, once it
     /// isn't near them either and nothing opened from them is in use.
     pub fn unpeek(&mut self, cx: &mut Context<Self>) {
+        self.peek_open = None;
         if self.peek_close.is_some() || !self.state().peeking {
             return;
         }

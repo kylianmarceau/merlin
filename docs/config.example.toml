@@ -85,6 +85,8 @@ edit_key = "<C-S-e>"
 # ",g" = "open https://github.com"
 # ",w" = "space save"
 # ",v" = "vsplit"
+# gz = "hide"
+# ",z" = "hide undo"
 
 # Your own commands: name = "command line". Extra words you type after the
 # name are appended. They show up in completion and under ?, and can be

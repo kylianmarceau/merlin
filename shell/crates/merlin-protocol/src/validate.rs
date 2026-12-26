@@ -148,6 +148,13 @@ pub fn validate_snapshot(s: &Snapshot, window_id: &str) -> Result<(), ProtocolEr
         let size = |v: f64| v.is_finite() && v > 0.0 && v <= 4096.0;
         ensure(size(popup.width) && size(popup.height), "Invalid extension popup")?;
     }
+    if let Some(pins) = &s.extensions {
+        let mut ids = HashSet::new();
+        let ok = pins
+            .iter()
+            .all(|pin| !pin.id.is_empty() && ids.insert(pin.id.as_str()) && pin.badge_color.as_deref().is_none_or(is_hex_colour));
+        ensure(ok, "Invalid extensions")?;
+    }
     if let Some(prompt) = &s.prompt {
         let mut action_ids = HashSet::new();
         let ok = !prompt.id.is_empty()
@@ -213,6 +220,8 @@ pub enum Answer {
     Downloads(Vec<Download>),
     /// A PNG data URL, or none.
     PageIcon(Option<String>),
+    /// What is wrong with a blocking rule, or nothing.
+    RuleProblem(String),
     /// A new space data ID.
     SpaceData(String),
 }
@@ -281,6 +290,18 @@ pub fn decode_request_value(method: &str, value: Value) -> Result<Answer, Protoc
         HISTORY_SEARCH => Answer::History(typed(value, "history")?),
         BOOKMARKS_FOLDER | BOOKMARKS_SEARCH => Answer::Bookmarks(typed(value, "bookmarks")?),
         EXTENSIONS_LIST => Answer::Extensions(typed(value, "extensions")?),
+        EXTENSIONS_ICON => {
+            let icon: Option<Favicon> = typed(value, "icon")?;
+            check(icon.as_ref().is_none_or(|i| i.url.starts_with("data:image/png;base64,")), "icon")?;
+            Answer::Favicon(icon)
+        }
+        ADBLOCK_CHECK_RULE => {
+            #[derive(serde::Deserialize)]
+            struct Checked {
+                problem: String,
+            }
+            Answer::RuleProblem(typed::<Checked>(value, "rule")?.problem)
+        }
         DOWNLOADS_LIST => {
             let downloads: Vec<Download> = typed(value, "downloads")?;
             check(downloads.iter().all(is_download), "downloads")?;

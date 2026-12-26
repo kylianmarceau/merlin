@@ -157,8 +157,12 @@ pub struct Favicon {
     large: bool,
     busy: bool,
     badges: bool,
+    card: f32,
     on_visible: Option<IconRequest>,
 }
+
+/// A page in a card over the tab's own.
+pub const PEEK_MARK: &str = "rectangle.on.rectangle";
 
 type IconRequest = Box<dyn Fn(&Window, &mut App)>;
 type PageRequest = Box<dyn Fn(&mut App)>;
@@ -171,7 +175,15 @@ impl std::fmt::Debug for Favicon {
 
 impl Favicon {
     pub fn new(tab: Arc<Tab>, cached: Option<&CachedIcon>) -> Self {
-        Self { tab, icon: cached.cloned().unwrap_or_default(), large: false, busy: false, badges: false, on_visible: None }
+        Self {
+            tab,
+            icon: cached.cloned().unwrap_or_default(),
+            large: false,
+            busy: false,
+            badges: false,
+            card: 0.0,
+            on_visible: None,
+        }
     }
 
     pub fn on_visible(mut self, load: impl Fn(&Window, &mut App) + 'static) -> Self {
@@ -194,6 +206,12 @@ impl Favicon {
     /// colour, unless it is pinned.
     pub fn badges(mut self, badges: bool) -> Self {
         self.badges = badges;
+        self
+    }
+
+    /// How strongly the mark of a tab with a Peek open shows, 0 to 1.
+    pub fn card(mut self, strength: f32) -> Self {
+        self.card = strength;
         self
     }
 }
@@ -270,9 +288,12 @@ impl RenderOnce for Favicon {
                 .opacity(shown as f32)
                 .scale((GLYPH_FROM + (1.0 - GLYPH_FROM) * shown) as f32)
         });
+        let card = (tab.peek == Some(true) && self.card > 0.0).then(|| {
+            badge(Role::Accent, PEEK_MARK, Role::TextOnAccent, window, cx).right(pt(-Space::Xs.value())).opacity(self.card)
+        });
         let dim = if self.busy { opacity::DIM } else { 1.0 };
         let dim = dim + (opacity::SLEEPING - dim) * asleep;
-        div().relative().flex_none().opacity(dim).child(face).children(engine).children(sound)
+        div().relative().flex_none().opacity(dim).child(face).children(engine).children(sound).children(card)
     }
 }
 
@@ -281,6 +302,7 @@ impl RenderOnce for Favicon {
 #[derive(IntoElement)]
 pub struct PageIcon {
     icon: CachedIcon,
+    otherwise: &'static str,
     on_visible: Option<PageRequest>,
 }
 
@@ -292,7 +314,13 @@ impl std::fmt::Debug for PageIcon {
 
 impl PageIcon {
     pub fn new(cached: Option<&CachedIcon>) -> Self {
-        Self { icon: cached.cloned().unwrap_or_default(), on_visible: None }
+        Self { icon: cached.cloned().unwrap_or_default(), otherwise: "globe", on_visible: None }
+    }
+
+    /// The symbol without an icon, in place of the globe.
+    pub fn otherwise(mut self, symbol: &'static str) -> Self {
+        self.otherwise = symbol;
+        self
     }
 
     /// The slot always has the same size, so its child's actual bounds
@@ -319,7 +347,9 @@ impl RenderOnce for PageIcon {
         let ink = is_template(self.icon.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
         match self.icon.data.as_deref().and_then(|data| render_image(data, Paint::new(ink), cx)) {
             Some(image) => slot.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),
-            None => slot.child(icon("globe", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx)),
+            None => {
+                slot.child(icon(self.otherwise, Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx))
+            }
         }
     }
 }

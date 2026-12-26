@@ -9,7 +9,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 
-use crate::ffi::{MerlinShellApi, WebKitDataDone};
+use crate::ffi::{MerlinShellApi, RouteLinkDone, WebKitDataDone};
 use crate::view::RawView;
 
 /// What the executable does for Chromium. Every method runs on the UI thread.
@@ -27,6 +27,8 @@ pub trait ShellHost {
     fn clear_webkit_data(&self, json: &str, done: WebKitDataReply);
     /// Rebuild every window's interface from the browser's state.
     fn reload(&self, reason: &str);
+    /// Where a link opens (`MerlinShellAPI.h` describes both).
+    fn route_link(&self, json: &str) -> String;
 }
 
 /// A root view with the +1 retain Chromium takes over.
@@ -168,6 +170,20 @@ extern "C" fn reload(reason: *const c_char) {
     with_host("reload", (), |host| host.reload(reason));
 }
 
+extern "C" fn route_link(json: *const c_char, done: Option<RouteLinkDone>, context: *mut c_void) {
+    let Some(done) = done else {
+        return;
+    };
+    // SAFETY: Chromium passes null or a NUL-terminated string valid for the call.
+    let answer = unsafe { text(json) }.map(|json| with_host("route_link", String::new(), |host| host.route_link(json)));
+    // Without an answer the link opens as links do.
+    let answer = answer.filter(|answer| !answer.is_empty()).unwrap_or_else(|| "{}".to_owned());
+    let answer = CString::new(answer).unwrap_or_default();
+    // SAFETY: `done` and `context` are what Chromium passed, and the answer is
+    // a valid C string for the call.
+    unsafe { done(answer.as_ptr(), context) };
+}
+
 static API: MerlinShellApi = MerlinShellApi {
     abi_version: 1,
     struct_size: size_of::<MerlinShellApi>() as u32,
@@ -177,6 +193,7 @@ static API: MerlinShellApi = MerlinShellApi {
     prewarm,
     clear_webkit_data,
     reload,
+    route_link,
 };
 
 /// Chromium finds this with `dlsym(RTLD_DEFAULT, "MerlinShellGetAPI")`; the

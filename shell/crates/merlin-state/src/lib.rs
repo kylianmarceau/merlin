@@ -4,6 +4,8 @@
 //! nothing here is kept in its place.
 
 pub mod app_icons;
+pub mod arc_spaces;
+pub mod block_rules;
 pub mod bookmarks;
 pub mod clear_data;
 pub mod drags;
@@ -18,9 +20,11 @@ pub mod glass;
 pub mod hover;
 pub mod library;
 pub mod link_drop;
+pub mod link_rules;
 pub mod list_motion;
 pub mod media_player;
 pub mod naming;
+pub mod note;
 pub mod omnibox;
 pub mod onboarding;
 pub mod peek_motion;

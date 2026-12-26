@@ -44,7 +44,10 @@ enum SetupImport {
   private static let historyLimit = 10000
   private static let batchSize = 20
 
-  static let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
+  /// The Library folder the other browsers keep their data in; a test's own,
+  /// so no test ever reads anybody's.
+  static let library = ProcessInfo.processInfo.environment["MERLIN_IMPORT_TEST_LIBRARY"].map { URL(fileURLWithPath: $0) }
+    ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
 
   static func list(_ browser: String, library: URL = library) throws -> [[String: String]] {
     guard let source = sources[browser] else { return [] }
@@ -79,7 +82,7 @@ enum SetupImport {
     return try Data(contentsOf: url)
   }
 
-  private static func dictionary(_ url: URL, plist: Bool = false) throws -> [String: Any] {
+  fileprivate static func dictionary(_ url: URL, plist: Bool = false) throws -> [String: Any] {
     let data = try contents(url)
     let object = try plist
       ? PropertyListSerialization.propertyList(from: data, format: nil)
@@ -167,7 +170,9 @@ enum SetupImport {
       let rows: [[String: Any]]
       do {
         switch category {
-        case "bookmarks": rows = try bookmarks(directory, source, browser: browser)
+        case "bookmarks": rows = try bookmarks(directory, source, browser: browser, sidebar: !categories.contains("spaces"))
+        // Shown first, to choose from (arcSpaces).
+        case "spaces": continue
         case "history": rows = try history(directory, source.family)
         case "tabs":
           if browser == "arc", let sidebar = try arcSidebar(directory)?.tabs, !sidebar.isEmpty { rows = sidebar }
@@ -224,7 +229,7 @@ enum SetupImport {
     return ImportFailure("Merlin couldn’t read this data. Quit the browser and try again.")
   }
 
-  private static func webURL(_ candidate: String?) -> String? {
+  fileprivate static func webURL(_ candidate: String?) -> String? {
     guard let candidate, candidate.utf8.count <= 4096,
       let parsed = URLComponents(string: candidate), let host = parsed.host, !host.isEmpty,
       parsed.user == nil, parsed.password == nil,
@@ -234,7 +239,8 @@ enum SetupImport {
 
   // MARK: Bookmarks
 
-  private static func bookmarks(_ directory: URL, _ source: Source, browser: String) throws -> [[String: Any]] {
+  private static func bookmarks(_ directory: URL, _ source: Source, browser: String,
+                                sidebar: Bool) throws -> [[String: Any]] {
     let top = ["Imported from " + source.name]
     switch source.family {
     case .firefox:
@@ -315,7 +321,7 @@ enum SetupImport {
         }
       }
       // Arc keeps its sidebar's pinned tabs and folders outside Chromium's bookmarks.
-      if browser == "arc", let pinned = try arcSidebar(directory)?.pinned { result += pinned }
+      if browser == "arc", sidebar, let pinned = try arcSidebar(directory)?.pinned { result += pinned }
       return result
     }
   }
@@ -421,71 +427,166 @@ enum SetupImport {
 
   // MARK: Arc
 
-  /// Arc's sidebar: Favorites and each space's Today tabs become tabs, its
-  /// pinned tabs and folders become bookmarks. The archive stores lists as
-  /// alternating identifiers and objects, so every list is filtered by type.
-  private static func arcSidebar(_ directory: URL) throws -> (tabs: [[String: Any]], pinned: [[String: Any]])? {
-    let file = directory.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("StorableSidebar.json")
-    let archive: [String: Any]
-    do { archive = try dictionary(file) }
-    catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile { return nil }
+  /// Arc's sidebar as it is saved: every tab and folder under its parent.
+  /// The archive stores lists as alternating identifiers and objects, so
+  /// every list is filtered by type.
+  private struct ArcArchive {
     typealias Item = [String: Any]
-    let containers = ((archive["sidebar"] as? Item)?["containers"] as? [Any] ?? []).compactMap { $0 as? Item }
-    guard let sidebar = containers.first(where: { $0["spaces"] != nil && $0["items"] != nil }) else {
-      throw ImportFailure("Arc’s sidebar couldn’t be read.")
+    typealias Row = (url: String, title: String, folders: [String])
+    let sidebar: Item
+    private var children = [String: [Item]]()
+
+    init?(_ file: URL) throws {
+      let archive: Item
+      do { archive = try SetupImport.dictionary(file) }
+      catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile { return nil }
+      let containers = ((archive["sidebar"] as? Item)?["containers"] as? [Any] ?? []).compactMap { $0 as? Item }
+      guard let sidebar = containers.first(where: { $0["spaces"] != nil && $0["items"] != nil }) else {
+        throw ImportFailure("Arc’s sidebar couldn’t be read.")
+      }
+      self.sidebar = sidebar
+      for case let item as Item in sidebar["items"] as? [Any] ?? [] {
+        if let parent = item["parentID"] as? String { children[parent, default: []].append(item) }
+      }
     }
-    var children = [String: [Item]]()
-    for case let item as Item in sidebar["items"] as? [Any] ?? [] {
-      if let parent = item["parentID"] as? String { children[parent, default: []].append(item) }
+
+    static func file(_ library: URL) -> URL {
+      library.appendingPathComponent("Application Support/Arc/StorableSidebar.json")
     }
-    func profileName(_ descriptor: Any?) -> String {
+
+    static func profileName(_ descriptor: Any?) -> String {
       let custom = (descriptor as? Item)?["custom"] as? Item
       return (custom?["_0"] as? Item)?["directoryBasename"] as? String ?? "Default"
     }
-    func pairs(_ value: Any?) -> [(Any, Any)] {
+
+    static func pairs(_ value: Any?) -> [(Any, Any)] {
       let list = value as? [Any] ?? []
       return stride(from: 0, to: list.count - 1, by: 2).map { (list[$0], list[$0 + 1]) }
     }
-    var visited = Set<String>()
-    func collect(_ root: String, folders: [String], depth: Int = 0, into rows: inout [(url: String, title: String, folders: [String])]) {
-      guard depth < 14, visited.insert(root).inserted else { return }
+
+    var spaces: [Item] { (sidebar["spaces"] as? [Any] ?? []).compactMap { $0 as? Item } }
+
+    /// The tabs under `root`, each with the folders it is in. `visited`
+    /// keeps a space's two lists of containers from giving a tab twice.
+    func rows(_ root: String, _ visited: inout Set<String>, folders: [String] = [], depth: Int = 0) -> [Row] {
+      guard depth < 14, visited.insert(root).inserted else { return [] }
+      var rows = [Row]()
       for item in children[root] ?? [] {
-        let tab = (item["data"] as? Item)?["tab"] as? Item
-        if let url = webURL(tab?["savedURL"] as? String) {
-          let title = item["title"] as? String ?? tab?["savedTitle"] as? String ?? ""
-          rows.append((url, title, folders))
+        let data = item["data"] as? Item
+        let tab = data?["tab"] as? Item
+        if let url = SetupImport.webURL(tab?["savedURL"] as? String) {
+          rows.append((url, item["title"] as? String ?? tab?["savedTitle"] as? String ?? "", folders))
         }
         guard let id = item["id"] as? String else { continue }
-        let isFolder = (item["data"] as? Item)?["list"] != nil
         let name = item["title"] as? String ?? ""
-        collect(id, folders: isFolder && !name.isEmpty ? folders + [name] : folders, depth: depth + 1, into: &rows)
+        let inside = data?["list"] != nil && !name.isEmpty ? folders + [name] : folders
+        rows += self.rows(id, &visited, folders: inside, depth: depth + 1)
       }
+      return rows
     }
-    let profile = directory.lastPathComponent
-    var tabs = [[String: Any]]()
-    var pinned = [[String: Any]]()
-    for (descriptor, id) in pairs(sidebar["topAppsContainerIDs"]) where profileName(descriptor) == profile {
-      var rows = [(url: String, title: String, folders: [String])]()
-      if let root = id as? String { collect(root, folders: [], into: &rows) }
-      tabs += rows.map { ["url": $0.url, "pinned": true] }
+
+    /// A profile's favourites, which all its spaces show.
+    func favourites(of profile: String, _ visited: inout Set<String>) -> [Row] {
+      var rows = [Row]()
+      for (descriptor, id) in Self.pairs(sidebar["topAppsContainerIDs"]) where Self.profileName(descriptor) == profile {
+        if let root = id as? String { rows += self.rows(root, &visited) }
+      }
+      return rows
     }
-    let spaces = (sidebar["spaces"] as? [Any] ?? []).compactMap { $0 as? Item }.filter { profileName($0["profile"]) == profile }
-    for (index, space) in spaces.enumerated() {
-      let named = (space["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-      let spaceFolder = spaces.count > 1 ? [named ?? "Space \(index + 1)"] : []
-      for (key, id) in pairs(space["containerIDs"]) + pairs(space["newContainerIDs"]) {
+
+    /// A space's pinned tabs, and the ones open in it.
+    func lists(of space: Item, _ visited: inout Set<String>) -> (pinned: [Row], open: [Row]) {
+      var lists = (pinned: [Row](), open: [Row]())
+      for (key, id) in Self.pairs(space["containerIDs"]) + Self.pairs(space["newContainerIDs"]) {
         let role = key as? String ?? (key as? Item)?.keys.first
         guard let root = id as? String, role == "pinned" || role == "unpinned" else { continue }
-        var rows = [(url: String, title: String, folders: [String])]()
-        collect(root, folders: [], into: &rows)
-        if role == "pinned" {
-          pinned += rows.map { bookmark($0.url, $0.title, ["Imported from Arc", barFolder] + spaceFolder + $0.folders) }
-        } else {
-          tabs += rows.map { ["url": $0.url, "pinned": false] }
-        }
+        let rows = self.rows(root, &visited)
+        if role == "pinned" { lists.pinned += rows } else { lists.open += rows }
       }
+      return lists
+    }
+  }
+
+  /// Arc's sidebar in one list: Favorites and each space's Today tabs become
+  /// tabs, its pinned tabs and folders become bookmarks.
+  private static func arcSidebar(_ directory: URL) throws -> (tabs: [[String: Any]], pinned: [[String: Any]])? {
+    let file = directory.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("StorableSidebar.json")
+    guard let archive = try ArcArchive(file) else { return nil }
+    var visited = Set<String>()
+    let profile = directory.lastPathComponent
+    var tabs: [[String: Any]] = archive.favourites(of: profile, &visited).map { ["url": $0.url, "pinned": true] }
+    var pinned = [[String: Any]]()
+    let spaces = archive.spaces.filter { ArcArchive.profileName($0["profile"]) == profile }
+    for (index, space) in spaces.enumerated() {
+      let lists = archive.lists(of: space, &visited)
+      let spaceFolder = spaces.count > 1 ? [spaceName(space, index)] : []
+      pinned += lists.pinned.map { bookmark($0.url, $0.title, ["Imported from Arc", barFolder] + spaceFolder + $0.folders) }
+      tabs += lists.open.map { ["url": $0.url, "pinned": false] }
     }
     return (tabs, pinned)
+  }
+
+  private static func spaceName(_ space: [String: Any], _ index: Int) -> String {
+    (space["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Space \(index + 1)"
+  }
+
+  /// Whether Arc has left a sidebar here to bring spaces from.
+  static func hasArcSpaces(library: URL = library) -> Bool {
+    FileManager.default.fileExists(atPath: ArcArchive.file(library).path)
+  }
+
+  /// Arc's spaces, each as it is there: its name, icon and colours, its
+  /// profile's favourites, its pinned tabs in their folders, and its open tabs.
+  static func arcSpaces(library: URL = library) throws -> [[String: Any]] {
+    let archive: ArcArchive
+    do {
+      guard let found = try ArcArchive(ArcArchive.file(library)) else {
+        throw ImportFailure("Merlin couldn’t find Arc’s spaces on this Mac.")
+      }
+      archive = found
+    } catch {
+      throw failure(error, missing: "Merlin couldn’t find Arc’s spaces on this Mac.")
+    }
+    func page(_ row: ArcArchive.Row) -> [String: Any] { ["url": row.url, "title": row.title, "folders": row.folders] }
+    return archive.spaces.enumerated().map { index, space in
+      var visited = Set<String>()
+      let lists = archive.lists(of: space, &visited)
+      let look = space["customInfo"] as? [String: Any]
+      let icon = look?["iconType"] as? [String: Any]
+      return [
+        "name": spaceName(space, index),
+        "icon": icon?["emoji_v2"] as? String ?? icon?["icon"] as? String ?? "",
+        "colors": arcColors(look?["windowTheme"] as? [String: Any]),
+        "favourites": archive.favourites(of: ArcArchive.profileName(space["profile"]), &visited).map(page),
+        "pinned": lists.pinned.map(page),
+        "open": lists.open.map(page),
+      ]
+    }
+  }
+
+  /// A window theme's colours as "#rrggbb": its gradient's, up to three, or
+  /// its one colour, or the middle of the palette Arc made from them.
+  private static func arcColors(_ theme: [String: Any]?) -> [String] {
+    func hex(_ value: Any?) -> String? {
+      guard let color = value as? [String: Any], let red = color["red"] as? Double,
+            let green = color["green"] as? Double, let blue = color["blue"] as? Double else { return nil }
+      return "#" + [red, green, blue].map { String(format: "%02x", Int((min(max($0, 0), 1) * 255).rounded())) }.joined()
+    }
+    /// The first of what `read` makes of a value under `key`, however deep.
+    func find<Found>(_ key: String, in value: Any?, depth: Int = 0, _ read: (Any) -> Found?) -> Found? {
+      guard depth < 12, let item = value as? [String: Any] else { return nil }
+      if let found = item[key].flatMap(read) { return found }
+      for name in item.keys.sorted() {
+        if let found = find(key, in: item[name], depth: depth + 1, read) { return found }
+      }
+      return nil
+    }
+    let background = theme?["background"]
+    let gradient = find("baseColors", in: background) { ($0 as? [Any])?.compactMap(hex) } ?? []
+    if !gradient.isEmpty { return Array(gradient.prefix(3)) }
+    let one = find("baseColor", in: background, hex) ?? find("color", in: background, hex)
+      ?? find("midTone", in: theme?["primaryColorPalette"], hex)
+    return one.map { [$0] } ?? []
   }
 
   // MARK: Tabs

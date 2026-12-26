@@ -7,6 +7,7 @@
 #include "base/functional/callback_forward.h"
 
 class BrowserWindowInterface;
+class GURL;
 namespace content {
 class WebContents;
 }
@@ -71,6 +72,14 @@ void ShowSpaceData(BrowserWindowInterface* browser,
                    std::string data,
                    std::string space,
                    base::OnceCallback<void(std::string error)> done);
+// Opens `url` in a new tab of space `space`, whose data is `data`, in the
+// Merlin window `browser` shows, and goes there. `done` gets the window it
+// opened in, or null.
+void OpenInSpace(BrowserWindowInterface* browser,
+                 const GURL& url,
+                 std::string data,
+                 std::string space,
+                 base::OnceCallback<void(BrowserWindowInterface*)> done);
 // Moves `tab` of `browser` to space `space`, whose data is `data`: data
 // can't move, so the page opens again there and the tab here closes. The
 // window goes with it when it was the tab showing.

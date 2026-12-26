@@ -12,6 +12,7 @@ use gpui::{App, Global};
 use merlin_protocol::{Answer, Preferences, Request};
 use merlin_state::engines::{PageEngine, SiteEngines};
 use merlin_state::favourite_folders::FavouriteFolder;
+use merlin_state::link_rules::LinkRule;
 use merlin_state::prefs::{SimpleKey, keys};
 use merlin_state::private_site_prefs::{SitePrefsChange, change_private_site_prefs};
 use merlin_state::spaces::Space;
@@ -149,6 +150,13 @@ pub fn set_favourite_folders(cx: &mut App, folders: Vec<FavouriteFolder>, sessio
     }
     change(cx, |prefs| prefs.favourite_folders = folders);
     UserDefaults.write(keys::FAVOURITE_FOLDERS, get(cx).encode_favourite_folders().as_deref());
+}
+
+/// Saves the link rules for every window; Chromium asks by them at once.
+pub fn set_link_rules(cx: &mut App, rules: Vec<LinkRule>) {
+    let saved = merlin_state::link_rules::encode_rules(&rules);
+    change(cx, |prefs| prefs.link_rules = rules);
+    UserDefaults.write(keys::LINK_RULES, saved.as_deref());
 }
 
 /// Saves the open and closed spaces for every window.

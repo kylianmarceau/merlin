@@ -26,10 +26,13 @@ const PADDED: (usize, usize) = (WIDTH + 2, HEIGHT + 2);
 /// A colour being mixed paints a new picture for every step, so only the
 /// last few are worth keeping.
 const KEPT: usize = 4;
-const BYTES: usize = PADDED.0 * PADDED.1 * 4 * KEPT;
+/// Samples can all be in sight at once, as the spaces Arc has are: each is
+/// kept until the window next paints a picture of its own.
+const SAMPLES: usize = KEPT + 12;
+const BYTES: usize = PADDED.0 * PADDED.1 * 4 * SAMPLES;
 
 #[derive(Default)]
-struct Pictures(ImageCache<([u32; 14], Option<Mode>), KEPT, BYTES>);
+struct Pictures(ImageCache<([u32; 14], Option<Mode>), SAMPLES, BYTES>);
 
 impl Global for Pictures {}
 
@@ -77,7 +80,7 @@ fn pixels(blend: &Blend, page: Option<Mode>) -> Vec<u8> {
     pixels
 }
 
-fn image(blend: &Blend, page: Option<Mode>, cx: &mut App) -> Option<Arc<RenderImage>> {
+fn image(blend: &Blend, page: Option<Mode>, sample: bool, cx: &mut App) -> Option<Arc<RenderImage>> {
     let key = (blend.key(), page);
     let pictures = &mut cx.default_global::<Pictures>().0;
     if let Some(image) = pictures.get(&key) {
@@ -85,20 +88,26 @@ fn image(blend: &Blend, page: Option<Mode>, cx: &mut App) -> Option<Arc<RenderIm
     }
     let image = RgbaImage::from_raw(PADDED.0 as u32, PADDED.1 as u32, pixels(blend, page))
         .map(|pixels| Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(pixels), 1))));
-    let retired = pictures.insert(key, image.clone());
+    let mut retired = if sample { Vec::new() } else { pictures.trim(KEPT - 1) };
+    retired.extend(pictures.insert(key, image.clone()));
     retire(retired, cx);
     image
 }
 
 /// `blend` filling its parent.
 pub fn blend_picture(blend: &Blend, corners: Corners<Pixels>, cx: &mut App) -> impl IntoElement + use<> {
-    stretched(image(blend, None, cx), corners, false)
+    stretched(image(blend, None, false, cx), corners, false)
+}
+
+/// The same for a sample of a space's colours, one of several.
+pub fn blend_sample(blend: &Blend, corners: Corners<Pixels>, cx: &mut App) -> impl IntoElement + use<> {
+    stretched(image(blend, None, true, cx), corners, false)
 }
 
 /// The part of the window's `blend` that a new tab page, or the toolbar
 /// over one, shows where its parent is.
 pub fn blend_page(blend: &Blend, mode: Mode, corners: Corners<Pixels>, cx: &mut App) -> impl IntoElement + use<> {
-    stretched(image(blend, Some(mode), cx), corners, true)
+    stretched(image(blend, Some(mode), false, cx), corners, true)
 }
 
 /// `image` over its parent, or that part of it if it lay over the window.

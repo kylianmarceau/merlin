@@ -476,6 +476,48 @@ void ShowSpaceData(BrowserWindowInterface* browser,
           browser->GetWeakPtr(), member->group, data, space, std::move(done)));
 }
 
+void OpenInSpace(BrowserWindowInterface* browser,
+                 const GURL& url,
+                 std::string data,
+                 std::string space,
+                 base::OnceCallback<void(BrowserWindowInterface*)> done) {
+  const Member* member = Find(browser);
+  if (!member || !IsSpaceId(space) || !IsSpaceDataId(data)) {
+    std::move(done).Run(nullptr);
+    return;
+  }
+  auto open = base::BindOnce(
+      [](base::WeakPtr<BrowserWindowInterface> from, std::string group,
+         std::string data, std::string space, GURL url,
+         base::OnceCallback<void(BrowserWindowInterface*)> done,
+         Profile* profile) {
+        if (!profile || !from || !Find(from.get())) {
+          std::move(done).Run(nullptr);
+          return;
+        }
+        ShareSpaceSettings(profile);
+        BrowserWindowInterface* next = WindowFor(group, data);
+        if (!next) {
+          next = CreateWindow(from.get(), group, profile, url, space);
+        } else if (content::WebContents* tab = chrome::AddAndReturnTabAt(
+                       next, url, -1, /*foreground=*/true)) {
+          SetTabSpace(tab, space);
+        }
+        if (next) {
+          SwitchOnReveal(next, space);
+          next->GetWindow()->Show();
+          next->GetWindow()->Activate();
+        }
+        std::move(done).Run(next);
+      },
+      browser->GetWeakPtr(), member->group, data, space, url, std::move(done));
+  if (SpaceDataId(browser->GetProfile()) == data) {
+    std::move(open).Run(browser->GetProfile());
+  } else {
+    LoadSpaceData(data, std::move(open));
+  }
+}
+
 void MoveTabToSpaceData(BrowserWindowInterface* browser,
                         content::WebContents* tab,
                         std::string data,

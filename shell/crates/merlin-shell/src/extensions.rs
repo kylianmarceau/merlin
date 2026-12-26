@@ -12,13 +12,15 @@ use merlin_state::surfaces::PopoverLayer;
 use merlin_theme::Role;
 use merlin_theme::chrome::panel_theme;
 use merlin_theme::motion::{duration, presence};
-use merlin_theme::tokens::geometry;
+use merlin_theme::tokens::{geometry, opacity};
+use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::controls::Toggle;
 use merlin_ui::feedback::{NoticeTone, notice, spinner};
 use merlin_ui::leaving::use_held;
 use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, auto_placement};
 use merlin_ui::rows::{MenuTextButton, PopoverRow, menu_section, menu_separator, popover_body};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
+use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
 
@@ -94,15 +96,19 @@ fn act(
     .detach();
 }
 
-/// Where the popovers open: from the extensions button, downwards from the
-/// toolbar or upwards from the sidebar's bottom row.
-fn anchor_and_bounds(model: &WindowModel) -> (Option<Frame>, (f32, f32), Placement) {
+/// Where the popovers open: from the extension's own button if it is
+/// pinned, else from the extensions button. Downwards from the toolbar or
+/// upwards from the sidebar's bottom row.
+fn anchor_and_bounds(model: &WindowModel, extension: Option<&str>) -> (Option<Frame>, (f32, f32), Placement) {
     let state = model.state();
-    let anchor = state.anchors.get(&AnchorName::Extensions).map(|r| Frame {
-        x: r.x as f32,
-        y: r.y as f32,
-        width: r.width as f32,
-        height: r.height as f32,
+    let own = extension.and_then(|id| model.pins.frame(id));
+    let anchor = own.or_else(|| {
+        state.anchors.get(&AnchorName::Extensions).map(|r| Frame {
+            x: r.x as f32,
+            y: r.y as f32,
+            width: r.width as f32,
+            height: r.height as f32,
+        })
     });
     let bounds = (state.window_size.0 as f32, state.window_size.1 as f32);
     (anchor, bounds, auto_placement(anchor, bounds.1, anchor.is_some_and(|a| a.x >= bounds.0 / 2.0)))
@@ -112,7 +118,7 @@ fn anchor_and_bounds(model: &WindowModel) -> (Option<Frame>, (f32, f32), Placeme
 pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = panel_theme(&theme(cx));
     let open = model.read(cx).shown_popover() == Some(PopoverLayer::Shell(PopoverName::Extensions));
-    let (anchor, bounds, placement) = anchor_and_bounds(model.read(cx));
+    let (anchor, bounds, placement) = anchor_and_bounds(model.read(cx), None);
     let listing = window.use_keyed_state("extensions-listing", cx, |_, _| Listing::default());
     let opened = open && !listing.read(cx).open;
     listing.update(cx, |l, _| l.open = open);
@@ -151,7 +157,10 @@ pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: 
             let detail = if !ext.enabled {
                 "Off".to_owned()
             } else if has_action {
-                ext.action_title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| "Run on this page".to_owned())
+                ext.action_title
+                    .clone()
+                    .filter(|t| !t.is_empty() && *t != ext.name)
+                    .unwrap_or_else(|| "Run on this page".to_owned())
             } else {
                 "Runs on its own".to_owned()
             };
@@ -172,11 +181,38 @@ pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: 
                     cx,
                 );
             });
+            // Only one with a button can be kept in the toolbar.
+            let pin = (ext.enabled && has_action).then(|| {
+                let (kept, pin_model, reload, id) = (ext.pinned, model.clone(), (listing.clone(), model.clone()), ext.id.clone());
+                IconButton::new(
+                    gpui::ElementId::Name(format!("extension-pin-{}", ext.id).into()),
+                    format!("{} {}", if kept { "Unpin" } else { "Pin" }, ext.name),
+                    if kept { "pin.fill" } else { "pin" },
+                )
+                .size(IconButtonSize::Compact)
+                .tone(if kept { Role::TextAccent } else { Role::IconSecondary })
+                .tip(Some(TooltipSpec::new(if kept { "Unpin" } else { "Pin" })))
+                .on_click(move |_, _, cx| {
+                    let reload = reload.clone();
+                    let request = Request::ExtensionsPin { id: id.clone(), pinned: !kept };
+                    act(&reload.0.clone(), &pin_model, request, move |cx| load(&reload.0, &reload.1, cx), cx);
+                })
+            });
+            let icon = crate::pinned::extension_icon(model, &ext.id, &ext.icon, cx);
             let mut row = PopoverRow::new(gpui::ElementId::Name(format!("extension-{}", ext.id).into()), ext.name.clone())
                 .detail(detail)
+                .leading(div().when(!ext.enabled, |icon| icon.opacity(opacity::DISABLED)).child(icon))
                 .tones(if ext.enabled { Role::TextPrimary } else { Role::TextSecondary }, Role::TextSecondary)
                 .trailing(
-                    div().flex_none().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(toggle),
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_t(Space::Sm)
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .children(pin)
+                        .child(toggle),
                 );
             if ext.enabled && has_action && !busy {
                 let (run_model, id) = (model.clone(), ext.id.clone());
@@ -223,7 +259,7 @@ pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, wi
     let theme = theme(cx);
     let popup = model.read(cx).snapshot().and_then(|s| s.extension_popup.clone());
     let open = popup.is_some() && model.read(cx).shown_popover() == Some(PopoverLayer::ExtensionPopup);
-    let (anchor, bounds, placement) = anchor_and_bounds(model.read(cx));
+    let (anchor, bounds, placement) = anchor_and_bounds(model.read(cx), popup.as_ref().map(|p| p.extension_id.as_str()));
     let close = model.clone();
     let width = popup.as_ref().map_or(0.0, |p| p.width as f32) + geometry::HAIRLINE * 2.0;
     let label = popup.as_ref().map_or("Extension".to_owned(), |p| p.name.clone());

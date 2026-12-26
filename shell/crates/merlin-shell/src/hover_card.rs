@@ -176,8 +176,15 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
     let margin = Space::Sm.value();
     let width = geometry::HOVER_CARD.min(f32::from(window.viewport_size().width) - 2.0 * margin);
     let anchor = card.anchor;
+    // Beside a folded sidebar's names, which come out before the card does.
+    let names = if snapshot.modal.sidebar_hidden == Some(true) && crate::rail::folds(model.read(cx), cx) {
+        let window = f32::from(window.viewport_size().width);
+        crate::resize_edge::visible_width(window, crate::prefs::sidebar_width(cx)) - geometry::SIDEBAR_LIST_INSET
+    } else {
+        0.0
+    };
     let (left, top) = match card.side {
-        CardSide::Right => ((anchor.x + anchor.width) as f32 + margin, anchor.y as f32 - Space::Xs.value()),
+        CardSide::Right => (((anchor.x + anchor.width) as f32).max(names) + margin, anchor.y as f32 - Space::Xs.value()),
         CardSide::Below => (anchor.x as f32, (anchor.y + anchor.height) as f32 + Space::Xs.value()),
     };
     let act = |model: &Entity<WindowModel>, run: CardAction| {

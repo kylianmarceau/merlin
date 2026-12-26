@@ -53,6 +53,7 @@ struct ProtectionState {
   // One sentence that says why, for the site panel.
   std::string reason;
 };
+class OwnLists;
 class Updater;
 
 // Thread-safe snapshot of the state request proxies need, published by the
@@ -129,6 +130,8 @@ class Service : public KeyedService {
                           std::string resources,
                           base::OnceCallback<void(bool)> done);
   uint64_t generation() const { return generation_; }
+  // The lists added by address (own_rules.h). Null in a private window.
+  OwnLists* own_lists() { return own_lists_.get(); }
   void CountBlocked(content::GlobalRenderFrameHostId frame, unsigned delta = 1);
   void RegisterNavigation(int64_t navigation);
   void CountNavigationBlocked(int64_t navigation);
@@ -153,6 +156,8 @@ class Service : public KeyedService {
                  uint64_t request,
                  base::OnceCallback<void(bool)> done,
                  bool ok);
+  // What is hidden on a site changed: its open pages follow at once.
+  void HiddenChanged();
   void WhenReady(base::OnceClosure callback);
   void ReleaseWaiters();
   void PublishGate();
@@ -164,6 +169,7 @@ class Service : public KeyedService {
   uint64_t configuration_ = 0;
   uint64_t install_request_ = 0;
   std::unique_ptr<Updater> updater_;
+  std::unique_ptr<OwnLists> own_lists_;
   std::deque<base::OnceClosure> waiters_;
   base::OneShotTimer startup_timer_;
   // Only current documents: document identity is checked before counting.

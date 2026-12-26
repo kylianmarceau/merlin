@@ -10,6 +10,7 @@ use std::fmt;
 
 use crate::engines::{SiteEngines, parse_site_engines};
 use crate::favourite_folders::{FavouriteFolder, parse_folders};
+use crate::link_rules::{LinkPlace, LinkRule, parse_rules};
 use crate::private_site_prefs::PrivateSitePrefs;
 use crate::spaces::{Space, read_space_catalog, write_space_catalog};
 use crate::workspace_theme::{WorkspaceTheme, parse_workspace_theme};
@@ -50,6 +51,10 @@ choice!(
 );
 choice!(AddressBarPlace { Sidebar = "sidebar", Toolbar = "toolbar" });
 choice!(
+    /// What ⌘S leaves of the sidebar.
+    SidebarFold { Icons = "icons", Hidden = "hidden" }
+);
+choice!(
     /// ⌘L edits the address in its field, or in a field over the page.
     CommandBarPlace { Field = "field", Centred = "centred" }
 );
@@ -69,7 +74,6 @@ choice!(NewTabPosition { End = "end", Top = "top", Adjacent = "adjacent" });
 choice!(NewTabDesign { Echo = "echo", Keycap = "keycap", Merlin98 = "merlin98", Signal = "signal" });
 choice!(TabTidyHours { Off = "off", Twelve = "12", Day = "24", Week = "168" });
 choice!(PeekModifier { Off = "off", Shift = "shift", Option = "option" });
-choice!(ExternalLinks { Tab = "tab", Compact = "compact" });
 choice!(
     /// How the active tab and toolbar take the site's colour with tabs on top.
     ToolbarColor { Match = "match", Soft = "soft", Vivid = "vivid", Workspace = "workspace", White = "white" }
@@ -148,6 +152,17 @@ impl Codec<Option<WorkspaceTheme>> for ThemeJson {
     }
 }
 
+/// Where links open.
+struct Place;
+impl Codec<LinkPlace> for Place {
+    fn read(&self, raw: Option<&str>, default: &LinkPlace) -> LinkPlace {
+        raw.and_then(LinkPlace::parse).unwrap_or_else(|| default.clone())
+    }
+    fn write(&self, value: &LinkPlace, default: &LinkPlace) -> Option<String> {
+        (value != default).then(|| value.encode())
+    }
+}
+
 /// Saved as "on"/"off" before it had three choices.
 struct BookmarksBarCodec;
 impl Codec<BookmarksBarWhen> for BookmarksBarCodec {
@@ -176,6 +191,8 @@ macro_rules! shell_prefs {
             pub site_engines: SiteEngines,
             /// Favourites gathered into folders, by their pinned home pages.
             pub favourite_folders: Vec<FavouriteFolder>,
+            /// Where links from apps and to sites open.
+            pub link_rules: Vec<LinkRule>,
             /// In-memory site choices for open private sessions.
             pub private_sessions: PrivateSitePrefs,
             /// The spaces, in the switcher's order, the same in every window.
@@ -192,6 +209,7 @@ macro_rules! shell_prefs {
                     protected_video_in_webkit: true,
                     site_engines: SiteEngines::new(),
                     favourite_folders: Vec::new(),
+                    link_rules: Vec::new(),
                     private_sessions: PrivateSitePrefs::new(),
                     spaces: Vec::new(),
                     closed_spaces: Vec::new(),
@@ -254,6 +272,7 @@ shell_prefs! {
     glass_tint_amount: f64 = GLASS_TINT, "glassTintAmount", Amount(0.0, 1.0);
     address_bar: AddressBarPlace = AddressBarPlace::Sidebar, "addressBar", OneOf;
     command_bar_placement: CommandBarPlace = CommandBarPlace::Field, "commandBarPlacement", OneOf;
+    sidebar_fold: SidebarFold = SidebarFold::Icons, "sidebarFold", OneOf;
     compact_toolbar: bool = false, "compactToolbar", Flag;
     show_bookmarks: bool = true, "showBookmarks", Flag;
     bookmarks_bar: BookmarksBarWhen = BookmarksBarWhen::NewTab, "bookmarksBar", BookmarksBarCodec;
@@ -273,7 +292,11 @@ shell_prefs! {
     undo_reopens_tab: bool = false, "undoReopensTab", Flag;
     group_link_tabs: bool = false, "groupLinkTabs", Flag;
     hide_toolbar_on_scroll: bool = false, "hideToolbarOnScroll", Flag;
-    external_links: ExternalLinks = ExternalLinks::Tab, "externalLinks", OneOf;
+    /// Where links from other apps that no rule is for open.
+    external_links: LinkPlace = LinkPlace::Tab, "externalLinks", Place;
+    /// The link rules count for links on pages too. Chromium reads
+    /// `MerlinShell.linkRulesInside` itself.
+    link_rules_inside: bool = false, "linkRulesInside", Flag;
     bookmarks_bar_size: BarSize = BarSize::Default, "bookmarksBarSize", OneOf;
     borderless_mode: bool = false, "borderlessMode", Flag;
     /// Points between the page and the window's edges.
@@ -296,6 +319,7 @@ pub mod keys {
     pub const PROTECTED_VIDEO_IN_WEBKIT: &str = "protectedVideoInWebKit";
     pub const SITE_ENGINES: &str = "siteEngines";
     pub const FAVOURITE_FOLDERS: &str = "favouriteFolders";
+    pub const LINK_RULES: &str = "linkRules";
     pub const SPACES: &str = "spaces";
 }
 
@@ -309,6 +333,7 @@ impl ShellPrefs {
         prefs.protected_video_in_webkit = store.read(keys::PROTECTED_VIDEO_IN_WEBKIT).as_deref() != Some("off");
         prefs.site_engines = parse_site_engines(store.read(keys::SITE_ENGINES).as_deref());
         prefs.favourite_folders = parse_folders(store.read(keys::FAVOURITE_FOLDERS).as_deref());
+        prefs.link_rules = parse_rules(store.read(keys::LINK_RULES).as_deref());
         let catalog = read_space_catalog(store.read(keys::SPACES).as_deref());
         prefs.spaces = catalog.spaces;
         prefs.closed_spaces = catalog.closed_spaces;
@@ -322,6 +347,8 @@ impl ShellPrefs {
             self.read_simple(simple, raw);
         } else if key == keys::FAVOURITE_FOLDERS {
             self.favourite_folders = parse_folders(raw);
+        } else if key == keys::LINK_RULES {
+            self.link_rules = parse_rules(raw);
         } else if key == keys::SPACES {
             let catalog = read_space_catalog(raw);
             self.spaces = catalog.spaces;

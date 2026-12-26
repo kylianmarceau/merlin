@@ -132,7 +132,9 @@ the keys typed so far; in Normal mode nothing is shown.
 **Link hints.** `f` labels every link on the page and you type the label to
 follow it. `F` opens it in a new tab, `yf` copies it, `gi` jumps to a text
 field and `gf` peeks at the link in a card floating over the page (`⌘↩` keeps
-it as a tab, `Esc` closes it). Hints reach into iframes and web components.
+it as a tab, `Esc` closes it). A peek stays with its tab: go to another tab
+and it is there when you come back. Hints reach into iframes and web
+components.
 
 **One palette.** `:` and ⌘K take commands, addresses and searches. `b`
 switches tabs and `?` searches every command and shows its key. Everything
@@ -144,7 +146,11 @@ under the page lists every key that can follow.
 between tables. `gl` lists every link on the page, `yM` copies the page as
 Markdown and `yc` copies a code block.
 
-**Tabs and splits.** Tabs in a sidebar or along the top, or hidden with `⌘S`.
+**Tabs and splits.** Tabs in a sidebar or along the top. `⌘S` folds the
+sidebar to a column of icons, and pointing at it slides the names out over the
+page. Choose **Hide it all** in **Settings › Appearance** to have it go
+altogether, as tabs along the top do. A site with its own `⌘S` gets it in
+Passthrough mode (`<C-v>`).
 Split the window with `<C-w>v` or `<C-w>s`, or drag a tab onto either half
 of the page. Pin tabs with `gp`. Group tabs from a tab's menu or with
 `:group research`; a group can be renamed, recoloured and collapsed.
@@ -187,6 +193,16 @@ space using dedicated data. Closed spaces still count as owners. If cleanup
 is interrupted, use **Finish Deleting Space…** from its menu. Home keeps
 its data. Saved spaces open with the data of the window you open them in.
 
+**Coming from Arc.** **Settings › General › Bring your spaces from Arc**
+shows the spaces Arc left on your Mac. The ones you choose arrive with their
+names, icons, colours, folders and tabs, and the tabs load when you open them.
+Folders become closed tab groups, or bookmarks if you prefer. The first run
+offers it too.
+
+**Links from other apps.** In **Settings › General**, choose where they open
+by the app that sent them or the site they go to: a new tab, a compact window
+or one of your spaces. **Try a link** says which rule it would follow.
+
 **Edit in your editor.** Press `ge` to pick a field, or `Ctrl+Shift+E` while
 typing, and the text opens in Neovim or any editor you configure. Saving
 writes it back to the page. Password and payment fields are never sent out.
@@ -194,7 +210,18 @@ writes it back to the page. Password and payment fields are never sent out.
 **Ad blocking.** On by default, using Brave's Rust filter engine natively,
 not as an extension: network requests, cosmetic filters, scriptlets and
 pop-ups. Choose lists and turn it off in **Settings › Blocking**, or for one
-site with `:adblock site toggle`.
+site with `:adblock site toggle`. Your own rules go there too, in uBlock
+Origin's format, each with a line that says what it does, and you can add any
+list by its address.
+
+**Hide anything on a page.** Press `gz` and type the letter on a part of the
+page, or click it, and the site stays without it. `↑` picks a larger part and
+`↓` a smaller one. Right-click also has **Hide This**. The site button in the
+address field counts what you hid, and puts it back.
+
+**Extensions within reach.** Pin the ones you use from the Extensions button:
+their icons stay beside it, open with one click, and can be dragged into
+order.
 
 **Video.** H.264 and AAC play in Chromium. Netflix, Disney+, Prime Video,
 Spotify's web player and other DRM services open in WebKit (Safari's engine)
@@ -268,11 +295,12 @@ Normal mode (`Shift+Esc` in Passthrough).
 | `p` / `P` | Open URL from clipboard / in new tab | `gp` | Pin tab |
 | `]]` / `[[` | Next / previous heading | `]c` / `[c` | Next / previous code block |
 | `]t` / `[t` | Next / previous table | `<C-w>w` / `<C-w>x` | Next split / swap splits |
-| `gf` | Peek at a link | `:group` / `:ungroup` | Group tab / take it out |
+| `gf` | Peek at a link | `gz` | Hide part of a page |
+| `:hide undo` | Put back what you hid last | `:group` / `:ungroup` | Group tab / take it out |
 | `gh` / `gb` | Search history / bookmarks | `v` | Visual mode |
 | `ma` / `'a` | Set / go to mark | `qa` … `q`, `@a` | Record / play macro |
 | `i` | Insert mode | `<C-v>` | Passthrough mode |
-| `M` | Merlin menu | `⌘S` | Hide / show tabs |
+| `M` | Merlin menu | `⌘S` | Fold / open the sidebar, or hide / show top tabs |
 
 </details>
 
@@ -372,8 +400,9 @@ Merlin has no telemetry, crash reporting, accounts or AI features. On top of
 Chromium it adds two kinds of network request, both over HTTPS with no
 browsing data attached:
 
-- **Filter lists** for the ad blocker, from EasyList and GitHub. Turn off
-  automatic updates in **Settings › Blocking**.
+- **Filter lists** for the ad blocker, from EasyList and GitHub, and from the
+  address of any list you add. Turn off automatic updates in **Settings ›
+  Blocking**.
 - **Update checks** to GitHub Releases, only if you turn them on in
   **Settings › General › Updates**.
 

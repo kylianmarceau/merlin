@@ -60,6 +60,7 @@ struct SetupImportFixtures {
       fatalError("Refuse to read profiles outside the picker")
     } catch is SetupImport.ImportFailure {}
     try safariTabsWithoutOrdering(library)
+    try arcSpaces(library.appendingPathComponent("Other library"))
     try manager.removeItem(at: library.appendingPathComponent("Safari/History.db"))
     try SetupImport.read(browser: "safari", profile: "default", categories: ["history"], library: library) { _ in
       fatalError("A missing database is an empty category")
@@ -228,5 +229,67 @@ struct SetupImportFixtures {
         "c", tab("c", "kept", "https://example.test/pinned"),
       ],
     ]]]], root.appendingPathComponent("StorableSidebar.json"))
+  }
+
+  /// Every space comes back as Arc has it: its own look, its profile's
+  /// favourites, its pinned tabs in their folders, and its open tabs.
+  static func arcSpaces(_ library: URL) throws {
+    precondition(!SetupImport.hasArcSpaces(library: library), "Arc was never here")
+    do {
+      _ = try SetupImport.arcSpaces(library: library)
+      fatalError("There is nothing to read")
+    } catch is SetupImport.ImportFailure {}
+    let root = library.appendingPathComponent("Application Support/Arc")
+    try manager.createDirectory(at: root, withIntermediateDirectories: true)
+    func tab(_ id: String, _ parent: String, _ name: String) -> [Any] {
+      [id, ["id": id, "parentID": parent, "data": ["tab": ["savedURL": "https://example.test/" + name, "savedTitle": name]]]]
+    }
+    func folder(_ id: String, _ parent: String, _ name: String) -> [Any] {
+      [id, ["id": id, "parentID": parent, "title": name, "data": ["list": [String: String]()]]]
+    }
+    func color(_ red: Double, _ green: Double, _ blue: Double) -> [String: Any] {
+      ["red": red, "green": green, "blue": blue, "alpha": 1, "colorSpace": "extendedSRGB"]
+    }
+    func theme(_ content: [String: Any]) -> [String: Any] {
+      ["background": ["single": ["_0": ["style": ["color": ["_0": content]]]]],
+       "primaryColorPalette": ["midTone": color(0, 1, 0)]]
+    }
+    let work: [String: Any] = ["custom": ["_0": ["directoryBasename": "Profile 1", "machineID": "x"]]]
+    let spaces: [Any] = [
+      "s1", ["id": "s1", "title": "Home", "profile": ["default": true],
+             "containerIDs": ["unpinned", "s1-open", "pinned", "s1-kept"],
+             "newContainerIDs": [["unpinned": ["_0": ["shared": [String: String]()]]], "s1-open", ["pinned": [String: String]()], "s1-kept"],
+             "customInfo": ["iconType": ["emoji": 128640, "emoji_v2": "🚀"],
+                            "windowTheme": theme(["blendedGradient": ["_0": ["baseColors": [color(1, 0, 0), color(0, 0, 1)]]]])]],
+      "s2", ["id": "s2", "title": "Work", "profile": work,
+             "containerIDs": ["unpinned", "s2-open", "pinned", "s2-kept"],
+             "customInfo": ["iconType": ["icon": "star"],
+                            "windowTheme": theme(["blendedSingleColor": ["_0": ["color": color(1.2, 0.5, -0.1)]]])]],
+      "s3", ["id": "s3", "profile": ["default": true], "containerIDs": ["unpinned", "s3-open", "pinned", "s3-kept"],
+             "customInfo": ["windowTheme": ["primaryColorPalette": ["midTone": color(0, 1, 0)]]]],
+      "s4", ["id": "s4", "title": "", "profile": ["default": true]],
+    ]
+    let items: [[Any]] = [
+      tab("a", "top", "favourite"), tab("b", "top-work", "work-favourite"),
+      tab("c", "s1-open", "open"), tab("d", "s1-kept", "loose"),
+      folder("f", "s1-kept", "Trips"), tab("e", "f", "trip"), folder("g", "f", "Japan"), tab("h", "g", "kyoto"),
+      tab("i", "s2-kept", "work"), ["bad", ["id": "bad", "parentID": "s2-open", "data": ["tab": ["savedURL": "file:///etc/hosts"]]]],
+    ]
+    try writeJSON(["sidebar": ["containers": [["global": [String: String]()], [
+      "topAppsContainerIDs": [["default": true], "top", work, "top-work"], "spaces": spaces, "items": items.flatMap { $0 },
+    ]]]], root.appendingPathComponent("StorableSidebar.json"))
+
+    precondition(SetupImport.hasArcSpaces(library: library))
+    let read = try SetupImport.arcSpaces(library: library)
+    func names(_ space: [String: Any], _ list: String) -> [String] {
+      (space[list] as! [[String: Any]]).map { (($0["folders"] as! [String]) + [$0["title"] as! String]).joined(separator: "/") }
+    }
+    precondition(read.map { $0["name"] as! String } == ["Home", "Work", "Space 3", "Space 4"], "\(read)")
+    precondition(read.map { $0["icon"] as! String } == ["🚀", "star", "", ""], "\(read)")
+    precondition(read.map { $0["colors"] as! [String] } == [["#ff0000", "#0000ff"], ["#ff8000"], ["#00ff00"], []], "\(read)")
+    precondition(read.map { names($0, "favourites") } == [["favourite"], ["work-favourite"], ["favourite"], ["favourite"]], "\(read)")
+    precondition(names(read[0], "pinned") == ["loose", "Trips/trip", "Trips/Japan/kyoto"], "\(read[0])")
+    precondition(names(read[0], "open") == ["open"], "\(read[0])")
+    precondition(names(read[1], "pinned") == ["work"] && names(read[1], "open").isEmpty, "\(read[1])")
   }
 }

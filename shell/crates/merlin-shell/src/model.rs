@@ -33,6 +33,7 @@ pub struct WindowModel {
     /// The window itself, to ask where the pointer is while it is outside.
     pub(crate) host: Option<merlin_macos::root::HostWindow>,
     /// Watches for the peeking tabs to be left alone.
+    pub(crate) peek_open: Option<gpui::Task<()>>,
     pub(crate) peek_close: Option<gpui::Task<()>>,
     /// Hidden with the pointer on the edge already, the tabs wait for it to
     /// leave the edge once before it brings them out.
@@ -48,6 +49,11 @@ pub struct WindowModel {
     pub(crate) page_link: Option<crate::link_pill::Link>,
     /// Buttons moved by a click or their shortcut.
     pub(crate) nudges: crate::nudges::Nudges,
+    /// The setting Settings opens at.
+    pub(crate) settings_at: Option<(merlin_state::settings::Section, &'static str)>,
+    /// The spaces found in Arc, for the sheet that brings them.
+    pub(crate) arc: Option<crate::arc_spaces::ArcSpaces>,
+    pub(crate) finding_arc: bool,
     pub(crate) media_player: merlin_state::media_player::Player,
     pub(crate) chromium_routes: merlin_state::webkit_model::ChromiumRoutes,
     /// Numbers the address field's queries.
@@ -63,6 +69,9 @@ pub struct WindowModel {
     /// Brings the tab switcher's previews up once its first press is held.
     pub(crate) switcher_hold: Option<gpui::Task<()>>,
     pub(crate) copied: crate::copied::Copied,
+    pub(crate) pins: crate::pinned::Pins,
+    /// Takes the note away, and which one it is for.
+    pub(crate) note_timer: Option<(u64, gpui::Task<()>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -96,6 +105,7 @@ impl WindowModel {
                 cards: crate::hover_card::card_gate(),
                 card_timer: None,
                 host: None,
+                peek_open: None,
                 peek_close: None,
                 edge_waits: false,
                 resizing_sidebar: false,
@@ -104,6 +114,9 @@ impl WindowModel {
                 departing_downloads: Default::default(),
                 page_link: None,
                 nudges: Default::default(),
+                settings_at: None,
+                arc: None,
+                finding_arc: false,
                 media_player: Default::default(),
                 chromium_routes: Default::default(),
                 query_counter: 0,
@@ -114,6 +127,8 @@ impl WindowModel {
                 strip_drags: crate::strip_drag::StripDrags::default(),
                 switcher_hold: None,
                 copied: crate::copied::Copied::default(),
+                pins: crate::pinned::Pins::default(),
+                note_timer: None,
                 _subscriptions: subscriptions,
             }
         })
@@ -188,6 +203,7 @@ impl WindowModel {
                 let shown = self.tabs_shown();
                 let accepted = self.store.accept_snapshot(*snapshot, &prefs::get(cx));
                 self.follow_tabs(shown);
+                self.settle_pins();
                 cx.notify();
                 self.sync_spaces(cx);
                 self.finish_joining(cx);
@@ -254,6 +270,8 @@ impl WindowModel {
         let effects = self.store.handle_event(event, &prefs::get(cx));
         self.follow_tabs(shown);
         self.heed_copied(cx);
+        self.heed_note(cx);
+        self.settle_pins();
         cx.notify();
         if local || window_only {
             debug_assert!(effects.is_empty());
@@ -436,6 +454,13 @@ impl WindowModel {
     /// A failure the person should hear about: a notice.
     pub fn fail(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.store.fail(message);
+        cx.notify();
+    }
+
+    /// Something done that shows elsewhere: a note over the page's foot.
+    pub(crate) fn say(&mut self, symbol: &'static str, text: String, cx: &mut Context<Self>) {
+        self.store.show_note(symbol, text, None);
+        self.heed_note(cx);
         cx.notify();
     }
 

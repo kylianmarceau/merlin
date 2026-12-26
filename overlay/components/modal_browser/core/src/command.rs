@@ -935,6 +935,7 @@ const BROWSER_USAGE: &str = ":browser <action> [download id]";
 const PEEK_USAGE: &str = ":peek <url | search terms>";
 const GROUP_USAGE: &str = ":group [name]";
 const UNGROUP_USAGE: &str = ":ungroup";
+const HIDE_USAGE: &str = ":hide [bigger|smaller|done|undo]";
 const ADBLOCK_USAGE: &str = ":adblock [on|off|site toggle|status|update]";
 
 /// What `:browser` runs: the window actions Chromium's ⋮ menu offered that
@@ -1442,6 +1443,20 @@ fn cmd_ungroup(inv: &Invocation, _: &Context) -> Result<Effects, CommandError> {
     Ok(Effects::action(Action::BrowserCommand {
         name: "ungroup".into(),
         arg: String::new(),
+    }))
+}
+
+/// Picks parts of the page to hide for good. The other words are what the
+/// picker's own buttons do.
+fn cmd_hide(inv: &Invocation, _: &Context) -> Result<Effects, CommandError> {
+    let arg = match inv.args.as_slice() {
+        [] => String::new(),
+        [verb] if matches!(verb.as_str(), "bigger" | "smaller" | "done" | "undo") => verb.clone(),
+        _ => return Err(invalid(inv, &inv.args.join(" "), HIDE_USAGE)),
+    };
+    Ok(Effects::action(Action::BrowserCommand {
+        name: "hide".into(),
+        arg,
     }))
 }
 
@@ -2161,6 +2176,13 @@ fn builtin_specs() -> Vec<CommandSpec> {
             WINDOW_USAGE,
             "open a new window",
             cmd_window,
+        ),
+        available(
+            "hide",
+            &[],
+            HIDE_USAGE,
+            "hide something on this page, for good",
+            cmd_hide,
         ),
         available(
             "private",

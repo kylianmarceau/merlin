@@ -40,6 +40,10 @@ pub enum EngineEvent {
     PageLink { window_id: String, tab_id: String, text: String },
     #[serde(rename = "space.command", rename_all = "camelCase")]
     SpaceCommand { window_id: String, verb: String, arg: String, space_id: String },
+    /// A link opened in this window by one of the person's rules; `note` is
+    /// what the shell answered `route_link` with.
+    #[serde(rename = "link.routed", rename_all = "camelCase")]
+    LinkRouted { window_id: String, note: serde_json::Value },
     /// Tests only: fail while drawing, or from a timer.
     #[serde(rename = "test.throw", rename_all = "camelCase")]
     TestThrow { window_id: String, r#where: ThrowSite },
@@ -97,6 +101,7 @@ impl EngineEvent {
             | Self::HistorySwipe { window_id, .. }
             | Self::PageLink { window_id, .. }
             | Self::SpaceCommand { window_id, .. }
+            | Self::LinkRouted { window_id, .. }
             | Self::TestThrow { window_id, .. } => window_id,
         }
     }

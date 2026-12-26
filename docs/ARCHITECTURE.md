@@ -179,8 +179,10 @@ One `#[cxx::bridge(namespace = "modal_browser::ffi")]` in
 
 In the Rust shell, `merlin-macos/src/input.rs` routes browser shortcuts
 through the hosted window across changes of first responder. Command-T and
-Control-Tab work while a shell field has focus. Command-S and Command-K
-give the usual responder path first refusal. When a focused field
+Control-Tab work while a shell field has focus. So does Command-S, which
+the window takes before the page: a page with a use for it, or too busy to
+answer, would leave the tabs where they are. In Passthrough mode the page
+hears it first. Command-K gives the usual responder path first refusal. When a focused field
 disappears, `BrowserWindow` restores focus to the start page or the active
 native page. The window tests in `tests/e2e/test_shortcuts.py` send
 AppKit key events through this path, including releases.
@@ -384,3 +386,39 @@ list updates use no cookies/referrers, validate complete candidates and keep a
 rollback snapshot. Executable resources update only with the application.
 The manifest records revisions, hashes, trust and licenses. The list audit
 reports unsupported syntax rather than treating it as implemented behavior.
+
+A person's own rules (`merlin.adblock.rules`) and the lists they add by
+address make a second, small engine beside the shared one, so a change of
+theirs never rebuilds the lists. It is asked first: its exceptions hold
+against every list, and evaluators are shared only between profiles whose own
+rules are the same too.
+
+### Hiding parts of a page
+
+`gz` or Hide This puts a script (`merlin_hide_script.cc`) in Chrome's isolated
+world of the page's main document. It draws the letters in a closed shadow
+tree, finds the block under the pointer, and describes a chosen block with a
+selector that leaves out names a site's build made up. It hides nothing. The
+browser keeps the selector with the site (`merlin.adblock.hidden`) and sends
+every open page of that site the new list. The renderer's agent applies it as
+a user style sheet as each document starts. It works with blocking off, and
+only in the page itself, never in frames.
+
+## Links from other apps
+
+The app controller asks the shell where each link goes (`route_link` in the
+ABI) with the address and the sending app, before it opens anything
+(patch 0085). The shell answers from its rules
+(`merlin-state/src/link_rules.rs`): a tab, a compact window or a space, with
+the words for the note that says why. Links inside Merlin ask the same way
+only when the person turned that on, from a navigation throttle (patch 0153).
+
+## Bringing spaces from Arc
+
+`OnboardingImport.swift` reads Arc's `StorableSidebar.json` off the UI thread
+and gives each space with its look, favourites, pinned folders and open tabs.
+`merlin-state/src/arc_spaces.rs` decides what each becomes, and
+`merlin-shell/src/arc_spaces.rs` shows them to choose from. The spaces are
+saved first. Their tabs then go to Chromium in batches of at most 20
+(`setup.importBatch`), as deferred tabs that load when they are opened. The
+space manager leaves arriving tabs where the import put them.

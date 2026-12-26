@@ -672,6 +672,15 @@ class BrowserctlService {
 
 ModalBrowserController::ModalBrowserController(BrowserWindowInterface* browser)
     : browser_(browser),
+      hide_mode_(browser,
+                 base::BindRepeating(&ModalBrowserController::NotifyShell,
+                                     base::Unretained(this)),
+                 base::BindRepeating(
+                     [](ModalBrowserController* self, std::string text,
+                        bool error) {
+                       self->SetStatusMessage(base::UTF8ToUTF16(text), error);
+                     },
+                     base::Unretained(this))),
       scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this) {
   // Before any of this window's tabs are restored from the session.
   RegisterWebKitSessionData();
@@ -754,6 +763,10 @@ bool ModalBrowserController::PreHandleKeyDown(
   // RenderWidgetHostImpl does not pre-handle IME events (skip_if_unhandled),
   // so this is normally false here; pass it on as a second safeguard.
   key.ime_composing = event.skip_if_unhandled;
+  if (hide_mode_.OnKey(dom_key, !key.ctrl && !key.alt && !key.meta,
+                       key.meta && !key.ctrl && !key.alt && !key.shift)) {
+    return true;
+  }
   return router_.OnKeyDown(key, CurrentFocus(), *this);
 }
 
@@ -783,12 +796,18 @@ bool ModalBrowserController::HandleUnhandledShortcut(
     return true;
   }
 #endif
+  // A key held a moment repeats. One press is one change of mind.
+  const bool repeat = modifiers & blink::WebInputEvent::kIsAutoRepeat;
   if (event.windows_key_code == ui::VKEY_S) {
-    SetTabsHidden(ffi::Switch::Toggle);
+    if (!repeat) {
+      SetTabsHidden(ffi::Switch::Toggle);
+    }
     return true;
   }
   if (event.windows_key_code == ui::VKEY_K) {
-    RunCommandLine("palette menu");
+    if (!repeat) {
+      RunCommandLine("palette menu");
+    }
     return true;
   }
   return false;
@@ -2491,6 +2510,10 @@ void ModalBrowserController::RunBrowserCommand(std::string_view name,
     }
     return;
   }
+  if (name == "hide") {
+    hide_mode_.Run(arg);
+    return;
+  }
   if (name == "adblock") {
     auto* service = merlin_adblock::Service::Get(browser_->GetProfile());
     if (arg == "on" || arg == "off") {
@@ -3120,7 +3143,8 @@ base::DictValue ModalBrowserController::ShellModalState() const {
                           ? base::Value()
                           : base::Value(shell_palette_.Clone()))
       .Set("hints", shell_hints_.Clone())
-      .Set("hintPrefix", shell_hint_prefix_);
+      .Set("hintPrefix", shell_hint_prefix_)
+      .Set("hide", hide_mode_.State());
 }
 
 // -- browserctl ---------------------------------------------------------------
@@ -3528,6 +3552,7 @@ void ModalBrowserController::FlushAutosave() {
 }
 
 void ModalBrowserController::OnActiveTabChanged() {
+  hide_mode_.PageGone();
   ObserveActiveContents();
   if (tabs::TabInterface* tab = browser_->GetActiveTabInterface()) {
     router_.OnTabActivated(tab->GetHandle().raw_value());
@@ -3553,6 +3578,7 @@ void ModalBrowserController::PrimaryMainFrameRenderProcessGone(
 }
 
 void ModalBrowserController::PrimaryPageChanged(content::Page& page) {
+  hide_mode_.PageGone();
   CancelFieldEdit();
   router_.OnPageChanged(page.GetMainDocument().GetLastCommittedURL().host(),
                         *this);

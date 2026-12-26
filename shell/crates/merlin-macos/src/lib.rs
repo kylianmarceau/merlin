@@ -6,9 +6,11 @@
 //! - [`defaults`]: the shell's preferences in user defaults.
 //! - [`symbols`]: SF Symbols, drawn for GPUI.
 //! - [`menus`]: native pop-up menus.
+//! - [`apps`]: the Mac's other apps.
 //!
 //! Everything here runs on the main thread, Chromium's UI thread.
 
+pub mod apps;
 pub mod dates;
 pub mod defaults;
 pub mod files;

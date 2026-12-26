@@ -216,6 +216,11 @@ pub fn suggestion_detail(item: &Suggestion, host: &str) -> Option<String> {
     }
 }
 
+/// A row is a page open in a tab, which can be switched to or opened again.
+pub fn offers_open_tab(omnibox: Option<&Omnibox>) -> bool {
+    omnibox.is_some_and(|o| o.items.iter().any(|item| item.kind == SuggestionKind::Tab))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -302,6 +302,21 @@ iframe { display: block; width: 420px; height: 90px; border: 0; }</style>
 
 CROSS_FRAME_HTML = '<!doctype html><a href="/two" style="font-size:18px">Cross link</a>'
 
+# What a page keeps showing beside its article: something over it, something
+# beside it. A class that comes from a build changes with the next one.
+BLOCKS_HTML = """<!doctype html>
+<title>blocks</title>
+<style>body { margin: 0; font: 16px sans-serif; }
+header { height: 60px; background: #eee; } .columns { display: flex; gap: 20px; }
+article { width: 480px; height: 420px; } aside { width: 220px; height: 240px; background: #fed; }
+#letter { position: fixed; right: 20px; bottom: 20px; width: 240px; height: 110px; background: #cfe; }</style>
+<header>Harbour News</header>
+<div class="columns">
+<article><h1>The harbour at night</h1><p id="words">Lights on the water.</p></article>
+<aside class="css-1x8f2k trending"><h2>Trending</h2><p>Ferries, tides and gulls.</p></aside>
+</div>
+<div id="letter"><h3>Newsletter</h3><p>Every Friday.</p></div>"""
+
 # A page asking for an ad script from a host on EasyList. The request reaches
 # the local server only if the blocker lets it through.
 ADS_HTML = """<!doctype html>
@@ -525,6 +540,7 @@ class PageServer:
             "/hints": HINTS_HTML,
             "/inner": INNER_SCROLL_HTML,
             "/doc": DOC_HTML,
+            "/blocks": BLOCKS_HTML,
             "/edge": """<!doctype html><title>Page edge</title>
                 <meta name="theme-color" content="#ffffff">
                 <style>body { margin: 0; background: #eedd21; padding-top: 40px }</style>
@@ -900,6 +916,8 @@ class Merlin:
                # WebKit's cookies, site data and icon cache for normal pages
                # go in a folder of this run's own, never the person's.
                "MERLIN_WEBKIT_TEST_FOLDER": str(self.webkit_folder),
+               # What an import reads: other browsers' data of the test's own.
+               "MERLIN_IMPORT_TEST_LIBRARY": str(self.dir / "Library"),
                # A probe's own, such as MERLIN_STARTUP_TRACE (scripts/probe_large_libraries.py).
                **(extra_env or {})}
         if os.environ.get("MERLIN_E2E_PIP") == "1":

@@ -307,6 +307,7 @@ pub const DEFAULT_NORMAL: &[(&str, &str, &str)] = &[
     ("gU", "root", "Site root"),
     ("gs", "sidebar", "Toggle tab sidebar"),
     ("gp", "pin", "Pin or unpin tab"),
+    ("gz", "hide", "Hide something on this page"),
     ("<C-w>v", "vsplit", "Split side by side"),
     ("<C-w>s", "split", "Split top and bottom"),
     ("<C-w>w", "split-focus", "Other side of the split"),

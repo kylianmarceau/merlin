@@ -11,6 +11,9 @@
 class BrowserWindowInterface;
 class GURL;
 namespace content { class WebContents; }
+namespace tabs {
+class TabInterface;
+}
 namespace modal_browser {
 // Browser UI thread only. No page renderer can access these functions.
 struct ShellPromptReply {
@@ -26,8 +29,13 @@ bool ReactShellEnabled();
 // the start page (`start_page`) are left to React.
 void RevealActivePage(BrowserWindowInterface* browser, bool start_page);
 void NotifyShellWindow(BrowserWindowInterface* browser);
+// The same, for something shown on one tab, which may be in the background.
+void NotifyShellTab(BrowserWindowInterface* browser, tabs::TabInterface* tab);
 // Local modal UI is not part of a tab shared with other windows.
 void NotifyShellModal(BrowserWindowInterface* browser);
+// A link opened in `browser` by one of the person's rules: `note` is what the
+// shell said about it (merlin_link_rules.h).
+void SendShellLinkRouted(BrowserWindowInterface* browser, base::DictValue note);
 // A modal scroll (j, k, gg, G...) ran in `browser`'s active page: its edge
 // colour is read once the scroll has settled.
 void ShellPageScrolled(BrowserWindowInterface* browser);

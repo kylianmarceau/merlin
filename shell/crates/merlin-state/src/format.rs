@@ -140,6 +140,19 @@ pub fn overall_progress(downloads: &[(f64, f64)]) -> Option<f64> {
     Some(received / total)
 }
 
+/// 1234567 as "1,234,567".
+pub fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// "349 MB", as Chromium and Finder write sizes (decimal units).
 pub fn format_bytes(bytes: f64) -> String {
     if bytes.is_nan() || bytes <= 0.0 {
@@ -258,6 +271,11 @@ pub fn is_start_url(url: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_numbers_are_grouped_in_threes() {
+        assert_eq!([0, 999, 1000, 1_234_567].map(grouped), ["0", "999", "1,000", "1,234,567"]);
+    }
 
     #[test]
     fn hosts_and_addresses_read_the_way_a_person_would_say_them() {

@@ -26,6 +26,9 @@ pub struct MerlinEngineApi {
 /// `MerlinEngineGetAPIFn`.
 pub type EngineGetApi = unsafe extern "C" fn(abi_version: u32) -> *const MerlinEngineApi;
 
+/// The callback `route_link` answers.
+pub type RouteLinkDone = unsafe extern "C" fn(json: *const c_char, context: *mut c_void);
+
 /// The callback `clear_webkit_data` reports to.
 pub type WebKitDataDone = unsafe extern "C" fn(error: *const c_char, context: *mut c_void);
 
@@ -41,6 +44,7 @@ pub struct MerlinShellApi {
     pub prewarm: extern "C" fn(),
     pub clear_webkit_data: extern "C" fn(json: *const c_char, done: Option<WebKitDataDone>, context: *mut c_void),
     pub reload: extern "C" fn(reason: *const c_char),
+    pub route_link: extern "C" fn(json: *const c_char, done: Option<RouteLinkDone>, context: *mut c_void),
 }
 
 /// `ChromeMain`.

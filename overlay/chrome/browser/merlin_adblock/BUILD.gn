@@ -17,6 +17,8 @@ source_set("merlin_adblock") {
     "integration.h",
     "network.cc",
     "network.h",
+    "own_rules.cc",
+    "own_rules.h",
     "popups.cc",
     "popups.h",
     "response_throttle.cc",

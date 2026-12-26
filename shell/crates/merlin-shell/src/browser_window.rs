@@ -35,6 +35,7 @@ use merlin_ui::surface::{Elevation, Level, Panel, layer};
 use crate::model::WindowModel;
 use crate::nudges::Nudged;
 use crate::page_area::{CardFit, page_area};
+use crate::rail::Rail;
 use crate::status_line::status_line;
 use crate::toolbar::{ToolbarLayout, toolbar};
 use merlin_ui::tabs_motion::{TabsFacts, TabsMotion};
@@ -58,6 +59,8 @@ pub struct BrowserWindow {
     focused_slot: Option<usize>,
     /// The peeked page's holder and view, and whether its page is in it.
     peek_holder: PageHolder,
+    /// How the pages sit in their card, for what lies over them.
+    page_fit: CardFit,
     peek_page: Option<NativeView>,
     /// An extension's popup page, in its popover.
     popup_holder: PageHolder,
@@ -67,7 +70,8 @@ pub struct BrowserWindow {
     webkit_hosts: [merlin_macos::webkit::WebKitHost; 2],
     webkit_pages: [Option<NativeView>; 2],
     popup_attached: bool,
-    peek_attached: bool,
+    /// The tab whose peeked page is in the card.
+    peek_attached: Option<i64>,
     peek: PeekCard,
     host: HostWindow,
     address: Entity<TextField>,
@@ -136,13 +140,18 @@ struct SplitView {
     stay: usize,
 }
 
-/// How much of the window the peeked page's card takes.
-const PEEK_SHARE: (f64, f64) = (0.84, 0.88);
+/// How much of the page the peeked page's card takes.
+const PEEK_SHARE: (f64, f64) = (0.86, 0.9);
 
 /// How the peeked page's card comes and goes.
 #[derive(Default)]
 struct PeekCard {
-    open: bool,
+    /// The tab whose peek shows.
+    tab: Option<i64>,
+    /// The active tab then.
+    beside: Option<String>,
+    /// It came or went with its tab, so it is simply there or not.
+    settled: bool,
     /// The middle of the link it grew out of, when that is known.
     from: Option<(f32, f32)>,
     /// Folding back before Chromium closes the page, so it still shows.
@@ -267,13 +276,14 @@ impl BrowserWindow {
             slide_pointer: None,
             focused_slot: None,
             peek_holder,
+            page_fit: CardFit::default(),
             peek_page,
             popup_holder,
             popup_page,
             webkit_hosts,
             webkit_pages,
             popup_attached: false,
-            peek_attached: false,
+            peek_attached: None,
             peek: PeekCard::default(),
             host,
             address,
@@ -368,7 +378,7 @@ impl BrowserWindow {
             }
             // Chromium closes a preview before its page hears the key, with
             // nothing left to fold: close it here. Otherwise it isn't ours.
-            let previewing = self.peek.open && self.on_page(window, cx);
+            let previewing = self.peek.tab.is_some() && self.on_page(window, cx);
             if previewing && !self.peek.folding {
                 self.close_peek(cx);
             }
@@ -388,6 +398,10 @@ impl BrowserWindow {
         let model = self.model.read(cx);
         let Some(snapshot) = model.snapshot() else { return false };
         if self.onboarding.is_some() || self.failure.is_some() || snapshot.kind == Some(merlin_protocol::WindowKind::Popup) {
+            return false;
+        }
+        // Passthrough is for the sites that want every key.
+        if key == Shortcut::ToggleTabs && snapshot.modal.mode == "Passthrough" && self.on_page(window, cx) {
             return false;
         }
         let state = model.state();
@@ -670,22 +684,41 @@ impl BrowserWindow {
         self.slots.iter().position(|slot| active.is_some() && slot.tab.as_ref() == active).unwrap_or(self.main_slot)
     }
 
-    /// Puts the peeked page in its card, once the card is in the window,
-    /// and takes it out when the peek closes.
-    fn sync_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let peeking = self.model.read(cx).snapshot().is_some_and(|s| s.peek.is_some());
-        self.note_hint(cx);
-        if peeking != self.peek.open {
-            let from = if peeking { self.peeked_link() } else { self.peek.from };
-            self.peek = PeekCard { open: peeking, from, kept: !peeking && self.peek.kept, ..PeekCard::default() };
+    /// Follows the active tab's peek: opened or closed in the tab, or come
+    /// and gone with it.
+    fn follow_peek(&mut self, cx: &gpui::App) {
+        let model = self.model.read(cx);
+        let Some(snapshot) = model.snapshot() else { return };
+        let tab = snapshot.peek.as_ref().map(|peek| peek.tab);
+        let beside = snapshot.active_tab_id.clone();
+        if tab == self.peek.tab {
+            self.peek.beside = beside;
+            return;
         }
-        if peeking == self.peek_attached {
+        let kept = tab.is_none() && self.peek.kept;
+        // Kept as a tab, the page is in front too, but its card fades.
+        let settled = beside != self.peek.beside && !kept;
+        let from = match tab {
+            Some(_) if settled => None,
+            Some(_) => self.peeked_link(),
+            None => self.peek.from,
+        };
+        self.peek = PeekCard { tab, beside, settled, from, kept, ..PeekCard::default() };
+    }
+
+    /// Puts the active tab's peeked page in its card, once the card is in
+    /// the window, and takes it out when there is none.
+    fn sync_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_hint(cx);
+        self.follow_peek(cx);
+        let tab = self.peek.tab;
+        if tab == self.peek_attached {
             return;
         }
         let Some(engine) = merlin_abi::engine() else { return };
-        if !peeking {
+        if tab.is_none() {
             engine.detach_page(&self.window_id, "peek", self.peek_holder.raw());
-            self.peek_attached = false;
+            self.peek_attached = None;
             if self.peek_page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window)) {
                 self.focus_page(window, cx);
             }
@@ -694,7 +727,7 @@ impl BrowserWindow {
                 return;
             }
             self.peek_holder.fit();
-            self.peek_attached = true;
+            self.peek_attached = tab;
             // The keyboard goes to it, as to any page that opens, unless
             // something is being typed: GPUI's focus first, then Chromium's,
             // which attaching it again gives once GPUI's has settled.
@@ -702,7 +735,7 @@ impl BrowserWindow {
                 window.focus(&page.focus_handle(cx), cx);
                 cx.on_next_frame(window, |_, window, cx| {
                     cx.on_next_frame(window, |this, _, _| {
-                        if let Some(engine) = merlin_abi::engine().filter(|_| this.peek_attached) {
+                        if let Some(engine) = merlin_abi::engine().filter(|_| this.peek_attached.is_some()) {
                             engine.attach_page(&this.window_id, "peek", this.peek_holder.raw());
                         }
                     });
@@ -777,14 +810,16 @@ impl BrowserWindow {
 
     /// Peek (`page/PeekOverlay.tsx`): a link (the `gf` hint, `:peek`) in a
     /// card floating over the dimmed page, read without leaving the tab.
-    /// The close button or a press outside dismiss it; Open in Tab keeps
-    /// the page as a tab beside the current one. Chromium closes it when
-    /// the tab changes, and takes Escape and ⌘↩ in the page itself.
+    /// The close button or a press on the page around it dismiss it; Open
+    /// in Tab keeps the page as a tab beside the current one. It belongs to
+    /// its tab: another tab in front hides it until that one is back.
+    /// Chromium takes Escape and ⌘↩ in the page itself.
     fn peek_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = theme(cx);
         let peek = self.model.read(cx).snapshot().and_then(|s| s.peek.clone());
+        self.follow_peek(cx);
         // The page goes into the card once the card is drawn.
-        if peek.is_some() != self.peek_attached {
+        if self.peek.tab != self.peek_attached {
             cx.on_next_frame(window, |this, window, cx| this.sync_peek(window, cx));
         }
         let open = peek.is_some() && !self.peek.folding;
@@ -810,7 +845,8 @@ impl BrowserWindow {
                 cx.notify();
             });
         }
-        let progress = grown.map(|(_, progress)| progress).or(risen)?;
+        let progress = if self.peek.settled { open.then_some(1.0) } else { grown.map(|(_, progress)| progress).or(risen) };
+        let progress = progress?;
         let shown = merlin_ui::motion::use_latest("peek-shown", peek.clone(), window, cx)?;
         let host = merlin_state::format::display_host(&shown.url);
         let title = if !shown.title.is_empty() {
@@ -882,9 +918,12 @@ impl BrowserWindow {
             )
             .child(IconButton::new("peek-close", "Close Peek", "xmark").on_click(close));
         let page = self.peek_page.clone().map(|page| page.into_any_element());
-        let bounds = window.viewport_size();
-        let (width, height) = (f64::from(f32::from(bounds.width)), f64::from(f32::from(bounds.height)));
-        let (wide, tall) = (width * PEEK_SHARE.0, height * PEEK_SHARE.1);
+        // Over the page alone: the other tabs are a click away meanwhile.
+        let area = self.model.read(cx).state().anchors.get(&AnchorName::Page).copied().unwrap_or_else(|| {
+            let bounds = window.viewport_size();
+            Rect { x: 0.0, y: 0.0, width: f32::from(bounds.width).into(), height: f32::from(bounds.height).into() }
+        });
+        let (wide, tall) = (area.width * PEEK_SHARE.0, area.height * PEEK_SHARE.1);
         let page_height = tall as f32 - geometry::PEEK_HEADER - Space::Sm.value();
         let card = Panel::new()
             .fill(Role::SurfaceDialog)
@@ -906,7 +945,8 @@ impl BrowserWindow {
                     // As tall as it will be: the card opens over it.
                     .child(div().w_full().h(pt(page_height)).flex().flex_col().children(page)),
             );
-        let rest = Rect { x: (width - wide) / 2.0, y: (height - tall) / 2.0, width: wide, height: tall };
+        let rest =
+            Rect { x: area.x + (area.width - wide) / 2.0, y: area.y + (area.height - tall) / 2.0, width: wide, height: tall };
         let placed = match self.peek.from.filter(|_| grown.is_some()) {
             Some((x, y)) => {
                 let (w, h) = geometry::PEEK_LINK;
@@ -926,7 +966,12 @@ impl BrowserWindow {
                 div()
                     .id("peek-scrim")
                     .absolute()
-                    .inset_0()
+                    .left(pt(area.x as f32))
+                    .top(pt(area.y as f32))
+                    .w(pt(area.width as f32))
+                    .h(pt(area.height as f32))
+                    .rounded_t(pt(self.page_fit.top))
+                    .rounded_b(pt(self.page_fit.bottom))
                     .fill(Role::Scrim, &theme)
                     .opacity(progress as f32)
                     .on_click(scrim_close),
@@ -1114,19 +1159,20 @@ impl BrowserWindow {
         self.editing = false;
         self.model.update(cx, |model, cx| {
             if selected >= 0 {
-                model.open_suggestion(selected as usize, new_tab, cx);
+                model.open_suggestion(selected as usize, new_tab, new_tab, cx);
             } else {
-                model.submit_address(text + &completion, new_tab, cx);
+                model.submit_address(text + &completion, new_tab, new_tab, cx);
             }
         });
         self.focus_page(window, cx);
     }
 
-    /// A suggestion was pressed: it opens, and the keyboard goes back to the page.
-    fn open_suggestion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// A suggestion was pressed: it opens, and the keyboard goes back to
+    /// the page. `again`: once more, though it is open in a tab.
+    fn open_suggestion(&mut self, index: usize, again: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.blur_task = None;
         self.editing = false;
-        self.model.update(cx, |model, cx| model.open_suggestion(index, false, cx));
+        self.model.update(cx, |model, cx| model.open_suggestion(index, again, again, cx));
         self.focus_page(window, cx);
         cx.notify();
     }
@@ -1316,7 +1362,14 @@ impl Render for BrowserWindow {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.render_content(window, cx))) {
                 Ok(content) => {
                     self.report_ready(window, cx);
-                    return merlin_ui::dismiss::window_root(content, window, cx).into_any_element();
+                    // A row says what Command would do while it is held.
+                    let command = cx.listener(|this, _: &gpui::ModifiersChangedEvent, _, cx| {
+                        if merlin_state::omnibox::offers_open_tab(this.model.read(cx).state().omnibox.as_ref()) {
+                            cx.notify();
+                        }
+                    });
+                    let root = merlin_ui::dismiss::window_root(content, window, cx);
+                    return div().size_full().on_modifiers_changed(command).child(root).into_any_element();
                 }
                 Err(payload) => {
                     let message = merlin_macos::input::panic_message(payload.as_ref());
@@ -1416,8 +1469,11 @@ impl BrowserWindow {
             window.request_animation_frame();
         }
         let state = self.model.read(cx);
-        // What the page uncovers under a still pointer doesn't light up on the way.
-        let hushed = if tabs.gliding() {
+        // The sidebar folds to its icons, or leaves the window.
+        let folds = !fullscreen && crate::rail::folds(self.model.read(cx), cx);
+        // What the page uncovers under a still pointer doesn't light up on the
+        // way. A folding sidebar's rows stay where they are.
+        let hushed = if tabs.gliding() && !folds {
             let at = window.mouse_position();
             *self.slide_pointer.get_or_insert(at) == at
         } else {
@@ -1425,6 +1481,7 @@ impl BrowserWindow {
             false
         };
         let docked = tabs.docked as f32;
+        let tabs_seen = tabs.shown() || folds;
         // Settings › Appearance › Page frame: the room around the page card.
         // At 0 the page goes edge to edge with square corners.
         let (min, max, _) = merlin_state::prefs::PAGE_FRAME;
@@ -1479,12 +1536,18 @@ impl BrowserWindow {
         // `down` from the window's corner, and the tabs have taken `clip`
         // off its near side.
         let depth = if top { geometry::STRIP } else { sidebar_width };
-        let place = edge_tabs::place(f64::from(depth), f64::from(hidden_frame), tabs.docked, tabs.out, tabs.edge);
+        let place = if folds {
+            edge_tabs::fold(f64::from(depth), f64::from(geometry::RAIL), tabs.docked, tabs.out)
+        } else {
+            edge_tabs::place(f64::from(depth), f64::from(hidden_frame), tabs.docked, tabs.out, tabs.edge)
+        };
         let place = if top { place.whole() } else { place };
         // Lying still, they show only as far as the page has uncovered them:
         // nothing of them is left in the frame around it once it is back.
-        let sliding = !tabs.edge && tabs.gliding();
+        // A sidebar that folds is as wide as what shows of it instead.
+        let sliding = !folds && !tabs.edge && tabs.gliding();
         let uncovered = if sliding { sidebar_width * docked } else { sidebar_width };
+        let rail = if folds { Rail { fold: 1.0 - docked, names: docked.max(tabs.out as f32) } } else { Rail::WHOLE };
         let (tabs_shift, clip) = (place.tabs as f32, place.taken() as f32);
         let (across, down) = if fullscreen {
             (0.0, 0.0)
@@ -1497,7 +1560,7 @@ impl BrowserWindow {
         if let Some(watch) = &self.watch {
             let center = if top { geometry::STRIP / 2.0 + tabs_shift } else { toolbar_top + toolbar_height / 2.0 };
             watch.set_buttons(WindowButtons {
-                shown: fullscreen || full || tabs.shown(),
+                shown: fullscreen || full || tabs_seen,
                 center: (!fullscreen).then_some(f64::from(center)),
                 shift: if top { 0.0 } else { f64::from(tabs_shift) },
                 covered: match (top, sliding) {
@@ -1552,7 +1615,10 @@ impl BrowserWindow {
         // in the toolbar until the sidebar has docked, and in a sidebar
         // that is only out for a moment. It's typed into in the toolbar.
         let trailing = if top || address_in_toolbar { 1.0 } else { 1.0 - docked };
-        let elsewhere = if navigation_only { trailing > 0.0 } else { !top && !address_in_toolbar && tabs.shown() };
+        // Folded, the sidebar keeps its icons where they are, with no room
+        // for the address over them.
+        let beside = if folds { tabs.docked > 0.0 } else { tabs.shown() };
+        let elsewhere = if navigation_only { trailing > 0.0 } else { !top && !address_in_toolbar && beside };
         let copy = elsewhere.then(|| {
             let look = if navigation_only { theme.with_roles(&chrome.roles) } else { theme.clone() };
             crate::address_field::AddressField {
@@ -1591,6 +1657,7 @@ impl BrowserWindow {
         let bar_height = if bar_shown { (toolbar_room - clip_down).max(0.0) } else { 0.0 };
         // Under less of the toolbar than the corner is deep, the page is round there too.
         let fit = CardFit { clip: clip_across, top: if bar_height < corner { corner } else { 0.0 }, bottom: corner };
+        self.page_fit = fit;
         let pages = self.pages(fit, window, cx);
         let model = self.model.clone();
         let find = self.find.render(&model, window, cx);
@@ -1600,7 +1667,7 @@ impl BrowserWindow {
             let me = cx.entity().downgrade();
             std::rc::Rc::new(move |_, cx| {
                 let _ = me.update(cx, |this, cx| {
-                    this.start.search.submit(&this.model, false, cx);
+                    this.start.search.submit(&this.model, false, false, cx);
                 });
             })
         };
@@ -1731,28 +1798,35 @@ impl BrowserWindow {
         let out = tabs.out > 0.0;
         let hover = move |over: &bool, _: &mut Window, cx: &mut App| {
             watch.update(cx, |model, cx| match *over {
+                // Folded, its names come out once the pointer stays.
+                true if folds => model.peek_soon(cx),
                 true if out => model.peek(cx),
                 true => {}
                 false => model.unpeek(cx),
             });
         };
         let hush = || hushed.then(|| div().absolute().inset_0().block_mouse_except_scroll());
-        let sidebar = (!top && tabs.shown()).then(|| {
+        let sidebar = (!top && tabs_seen).then(|| {
             // Its way to stay fades once it is staying.
             let keep = if tabs.out > 0.0 { 1.0 - docked } else { 0.0 };
+            let shows = if folds { place.shows as f32 } else { sidebar_width };
+            // Its edge is for dragging once it is as wide as it goes.
+            let resizable = shows >= sidebar_width;
             let sidebar = div()
                 .id("sidebar")
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left(pt(tabs_shift))
-                .w(pt(sidebar_width))
+                .w(pt(shows))
+                .when(folds && !resizable, |sidebar| sidebar.overflow_hidden())
                 .opacity(tabs_fade)
                 .on_hover(hover.clone())
                 .child(
                     sidebar_column(
                         &self.model,
-                        sidebar_width,
+                        (shows, sidebar_width),
+                        rail,
                         SidebarTop { height: sidebar_header, offset: toolbar_top },
                         sidebar_address,
                         keep,
@@ -1760,13 +1834,10 @@ impl BrowserWindow {
                         window,
                         cx,
                     )
-                    .child(crate::resize_edge::resize_edge(
-                        &self.model,
-                        sidebar_header,
-                        sidebar_width,
-                        window,
-                        cx,
-                    )),
+                    .children(
+                        resizable
+                            .then(|| crate::resize_edge::resize_edge(&self.model, sidebar_header, sidebar_width, window, cx)),
+                    ),
                 )
                 .children(hush());
             // The clip is there at rest too, so the sidebar keeps its state.
@@ -1810,8 +1881,8 @@ impl BrowserWindow {
             });
         // The hidden tabs come in from the edge the pointer reaches.
         // Reached before the page has covered them, it has them out after that.
-        let edge = peekable.then(|| tabs_edge(&self.model, top, peeking, cx));
-        let shell = !fullscreen && (framed || tabs.shown());
+        let edge = peekable.then(|| tabs_edge(&self.model, top, peeking || folds, cx));
+        let shell = !fullscreen && (framed || tabs_seen);
         let backdrop = shell.then(|| {
             crate::shell_tint::shell_backdrop(
                 &chrome,
@@ -1852,6 +1923,7 @@ impl BrowserWindow {
             .child(shell_layer)
             .child(self.library.render(&self.model.clone(), window, cx))
             .child(self.settings.render(&self.model.clone(), window, cx))
+            .children(crate::arc_spaces::arc_sheet(&self.model.clone(), window, cx))
             .children(crate::hover_card::hover_card_overlay(&self.model, window, cx))
             .children(crate::drop_overlay::drop_overlay(&self.model, window, cx))
             .child(crate::favourites::folder_popover(&self.model, window, cx))
@@ -1862,7 +1934,7 @@ impl BrowserWindow {
             .child(crate::suggestions::suggestions(
                 &self.model,
                 navigation_only,
-                cx.listener(|this, index: &usize, window, cx| this.open_suggestion(*index, window, cx)),
+                cx.listener(|this, (index, again): &(usize, bool), window, cx| this.open_suggestion(*index, *again, window, cx)),
                 window,
                 cx,
             ))
@@ -1871,6 +1943,7 @@ impl BrowserWindow {
             .children(self.palette.render(&self.model.clone(), window, cx))
             .children(self.new_tab.render(&self.model.clone(), window, cx))
             .children(crate::copied::copied_message(&self.model, window, cx))
+            .children(crate::note::note(&self.model, window, cx))
             .children(switcher.map(|cards| layer(Level::Activity, cards)))
             .children(self.prompt.render(&self.model.clone(), window, cx))
             .children(crate::downloads::download_flights(&self.model, window, cx));
@@ -1888,11 +1961,13 @@ struct SidebarTop {
 /// The sidebar's column: its header, the address, the favourites, the
 /// space's tabs and whatever the header has no room for
 /// (`tabs/Sidebar.tsx`). Out of the window's edge for a moment it is the
-/// same column, with a button to keep it open as strong as `keep`.
+/// same column, with a button to keep it open as strong as `keep`. Folded
+/// (`rail`), it is laid out `width.0` wide now, and `width.1` once whole.
 #[allow(clippy::too_many_arguments, reason = "the sidebar's facts, each read once")]
 fn sidebar_column(
     model: &Entity<WindowModel>,
-    width: f32,
+    (width, whole): (f32, f32),
+    rail: Rail,
     top: SidebarTop,
     address: Option<AnyElement>,
     keep: f32,
@@ -1903,7 +1978,9 @@ fn sidebar_column(
     let has_spaces = model.read(cx).state().active_space.is_some();
     let private = model.read(cx).snapshot().is_some_and(|s| s.private);
     let footer_extensions = address.is_some();
+    let folding = rail.fold > 0.0;
     let inner = width - 2.0 * geometry::SIDEBAR_INSET;
+    let whole_inner = whole - 2.0 * geometry::SIDEBAR_INSET;
     let list_padding = geometry::SIDEBAR_LIST_INSET - geometry::SIDEBAR_INSET;
     let new_tab = model.clone();
     let under_tabs = move |event: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -1918,14 +1995,18 @@ fn sidebar_column(
     let leading = geometry::SIDEBAR_COLLAPSED_INSET - geometry::SIDEBAR_INSET;
     // Buttons end where the tiles and tab rows below them do.
     let button = geometry::CONTROL + Space::Hair.value();
-    let room = inner - leading - list_padding;
+    let room = whole_inner - leading - list_padding;
     // Pulled past its narrowest, a sidebar keeps the buttons it settles with.
-    let stretch = (merlin_state::prefs::SIDEBAR_WIDTH.0 as f32 - 2.0 * geometry::SIDEBAR_INSET - inner).max(0.0);
+    let stretch = (merlin_state::prefs::SIDEBAR_WIDTH.0 as f32 - 2.0 * geometry::SIDEBAR_INSET - whole_inner).max(0.0);
     // An address here keeps Extensions, and so More with it, in the bottom row.
     let fit = merlin_ui::sidebar::header_controls(room + stretch).min(if has_spaces && !footer_extensions { 2 } else { 1 });
-    let room = room - fit as f32 * button;
+    // Folded, the way to keep it open takes their place, and they go to its foot.
+    let keeping = folding && keep > 0.0;
+    let room = room - if keeping { button } else { fit as f32 * button };
     let header = div()
         .flex_none()
+        .w(pt(whole_inner))
+        .opacity(rail.names)
         .h(pt(height))
         .mb(pt(Space::Sm.value()))
         .pt(pt(offset))
@@ -1935,16 +2016,22 @@ fn sidebar_column(
         .flex_row()
         .items_center()
         .gap_t(Space::Hair)
-        .children(crate::spaces::space_header(model, room, window, cx))
-        .child(div().flex_1().min_w_0())
-        .when(fit > 0, |row| row.child(crate::footer::downloads_button(model, window, cx)))
-        .when(fit > 1, |row| row.child(crate::spaces::more_button(model)));
+        .when(rail.named(), |row| {
+            row.children(crate::spaces::space_header(model, room, window, cx))
+                .child(div().flex_1().min_w_0())
+                .when(keeping, |row| row.child(crate::footer::keep_open(model, false, keep, window, cx)))
+                .when(fit > 0 && !folding, |row| row.child(crate::footer::downloads_button(model, window, cx)))
+                .when(fit > 1 && !folding, |row| row.child(crate::spaces::more_button(model)))
+        });
     let column = div().relative().flex_none().w(pt(width)).h_full().child(header);
     // Keep at least one full tab and New Tab visible in short windows.
     let collection_scroll =
         window.use_keyed_state("sidebar-collection-scroll", cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
-    let grid = crate::favourites::favourite_grid(model, inner - 2.0 * list_padding, &collection_scroll, window, cx);
-    let bookmarks = crate::sidebar_bookmarks::sidebar_bookmarks(model, window, cx);
+    let grid = {
+        let wide = (inner - 2.0 * list_padding, whole_inner - 2.0 * list_padding);
+        crate::favourites::favourite_grid(model, wide, rail, &collection_scroll, window, cx)
+    };
+    let bookmarks = crate::sidebar_bookmarks::sidebar_bookmarks(model, rail, window, cx);
     let collections = (grid.is_some() || bookmarks.is_some()).then(|| {
         div().id("sidebar-collections").min_h_0().overflow_y_scroll().track_scroll(&collection_scroll).child(
             div()
@@ -1964,18 +2051,38 @@ fn sidebar_column(
         )
     });
     let min_tabs = geometry::TAB_ROW * 2.0 + geometry::TAB_ROW_GAP;
-    let player = crate::media_player::media_player(model, window, cx);
-    let footer = crate::footer::sidebar_footer(model, fit, footer_extensions, keep, inner, window, cx);
+    // Its foot changes over half way: each end has its own.
+    let half = rail.fold > 0.5;
+    let foot = half.then(|| {
+        let foot = crate::rail::rail_foot(model, rail, window, cx);
+        div().flex_none().pad_bottom(Space::Sm).opacity(rail.fold * 2.0 - 1.0).child(foot)
+    });
+    let player = if half { None } else { crate::media_player::media_player(model, window, cx) };
+    let footer = if half {
+        None
+    } else {
+        let keep = if folding { 0.0 } else { keep };
+        crate::footer::sidebar_footer(model, fit, footer_extensions, keep, whole_inner, window, cx)
+    };
     // Whichever comes last keeps one gap from the window's edge.
-    let bare = player.is_none() && footer.is_none();
+    let bare = player.is_none() && footer.is_none() && foot.is_none();
+    let ends = 1.0 - (rail.fold * 2.0).min(1.0);
     column
         .when(bare, |column| column.pad_bottom(Space::Sm))
         .px(pt(geometry::SIDEBAR_INSET))
         .flex()
         .flex_col()
         .gap_t(Space::Hair)
-        .children(address.map(|address| div().flex_none().pad_bottom(Space::Sm).flex().child(address)))
-        .children(private.then(|| {
+        .children(address.map(|address| {
+            let field = div().flex_none().w(pt(whole_inner)).pad_bottom(Space::Sm).flex().child(address);
+            if !folding {
+                return field;
+            }
+            // It folds up out of the icons' way, and shows in the toolbar.
+            let tall = (geometry::ADDRESS + Space::Sm.value()) * (1.0 - rail.fold);
+            div().flex_none().h(pt(tall)).overflow_hidden().opacity(ends).child(field)
+        }))
+        .children((private && !half).then(|| {
             let theme = theme(cx);
             div()
                 .pad_bottom(Space::Sm)
@@ -2004,13 +2111,15 @@ fn sidebar_column(
             move |slide, window, cx| {
                 // Keep the header stationary while tabs slide between Spaces.
                 let column = div().relative().left(pt(slide.x)).opacity(slide.opacity).size_full().flex().flex_col();
-                crate::sidebar::tab_column(column, &list_model, tint, list_padding, under_tabs, window, cx).into_any_element()
+                crate::sidebar::tab_column(column, &list_model, tint, list_padding, rail, under_tabs, window, cx)
+                    .into_any_element()
             },
             window,
             cx,
         )))
-        .children(player.map(|player| div().flex_none().pad_bottom(Space::Sm).child(player)))
-        .children(footer.map(|footer| div().flex_none().pad_bottom(Space::Sm).child(footer)))
+        .children(player.map(|player| div().flex_none().pad_bottom(Space::Sm).opacity(ends).child(player)))
+        .children(footer.map(|footer| div().flex_none().w(pt(whole_inner)).pad_bottom(Space::Sm).opacity(ends).child(footer)))
+        .children(foot)
 }
 
 /// Where the hidden tabs come in, as in Dia and Arc: a thin strip at the

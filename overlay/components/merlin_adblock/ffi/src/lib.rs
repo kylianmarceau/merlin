@@ -17,6 +17,7 @@ mod ffi {
     #[derive(Debug)]
     enum DecisionKind {
         Allow,
+        Exempt,
         Block,
         Replace,
         Rewrite,
@@ -48,10 +49,21 @@ mod ffi {
         // No list text: startup only needs the serialized engine and resources.
         fn packaged_generation() -> &'static [u8];
         fn load_generation(identity: &[u8], resources: &str, bytes: &[u8]) -> Box<Generation>;
+        // A person's own rules: why one can't be used (empty when it can),
+        // and the lines of a list that can.
+        fn rule_problem(rule: &str) -> String;
+        fn usable_rules(text: &str, resources: &str) -> String;
         fn valid(self: &Generation) -> bool;
         fn error(self: &Generation) -> &str;
         fn serialize(self: &Generation) -> Vec<u8>;
         fn check(self: &Generation, url: &str, source: &str, method: &str, kind: u8) -> Decision;
+        fn check_own(
+            self: &Generation,
+            url: &str,
+            source: &str,
+            method: &str,
+            kind: u8,
+        ) -> Decision;
         fn cosmetics(self: &Generation, url: &str) -> CosmeticData;
         fn generic_selectors(
             self: &Generation,
@@ -107,6 +119,14 @@ fn packaged_generation() -> &'static [u8] {
     core::packaged_generation()
 }
 
+fn rule_problem(rule: &str) -> String {
+    core::rule_problem(rule).unwrap_or_default()
+}
+
+fn usable_rules(text: &str, resources: &str) -> String {
+    core::usable_rules(text, resources)
+}
+
 fn load_generation(identity_bytes: &[u8], resources: &str, bytes: &[u8]) -> Box<Generation> {
     wrap(
         identity(identity_bytes)
@@ -139,11 +159,20 @@ impl Generation {
             .unwrap_or_default()
     }
     fn check(&self, url: &str, source: &str, method: &str, kind: u8) -> ffi::Decision {
+        self.decide(|g| g.check(url, source, method, kind.try_into()?))
+    }
+    fn check_own(&self, url: &str, source: &str, method: &str, kind: u8) -> ffi::Decision {
+        self.decide(|g| g.check_own(url, source, method, kind.try_into()?))
+    }
+    fn decide(
+        &self,
+        check: impl FnOnce(&core::Generation) -> Result<core::Decision, String>,
+    ) -> ffi::Decision {
         let result = self
             .inner
             .as_ref()
             .ok_or_else(|| "no engine".to_string())
-            .and_then(|g| g.check(url, source, method, kind.try_into()?));
+            .and_then(check);
         let mut decision = ffi::Decision {
             kind: ffi::DecisionKind::Allow,
             mime: String::new(),
@@ -152,6 +181,7 @@ impl Generation {
         };
         match result {
             Ok(core::Decision::Allow) => {}
+            Ok(core::Decision::Exempt) => decision.kind = ffi::DecisionKind::Exempt,
             Ok(core::Decision::Block) => decision.kind = ffi::DecisionKind::Block,
             Ok(core::Decision::Replace { mime, body }) => {
                 decision.kind = ffi::DecisionKind::Replace;

@@ -989,8 +989,10 @@ impl Element for TextElement {
             let line_height = window.line_height();
             let lines = std::mem::take(&mut prepaint.lines);
             window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                for wash in prepaint.washes.drain(..) {
-                    window.paint_quad(wash);
+                if focus_handle.is_focused(window) {
+                    for wash in prepaint.washes.drain(..) {
+                        window.paint_quad(wash);
+                    }
                 }
                 for (row, (_, line)) in lines.iter().enumerate() {
                     let top = bounds.top() + line_height * row as f32;
@@ -1020,8 +1022,10 @@ impl Element for TextElement {
                 && !input.is_selecting
                 && !input.buffer.text().is_empty()
                 && input.buffer.selection() == (0..input.buffer.text().len());
+            // Text only looks selected where typing would replace it.
+            let held = focus_handle.is_focused(window);
             let mut paint = |window: &mut Window| {
-                if let Some(selection) = prepaint.selection.take() {
+                if let Some(selection) = prepaint.selection.take().filter(|_| held) {
                     window.paint_quad(selection)
                 }
                 let _ = line.paint(

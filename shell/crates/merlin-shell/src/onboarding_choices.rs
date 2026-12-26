@@ -81,7 +81,7 @@ pub async fn apply(model: &Entity<WindowModel>, choices: &Value, cx: &mut AsyncA
             .collect::<Vec<_>>()
     });
     if !pins.is_empty() {
-        crate::onboarding_import::batch(&engine, "tabs", &pins)?;
+        crate::onboarding_import::batch(&engine, crate::onboarding_import::Source::Setup, "tabs", &pins)?;
     }
     Ok(())
 }

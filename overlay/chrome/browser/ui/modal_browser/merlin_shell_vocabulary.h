@@ -99,6 +99,14 @@ inline constexpr char kExtensionsList[] = "extensions.list";
 inline constexpr char kExtensionsSetEnabled[] = "extensions.setEnabled";
 inline constexpr char kExtensionsRun[] = "extensions.run";
 inline constexpr char kExtensionsManage[] = "extensions.manage";
+inline constexpr char kExtensionsIcon[] = "extensions.icon";
+inline constexpr char kExtensionsPin[] = "extensions.pin";
+inline constexpr char kExtensionsMove[] = "extensions.move";
+inline constexpr char kAdblockCheckRule[] = "adblock.checkRule";
+inline constexpr char kAdblockSetRules[] = "adblock.setRules";
+inline constexpr char kAdblockPutBack[] = "adblock.putBack";
+inline constexpr char kAdblockAddList[] = "adblock.addList";
+inline constexpr char kAdblockRemoveList[] = "adblock.removeList";
 inline constexpr char kDownloadsList[] = "downloads.list";
 inline constexpr char kPrivacyClearData[] = "privacy.clearData";
 inline constexpr char kSpacesNewData[] = "spaces.newData";
@@ -172,7 +180,7 @@ inline constexpr std::array<std::string_view, 61> kCalls = {
     kShellReport,
     kShellReloadWindow,
 };
-inline constexpr std::array<std::string_view, 29> kRequests = {
+inline constexpr std::array<std::string_view, 37> kRequests = {
     kSettingsGet,
     kSettingsSet,
     kSettingsChooseDownloadDir,
@@ -196,6 +204,14 @@ inline constexpr std::array<std::string_view, 29> kRequests = {
     kExtensionsSetEnabled,
     kExtensionsRun,
     kExtensionsManage,
+    kExtensionsIcon,
+    kExtensionsPin,
+    kExtensionsMove,
+    kAdblockCheckRule,
+    kAdblockSetRules,
+    kAdblockPutBack,
+    kAdblockAddList,
+    kAdblockRemoveList,
     kDownloadsList,
     kPrivacyClearData,
     kSpacesNewData,

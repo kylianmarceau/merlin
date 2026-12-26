@@ -7,9 +7,7 @@ use merlin_protocol::validate::Answer;
 use merlin_protocol::vocabulary::{BooleanOption, PreferenceKey};
 use merlin_state::app_icons::VARIANTS;
 use merlin_state::bookmarks::{ExportOutcome, export_status};
-use merlin_state::prefs::{
-    Choice, CtrlTabMode, ExternalLinks, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours,
-};
+use merlin_state::prefs::{Choice, CtrlTabMode, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours};
 use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::settings::tilde;
 use merlin_theme::Role;
@@ -20,7 +18,7 @@ use merlin_protocol::calls::Call;
 use merlin_protocol::vocabulary::AppearanceMode;
 use merlin_state::prefs::{
     AddressBarPlace, BarSize, BookmarksBarWhen, CommandBarPlace, InterfaceStyle, NewTabDesign, NewTabPosition, PAGE_FRAME,
-    SIDEBAR_WIDTH, ScrollBars, TabGlow, ToolbarColor,
+    SIDEBAR_WIDTH, ScrollBars, SidebarFold, TabGlow, ToolbarColor,
 };
 use merlin_theme::Theme;
 use merlin_theme::tokens::{font, settings_art, settings_geometry};
@@ -217,17 +215,9 @@ pub fn general(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement
             false,
             shell(SimpleKey::group_link_tabs, |p, on| p.group_link_tabs = on),
         ),
-        popup_row(
-            pane,
-            "Links from other apps open in",
-            None,
-            prefs.external_links.as_str(),
-            &options::<ExternalLinks>(&["A new tab", "A compact window"]),
-            false,
-            shell_choice(SimpleKey::external_links, |p, v| p.external_links = v),
-        ),
     ];
     parts.push(pane.group("tabs", Some("Tabs and links"), None, tabs, window, cx));
+    parts.extend(crate::link_rules::groups(pane, &prefs, window, cx));
 
     let (data, model) = (pane.data.clone(), pane.model.clone());
     let engines: Vec<(String, String)> = p.engines.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
@@ -446,6 +436,20 @@ fn import_export(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement {
             }))
             .into_any_element(),
     ];
+    if pane.data.read(cx).arc {
+        let model = pane.model.clone();
+        rows.insert(
+            1,
+            FormRow::new(row_id(crate::arc_spaces::TITLE), crate::arc_spaces::TITLE)
+                .lit(pane.lit(crate::arc_spaces::TITLE))
+                .detail("Each with its name, colour, folders and tabs. You choose which.")
+                .control(
+                    Button::new("settings-arc", "Choose…")
+                        .on_click(move |_, _, cx| model.update(cx, |model, cx| model.find_arc_spaces(cx))),
+                )
+                .into_any_element(),
+        );
+    }
     if let Some(error) = error {
         rows.push(notice("settings-export-error", NoticeTone::Error, error, window, cx).into_any_element());
     }
@@ -639,6 +643,19 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
             move |place, cx| crate::prefs::set(cx, SimpleKey::address_bar, |p| p.address_bar = place),
         )
     };
+    let folding = segmented_row(
+        pane,
+        "Hiding the Sidebar",
+        "Hiding the sidebar",
+        Some(match prefs.sidebar_fold {
+            SidebarFold::Icons => "⌘S folds it to its icons. Point at them and their names come out.".into(),
+            SidebarFold::Hidden => "⌘S hides it. Move the pointer to the window’s left edge and it comes back.".into(),
+        }),
+        false,
+        prefs.sidebar_fold,
+        vec![Segment::new(SidebarFold::Icons, "Keep icons"), Segment::new(SidebarFold::Hidden, "Hide it all")],
+        move |fold, cx| crate::prefs::set(cx, SimpleKey::sidebar_fold, |p| p.sidebar_fold = fold),
+    );
     parts.push(pane.group(
         "toolbar",
         Some("Toolbar"),
@@ -683,6 +700,9 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
             ],
             move |value, cx| set(&data, &model, PreferenceKey::Tabs, serde_json::json!(value), cx),
         ));
+    }
+    if !top {
+        tabs.push(folding);
     }
     tabs.push(segmented_row(
         pane,

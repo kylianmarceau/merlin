@@ -31,6 +31,15 @@ typedef struct MerlinShellAPI {
   // most, when JavaScript fails outside any window's error boundary.
   // `reason` is logged.
   void (*reload)(const char* reason);
+  // Added within ABI 1. Where a link opens, by the person's rules (Settings,
+  // General). `json` is {"url", "inside": clicked on a page in Merlin rather
+  // than sent by another app, "app": that app's bundle ID and "appName", empty
+  // when unknown, "space": the clicking tab's space}. `done` runs once, before
+  // this returns, with {} to carry on as usual, or {"place": "tab",
+  // "compact" or "space", "space" and "data": which space and whose data it
+  // uses, "note": what to send back as the "link.routed" event of the window
+  // it opens in, when a rule chose}. The text is valid only during the call.
+  void (*route_link)(const char* json, void (*done)(const char* json, void* context), void* context);
 } MerlinShellAPI;
 typedef const MerlinShellAPI* (*MerlinShellGetAPIFn)(uint32_t abi_version);
 const MerlinShellAPI* MerlinShellGetAPI(uint32_t abi_version);

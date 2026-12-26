@@ -9,6 +9,7 @@
 // Works only on builds without the hardened runtime, which Merlin's ad-hoc
 // signed releases are.
 
+#include <dlfcn.h>
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <WebKit/WebKit.h>
@@ -182,10 +183,14 @@ static void AnswerVisiblePrompt(void) {
 //                  "cmd-" before it for ⌘
 //   shortcut KEYS  (GPUI) one or more strokes through the host NSWindow,
 //                  e.g. "ctrl-down tab shift-tab ctrl-up". "tab-down" and
-//                  "tab-up" leave time to inspect a held Tab.
+//                  "tab-up" leave time to inspect a held Tab, and "hold-"
+//                  before a stroke repeats it as a held key does.
 //   tab-latency TITLE  time from pressing Tab to TITLE being highlighted
 //   t-latency TITLE    time to handle T and to highlight TITLE, with Control down
+//   front on|off   a page with the keyboard hears key equivalents, as only a
+//                  page in the frontmost window does; this one never is
 //   responder      the class with keyboard focus in the host window
+//   shot PATH      a picture of the window, page and all, for looking at
 //   texts          every piece of text drawn, one per line (a tooltip's too)
 //   increment LABEL, decrement LABEL (GPUI) VoiceOver's step on that control
 //   unlabelled     (GPUI) each control VoiceOver would speak without a name,
@@ -435,11 +440,27 @@ static NSEvent* PointerEvent(NSEventType kind, NSWindow* window, NSPoint inWindo
 }
 
 // A key press for the view, as the window server would send it.
-static NSEvent* KeyEvent(NSWindow* window, NSString* characters, unsigned short code, NSEventModifierFlags flags) {
+static NSEvent* KeyEvent(NSWindow* window, NSString* characters, unsigned short code, NSEventModifierFlags flags, BOOL repeat) {
   return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
                          timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
                            context:nil characters:characters charactersIgnoringModifiers:characters
-                         isARepeat:NO keyCode:code];
+                         isARepeat:repeat keyCode:code];
+}
+
+// Chromium's page view declines key equivalents unless its window is key,
+// which would send every shortcut down the path of a window at the back.
+static BOOL PagesInFront = NO;
+static void SetPagesInFront(BOOL front) {
+  static dispatch_once_t once;
+  PagesInFront = front;
+  dispatch_once(&once, ^{
+    Method method = class_getInstanceMethod(NSClassFromString(@"RenderWidgetHostViewCocoa"),
+                                            NSSelectorFromString(@"isKeyTrackingWindowKey"));
+    if (!method) return;
+    BOOL (*original)(id, SEL) = (BOOL (*)(id, SEL))method_getImplementation(method);
+    SEL name = method_getName(method);
+    method_setImplementation(method, imp_implementationWithBlock(^BOOL(id self) { return PagesInFront || original(self, name); }));
+  });
 }
 
 // Unlike "key", exercise the window's real shortcut routing, even while the
@@ -472,13 +493,17 @@ static NSString* SendShortcuts(NSWindow* window, NSArray<NSString*>* strokes) {
       @"right": @[@"\uF703", @124, @(NSEventModifierFlagFunction | NSEventModifierFlagNumericPad)],
     };
     BOOL downOnly = [stroke isEqual:@"tab-down"], upOnly = [stroke isEqual:@"tab-up"];
-    NSArray* key = keys[downOnly || upOnly ? @"tab" : stroke];
+    // "hold-cmd-s": the press, and the five repeats of a key held a moment.
+    BOOL hold = [stroke hasPrefix:@"hold-"];
+    NSArray* key = keys[downOnly || upOnly ? @"tab" : hold ? [stroke substringFromIndex:5] : stroke];
     if (!key) return [@"unknown shortcut " stringByAppendingString:stroke];
     NSEventModifierFlags flags = held | [key[2] unsignedIntegerValue];
     unsigned short code = [key[1] unsignedShortValue];
     if (!upOnly) {
-      NSEvent* event = KeyEvent(window, key[0], code, flags);
-      if (!flags || ![window performKeyEquivalent:event]) [window sendEvent:event];
+      for (int press = 0; press < (hold ? 6 : 1); press++) {
+        NSEvent* event = KeyEvent(window, key[0], code, flags, press > 0);
+        if (!flags || ![window performKeyEquivalent:event]) [window sendEvent:event];
+      }
     }
     if (!downOnly) {
       [window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:flags
@@ -907,13 +932,16 @@ static void WatchPointer(NSString* path) {
       // is handed them, a character at a time, as a keyboard would send them.
       for (NSUInteger i = 0; i < rest.length; i++) {
         NSString* character = [rest substringWithRange:NSMakeRange(i, 1)];
-        [root keyDown:KeyEvent(window, character, 0, 0)];
+        [root keyDown:KeyEvent(window, character, 0, 0, NO)];
       }
     } else if (gpui && [verb isEqualToString:@"shortcut"]) {
       result = SendShortcuts(window, [rest componentsSeparatedByString:@" "]);
     } else if (gpui && ([verb isEqualToString:@"tab-latency"] || [verb isEqualToString:@"t-latency"])) {
       MeasureTabLatency(window, rest, [path stringByAppendingString:@".result"], [verb isEqualToString:@"t-latency"]);
       result = nil;
+    } else if ([verb isEqualToString:@"front"]) {
+      SetPagesInFront([rest isEqualToString:@"on"]);
+      result = @"ok";
     } else if ([verb isEqualToString:@"responder"]) {
       result = NSStringFromClass(window.firstResponder.class) ?: @"none";
     } else if (gpui && [verb isEqualToString:@"key"]) {
@@ -931,12 +959,12 @@ static void WatchPointer(NSString* path) {
       if (!key && command && name.length == 1) {
         // A ⌘ letter is a menu's key equivalent, as AppKit would send it
         // to the main menu before the window.
-        NSEvent* event = KeyEvent(window, name, 0, NSEventModifierFlagCommand);
+        NSEvent* event = KeyEvent(window, name, 0, NSEventModifierFlagCommand, NO);
         if (![NSApp.mainMenu performKeyEquivalent:event] && ![root performKeyEquivalent:event]) [root keyDown:event];
       } else if (!key) {
         result = @"unknown key";
       } else {
-        NSEvent* event = KeyEvent(window, key[0], [key[1] unsignedShortValue], command ? NSEventModifierFlagCommand : 0);
+        NSEvent* event = KeyEvent(window, key[0], [key[1] unsignedShortValue], command ? NSEventModifierFlagCommand : 0, NO);
         // ⌘ keys reach a view as key equivalents first, as AppKit sends them.
         if (!command || ![root performKeyEquivalent:event]) [root keyDown:event];
       }
@@ -1014,6 +1042,15 @@ static void WatchPointer(NSString* path) {
       NSBitmapImageRep* bitmap = [content bitmapImageRepForCachingDisplayInRect:rect];
       [content cacheDisplayInRect:rect toBitmapImageRep:bitmap];
       [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:out atomically:YES];
+    } else if ([verb isEqualToString:@"shot"]) {
+      // shot PATH: the window as the window server draws it, page and all.
+      CGImageRef (*capture)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+      CGImageRef image = capture ? capture(CGRectNull, 1 << 3, (uint32_t)window.windowNumber,
+                                           1 << 0) : NULL;
+      NSData* png = image ? [[[NSBitmapImageRep alloc] initWithCGImage:image] representationUsingType:NSBitmapImageFileTypePNG
+                                                                                           properties:@{}] : nil;
+      if (image) CFRelease(image);
+      result = [png writeToFile:rest atomically:YES] ? @"ok" : @"none";
     } else if ([verb isEqualToString:@"menu"]) {
       result = ShownMenu.count ? [ShownMenu componentsJoinedByString:@"\n"] : @"none";
       ShownMenu = nil;

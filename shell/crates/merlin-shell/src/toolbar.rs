@@ -9,6 +9,7 @@ use gpui::{
 use merlin_state::store::{AnchorName, PopoverName};
 use merlin_theme::chrome::SiteChrome;
 use merlin_theme::motion::{GLYPH_AWAY, GLYPH_TURN, NUDGE_REACH, duration, spring};
+use merlin_theme::tokens::space;
 use merlin_ui::button::{Becoming, IconButton, IconButtonSize};
 use merlin_ui::gesture::drag_region;
 use merlin_ui::glyph::use_swap;
@@ -61,9 +62,9 @@ pub fn toolbar(
     let top = snapshot.as_ref().is_some_and(|s| s.modal.tab_layout == Some(merlin_protocol::TabLayout::Top));
     let size = if layout.compact { IconButtonSize::Compact } else { IconButtonSize::Regular };
     let what = if top { "tabs" } else { "sidebar" };
-    let toggle_tip = shortcut(state, &format!("{} {what}", if hidden { "Show" } else { "Hide" }), &["⌘", "S"], Some("gs"));
-    let extensions_selected =
-        state.state().popover == Some(PopoverName::Extensions) || snapshot.as_ref().is_some_and(|s| s.extension_popup.is_some());
+    let away = if crate::rail::folds(state, cx) { "Fold" } else { "Hide" };
+    let toggle_tip = shortcut(state, &format!("{} {what}", if hidden { "Show" } else { away }), &["⌘", "S"], Some("gs"));
+    let extensions_selected = crate::pinned::list_is_open(state);
 
     let on = |model: &Entity<WindowModel>, act: fn(&mut WindowModel, &mut gpui::Context<WindowModel>)| {
         let model = model.clone();
@@ -93,17 +94,24 @@ pub fn toolbar(
         .children(navigation_buttons(model, size, window, cx));
     if layout.trailing > 0.0 {
         let field = div().flex_1().min_w_0().flex().flex_row().margin_x(Space::Sm).children(address);
-        row = row.child(field.opacity(layout.trailing)).child(
-            div().opacity(layout.trailing).child(
-                IconButton::new("toolbar-extensions", "Extensions", "shippingbox")
-                    .tip(Some(TooltipSpec::new("Extensions")))
-                    .disabled(tab.is_none())
-                    .size(size)
-                    .selected(extensions_selected)
-                    .on_frame(crate::footer::anchor(model, AnchorName::Extensions))
-                    .on_click(on(model, |model, cx| model.toggle_popover(PopoverName::Extensions, cx))),
-            ),
-        );
+        // The toggle, three for the page, Extensions, and the address.
+        let width = model.read(cx).state().anchors.get(&AnchorName::Page).map_or(0.0, |page| page.width as f32);
+        let taken = 5.0 * (size.side() + space::HAIR) + 4.0 * space::SM + crate::pinned::ADDRESS_ROOM;
+        let pins = crate::pinned::pinned_extensions(model, size, width - taken, space::HAIR, window, cx);
+        row = row
+            .child(field.opacity(layout.trailing))
+            .children(pins.map(|pins| div().opacity(layout.trailing).child(pins)))
+            .child(
+                div().opacity(layout.trailing).child(
+                    IconButton::new("toolbar-extensions", "Extensions", "shippingbox")
+                        .tip(Some(TooltipSpec::new("Extensions")))
+                        .disabled(tab.is_none())
+                        .size(size)
+                        .selected(extensions_selected)
+                        .on_frame(crate::footer::anchor(model, AnchorName::Extensions))
+                        .on_click(on(model, |model, cx| model.toggle_popover(PopoverName::Extensions, cx))),
+                ),
+            );
     }
     ThemeScope::new(scoped, row).into_any_element()
 }

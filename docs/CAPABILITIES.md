@@ -38,6 +38,7 @@ Chromium.
 | Installing unpacked and `.crx` extensions; content scripts | Supported | By hand |
 | Chrome Web Store installs | Fallback: may need extra steps | By hand |
 | Toolbar action popups | Supported, shown in place and sized to their content | By hand |
+| Pinning extensions beside the Extensions button, in the order you drag them to | Supported | e2e `test_pinned_extensions`; ordering in unit tests |
 | Side panels (`chrome.sidePanel`) | Unavailable: Merlin has no side panel, and says so | By hand |
 | `chrome.action.openPopup()` | Unavailable | By hand |
 
@@ -80,6 +81,10 @@ the surfaces it can't see.
 | Safe Browsing lookups | Unavailable: they need a Google API key that forks don't have | Not tested |
 | Profiles and sync | No profile UI or sync; a space can keep its own data (cookies, logins, passwords, history, bookmarks, extensions, favourites), as Arc's spaces have profiles | Unit tests (`spaces.test.ts`); end to end, `tests/e2e/test_space_data.py`: separate cookies, restore and deletion |
 | Ad blocking in Chromium tabs | Supported, on by default | e2e `test_adblock`, `test_site_panel`, `test_adblock_states` (off, no lists, a broken list, rules still loading); browser tests, with a development build |
+| Your own blocking rules and lists by address | Supported, in uBlock Origin's format as far as Brave's engine reads it | e2e `test_own_rules`; core and shell unit tests |
+| Hiding parts of a page (`gz`, Hide This), remembered for the site | Supported in Chromium tabs. Not in WebKit tabs | e2e `test_hide_on_page` |
+| Rules for where links from other apps open | Supported: by app or by site, into a tab, a compact window or a space | e2e `test_link_rules`; unit tests (`link_rules.rs`) |
+| Bringing spaces from Arc | Supported from Arc's sidebar file. Folders inside folders join the outer one | e2e `test_arc_spaces` and `tests/import`, both with made-up data |
 | Lean defaults: Gemini, Lens, Help me write, Cast and the built-in AI APIs off, Memory Saver on, no field trials, no prewarmed or preloaded hidden pages | Supported | e2e `test_defaults` |
 | Private windows: no history or workspace, invisible to `merlin` | Supported | e2e `test_private` |
 | Turning command-line access off from Settings › General | Supported: the socket closes at once | e2e `test_shell_api` |

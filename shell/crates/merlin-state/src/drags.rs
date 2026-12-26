@@ -8,7 +8,7 @@
 use merlin_protocol::Call;
 use merlin_protocol::vocabulary::SplitSide as CallSide;
 
-use crate::favourite_grid::{GridShape, before_id_for, grid_height, over_zone, place_at};
+use crate::favourite_grid::{before_id_for, grid_height, over_zone, place_at};
 use crate::store::{AnchorName, BrowserState};
 use crate::tab_drag::{DropOutcome, DropTarget, SplitSide, TabDrag, drop_outcome};
 
@@ -70,7 +70,7 @@ impl BrowserState {
     pub fn pin_drag_over(&mut self, tab_id: &str, x: f64, y: f64) -> (bool, Option<Tick>) {
         let target = self.favourite_zone.clone().and_then(|mut zone| {
             let count = zone.slots.len() + 1;
-            let grid = GridShape::new(count, zone.width, zone.tile_height, zone.gap, zone.adaptive);
+            let grid = zone.shape(count);
             // Once the preview wraps onto a new row, keep that row in
             // reach without taking over the open tabs before a drag enters.
             if self.pin_drop.is_some() {
@@ -205,6 +205,7 @@ mod tests {
             gap: 6.0,
             tile_height: 45.0,
             adaptive: true,
+            rows: false,
             slots: Arc::from(["p1".into(), "p2".into(), "p3".into(), "p4".into()]),
         });
         assert_eq!(s.pin_drag_over("a", 160.0, 73.0), (false, None));
@@ -225,6 +226,7 @@ mod tests {
             gap: 6.0,
             tile_height: 45.0,
             adaptive: true,
+            rows: false,
             slots: Arc::from(["p1".into(), "p3".into()]),
         });
         assert_eq!(s.pin_drag_over("a", 119.0, 22.0), (true, Some(Tick::Level)));
@@ -249,6 +251,7 @@ mod tests {
             gap: 8.0,
             tile_height: 50.0,
             adaptive: false,
+            rows: false,
             slots: Arc::from(["p1".into(), "p2".into()]),
         });
         assert_eq!(s.pin_drag_over("a", 300.0, 300.0), (false, None));

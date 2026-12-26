@@ -16,6 +16,7 @@ use merlin_protocol::{Call, Download, EngineEvent, Snapshot, Tab, TabSplice, Tab
 use crate::favicon::{CachedIcon, IconData};
 use crate::favourite_grid::GridZone;
 use crate::geometry::{Panes, Rect};
+use crate::note::{HideNews, Hiding, Note, NoteAct, routed_text};
 use crate::omnibox::{Omnibox, accept_results};
 use crate::pinned::PinnedHome;
 use crate::prefs::{CommandBarPlace, ShellPrefs};
@@ -36,6 +37,8 @@ pub enum Panel {
     Command,
     NewTab,
     Location,
+    /// The spaces to bring from Arc.
+    ArcSpaces,
 }
 
 /// The shell's own popovers.
@@ -153,6 +156,8 @@ pub struct BrowserState {
     /// A quiet request the person chose to see.
     pub revealed_prompt_id: Option<String>,
     pub status_message: Option<StatusMessage>,
+    pub note: Option<Note>,
+    pub hiding: Hiding,
     pub address_focus: u64,
     pub address_revert: u64,
     pub omnibox: Option<Omnibox>,
@@ -214,6 +219,8 @@ impl Default for BrowserState {
             popover: None,
             revealed_prompt_id: None,
             status_message: None,
+            note: None,
+            hiding: Hiding::default(),
             address_focus: 0,
             address_revert: 0,
             omnibox: None,
@@ -567,6 +574,11 @@ impl BrowserStore {
             let serial = self.next_serial();
             self.state.status_message = Some(StatusMessage { text, is_error, serial });
         }
+        match self.state.hiding.follow(modal.hide.as_ref()) {
+            HideNews::Started => self.state.note = None,
+            HideNews::Hidden { text } => self.show_note("eye.slash", text, Some(("Undo", NoteAct::PutBack))),
+            HideNews::Nothing => {}
+        }
         self.state.engine_snapshot = Some(engine);
         self.state.snapshot = Some(snapshot);
         self.state.tabs_before_space_filter = all_tabs;
@@ -587,6 +599,12 @@ impl BrowserStore {
         let serial = self.next_serial();
         self.state.status_message = Some(StatusMessage { text: text.into(), is_error, serial });
         serial
+    }
+
+    /// Shows a note over the foot of the page.
+    pub fn show_note(&mut self, symbol: &'static str, text: String, act: Option<(&'static str, NoteAct)>) {
+        let serial = self.next_serial();
+        self.state.note = Some(Note { serial, symbol, text, act });
     }
 
     /// Hides the notice `serial`, if it still shows.
@@ -748,6 +766,11 @@ impl BrowserStore {
             }
             EngineEvent::EngineError { message, .. } => {
                 self.show_status_message(message, true);
+            }
+            EngineEvent::LinkRouted { note, .. } => {
+                if let Some(text) = routed_text(&note) {
+                    self.show_note("arrow.triangle.branch", text, Some(("Edit Rule", NoteAct::EditRules)));
+                }
             }
             EngineEvent::TestThrow { r#where, .. } => {
                 if r#where == merlin_protocol::events::ThrowSite::Render {

@@ -78,6 +78,8 @@
 #include "chrome/browser/ui/modal_browser/merlin_shell_vocabulary.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_extension_popup.h"
 #include "chrome/browser/ui/modal_browser/merlin_auto_pip.h"
+#include "chrome/browser/merlin_adblock/own_rules.h"
+#include "chrome/browser/ui/modal_browser/merlin_extension_pins.h"
 #include "chrome/browser/ui/modal_browser/merlin_peek.h"
 #include "chrome/browser/ui/modal_browser/merlin_tab_groups.h"
 #include "chrome/browser/ui/modal_browser/merlin_suggestions.h"
@@ -313,6 +315,10 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
     prefs_.Add(modal_browser::kAutoPipPref,
         base::BindRepeating(&modal_browser::MerlinAutoPip::PreferenceChanged,
                             base::Unretained(&auto_pip)));
+    prefs_.Add(merlin_adblock::kHiddenPref,
+               base::BindRepeating(&WindowState::Changed, base::Unretained(this)));
+    pins_ = std::make_unique<modal_browser::ExtensionPins>(browser_->GetProfile(),
+        base::BindRepeating(&WindowState::ScheduleSnapshot, base::Unretained(this)));
     prefs_.Add("merlin.shell.appearance", base::BindRepeating([](WindowState* window) {
       window->Changed();
       window->SampleEdgeSoon();
@@ -394,12 +400,16 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   // Address-bar suggestions, created on first use.
   std::unique_ptr<modal_browser::MerlinSuggestions> suggestions;
   std::string suggest_query;
+  // The extensions kept in the toolbar.
+  std::unique_ptr<modal_browser::ExtensionPins> pins_;
   void Suggest(const std::string& query, const std::string& text, bool prevent_inline);
   // Opens a suggestion; false when the results changed since `query`.
   // Opens result `index` of `query`, the latest query. With `url`, only if
   // that result is still `url`: Chromium's list updates as results arrive,
   // so an index alone could name another match than the row the shell showed.
-  bool OpenSuggestion(const std::string& query, size_t index, const std::string* url, bool new_tab);
+  // `again` opens a page that is open in a tab once more, beside it.
+  bool OpenSuggestion(const std::string& query, size_t index, const std::string* url, bool new_tab,
+                      bool again = false);
   Dict find = Dict().Set("visible", false).Set("text", "").Set("matches", 0).Set("ordinal", 0).Set("focus", 0);
   std::string find_focused_tab;
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange&,
@@ -1079,6 +1089,10 @@ Dict WindowState::DescribeTab(tabs::TabInterface* tab) {
   entry.Set("title", base::UTF16ToUTF8(contents->GetTitle()));
   entry.Set("url", contents->GetVisibleURL().spec());
   if (modal_browser::IsDeferredTab(contents)) entry.Set("deferredLoad", true);
+  if (modal_browser::TabHasMerlinPeek(tab)) entry.Set("peek", true);
+  if (const auto hidden = merlin_adblock::HiddenOn(browser_->GetProfile()->GetPrefs(),
+          merlin_adblock::HiddenSite(contents->GetLastCommittedURL())); !hidden.empty())
+    entry.Set("hidden", static_cast<int>(hidden.size()));
   if (auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents))
     entry.Set("keepAwake", !unit->IsAutoDiscardable());
   if (auto media = Media(contents); !media.is_none()) entry.Set("media", std::move(media));
@@ -1210,6 +1224,7 @@ Dict WindowState::Snapshot(const std::vector<int>* changed) {
     .Set("onboarding", onboarding)
     .Set("bookmarkRevision", bookmark_revision_)
     .Set("toolbarHidden", toolbar_hidden)
+    .Set("extensions", pins_->State(strip->GetActiveWebContents()))
     .Set("extensionPopup", modal_browser::ShellExtensionPopupState(browser_))
     .Set("tabs", std::move(tabs)).Set("groups", std::move(groups))
     .Set("peek", modal_browser::MerlinPeekState(browser_))
@@ -1258,7 +1273,8 @@ void WindowState::OnSuggestions(const std::vector<modal_browser::MerlinSuggestio
       Dict().Set("type", "omnibox.results").Set("windowId", WindowId(browser_))
           .Set("queryId", suggest_query).Set("items", std::move(items))));
 }
-bool WindowState::OpenSuggestion(const std::string& query, size_t index, const std::string* url, bool new_tab) {
+bool WindowState::OpenSuggestion(const std::string& query, size_t index, const std::string* url, bool new_tab,
+                                 bool again) {
   if (!suggestions || query != suggest_query || index >= suggestions->results().size()) return false;
   auto choice = suggestions->results()[index];
   if (url && choice.destination.spec() != *url) return false;
@@ -1266,9 +1282,9 @@ bool WindowState::OpenSuggestion(const std::string& query, size_t index, const s
   suggestions->Opened(choice.destination);
   suggestions->Stop();
   auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
-  const auto disposition = choice.kind == modal_browser::MerlinSuggestions::Kind::kTab
+  const auto disposition = choice.kind == modal_browser::MerlinSuggestions::Kind::kTab && !again
       ? WindowOpenDisposition::kSwitchToTab
-      : new_tab || !contents ? WindowOpenDisposition::kNewForegroundTab : WindowOpenDisposition::kCurrentTab;
+      : new_tab || again || !contents ? WindowOpenDisposition::kNewForegroundTab : WindowOpenDisposition::kCurrentTab;
   content::OpenURLParams params(choice.destination, content::Referrer(), disposition, choice.transition,
                                 /*is_renderer_initiated=*/false);
   // Opening can switch or close tabs; nothing touches `choice` afterwards.
@@ -1375,8 +1391,11 @@ char* Call(const char* window, const char* method, const char* json) {
   }
   if (name == shell::method::kSetupImportBatch) {
     auto* profile = browser->GetProfile();
-    if (!state->onboarding || profile->IsOffTheRecord()) return Error("Import needs a regular Merlin profile");
     const auto* category = args->FindString("category");
+    // Another browser's spaces can come at any time. The rest is for setup.
+    const bool bringing_spaces = args->FindBool("spaces").value_or(false) && category && *category != "history";
+    if (profile->IsOffTheRecord() || (!state->onboarding && !bringing_spaces))
+      return Error("Import needs a regular Merlin profile");
     const auto* entries = args->FindList("entries");
     if (!category || (*category != "tabs" && *category != "bookmarks" && *category != "history") ||
         !entries || entries->size() > 20) return Error("Invalid import batch");
@@ -1392,10 +1411,12 @@ char* Call(const char* window, const char* method, const char* json) {
         profile->GetPrefs(), "merlin.shell.imported_history");
     history::URLRows visits;
     // Pinning a tab changes indices. Handles stay valid across reordering.
-    std::map<GURL, tabs::TabHandle> open_tabs;
+    // A page may be open in several spaces, once in each.
+    std::map<std::pair<std::string, GURL>, tabs::TabHandle> open_tabs;
     if (*category == "tabs") {
       for (auto* tab : *strip) {
-        open_tabs.try_emplace(tab->GetContents()->GetVisibleURL(), tab->GetHandle());
+        open_tabs.try_emplace({modal_browser::GetTabSpace(tab->GetContents()), tab->GetContents()->GetVisibleURL()},
+                              tab->GetHandle());
       }
     }
     int added = 0;
@@ -1429,7 +1450,16 @@ char* Call(const char* window, const char* method, const char* json) {
         ++added;
       } else if (*category == "tabs") {
         const bool pinned = entry->FindBool("pinned").value_or(false);
-        if (auto found = open_tabs.find(url); found != open_tabs.end()) {
+        // Another browser's space becomes one of Merlin's, and its folders
+        // become closed groups there (onboarding_import.rs).
+        const auto* into = entry->FindString("space");
+        const std::string space = into && modal_browser::IsSpaceId(*into) ? *into : std::string();
+        const std::pair<std::string, GURL> where(space, url);
+        // For no space in particular, open in any of them is open.
+        const auto found = space.empty()
+            ? std::ranges::find_if(open_tabs, [&url](const auto& open) { return open.first.second == url; })
+            : open_tabs.find(where);
+        if (found != open_tabs.end()) {
           if (auto* tab = found->second.Get()) {
             if (pinned && !tab->IsPinned()) {
               const int existing = strip->GetIndexOfTab(tab);
@@ -1439,8 +1469,25 @@ char* Call(const char* window, const char* method, const char* json) {
           }
         }
         if (auto* contents = modal_browser::AddDeferredTab(browser, url, title, pinned)) {
-          if (auto* tab = tabs::TabInterface::MaybeGetFromContents(contents))
-            open_tabs.insert_or_assign(url, tab->GetHandle());
+          if (!space.empty()) modal_browser::SetTabSpace(contents, space);
+          if (auto* tab = tabs::TabInterface::MaybeGetFromContents(contents)) {
+            open_tabs.insert_or_assign(where, tab->GetHandle());
+            const auto* folder = entry->FindString("group");
+            const int at = strip->GetIndexOfTab(tab);
+            if (folder && !folder->empty() && folder->size() <= 200 && !pinned && at != TabStripModel::kNoTab) {
+              std::optional<tab_groups::TabGroupId> group;
+              for (int i = 0; i < strip->count() && !group; ++i) {
+                if (i != at && strip->GetTabGroupForTab(i) && modal_browser::GroupTitle(strip, i) == *folder &&
+                    modal_browser::GetTabSpace(strip->GetWebContentsAt(i)) == space)
+                  group = strip->GetTabGroupForTab(i);
+              }
+              const bool made = !group;
+              if (modal_browser::GroupTab(strip, at, group, *folder).empty() && made) {
+                if (const auto created = strip->GetTabGroupForTab(strip->GetIndexOfTab(tab)))
+                  modal_browser::UpdateGroup(strip, *created, std::nullopt, std::nullopt, /*collapsed=*/true);
+              }
+            }
+          }
           ++added;
         }
       } else if (history_service) {
@@ -1544,7 +1591,8 @@ char* Call(const char* window, const char* method, const char* json) {
     const auto new_tab = args->FindBool("newTab");
     if (!ValidToken(query) || !index || *index < 0 || !url || url->size() > 8192 || !new_tab)
       return Error("Invalid suggestion");
-    return state->OpenSuggestion(*query, static_cast<size_t>(*index), url, *new_tab) ? Ok()
+    return state->OpenSuggestion(*query, static_cast<size_t>(*index), url, *new_tab,
+                                 args->FindBool("again").value_or(false)) ? Ok()
         : Error("The suggestions changed; choose one again");
   }
   if (name == shell::method::kOmniboxEnter) {
@@ -1559,7 +1607,7 @@ char* Call(const char* window, const char* method, const char* json) {
       const auto& results = state->suggestions->results();
       if (const auto* top = state->suggestions->DefaultFor(base::UTF8ToUTF16(*text)); top && !results.empty() &&
           top == &results.front() &&
-          state->OpenSuggestion(*query, 0, /*url=*/nullptr, *new_tab))
+          state->OpenSuggestion(*query, 0, /*url=*/nullptr, *new_tab, args->FindBool("again").value_or(false)))
         return Ok();
     }
     const GURL url = ResolveAddress(browser->GetProfile(), *text);
@@ -2138,6 +2186,8 @@ void* AttachPage(const char* window, const char* tab, void* parent) {
     auto* contents = modal_browser::MerlinPeekContents(state->browser());
     NSView* peek = contents ? contents->GetNativeView().GetNativeNSView() : nil;
     if (!peek || (peek.window && peek.window != container.window)) return nullptr;
+    for (NSView* view in [container.subviews copy])
+      if (view != peek) [view removeFromSuperview];
     if (peek.superview != container) [container addSubview:peek];
     DisableImplicitAnimations(peek);
     peek.frame = container.bounds;
@@ -2178,9 +2228,8 @@ void DetachPage(const char* window, const char* tab, void* parent) {
     return;
   }
   if (tab == kPeekView) {
-    auto* contents = modal_browser::MerlinPeekContents(state->browser());
-    NSView* peek = contents ? contents->GetNativeView().GetNativeNSView() : nil;
-    if (peek.superview == (__bridge NSView*)parent) [peek removeFromSuperview];
+    // The card's page may be a tab's that is no longer in front.
+    for (NSView* view in [((__bridge NSView*)parent).subviews copy]) [view removeFromSuperview];
     return;
   }
   const std::string id(tab);
@@ -2366,6 +2415,10 @@ void ShellPageScrolled(BrowserWindowInterface* browser) {
 void NotifyShellWindow(BrowserWindowInterface* browser) {
   if (!Enabled() || !browser) return;
   if (auto* state = FindWindow(WindowId(browser).c_str())) state->ActiveChanged();
+}
+void NotifyShellTab(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+  if (!Enabled() || !browser) return;
+  if (auto* state = FindWindow(WindowId(browser).c_str())) state->TabChanged(tab);
 }
 void NotifyShellModal(BrowserWindowInterface* browser) {
   if (!Enabled() || !browser) return;
@@ -2604,6 +2657,13 @@ bool SendShellSpaceEvent(BrowserWindowInterface* browser, std::string_view verb,
   GetRegistry().Emit(Dict().Set("type", "space.command").Set("windowId", WindowId(browser))
       .Set("verb", verb).Set("arg", arg).Set("spaceId", space));
   return true;
+}
+void SendShellLinkRouted(BrowserWindowInterface* browser, Dict note) {
+  if (!Enabled() || !browser || !FindWindow(WindowId(browser).c_str())) return;
+  // The window may only just have been made: its interface hears it once drawn.
+  WhenReactWindowDrawn(browser, base::BindOnce([](std::string window, Dict note) {
+    GetRegistry().Emit(Dict().Set("type", "link.routed").Set("windowId", window).Set("note", std::move(note)));
+  }, WindowId(browser), std::move(note)));
 }
 bool OpenShellPanel(BrowserWindowInterface* browser, const char* panel) {
   if (!Enabled() || !browser || !FindWindow(WindowId(browser).c_str())) return false;

@@ -19,6 +19,8 @@ struct DocumentConfig {
   array<string> selectors;
   array<string> procedural;
   array<string> exceptions;
+  // What the person hid on this page themselves. Hidden with `enabled` off too.
+  array<string> hidden;
   string main_script;
   string isolated_script;
 };
@@ -29,6 +31,8 @@ interface AdblockAgent {
   // Only for navigations whose commit follows this message on the same
   // frame's associated channel and navigation task runner.
   QueueForCommit(DocumentConfig configuration);
+  // Replaces what the page showing hides for the person.
+  SetHidden(array<string> selectors);
 };
 
 // Browser derives the source origin and top-level exception from the bound RFH.

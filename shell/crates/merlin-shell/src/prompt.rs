@@ -19,9 +19,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, Task, Window, div, prelude::*};
+use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, SharedString, Task, Window, div, prelude::*};
+use merlin_protocol::types::HiddenBlock;
 use merlin_protocol::vocabulary::Security;
-use merlin_protocol::{Call, Emphasis, Prompt, PromptAnchor, PromptKind};
+use merlin_protocol::{Call, Emphasis, Prompt, PromptAnchor, PromptKind, Request};
 use merlin_state::prompts::{light_dismiss_action, prompt_icon};
 use merlin_state::store::AnchorName;
 use merlin_state::surfaces::{PromptAs, overlays};
@@ -29,7 +30,7 @@ use merlin_theme::Role;
 use merlin_theme::chrome::panel_theme;
 use merlin_theme::motion::{duration, presence};
 use merlin_theme::tokens::{geometry, space};
-use merlin_ui::button::{Button, ButtonVariant};
+use merlin_ui::button::{Button, ButtonSize, ButtonVariant};
 use merlin_ui::controls::Checkbox;
 use merlin_ui::dismiss::CloseReason;
 use merlin_ui::feedback::shake;
@@ -37,7 +38,8 @@ use merlin_ui::field::{Field, FieldEvent, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::overlay::{Dialog, DialogPlace, dialog_theme};
 use merlin_ui::popover::{Frame, Popover};
-use merlin_ui::rows::POPOVER_INSET;
+use merlin_ui::rows::{POPOVER_INSET, PopoverRow, menu_separator};
+use merlin_ui::rule::KeyCap;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
 
 use crate::model::WindowModel;
@@ -45,6 +47,8 @@ use crate::model::WindowModel;
 /// Most a page's typed answer, or a password, may hold.
 const MAX_TEXT: usize = 8192;
 const MAX_SECRET: usize = 4096;
+/// The site panel's answer that starts hiding parts of the page.
+const HIDE: &str = "hide";
 
 /// What the question's buttons share with the view.
 #[derive(Debug, Default)]
@@ -57,6 +61,8 @@ struct Answering {
     suppress: bool,
     /// The button that granted it, and when.
     granted: Option<(String, Instant)>,
+    /// What was hidden and is back on the page, by its selector.
+    back: Vec<String>,
 }
 
 impl Answering {
@@ -154,6 +160,27 @@ fn answer(
         state.error = Some(error.0);
     }
     model.update(cx, |_, cx| cx.notify());
+}
+
+/// Puts back something hidden; its row goes once it is.
+fn put_back(answering: &Rc<RefCell<Answering>>, model: &Entity<WindowModel>, prompt_id: &str, block: HiddenBlock, cx: &mut App) {
+    let request = Request::AdblockPutBack { site: block.site, selector: block.selector.clone() };
+    let answer = model.read(cx).engine().clone().request(&request, cx);
+    let (answering, model, prompt_id) = (answering.clone(), model.clone(), prompt_id.to_owned());
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        let mut state = answering.borrow_mut();
+        if state.id != prompt_id {
+            return;
+        }
+        match answer {
+            Ok(_) => state.back.push(block.selector),
+            Err(error) => state.error = Some(error.0),
+        }
+        drop(state);
+        model.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
 }
 
 impl PromptView {
@@ -330,6 +357,7 @@ impl PromptView {
         prompt
             .actions
             .iter()
+            .filter(|action| action.id != HIDE)
             .map(|action| {
                 let variant = match action.emphasis {
                     Emphasis::Primary => ButtonVariant::Primary,
@@ -350,6 +378,72 @@ impl PromptView {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// What the person hid on this site, each with its way back, and the
+    /// way to hide more.
+    fn hiding(&self, model: &Entity<WindowModel>, prompt: &Prompt, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let hide = prompt.actions.iter().find(|action| action.id == HIDE);
+        let back = self.answering.borrow().back.clone();
+        let hidden: Vec<HiddenBlock> =
+            prompt.hidden.iter().flatten().filter(|block| !back.contains(&block.selector)).cloned().collect();
+        if hide.is_none() && hidden.is_empty() {
+            return None;
+        }
+        let theme = panel_theme(&theme(cx));
+        let rows: Vec<AnyElement> = hidden
+            .into_iter()
+            .enumerate()
+            .map(|(index, block)| {
+                let (answering, model, prompt_id) = (self.answering.clone(), model.clone(), prompt.id.clone());
+                let label = SharedString::from(block.label.clone());
+                div()
+                    .h(pt(geometry::CONTROL_LARGE))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(pt(space::SM))
+                    .child(text(label.clone(), TextVariant::Body, None, &theme).flex_1().min_w_0().truncate())
+                    .child(
+                        Button::new(
+                            gpui::ElementId::Name(format!("prompt-put-back-{index}-{}", block.selector).into()),
+                            "Put Back",
+                        )
+                        .size(ButtonSize::Small)
+                        .on_click(move |_, _, cx| put_back(&answering, &model, &prompt_id, block.clone(), cx)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let list = (!rows.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .child(text("Hidden by you", TextVariant::Label, Some(Role::TextSecondary), &theme).pb(pt(space::HAIR)))
+                .child(div().id("prompt-hidden").max_h(pt(geometry::POPOVER / 2.0)).overflow_y_scroll().children(rows))
+        });
+        let more = hide.map(|action| {
+            let (answering, press, prompt, id) = (self.answering.clone(), model.clone(), prompt.clone(), action.id.clone());
+            let modal = model.read(cx).snapshot().is_none_or(|s| s.modal.modal_browsing != Some(false));
+            let eye = icon("eye.slash", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx);
+            // As wide as the panel, like a menu's items.
+            div().mx(pt(-POPOVER_INSET)).child(
+                PopoverRow::new("prompt-hide", action.label.clone())
+                    .leading(eye)
+                    .when(modal, |row| row.trailing(KeyCap("gz".into())))
+                    .on_click(move |_, _, cx| answer(&answering, &press, &prompt, &id, None, None, cx)),
+            )
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(pt(space::XS))
+                .child(div().mx(pt(-POPOVER_INSET)).child(menu_separator(&theme)))
+                .children(list)
+                .children(more)
+                .into_any_element(),
+        )
     }
 
     fn body<T>(
@@ -471,6 +565,7 @@ impl PromptView {
                 })
         });
         let error = error.map(|e| text(e, TextVariant::Body, Some(Role::TextDanger), &theme));
+        let hiding = self.hiding(model, prompt, window, cx);
         let buttons = compact.then(|| {
             div()
                 .flex()
@@ -492,6 +587,7 @@ impl PromptView {
             .children(fields)
             .children(refused)
             .children(checkbox)
+            .children(hiding)
             .children(error)
             .children(buttons)
             .into_any_element()

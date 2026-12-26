@@ -59,6 +59,11 @@ pub mod font {
 pub mod geometry {
     pub const SIDEBAR: f32 = 252.0;
     pub const SIDEBAR_COLLAPSED_INSET: f32 = 84.0;
+    /// The sidebar folded to a column of icons, with room for the window's
+    /// buttons.
+    pub const RAIL: f32 = 78.0;
+    /// A group's chip there, with its number of tabs in it.
+    pub const RAIL_CHIP: f32 = 20.0;
     pub const TITLEBAR: f32 = 40.0;
     pub const TOOLBAR: f32 = 46.0;
     pub const STRIP: f32 = 42.0;
@@ -115,6 +120,8 @@ pub mod geometry {
     /// The pill that leads back to the selected tab, over the list's edge.
     /// A short message over the page.
     pub const MESSAGE: f32 = 36.0;
+    /// A note over the page, or the bar for hiding parts of it.
+    pub const NOTE: f32 = 40.0;
     /// The address of the link under the pointer: its most, and its height.
     pub const LINK_PILL: f32 = 460.0;
     pub const LINK_PILL_TALL: f32 = 28.0;

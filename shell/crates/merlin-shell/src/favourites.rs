@@ -38,6 +38,10 @@ use merlin_ui::surface::{Elevation, Level, Panel, control_plate, inset_control_p
 
 use crate::hover_card::with_hover_card;
 use crate::model::WindowModel;
+use crate::rail::{Rail, lead_for};
+
+/// How large a folder's four icons are in a row, beside their tile's.
+const FOLDER_IN_ROW: f32 = 0.7;
 
 /// The gap between favourite tiles.
 pub const TILE_GAP: f32 = Space::Xs.value() + Space::Hair.value();
@@ -45,7 +49,9 @@ pub const TILE_GAP: f32 = Space::Xs.value() + Space::Hair.value();
 /// The tiles, or `None` with no pinned tabs.
 pub fn favourite_grid(
     model: &Entity<WindowModel>,
-    width: f32,
+    // How wide it is, and is in the whole sidebar.
+    (width, whole): (f32, f32),
+    rail: Rail,
     scroll: &gpui::ScrollHandle,
     window: &mut Window,
     cx: &mut App,
@@ -86,8 +92,21 @@ pub fn favourite_grid(
         order.insert((*at).min(order.len()), INCOMING.to_owned());
     }
     let count = order.len().max(1);
-    let shape = GridShape::new(count, width.into(), geometry::FAVOURITE.into(), TILE_GAP.into(), prefs.adaptive_favorites);
-    let tile = shape.tile.0 as f32;
+    // As the sidebar folds, the tiles leave the places the whole one gives
+    // them, so none wraps to another line on the way.
+    let folding = rail.fold > 0.0 && rail.fold < 1.0;
+    let (tiles_wide, rows_wide) = if folding { (whole, rail.folded(width, whole)) } else { (width, width) };
+    let tiles = GridShape::new(count, tiles_wide.into(), geometry::FAVOURITE.into(), TILE_GAP.into(), prefs.adaptive_favorites);
+    // Folded to icons they are rows, like the tabs under them. A drag goes
+    // by whichever they are nearer to being.
+    let rows = GridShape::rows(count, rows_wide.into(), geometry::TAB_ROW.into(), geometry::TAB_ROW_GAP.into());
+    let shape = if rail.fold > 0.5 { rows } else { tiles };
+    let slot_place = |index: usize| {
+        let ((ax, ay), (bx, by)) = (tiles.origin(index), rows.origin(index));
+        let mix = |a: f64, b: f64| rail.between(a as f32, b as f32);
+        Slot { x: mix(ax, bx), y: mix(ay, by), width: mix(tiles.tile.0, rows.tile.0), height: mix(tiles.tile.1, rows.tile.1) }
+    };
+    let tile = slot_place(0).width;
     let slots: Arc<[String]> = items
         .iter()
         .map(|item| match item {
@@ -99,8 +118,9 @@ pub fn favourite_grid(
     let active = snapshot.active_tab_id.clone();
     // Width changes take effect in one frame. Keep tile origins in sync
     // with the new widths when the sidebar or the column count changes.
-    let previous = window.use_keyed_state("favourite-grid-shape", cx, |_, _| shape);
-    let resized = previous.update(cx, |last, _| std::mem::replace(last, shape) != shape);
+    let now = (shape, rail.fold);
+    let previous = window.use_keyed_state("favourite-grid-shape", cx, |_, _| now);
+    let resized = previous.update(cx, |last, _| std::mem::replace(last, now) != now);
     let reduce = theme(cx).reduce_motion || resized;
     let fresh = {
         let seen = known.read(cx);
@@ -115,7 +135,7 @@ pub fn favourite_grid(
             let Some((tab, _)) = &incoming else { continue };
             let content = incoming_tile(model, tab, cx);
             let marks = Marks { fresh: fresh.contains(id), ..Marks::default() };
-            cells.push(cell(id, index, None, marks, shape, content, reduce, window, cx));
+            cells.push(cell(id, slot_place(index), None, marks, content, reduce, window, cx));
             continue;
         }
         let Some(item) = items.iter().find(|i| i.id() == id) else { continue };
@@ -124,24 +144,24 @@ pub fn favourite_grid(
             GridItem::Tab { tab, .. } => {
                 let away = away_from_home(tab, homes.get(&tab.id));
                 let chosen = active.as_deref() == Some(tab.id.as_str());
-                (favourite_tile(model, tab, chosen, away, tile, PinLayout::Sidebar, window, cx), chosen)
+                (favourite_tile(model, tab, chosen, away, tile, PinLayout::Sidebar, rail, window, cx), chosen)
             }
             // The folder's own ID, not its slot's, which its menu and pop-over go by.
             GridItem::Folder { folder, tabs, .. } => {
                 let chosen = tabs.iter().find(|t| active.as_deref() == Some(t.id.as_str())).cloned();
-                (folder_tile(model, folder, tabs, chosen.as_ref(), tile, window, cx), chosen.is_some())
+                (folder_tile(model, folder, tabs, chosen.as_ref(), tile, rail, window, cx), chosen.is_some())
             }
         };
         // Scroll to the destination slot, independent of the tile's
         // spring and of any pointer drag underway.
         if selected && moving.is_none() && incoming.is_none() {
-            let (_, y) = shape.origin(index);
+            let slot = slot_place(index);
             cells.push(
                 div()
                     .absolute()
-                    .top(pt(y as f32))
+                    .top(pt(slot.y))
                     .w_full()
-                    .h(pt(geometry::FAVOURITE))
+                    .h(pt(slot.height))
                     .child(crate::sidebar::reveal_selection("sidebar-active-tile", id, scroll, window, cx))
                     .into_any_element(),
             );
@@ -151,9 +171,10 @@ pub fn favourite_grid(
         let offset = dragged.map(|m| (m.dx, m.dy));
         let solid = dragged.is_some() && merge.is_some();
         let marks = Marks { lifted: dragged.is_some(), solid, ring, fresh: fresh.contains(id) };
-        cells.push(cell(id, slot, offset, marks, shape, content, reduce, window, cx));
+        cells.push(cell(id, slot_place(slot), offset, marks, content, reduce, window, cx));
     }
-    let height = grid_height(count, shape.tile.1, shape.gap, shape.columns) as f32;
+    let tall = |shape: GridShape| grid_height(count, shape.tile.1, shape.gap, shape.columns) as f32;
+    let height = rail.between(tall(tiles), tall(rows));
     Some(
         div()
             .relative()
@@ -161,13 +182,22 @@ pub fn favourite_grid(
             .h(pt(height))
             .children(cells)
             .child(crate::tile_drag::tile_follow(model, window, cx))
-            .child(grid_probe(model, slots, |frame| frame))
+            .child(grid_probe(model, slots, rail.fold > 0.5, |frame| frame))
             .into_any_element(),
     )
 }
 
 /// The slot a row dragged in from the list would take.
 const INCOMING: &str = "incoming";
+
+/// Where a slot is in the grid.
+#[derive(Clone, Copy)]
+struct Slot {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
 
 /// How a slot's tile is drawn.
 #[derive(Clone, Copy, Default)]
@@ -186,17 +216,16 @@ struct Marks {
 #[allow(clippy::too_many_arguments, reason = "a slot's facts, each read once")]
 fn cell(
     id: &str,
-    index: usize,
+    slot: Slot,
     offset: Option<(f32, f32)>,
     marks: Marks,
-    shape: GridShape,
     content: AnyElement,
     reduce: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let theme = theme(cx);
-    let (x, y) = shape.origin(index);
+    let (x, y) = (f64::from(slot.x), f64::from(slot.y));
     let (dx, dy) = offset.unwrap_or_default();
     let key = ElementId::from(SharedString::from(format!("tile-cell-{id}")));
     // A lifted tile follows the pointer at once; the others spring.
@@ -209,8 +238,8 @@ fn cell(
         .absolute()
         .left(pt(x))
         .top(pt(y))
-        .w(pt(shape.tile.0 as f32))
-        .h(pt(shape.tile.1 as f32))
+        .w(pt(slot.width))
+        .h(pt(slot.height))
         .when(arrival != 1.0, |cell| cell.scale(arrival))
         // A lifted tile casts a shadow; like a row, it holds its size rather than scaling.
         .when(lifted, |cell| {
@@ -263,10 +292,15 @@ fn incoming_tile(model: &Entity<WindowModel>, tab: &Arc<Tab>, cx: &mut App) -> A
 /// zone (with no tiles, the band just above the list). It is measured
 /// when no tab is being dragged, so it stays put through a drag.
 pub fn zone_probe(model: &Entity<WindowModel>, place: impl Fn(Frame) -> Frame + 'static) -> impl IntoElement {
-    grid_probe(model, Arc::default(), place)
+    grid_probe(model, Arc::default(), false, place)
 }
 
-fn grid_probe(model: &Entity<WindowModel>, slots: Arc<[String]>, place: impl Fn(Frame) -> Frame + 'static) -> impl IntoElement {
+fn grid_probe(
+    model: &Entity<WindowModel>,
+    slots: Arc<[String]>,
+    rows: bool,
+    place: impl Fn(Frame) -> Frame + 'static,
+) -> impl IntoElement {
     let model = model.clone();
     frame_probe(std::rc::Rc::new(move |frame: Frame, _: &mut Window, cx: &mut App| {
         let frame = place(frame);
@@ -276,9 +310,10 @@ fn grid_probe(model: &Entity<WindowModel>, slots: Arc<[String]>, place: impl Fn(
             y: frame.y.into(),
             width: frame.width.into(),
             height: frame.height.into(),
-            gap: TILE_GAP.into(),
-            tile_height: geometry::FAVOURITE.into(),
+            gap: if rows { geometry::TAB_ROW_GAP } else { TILE_GAP }.into(),
+            tile_height: if rows { geometry::TAB_ROW } else { geometry::FAVOURITE }.into(),
             adaptive,
+            rows,
             slots: slots.clone(),
         };
         // Held while a tab is dragged: the tile it would become pushes the list down.
@@ -439,6 +474,7 @@ fn favourite_tile(
     away: bool,
     width: f32,
     layout: PinLayout,
+    rail: Rail,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -448,30 +484,38 @@ fn favourite_tile(
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
     let favicon = crate::actions::tab_icon(model, tab, cx);
     let dip = interaction.scale(press_scale::FAVICON, window, cx);
-    let unread = unread_badge(&tab.id, unread_in(Some(&tab.title)), &theme, window, cx);
+    // In the middle of its tile, or of the column with its name beside it.
+    let lead = rail.between((width - geometry::FAVICON) / 2.0, lead_for(geometry::FAVICON));
+    let unread = unread_badge(&tab.id, unread_in(Some(&tab.title)), &theme, window, cx)
+        .map(|badge| badge_place(badge, lead, geometry::FAVICON, width, rail));
+    let title = tab_title(tab, "New Tab");
+    let glow = crate::prefs::get(cx).selected_tab_glow;
     let (press, tab_id) = (model.clone(), tab.id.clone());
     let (lift, lift_id) = (model.clone(), tab.id.clone());
     let tile = div()
         .id(id)
         .relative()
         .role(gpui::Role::Button)
-        .aria_label(SharedString::from(tab_title(tab, "New Tab")))
+        .aria_label(SharedString::from(title.clone()))
         .aria_selected(active)
         .w(pt(width))
-        .h(pt(geometry::FAVOURITE))
+        .h(pt(rail.between(geometry::FAVOURITE, geometry::TAB_ROW)))
         .radius(Radius::Tile)
         .flex()
         .items_center()
-        .justify_center()
-        .child(layout.face(active.then_some(tab.as_ref()), hovered, pressed, crate::prefs::get(cx).selected_tab_glow, &theme))
-        .child(div().flex_none().scale(dip).child(favicon.busy(tab.loading && !active).badges(true)))
+        .gap(pt(geometry::TAB_ROW_TITLE_GAP))
+        .pl(pt(lead))
+        .children(tile_faces(layout, active.then_some(tab.as_ref()), hovered, pressed, rail, glow, &theme))
+        .child(div().flex_none().scale(dip).child(favicon.busy(tab.loading && !active).badges(true).card(1.0)))
+        .children(row_name(title, active, rail, &theme))
         .children(unread)
         // A tile that has left its pinned page says so with a dot under the icon.
         .when(away, |tile| {
             tile.child(
                 div()
                     .absolute()
-                    .bottom(pt(Space::Xs.value()))
+                    .left(pt(lead + (geometry::FAVICON - Space::Xs.value()) / 2.0))
+                    .bottom(pt(rail.between(Space::Xs.value(), Space::Hair.value())))
                     .size(pt(Space::Xs.value()))
                     .radius(Radius::Pill)
                     .fill(Role::IconSecondary, &theme),
@@ -508,7 +552,60 @@ fn favourite_tile(
     let tile = context_menu(tile, move |_, cx| {
         menu_model.update(cx, |model, cx| model.tab_menu(menu_tab.clone(), cx));
     });
-    with_hover_card(tile.into_any_element(), model, &tab.id, CardSide::Below, 0.0, window, cx).into_any_element()
+    let side = if rail.fold > 0.5 { CardSide::Right } else { CardSide::Below };
+    with_hover_card(tile.into_any_element(), model, &tab.id, side, 0.0, window, cx).into_any_element()
+}
+
+/// A tile's glass, giving way to a tab row's look as the sidebar folds.
+fn tile_faces(
+    layout: PinLayout,
+    chosen: Option<&Tab>,
+    hovered: bool,
+    pressed: bool,
+    rail: Rail,
+    glow: TabGlow,
+    theme: &Theme,
+) -> Vec<AnyElement> {
+    let mut faces = Vec::new();
+    if rail.fold < 1.0 {
+        let face = layout.face(chosen, hovered, pressed, glow, theme);
+        faces.push(div().absolute().inset_0().opacity(1.0 - rail.fold).child(face).into_any_element());
+    }
+    if rail.fold > 0.0 {
+        let row = div().absolute().inset_0().opacity(rail.fold).map(|row| match chosen {
+            Some(_) => row.child(crate::sidebar::selection_face(merlin_theme::chrome::sidebar_selection(theme, None), glow)),
+            None if pressed || hovered => {
+                row.rounded(pt(radius::SIDEBAR_TAB)).bg(color(merlin_theme::chrome::tab_wash(theme, pressed, false)))
+            }
+            None => row,
+        });
+        faces.push(row.into_any_element());
+    }
+    faces
+}
+
+/// A favourite's name, in the folded sidebar with its names out.
+fn row_name(name: String, active: bool, rail: Rail, theme: &Theme) -> Option<AnyElement> {
+    let shown = rail.names * rail.fold;
+    (shown > 0.0).then(|| {
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .opacity(shown)
+            .type_style(TextVariant::Body)
+            .tone(if active { Role::TabTextActive } else { Role::TabText }, theme)
+            .child(merlin_ui::fade::fade_text(name))
+            .into_any_element()
+    })
+}
+
+/// Unread's badge: at the tile's corner, or at the icon's in a row.
+fn badge_place(badge: AnyElement, lead: f32, icon: f32, width: f32, rail: Rail) -> AnyElement {
+    let past = lead + icon + Space::Sm.value() + Space::Xs.value();
+    div().absolute().top_0().left_0().w(pt(rail.between(width, past))).h_full().child(badge).into_any_element()
 }
 
 #[allow(clippy::too_many_arguments, reason = "a tile's facts, each read once")]
@@ -518,6 +615,7 @@ fn folder_tile(
     tabs: &[Arc<Tab>],
     chosen: Option<&Arc<Tab>>,
     width: f32,
+    rail: Rail,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -532,7 +630,9 @@ fn folder_tile(
     let counts: Vec<Option<Unread>> = tabs.iter().map(|t| unread_in(Some(&t.title))).collect();
     let total: u32 = counts.iter().map(|u| if let Some(Unread::Count(n)) = u { *n } else { 0 }).sum();
     let unread = if total > 0 { Some(Unread::Count(total)) } else { counts.contains(&Some(Unread::Dot)).then_some(Unread::Dot) };
-    let unread = unread_badge(id, unread, &theme, window, cx);
+    let lead = rail.between((width - grid) / 2.0, lead_for(grid));
+    let unread = unread_badge(id, unread, &theme, window, cx).map(|badge| badge_place(badge, lead, grid, width, rail));
+    let glow = crate::prefs::get(cx).selected_tab_glow;
     let icons: Vec<AnyElement> =
         tabs.iter().take(4).map(|tab| crate::actions::tab_icon(model, tab, cx).into_any_element()).collect();
     let tile = div()
@@ -542,19 +642,24 @@ fn folder_tile(
         .aria_selected(chosen.is_some())
         .relative()
         .w(pt(width))
-        .h(pt(geometry::FAVOURITE))
+        .h(pt(rail.between(geometry::FAVOURITE, geometry::TAB_ROW)))
         .radius(Radius::Tile)
         .flex()
         .items_center()
-        .justify_center()
-        .child(PinLayout::Sidebar.face(
-            chosen.map(Arc::as_ref),
-            hovered,
-            pressed,
-            crate::prefs::get(cx).selected_tab_glow,
-            &theme,
-        ))
-        .child(div().scale(dip).w(pt(grid)).flex().flex_row().flex_wrap().gap(pt(Space::Hair.value())).children(icons))
+        .pl(pt(lead))
+        .children(tile_faces(PinLayout::Sidebar, chosen.map(Arc::as_ref), hovered, pressed, rail, glow, &theme))
+        .child(
+            div()
+                .flex_none()
+                .scale(dip * rail.between(1.0, FOLDER_IN_ROW))
+                .w(pt(grid))
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(pt(Space::Hair.value()))
+                .children(icons),
+        )
+        .children(row_name(name.clone(), chosen.is_some(), rail, &theme))
         .children(unread);
     // Where the tile is, for the pop-over to open under.
     let frame = window.use_keyed_state(SharedString::from(format!("folder-frame-{id}")), cx, |_, _| Frame::default());
@@ -653,7 +758,7 @@ pub fn folder_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut
             .map(|tab| {
                 let away = away_from_home(tab, homes.get(&tab.id));
                 let chosen = active.as_deref() == Some(tab.id.as_str());
-                favourite_tile(model, tab, chosen, away, tile, PinLayout::Folder, window, cx)
+                favourite_tile(model, tab, chosen, away, tile, PinLayout::Folder, Rail::WHOLE, window, cx)
             })
             .collect();
         popover = popover.child(

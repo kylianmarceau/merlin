@@ -53,13 +53,34 @@ class PeekTest(MerlinTestCase):
         self.wait(lambda: self.peek(two), "gf to peek at /two")
         self.assertEqual(self.browser.active_tab()["url"], self.server.url("/hints"), "the tab stays on its page")
 
-    def test_switching_tabs_closes_the_peek(self) -> None:
+    def test_the_peek_waits_with_its_tab(self) -> None:
+        doc = self.server.url("/doc")
+        self.browser.browserctl("open", url=self.server.url("/hints"), where="background")
+        self.wait(lambda: len(self.browser.tabs()) == 2, "a background tab")
+        session = self.open_peek(doc)
+        self.browser.eval("window.kept = 'here'", session)
+        self.browser.browserctl("focus", tab=2)
+        self.wait(lambda: self.browser.snapshot().get("peek") is None, "the card to leave with its tab")
+        first, second = self.browser.snapshot()["tabs"]
+        self.assertTrue(first.get("peek"), "its tab says there is a peek in it")
+        self.assertFalse(second.get("peek"))
+        self.browser.browserctl("focus", tab=1)
+        self.wait(lambda: self.browser.snapshot().get("peek"), "the card to come back")
+        self.assertEqual(self.browser.eval("window.kept", session), "here", "the page was loaded again")
+        self.browser.press("<Esc>", session)
+        self.wait(lambda: self.peek(doc) is None, "Escape to close it")
+        self.assertFalse(self.browser.snapshot()["tabs"][0].get("peek"))
+
+    def test_closing_the_tab_closes_its_peek(self) -> None:
         doc = self.server.url("/doc")
         self.browser.browserctl("open", url=self.server.url("/hints"), where="background")
         self.wait(lambda: len(self.browser.tabs()) == 2, "a background tab")
         self.open_peek(doc)
         self.browser.browserctl("focus", tab=2)
-        self.wait(lambda: self.peek(doc) is None, "a tab switch to close the peek")
+        self.wait(lambda: self.browser.snapshot().get("peek") is None, "the card to leave with its tab")
+        shut = self.browser.snapshot()["tabs"][0]["id"]
+        self.assertTrue(self.browser.shell_call("tabs.close", {"tabId": shut}).get("ok"))
+        self.wait(lambda: self.peek(doc) is None, "the peek to go with its tab")
 
 
 if __name__ == "__main__":

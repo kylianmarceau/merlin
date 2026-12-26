@@ -1,0 +1,22 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 8c62e0b..c727691 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -10,6 +10,7 @@
+ #include "chrome/browser/merlin_adblock/network.h"
+ #include "chrome/browser/merlin_adblock/handshake.h"
+ #include "chrome/browser/merlin_adblock/popups.h"
++#include "chrome/browser/ui/modal_browser/merlin_link_rules.h"
+ #include "chrome/browser/merlin_adblock/response_throttle.h"
+ 
+ #include <algorithm>
+@@ -5808,6 +5809,9 @@ void ChromeContentBrowserClient::RemovePresentationObserver(
+ void ChromeContentBrowserClient::CreateThrottlesForNavigation(
+     content::NavigationThrottleRegistry& registry) {
+   merlin_adblock::AddWindowNavigationThrottle(registry);
++#if BUILDFLAG(IS_MAC)
++  modal_browser::AddLinkRuleThrottle(registry);
++#endif
+   CreateAndAddChromeThrottlesForNavigation(registry);
+ }
+ 

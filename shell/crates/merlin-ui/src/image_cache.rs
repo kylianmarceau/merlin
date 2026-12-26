@@ -30,6 +30,19 @@ impl<K: Clone + Eq + Hash, const LIMIT: usize, const BYTES: usize> ImageCache<K,
         self.entries.get(key)
     }
 
+    /// Lets the oldest go until no more than `most` are left.
+    pub(super) fn trim(&mut self, most: usize) -> Vec<Arc<RenderImage>> {
+        let mut retired = Vec::new();
+        while self.entries.len() > most {
+            let Some(old) = self.order.pop_front() else { break };
+            if let Some(Some(image)) = self.entries.remove(&old) {
+                self.bytes -= image.as_bytes(0).map_or(0, <[u8]>::len);
+                retired.push(image);
+            }
+        }
+        retired
+    }
+
     /// Called only on a cache miss. An oversized icon can occupy one
     /// slot on its own so it won't be decoded again on every frame.
     pub(super) fn insert(&mut self, key: K, image: Image) -> Vec<Arc<RenderImage>> {
@@ -78,6 +91,17 @@ mod tests {
         cache.insert(3, None);
         assert!(cache.get(&0).is_none());
         assert!((1..=3).all(|key| cache.get(&key) == Some(&None)));
+    }
+
+    #[test]
+    fn trimmed_it_keeps_the_newest() {
+        let mut cache = ImageCache::<_, 4, 64>::default();
+        for key in 0..4 {
+            cache.insert(key, bitmap(1, 1, vec![1; 4]));
+        }
+        assert_eq!(cache.trim(2).len(), 2);
+        assert!(cache.get(&1).is_none() && cache.get(&2).is_some());
+        assert_eq!(cache.bytes, 8);
     }
 
     #[test]

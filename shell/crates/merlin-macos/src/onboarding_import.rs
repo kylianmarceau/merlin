@@ -19,6 +19,8 @@ unsafe extern "C" {
         context: *mut c_void,
         emit: extern "C" fn(*mut c_void, *const c_char, bool),
     );
+    fn merlin_arc_available() -> bool;
+    fn merlin_arc_spaces(context: *mut c_void, emit: extern "C" fn(*mut c_void, *const c_char, bool));
 }
 
 extern "C" fn receive(context: *mut c_void, text: *const c_char, failed: bool) {
@@ -52,5 +54,28 @@ pub fn read(browser: &str, profile: &str, categories: &str) -> Batches {
             receive,
         );
     }
+    result
+}
+
+/// Whether Arc has left spaces on this Mac.
+pub fn arc_available() -> bool {
+    // SAFETY: It takes nothing and returns a plain value.
+    unsafe { merlin_arc_available() }
+}
+
+extern "C" fn take(context: *mut c_void, text: *const c_char, failed: bool) {
+    // SAFETY: As in [`receive`].
+    let (result, text) = unsafe { (&mut *context.cast::<Result<String, String>>(), CStr::from_ptr(text)) };
+    let text = text.to_string_lossy().into_owned();
+    *result = if failed { Err(text) } else { Ok(text) };
+}
+
+/// Arc's spaces as JSON (`merlin_state::arc_spaces`). Reads files: call it
+/// off the UI thread.
+pub fn arc_spaces() -> Result<String, String> {
+    let mut result = Err("Arc’s spaces couldn’t be read.".to_owned());
+    // SAFETY: The result lives until the call returns, and Swift keeps
+    // neither it nor the callback.
+    unsafe { merlin_arc_spaces(std::ptr::from_mut(&mut result).cast(), take) };
     result
 }

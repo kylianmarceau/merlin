@@ -253,7 +253,7 @@ source_set("media_presentation") {
 # Headers used at upstream hook sites. Keep this leaf independent of Views
 # implementations to avoid a window-factory/permission-factory dependency cycle.
 source_set("shell_headers") {
-  sources = [ "merlin_shell_window.h", "merlin_shell_bridge.h", "merlin_shell_permission_prompt.h", "merlin_shell_script_dialog.h", "merlin_shell_passwords.h", "merlin_shell_login.h" ]
+  sources = [ "merlin_hide_mode.h", "merlin_link_rules.h", "merlin_shell_window.h", "merlin_shell_bridge.h", "merlin_shell_permission_prompt.h", "merlin_shell_script_dialog.h", "merlin_shell_passwords.h", "merlin_shell_login.h" ]
   public_deps = [ "//base", "//chrome/browser/ui:browser_window_deleter", "//components/permissions", "//content/public/browser", "//components/tabs:public", "//chrome/browser/ui/browser_window", "//ui/gfx:native_ui_types" ]
 }
 
@@ -270,6 +270,11 @@ source_set("modal_browser") {
     "external_editor.h",
     "merlin_downloads.cc",
     "merlin_downloads.h",
+    "merlin_extension_pins.cc",
+    "merlin_extension_pins.h",
+    "merlin_hide_mode.cc",
+    "merlin_hide_script.cc",
+    "merlin_hide_script.h",
     "merlin_preferences.cc",
     "merlin_page_identity.cc",
     "merlin_page_identity.h",
@@ -320,6 +325,7 @@ source_set("modal_browser") {
       "merlin_page_color.h",
       "merlin_peek.h",
       "merlin_peek_mac.mm",
+      "merlin_link_rules_mac.mm",
       "merlin_auto_pip.cc",
       "merlin_auto_pip.h",
       "merlin_space_data.cc",

@@ -1,0 +1,46 @@
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 47ea829..5155d6e 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -96,6 +96,7 @@
+ #import "chrome/browser/ui/cocoa/tab_menu_bridge.h"
+ #include "chrome/browser/ui/dialogs/browser_dialogs.h"
+ #include "chrome/browser/ui/extensions/application_launch.h"
++#include "chrome/browser/ui/modal_browser/merlin_link_rules.h"
+ #include "chrome/browser/ui/profiles/profile_picker.h"
+ #include "chrome/browser/ui/startup/first_run_service.h"
+ #include "chrome/browser/ui/startup/google_chrome_scheme_util.h"
+@@ -2053,6 +2054,7 @@ - (Profile*)safeProfileForNewWindows:(Profile*)profile {
+ }
+ 
+ - (void)application:(NSApplication*)sender openURLs:(NSArray<NSURL*>*)urls {
++  modal_browser::NoteExternalLinkSender();
+   StartupTabs startupTabs;
+   for (NSURL* url in urls) {
+     // Handle the google-chrome:// scheme (and chromium://).
+@@ -2636,7 +2638,7 @@ void UpdateProfileInUse(Profile* profile) {
+   [AppController.sharedController setLastProfile:profile];
+ }
+ 
+-void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
++void OpenStartupTabsInBrowserWithProfile(const StartupTabs& all_tabs,
+                                          Profile* profile) {
+   if (!profile)
+     return;  // No suitable profile to open the URLs, do nothing.
+@@ -2645,6 +2647,16 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
+     profile = ProfileManager::MaybeForceOffTheRecordMode(
+         profile->GetOriginalProfile());
+   }
++  // The person's rules may open some elsewhere: a compact window, a space.
++  StartupTabs tabs;
++  for (const StartupTab& tab : all_tabs) {
++    if (!modal_browser::RouteExternalLink(tab.url, profile)) {
++      tabs.push_back(tab);
++    }
++  }
++  if (tabs.empty()) {
++    return;
++  }
+   // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
+   // window, not in PWA/app windows which cannot accept new tabs.
+   BrowserWindowInterface* browser =

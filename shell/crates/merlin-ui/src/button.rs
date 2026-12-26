@@ -120,6 +120,7 @@ pub struct Button {
     variant: ButtonVariant,
     icon: Option<SharedString>,
     trailing_icon: Option<SharedString>,
+    key: Option<SharedString>,
     size: ButtonSize,
     selected: bool,
     stretch: bool,
@@ -138,6 +139,7 @@ impl Button {
             variant: ButtonVariant::default(),
             icon: None,
             trailing_icon: None,
+            key: None,
             size: ButtonSize::default(),
             selected: false,
             stretch: false,
@@ -156,6 +158,11 @@ impl Button {
     }
     pub fn trailing_icon(mut self, symbol: impl Into<SharedString>) -> Self {
         self.trailing_icon = Some(symbol.into());
+        self
+    }
+    /// The key that does the same, on a cap before the label.
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
         self
     }
     pub fn size(mut self, size: ButtonSize) -> Self {
@@ -211,6 +218,7 @@ impl RenderOnce for Button {
         let plate = if pressed || selected.is_some() { color(theme.colors.get(fill(look, selected, pressed))) } else { warm };
 
         let mut contents = div().min_w_0().flex().flex_row().items_center().gap(gap).scale(scale);
+        contents = contents.children(self.key.map(crate::rule::KeyCap));
         if let Some(symbol) = &self.icon {
             let stir = use_stir((self.id.clone(), "icon"), symbol, over, theme.reduce_motion, window, cx);
             contents = contents.child(stirred_icon(
@@ -297,7 +305,7 @@ pub enum IconButtonSize {
 }
 
 impl IconButtonSize {
-    const fn side(self) -> f32 {
+    pub const fn side(self) -> f32 {
         match self {
             Self::Small => geometry::ICON_BUTTON,
             Self::Card => geometry::CARD_BUTTON,

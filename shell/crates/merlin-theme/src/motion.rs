@@ -41,12 +41,17 @@ pub mod duration {
     /// A hover card stays this long after the pointer leaves its tab, so
     /// the pointer can cross to it.
     pub const HOVER_CARD_CLOSE: Duration = ms(200);
+    /// How long the pointer rests on the folded sidebar before its names
+    /// come out: one on its way past brings out nothing.
+    pub const RAIL_OPEN: Duration = ms(110);
     /// How long peeking tabs stay once the pointer leaves them.
     pub const PEEK_CLOSE: Duration = ms(200);
     /// A press this long on Back or Forward shows the history.
     pub const HOLD_MENU: Duration = ms(450);
     /// How long a command result or error shows in the status line.
     pub const STATUS_MESSAGE: Duration = ms(5000);
+    /// How long a note with something to press shows once the pointer isn't on it.
+    pub const NOTE: Duration = ms(6000);
     /// How long a settings row a search led to glows.
     pub const HIGHLIGHT: Duration = ms(1600);
     /// The joined tab sliding to the newly active tab.
@@ -199,6 +204,8 @@ pub mod press_scale {
     pub const FAVICON: f64 = 0.86;
     /// A small round button, which dips whole.
     pub const TILE: f64 = 0.94;
+    /// A whole card, too large to dip far.
+    pub const CARD: f64 = 0.985;
 }
 
 /// A new row of the sidebar's list comes in from this far above, in points.

@@ -60,6 +60,10 @@ struct Bundle {
   std::string key;
   // Identity recorded with the cached engine.
   std::string cache_key;
+  // The person's own rules (own_rules.h), compiled, and their identity.
+  // Empty without any.
+  std::string own_engine;
+  std::string own_key;
   bool from_cache = false;
   // An expiry check needs only the catalog's verified resource digest.
   bool deferred_resources = false;

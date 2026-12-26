@@ -8,6 +8,7 @@ use merlin_state::format::display_host;
 use merlin_state::omnibox::{Omnibox, SearchOwner, search_rows, suggestion_detail};
 use merlin_theme::Role;
 use merlin_theme::motion::duration;
+use merlin_ui::enter_choice::{ChoiceLook, enter_choice};
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
 use merlin_ui::highlight::Highlight;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
@@ -105,7 +106,9 @@ impl SearchField {
     /// opened by index: this field shows no inline completion, so sending
     /// the text would never match Chromium's default and would search
     /// "youtu" instead of opening youtube.com.
-    pub fn submit(&mut self, model: &Entity<WindowModel>, new_tab: bool, cx: &mut App) -> bool {
+    ///
+    /// `again`: with Command, which opens an open page once more.
+    pub fn submit(&mut self, model: &Entity<WindowModel>, new_tab: bool, again: bool, cx: &mut App) -> bool {
         if !self.typing() {
             return false;
         }
@@ -113,9 +116,9 @@ impl SearchField {
         let typed = self.typed.clone();
         model.update(cx, |model, cx| {
             if chosen >= 0 {
-                model.open_suggestion(chosen as usize, new_tab, cx);
+                model.open_suggestion(chosen as usize, new_tab, again, cx);
             } else {
-                model.submit_address(typed, new_tab, cx);
+                model.submit_address(typed, new_tab, again, cx);
             }
         });
         true
@@ -144,8 +147,8 @@ impl SearchField {
                 model.update(cx, |model, cx| model.move_suggestion(-1, cx));
                 SearchOutcome::Nothing
             }
-            FieldEvent::Submit => opened(self.submit(model, false, cx)),
-            FieldEvent::Key(FieldKey::CommandReturn) => opened(self.submit(model, true, cx)),
+            FieldEvent::Submit => opened(self.submit(model, false, false, cx)),
+            FieldEvent::Key(FieldKey::CommandReturn) => opened(self.submit(model, true, true, cx)),
             FieldEvent::Cancel => SearchOutcome::Escape,
             _ => SearchOutcome::Nothing,
         }
@@ -173,12 +176,13 @@ impl SearchField {
     }
 
     /// The standalone new-tab pop-up keeps the window's normal menu style.
+    /// `on_open` is given the row, and whether to open an open page again.
     pub fn rows(
         &self,
         id: &'static str,
         omnibox: Option<&Omnibox>,
         highlight: &Highlight,
-        on_open: impl Fn(usize, &mut Window, &mut App) + 'static,
+        on_open: impl Fn(usize, bool, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> (Vec<AnyElement>, Option<usize>) {
@@ -204,7 +208,7 @@ impl SearchField {
                 let mut row =
                     PopupRow::new(gpui::ElementId::Name(format!("{id}-{index}").into()), title, lit, move |_, window, cx| {
                         if !pending {
-                            open(index, window, cx);
+                            open(index, false, window, cx);
                         }
                     })
                     .leading(leading)
@@ -212,6 +216,16 @@ impl SearchField {
                     .disabled(stale);
                 if let Some(detail) = suggestion_detail(item, &display_host(&item.url)) {
                     row = row.detail(detail);
+                }
+                if lit && item.kind == SuggestionKind::Tab {
+                    let again = on_open.clone();
+                    let look = ChoiceLook::new(theme.colors.get(Role::PaletteSelectedText));
+                    let act = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                        if !pending {
+                            again(index, true, window, cx);
+                        }
+                    };
+                    row = row.trailing(enter_choice(format!("{id}-{index}-enter"), look, act, &theme, window, cx));
                 }
                 row.into_any_element()
             })

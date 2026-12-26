@@ -849,6 +849,7 @@ pub struct PopupRow {
     detail: Option<SharedString>,
     keys: Option<SharedString>,
     leading: Option<AnyElement>,
+    trailing: Option<AnyElement>,
     selected: bool,
     highlight: Option<Highlight>,
     disabled: bool,
@@ -870,6 +871,7 @@ impl PopupRow {
             detail: None,
             keys: None,
             leading: None,
+            trailing: None,
             selected,
             highlight: None,
             disabled: false,
@@ -886,6 +888,11 @@ impl PopupRow {
     }
     pub fn leading(mut self, leading: impl IntoElement) -> Self {
         self.leading = Some(leading.into_any_element());
+        self
+    }
+    /// Drawn in place of the detail, which is still read out.
+    pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
         self
     }
     /// The highlight its list shares, which [`popup_list`] draws.
@@ -944,7 +951,7 @@ impl RenderOnce for PopupRow {
                     .min_w_0()
                     .child(text(self.title, TextVariant::Body, None, &theme).text_color(ink(Role::TextPrimary)).truncate()),
             )
-            .children(self.detail.map(|detail| {
+            .children(self.detail.filter(|_| self.trailing.is_none()).map(|detail| {
                 div().min_w_0().max_w(gpui::relative(0.4)).child(
                     text(detail, TextVariant::Label, None, &theme)
                         .text_color(ink(Role::TextSecondary))
@@ -952,6 +959,7 @@ impl RenderOnce for PopupRow {
                         .truncate(),
                 )
             }))
+            .children(self.trailing)
             .children(self.keys.map(KeyCap));
         let row = interaction.wire(row, !self.disabled);
         if self.disabled { row } else { row.on_click(move |event, window, cx| handler(event, window, cx)) }

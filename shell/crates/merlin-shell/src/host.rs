@@ -141,6 +141,19 @@ impl ShellHost for Shell {
         merlin_macos::webkit::clear(json, move |error| done.finish(error.as_deref()));
     }
 
+    /// Links can come before the first window, so this reads what is saved
+    /// rather than what the windows share.
+    fn route_link(&self, json: &str) -> String {
+        let prefs = merlin_state::ShellPrefs::load(&crate::platform::UserDefaults);
+        let routing = merlin_state::link_rules::Routing {
+            rules: &prefs.link_rules,
+            rest: prefs.external_links,
+            inside: prefs.link_rules_inside,
+            spaces: &prefs.spaces,
+        };
+        merlin_state::link_rules::route(json, &routing).to_string()
+    }
+
     fn reload(&self, reason: &str) {
         log::info!("reloading Merlin's interface: {reason}");
         if gpui_app::booted() {

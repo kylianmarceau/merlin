@@ -747,3 +747,62 @@ fn isolated_aliases_keep_their_world_across_documents_and_cache_loads() {
             .is_empty()
     );
 }
+
+#[test]
+fn own_rules_say_when_they_make_an_exception() {
+    let own = generation("@@||cdn.example^\n||tracker.example^\n@@||tracker.example/ok.js");
+    let ask = |url: &str| {
+        own.check_own(url, "https://site.example/", "GET", Type::Script)
+            .unwrap()
+    };
+    // Even though nothing here blocks it: the lists might.
+    assert_eq!(ask("https://cdn.example/a.js"), Decision::Exempt);
+    assert_eq!(ask("https://tracker.example/ok.js"), Decision::Exempt);
+    assert_eq!(ask("https://tracker.example/a.js"), Decision::Block);
+    assert_eq!(ask("https://other.example/a.js"), Decision::Allow);
+    // The lists' own answers don't change.
+    assert_eq!(
+        check(
+            &own,
+            "https://cdn.example/a.js",
+            "https://site.example/",
+            Type::Script
+        ),
+        Decision::Allow
+    );
+}
+
+#[test]
+fn a_rule_that_cannot_work_says_so() {
+    for fine in [
+        "||ads.example^",
+        "example.com##.promo",
+        "@@||cdn.example^$script",
+        "! note",
+        "",
+        "||a.example^$popup",
+    ] {
+        assert_eq!(merlin_adblock_core::rule_problem(fine), None, "{fine}");
+    }
+    for wrong in [
+        "||ads.example^$nonsense",
+        "example.com##",
+        "example.com##..x",
+    ] {
+        assert!(
+            merlin_adblock_core::rule_problem(wrong).is_some(),
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
+fn a_list_of_your_own_only_loses_the_lines_that_cannot_work() {
+    let text = "[Adblock Plus 2.0]\n! Title: Mine\n||ads.example^\n||b.example^$redirect=missing.js\n\
+                site.example##+js(not-here, 1)\n!#if env_firefox\n||fox.example^\n!#else\n||chrome.example^\n!#endif\n\
+                site.example##.promo\n||bad.example^$nonsense";
+    assert_eq!(
+        merlin_adblock_core::usable_rules(text, "[]"),
+        "||ads.example^\n||chrome.example^\nsite.example##.promo\n"
+    );
+}

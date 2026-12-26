@@ -203,7 +203,7 @@ fn sample(wears: Option<&WorkspaceTheme>, top: bool, theme: &Theme, window: &mut
         .h(pt(settings_geometry::SAMPLE))
         .rounded(pt(radius::CARD))
         .overflow_hidden()
-        .child(colour_sample("settings-colour-sample-fade", wears, window, cx))
+        .child(colour_sample("settings-colour-sample-fade", wears, 0.0, window, cx))
         .child(front)
         .child(
             div()

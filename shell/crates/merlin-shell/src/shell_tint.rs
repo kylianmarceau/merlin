@@ -8,13 +8,13 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, BackdropAppearance, Bounds, PathBuilder, Pixels, VisualEffectBlending, VisualEffectMaterial, Window, canvas,
-    div, linear_color_stop, linear_gradient, point, prelude::*, visual_effect,
+    AnyElement, App, BackdropAppearance, Bounds, ElementId, PathBuilder, Pixels, VisualEffectBlending, VisualEffectMaterial,
+    Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, visual_effect,
 };
 use merlin_state::workspace_theme::WorkspaceTheme;
 use merlin_theme::chrome::{SiteChrome, texture_ink};
 use merlin_theme::{Role, Theme};
-use merlin_ui::blend_picture::blend_picture;
+use merlin_ui::blend_picture::{blend_picture, blend_sample};
 use merlin_ui::shell_wash::{FadeState, Look, ShellFade, Wash, blend};
 use merlin_ui::style::{color, pt, theme};
 
@@ -30,7 +30,13 @@ pub fn use_shell_fade(
     use_look_fade("shell-fade", active_space, Look::of(chrome, space), window, cx)
 }
 
-fn use_look_fade(id: &'static str, space: Option<&str>, look: Look, window: &mut Window, cx: &mut App) -> Option<ShellFade> {
+fn use_look_fade(
+    id: impl Into<ElementId>,
+    space: Option<&str>,
+    look: Look,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<ShellFade> {
     let reduce = theme(cx).reduce_motion;
     let state = window.use_keyed_state(id, cx, |_, _| FadeState::default());
     let fade = state.update(cx, |state, _| state.step(space, look, reduce, Instant::now()));
@@ -40,34 +46,47 @@ fn use_look_fade(id: &'static str, space: Option<&str>, look: Look, window: &mut
     fade
 }
 
-/// A space's colour as its window will wear it, filling its parent: for the
-/// little window Settings shows it in.
-pub fn colour_sample(id: &'static str, space: Option<&WorkspaceTheme>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// A space's colour as its window will wear it, filling its parent, whose
+/// corners are `round`: for the little window Settings shows it in, and the
+/// cards of the spaces Arc has.
+pub fn colour_sample(
+    id: impl Into<ElementId>,
+    space: Option<&WorkspaceTheme>,
+    round: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let look = Look { space: space.cloned(), site: None };
     let fade = use_look_fade(id, None, look.clone(), window, cx);
     let theme = theme(cx);
     let blending = VisualEffectBlending::BehindWindow;
     let mut layers = div().absolute().inset_0();
     if let Some(fade) = &fade {
-        layers = layers.child(painted(fade.from.clone(), &theme, blending, true, cx));
+        layers = layers.child(painted(fade.from.clone(), &theme, blending, Some(round), cx));
     }
     let shown = fade.map_or(1.0, |fade| fade.progress as f32);
-    layers.child(painted(look, &theme, blending, true, cx).opacity(shown)).into_any_element()
+    layers.child(painted(look, &theme, blending, Some(round), cx).opacity(shown)).into_any_element()
 }
 
 /// A look painted rather than composited: its base tint, then its colours
-/// and texture. `solid` where nothing behind it may show through.
-fn painted(look: Look, theme: &Theme, blending: VisualEffectBlending, solid: bool, cx: &mut App) -> gpui::Div {
+/// and texture. A `sample` lets nothing behind it show through, and has
+/// corners this round.
+fn painted(look: Look, theme: &Theme, blending: VisualEffectBlending, sample: Option<f32>, cx: &mut App) -> gpui::Div {
+    let (solid, round) = (sample.is_some(), pt(sample.unwrap_or(0.0)));
     let [start, end] = look.ends(theme, blending).map(|end| if solid { end.with_alpha(1.0) } else { end });
     let tint = if start == end {
         gpui::solid_background(color(start))
     } else {
         linear_gradient(135.0, linear_color_stop(color(start), 0.0), linear_color_stop(color(end), 1.0))
     };
-    let layers = div().absolute().inset_0().bg(tint);
+    let layers = div().absolute().inset_0().rounded(round).bg(tint);
     let Some(space) = look.space else { return layers };
     let see_through = theme.glass.translucent && !solid;
-    let colours = blend_picture(&blend(&space, theme.mode), gpui::Corners::default(), cx);
+    let (blended, corners) = (blend(&space, theme.mode), gpui::Corners::all(round));
+    let colours = match sample {
+        Some(_) => blend_sample(&blended, corners, cx).into_any_element(),
+        None => blend_picture(&blended, corners, cx).into_any_element(),
+    };
     layers
         .child(div().absolute().inset_0().opacity(if see_through { space.opacity() as f32 } else { 1.0 }).child(colours))
         .child(canvas(|_, _, _| {}, move |bounds, (), window, _| paint_texture(&space, bounds, window)).absolute().inset_0())
@@ -103,7 +122,7 @@ pub fn shell_backdrop(
             .inset_0()
             .into_any_element();
     }
-    let mut painted = |look: Look| painted(look, &theme, blending, false, cx);
+    let mut painted = |look: Look| painted(look, &theme, blending, None, cx);
     let progress = fade.map_or(1.0, |fade| fade.progress as f32);
     // An opaque colour comes in over the last one; one the desktop shows
     // through would be twice as dense with both whole.

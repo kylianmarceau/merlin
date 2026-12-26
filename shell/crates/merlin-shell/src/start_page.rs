@@ -342,7 +342,7 @@ impl StartPage {
                 .when(style == NewTabDesign::Keycap && ready, |page| {
                     page.capture_key_down(move |event, window, cx| {
                         if let Some(index) = suggestions::key_index(&event.keystroke)
-                            && keys.update(cx, |m, cx| m.open_suggestion(index, false, cx))
+                            && keys.update(cx, |m, cx| m.open_suggestion(index, false, false, cx))
                         {
                             window.prevent_default();
                             cx.stop_propagation();

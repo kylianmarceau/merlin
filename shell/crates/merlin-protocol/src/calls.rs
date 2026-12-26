@@ -183,14 +183,24 @@ pub enum Call {
     #[serde(rename = "omnibox.stop")]
     OmniboxStop {},
     /// Opens row `index` of query `query_id`'s results, only if it is still `url`.
+    /// `again` opens a page that is open in a tab once more.
     #[serde(rename = "omnibox.open")]
-    OmniboxOpen { query_id: String, index: i64, url: String, new_tab: bool },
+    OmniboxOpen {
+        query_id: String,
+        index: i64,
+        url: String,
+        new_tab: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
+    },
     #[serde(rename = "omnibox.enter")]
     OmniboxEnter {
         #[serde(skip_serializing_if = "Option::is_none")]
         query_id: Option<String>,
         text: String,
         new_tab: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        again: bool,
     },
     #[serde(rename = "extensions.closePopup")]
     ExtensionsClosePopup {},
@@ -295,6 +305,27 @@ pub enum Request {
         #[serde(skip_serializing_if = "Option::is_none")]
         id: Option<String>,
     },
+    /// The extension's picture on the active tab.
+    #[serde(rename = "extensions.icon")]
+    ExtensionsIcon { id: String },
+    /// Keeps its button in the toolbar, or takes it out.
+    #[serde(rename = "extensions.pin")]
+    ExtensionsPin { id: String, pinned: bool },
+    #[serde(rename = "extensions.move")]
+    ExtensionsMove { id: String, index: usize },
+    /// Why a blocking rule can't work; empty when it can.
+    #[serde(rename = "adblock.checkRule")]
+    AdblockCheckRule { rule: String },
+    #[serde(rename = "adblock.setRules")]
+    AdblockSetRules { rules: Vec<String> },
+    /// Shows a hidden part of a site again.
+    #[serde(rename = "adblock.putBack")]
+    AdblockPutBack { site: String, selector: String },
+    /// Downloads and adds a filter list.
+    #[serde(rename = "adblock.addList")]
+    AdblockAddList { url: String },
+    #[serde(rename = "adblock.removeList")]
+    AdblockRemoveList { url: String },
     #[serde(rename = "downloads.list")]
     DownloadsList {},
     /// The Library pages by stable ID. Clear still requests all IDs.

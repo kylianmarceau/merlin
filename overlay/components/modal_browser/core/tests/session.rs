@@ -862,7 +862,7 @@ fn which_key_lists_continuations_after_a_prefix() {
         keys,
         [
             "$", "0", "B", "b", "e", "f", "g", "h", "i", "l", "O", "p", "s", "T", "t", "U", "u",
-            "w"
+            "w", "z"
         ]
     );
     let top = o.which_key.iter().find(|h| h.keys == "g").unwrap();

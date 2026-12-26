@@ -23,6 +23,7 @@
 #include "base/values.h"
 #include "url/origin.h"
 #include "chrome/browser/ui/modal_browser/config_file.h"
+#include "chrome/browser/ui/modal_browser/merlin_hide_mode.h"
 #include "chrome/browser/ui/modal_browser/modal_input_router.h"
 #include "chrome/browser/ui/modal_browser/page_scripts.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
@@ -83,6 +84,8 @@ class ModalBrowserController : public BrowserOps,
 
   // Returns nullptr for windows without the modal layer.
   static ModalBrowserController* From(BrowserWindowInterface* browser);
+
+  HideMode& hide_mode() { return hide_mode_; }
 
   // Called from the window's PreHandleKeyboardEvent for kRawKeyDown events
   // headed to web content. Returns true if the event was consumed; Chromium
@@ -351,6 +354,7 @@ class ModalBrowserController : public BrowserOps,
 
   const raw_ptr<BrowserWindowInterface> browser_;
   ModalInputRouter router_;
+  HideMode hide_mode_;
   // What the shell shows; see ShellModalState().
   struct Status {
     ffi::Mode mode = ffi::Mode::Normal;

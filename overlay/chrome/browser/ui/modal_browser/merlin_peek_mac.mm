@@ -10,7 +10,9 @@
 #include <map>
 #include <memory>
 #include <utility>
+#include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -26,8 +28,8 @@
 #include "chrome/browser/ui/modal_browser/merlin_shell_bridge.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/input/native_web_keyboard_event.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
@@ -46,29 +48,48 @@ namespace modal_browser {
 namespace {
 
 class Peek;
+// By the tab each belongs to.
 using Peeks = std::map<int32_t, std::unique_ptr<Peek>>;
 Peeks& AllPeeks() {
   static base::NoDestructor<Peeks> peeks;
   return *peeks;
 }
-int32_t Key(BrowserWindowInterface* browser) {
-  return browser->GetSessionID().id();
+int32_t Key(const tabs::TabInterface* tab) {
+  return tab->GetHandle().raw_value();
 }
 
 class Peek final : public content::WebContentsDelegate,
                    public content::WebContentsObserver,
-                   public BrowserCollectionObserver,
-                   public TabStripModelObserver {
+                   public BrowserCollectionObserver {
  public:
-  explicit Peek(BrowserWindowInterface* browser)
-      : browser_(browser), key_(Key(browser)) {
-    content::WebContents::CreateParams params(browser->GetProfile());
-    params.initially_hidden = true;
-    contents_ = content::WebContents::Create(params);
-    contents_->SetDelegate(this);
-    Observe(contents_.get());
+  Peek(BrowserWindowInterface* browser, tabs::TabInterface* tab)
+      : browser_(browser), key_(Key(tab)) {
     browsers_.Observe(GlobalBrowserCollection::GetInstance());
-    browser->GetTabStripModel()->AddObserver(this);
+    // The card stays with its tab: hidden while another is in front, gone
+    // when the tab closes or leaves for another window.
+    tab_changes_.push_back(tab->RegisterDidActivate(base::BindRepeating(
+        [](Peek* peek, tabs::TabInterface*) { peek->Wake(); },
+        base::Unretained(this))));
+    tab_changes_.push_back(tab->RegisterWillDeactivate(base::BindRepeating(
+        [](Peek* peek, tabs::TabInterface*) { peek->Hide(); },
+        base::Unretained(this))));
+    tab_changes_.push_back(tab->RegisterWillDetach(base::BindRepeating(
+        [](Peek* peek, tabs::TabInterface*,
+           tabs::TabInterface::DetachReason) {
+          peek->StopObservingWindow();
+          peek->Dismiss();
+        },
+        base::Unretained(this))));
+    // Asleep to save memory, the tab's card sleeps too. A discard keeps the
+    // tab's WebContents or replaces it, by feature.
+    page_.Watch(tab->GetContents());
+    tab_changes_.push_back(tab->RegisterWillDiscardContents(base::BindRepeating(
+        [](Peek* peek, tabs::TabInterface*, content::WebContents*,
+           content::WebContents* page) {
+          peek->Sleep();
+          peek->page_.Watch(page);
+        },
+        base::Unretained(this))));
   }
   Peek(const Peek&) = delete;
   Peek& operator=(const Peek&) = delete;
@@ -81,6 +102,17 @@ class Peek final : public content::WebContentsDelegate,
   }
 
   void Load(const GURL& url) {
+    if (closing_ || !browser_) {
+      return;
+    }
+    if (!contents_) {
+      content::WebContents::CreateParams create(browser_->GetProfile());
+      create.initially_hidden = true;
+      contents_ = content::WebContents::Create(create);
+      contents_->SetDelegate(this);
+      Observe(contents_.get());
+    }
+    asleep_ = GURL();
     content::NavigationController::LoadURLParams params(url);
     params.transition_type = ui::PAGE_TRANSITION_LINK;
     contents_->GetController().LoadURLWithParams(params);
@@ -98,18 +130,39 @@ class Peek final : public content::WebContentsDelegate,
       [contents_->GetNativeView().GetNativeNSView() removeFromSuperview];
     }
     // Keys go back to the page the card was over.
-    if (browser_) {
-      if (content::WebContents* page =
-              browser_->GetTabStripModel()->GetActiveWebContents()) {
-        page->Focus();
-      }
+    if (Showing()) {
+      browser_->GetActiveTabInterface()->GetContents()->Focus();
     }
     NotifyShell();
     DeleteSoon();
   }
 
+  // Takes the page out of the window at once: the next tab is about to show.
+  void Hide() {
+    if (!closing_ && contents_) {
+      [contents_->GetNativeView().GetNativeNSView() removeFromSuperview];
+      contents_->WasHidden();
+    }
+  }
+  void Sleep() {
+    if (closing_ || !contents_) {
+      return;
+    }
+    asleep_ = contents_->GetVisibleURL();
+    Hide();
+    Observe(nullptr);
+    contents_->SetDelegate(nullptr);
+    contents_.reset();
+  }
+  void Wake() {
+    if (!closing_ && asleep_.is_valid()) {
+      const GURL url = asleep_;
+      Load(url);
+    }
+  }
+
   void Promote() {
-    if (closing_ || !browser_) {
+    if (closing_ || !browser_ || !contents_) {
       return;
     }
     closing_ = true;
@@ -146,6 +199,8 @@ class Peek final : public content::WebContentsDelegate,
     }
     return base::Value(
         base::DictValue()
+            // Which card this is: the window puts its page in on a change.
+            .Set("tab", key_)
             .Set("url", contents_->GetVisibleURL().spec())
             .Set("title", base::UTF16ToUTF8(contents_->GetTitle()))
             .Set("loading", contents_->IsLoading())
@@ -253,26 +308,22 @@ class Peek final : public content::WebContentsDelegate,
     Dismiss();
   }
 
-  // TabStripModelObserver: the card belongs to the tab it was opened over.
-  void OnTabStripModelChanged(TabStripModel*,
-                              const TabStripModelChange&,
-                              const TabStripSelectionChange& selection) override {
-    if (selection.active_tab_changed()) {
-      Dismiss();
-    }
-  }
-
  private:
+  // Whether its tab is the one in front.
+  bool Showing() const {
+    auto* tab = browser_ ? browser_->GetActiveTabInterface() : nullptr;
+    return tab && Key(tab) == key_;
+  }
+  // The card is drawn from the window's state, its mark from its tab's.
   void NotifyShell() {
-    if (browser_) {
-      NotifyShellWindow(browser_);
+    if (browser_ && (closing_ || Showing())) {
+      NotifyShellTab(browser_, tabs::TabHandle(key_).Get());
     }
   }
   void StopObservingWindow() {
-    if (browser_) {
-      browser_->GetTabStripModel()->RemoveObserver(this);
-      browser_ = nullptr;
-    }
+    browser_ = nullptr;
+    page_.Watch(nullptr);
+    tab_changes_.clear();
     browsers_.Reset();
   }
   void DeleteSoon() {
@@ -289,22 +340,42 @@ class Peek final : public content::WebContentsDelegate,
                        key_, weak_factory_.GetWeakPtr()));
   }
 
+  // The page the card is over, which may be put to sleep.
+  class Page : public content::WebContentsObserver {
+   public:
+    explicit Page(Peek* peek) : peek_(peek) {}
+    void Watch(content::WebContents* page) { Observe(page); }
+    void WasDiscarded() override { peek_->Sleep(); }
+
+   private:
+    const raw_ptr<Peek> peek_;
+  };
+
   raw_ptr<BrowserWindowInterface> browser_;
   const int32_t key_;
+  Page page_{this};
+  // Null while asleep, and until the first Load.
   std::unique_ptr<content::WebContents> contents_;
+  GURL asleep_;
   bool closing_ = false;
+  std::vector<base::CallbackListSubscription> tab_changes_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       browsers_{this};
   base::WeakPtrFactory<Peek> weak_factory_{this};
 };
 
-Peek* Find(BrowserWindowInterface* browser) {
-  if (!browser) {
+Peek* Find(const tabs::TabInterface* tab) {
+  if (!tab) {
     return nullptr;
   }
   auto& all = AllPeeks();
-  auto it = all.find(Key(browser));
+  auto it = all.find(Key(tab));
   return it == all.end() || it->second->closing() ? nullptr : it->second.get();
+}
+
+// The active tab's.
+Peek* Front(BrowserWindowInterface* browser) {
+  return browser ? Find(browser->GetActiveTabInterface()) : nullptr;
 }
 
 }  // namespace
@@ -314,37 +385,45 @@ bool OpenMerlinPeek(BrowserWindowInterface* browser, const GURL& url) {
       browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
     return false;
   }
-  Peek* peek = Find(browser);
+  tabs::TabInterface* tab = browser->GetActiveTabInterface();
+  if (!tab) {
+    return false;
+  }
+  Peek* peek = Find(tab);
   if (!peek) {
     // A card still closing from before is replaced.
-    auto created = std::make_unique<Peek>(browser);
+    auto created = std::make_unique<Peek>(browser, tab);
     peek = created.get();
-    AllPeeks()[Key(browser)] = std::move(created);
+    AllPeeks()[Key(tab)] = std::move(created);
   }
   peek->Load(url);
   return true;
 }
 
 void CloseMerlinPeek(BrowserWindowInterface* browser) {
-  if (Peek* peek = Find(browser)) {
+  if (Peek* peek = Front(browser)) {
     peek->Dismiss();
   }
 }
 
 void PromoteMerlinPeek(BrowserWindowInterface* browser) {
-  if (Peek* peek = Find(browser)) {
+  if (Peek* peek = Front(browser)) {
     peek->Promote();
   }
 }
 
 content::WebContents* MerlinPeekContents(BrowserWindowInterface* browser) {
-  Peek* peek = Find(browser);
+  Peek* peek = Front(browser);
   return peek ? peek->contents() : nullptr;
 }
 
 base::Value MerlinPeekState(BrowserWindowInterface* browser) {
-  Peek* peek = Find(browser);
+  Peek* peek = Front(browser);
   return peek ? peek->State() : base::Value();
+}
+
+bool TabHasMerlinPeek(const tabs::TabInterface* tab) {
+  return Find(tab);
 }
 
 }  // namespace modal_browser

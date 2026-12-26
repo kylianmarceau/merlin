@@ -165,9 +165,9 @@ impl NewTabPopup {
                 "new-tab-row",
                 content.omnibox.as_ref(),
                 &highlight,
-                move |index, _, cx| {
+                move |index, again, _, cx| {
                     opener.update(cx, |model, cx| {
-                        model.open_suggestion(index, !location, cx);
+                        model.open_suggestion(index, !location, again, cx);
                         model.close_panel(cx);
                     });
                 },
@@ -251,7 +251,8 @@ impl NewTabPopup {
                 }
             }
             FieldEvent::Submit | FieldEvent::Key(FieldKey::CommandReturn) => {
-                let new_tab = !location || matches!(event, FieldEvent::Key(FieldKey::CommandReturn));
+                let again = matches!(event, FieldEvent::Key(FieldKey::CommandReturn));
+                let new_tab = !location || again;
                 if !self.typing() {
                     if let Some(id) = self.picked.and_then(|i| pages(model.read(cx)).get(i).map(|tab| tab.id.clone())) {
                         close(model, cx);
@@ -260,13 +261,13 @@ impl NewTabPopup {
                         });
                     } else if location {
                         if new_tab {
-                            self.search.submit(model, true, cx);
+                            self.search.submit(model, true, true, cx);
                         }
                         close(model, cx);
                     }
                 } else {
                     // The request reads the current suggestions, so it goes before they are cleared.
-                    self.search.submit(model, new_tab, cx);
+                    self.search.submit(model, new_tab, again, cx);
                     model.update(cx, |model, cx| model.close_panel(cx));
                 }
             }

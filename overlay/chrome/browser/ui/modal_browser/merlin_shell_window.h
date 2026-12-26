@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include "base/functional/callback_forward.h"
+#include "base/values.h"
 #include "chrome/browser/ui/browser_window_deleter.h"
 class BrowserWindow;
 class BrowserWindowInterface;
@@ -29,5 +30,8 @@ bool RemountReactShell(BrowserWindowInterface* browser);
 // Reloads the shared React bridge (MerlinShellAPI's reload): every window's
 // interface starts again. False when the host can't. Browser UI thread only.
 bool ReloadReactShell(const std::string& reason);
+// Asks the shell where a link opens (MerlinShellAPI's route_link; `link` and
+// the answer as described there). Empty when it has no say. Browser UI thread.
+base::DictValue RouteShellLink(const base::DictValue& link);
 }  // namespace modal_browser
 #endif

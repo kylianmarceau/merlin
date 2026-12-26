@@ -34,6 +34,8 @@ SETTLED = 0.8
 class HiddenTabsTest(MerlinTestCase):
     # Whether the page is seen on its way.
     moves = True
+    # The sidebar goes altogether, instead of folding to its icons.
+    shell_preferences = {"sidebarFold": "hidden"}
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -43,7 +45,7 @@ class HiddenTabsTest(MerlinTestCase):
         try:
             cls.browser = Merlin(cls.server, cls.extra_args, cls.shell_api, cls.local_state,
                                  extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file)},
-                                 preferences=cls.preferences)
+                                 preferences=cls.preferences, shell_preferences=cls.shell_preferences)
         except BaseException:
             cls.server.close()
             shutil.rmtree(cls.pointer_dir, ignore_errors=True)

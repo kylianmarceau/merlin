@@ -83,6 +83,12 @@ pub struct Tab {
     pub restore_in_web_kit: Option<RestoreInWebKit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_initiated: Option<bool>,
+    /// A link is open in Peek over the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peek: Option<bool>,
+    /// How many parts of the page's site the person hid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<u32>,
 }
 
 /// `Tab.engine`: only WebKit is named.
@@ -159,6 +165,9 @@ pub struct TabGroup {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Peek {
+    /// The tab it belongs to.
+    #[serde(default)]
+    pub tab: i64,
     pub url: String,
     pub title: String,
     pub loading: bool,
@@ -257,7 +266,56 @@ pub struct Prompt {
     pub security: Option<Security>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protection: Option<Protection>,
+    /// What the person hid on the site the panel is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<Vec<HiddenBlock>>,
     pub actions: Vec<PromptAction>,
+}
+
+/// A part of a site the person hid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HiddenBlock {
+    pub site: String,
+    pub selector: String,
+    pub label: String,
+}
+
+/// An extension kept in the toolbar, as it is on the active tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedExtension {
+    pub id: String,
+    pub name: String,
+    /// What its button does here; may be its name.
+    pub title: String,
+    /// Changes when its picture does (`extensions.icon`).
+    pub icon: String,
+    /// It has something to do on this page.
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    /// "#RRGGBB".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_color: Option<String>,
+}
+
+/// `modal.hide`: hiding parts of the page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HideMode {
+    /// Letters are over the page and the next click hides a part of it.
+    pub on: bool,
+    /// What was hidden last and can be brought back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<LastHidden>,
+}
+
+/// `HideMode.last`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastHidden {
+    /// Grows with each one hidden.
+    pub serial: i64,
+    pub label: String,
+    pub site: String,
 }
 
 /// `ExtensionPopup`.
@@ -406,6 +464,8 @@ pub struct Modal {
     pub hints: Option<Vec<Hint>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide: Option<HideMode>,
 }
 
 /// One contiguous insertion or removal. The new count determines the
@@ -460,6 +520,9 @@ pub struct Snapshot {
     pub toolbar_hidden: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension_popup: Option<ExtensionPopup>,
+    /// The extensions in the toolbar. Absent from older engines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<Vec<PinnedExtension>>,
     pub tabs: Vec<Arc<Tab>>,
     pub active_tab_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -541,6 +604,12 @@ pub struct ExtensionInfo {
     pub has_action: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_title: Option<String>,
+    /// Its button is in the toolbar.
+    #[serde(default)]
+    pub pinned: bool,
+    /// Its picture's key (`extensions.icon`).
+    #[serde(default)]
+    pub icon: String,
 }
 
 /// `Adblock`.
@@ -556,6 +625,28 @@ pub struct Adblock {
     pub last_update: f64,
     pub groups: Vec<String>,
     pub exceptions: Vec<String>,
+    /// The person's own rules, as typed.
+    #[serde(default)]
+    pub rules: Vec<String>,
+    /// The lists they added by address.
+    #[serde(default)]
+    pub own_lists: Vec<OwnList>,
+    /// What they hid, on every site.
+    #[serde(default)]
+    pub hidden: Vec<HiddenBlock>,
+}
+
+/// A filter list added by address.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnList {
+    pub url: String,
+    pub title: String,
+    pub rules: f64,
+    /// Seconds since the Unix epoch.
+    pub updated: f64,
+    /// Why it couldn't be brought up to date; its last copy still works.
+    pub error: String,
 }
 
 /// One key binding, as Settings lists them.

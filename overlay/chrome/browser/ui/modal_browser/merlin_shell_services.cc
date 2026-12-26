@@ -35,8 +35,11 @@
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/modal_browser/config_file.h"
+#include "chrome/browser/merlin_adblock/own_rules.h"
 #include "chrome/browser/merlin_adblock/service.h"
 #include "chrome/browser/ui/modal_browser/merlin_downloads.h"
+#include "chrome/browser/ui/modal_browser/merlin_extension_pins.h"
+#include "chrome/browser/ui/modal_browser/merlin_hide_mode.h"
 #include "chrome/browser/ui/modal_browser/merlin_page_identity.h"
 #include "chrome/browser/ui/modal_browser/merlin_preferences.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_extension_popup.h"
@@ -683,6 +686,7 @@ bool RunExtensions(BrowserWindowInterface* browser,
       item.Set("hasAction", !!action);
       item.Set("actionTitle", action && tab_id >= 0 ? action->GetTitle(tab_id)
                                                     : std::string());
+      DescribeExtensionPin(profile, contents, item);
     }
     Reply(std::move(reply), base::Value(std::move(list)));
   } else if (method == shell::method::kExtensionsSetEnabled) {
@@ -695,6 +699,34 @@ bool RunExtensions(BrowserWindowInterface* browser,
     const std::string error = SetMerlinPreference(
         profile, Controller(browser), "extension",
         base::Value(Dict().Set("id", *id).Set("enabled", *enabled)));
+    if (error.empty()) {
+      Reply(std::move(reply), base::Value());
+    } else {
+      Fail(std::move(reply), error);
+    }
+  } else if (method == shell::method::kExtensionsIcon) {
+    const std::string* id = args.FindString("id");
+    if (!id) {
+      Fail(std::move(reply), "Unknown extension");
+      return true;
+    }
+    LoadExtensionIcon(profile, contents, *id,
+                      base::BindOnce(
+                          [](ShellServiceReply reply, base::Value icon) {
+                            Reply(std::move(reply), std::move(icon));
+                          },
+                          std::move(reply)));
+  } else if (method == shell::method::kExtensionsPin ||
+             method == shell::method::kExtensionsMove) {
+    const std::string* id = args.FindString("id");
+    const auto pinned = args.FindBool("pinned");
+    const auto index = args.FindInt("index");
+    std::string error = "Invalid extension setting";
+    if (id && pinned && method == shell::method::kExtensionsPin) {
+      error = PinExtension(profile, *id, *pinned);
+    } else if (id && index && method == shell::method::kExtensionsMove) {
+      error = MovePinnedExtension(profile, *id, *index);
+    }
     if (error.empty()) {
       Reply(std::move(reply), base::Value());
     } else {
@@ -735,6 +767,67 @@ bool RunExtensions(BrowserWindowInterface* browser,
     Reply(std::move(reply), base::Value());
   } else {
     Fail(std::move(reply), "Unknown extensions request");
+  }
+  return true;
+}
+
+// -- Your rules, your lists and what you hid ----------------------------------
+
+bool RunAdblock(BrowserWindowInterface* browser,
+                const std::string& method,
+                const Dict& args,
+                ShellServiceReply& reply) {
+  if (!method.starts_with("adblock.")) {
+    return false;
+  }
+  Profile* profile = browser->GetProfile();
+  PrefService* prefs = profile->GetPrefs();
+  auto* lists = merlin_adblock::Service::Get(profile)->own_lists();
+  std::string error = "Invalid blocking request";
+  if (method == shell::method::kAdblockCheckRule) {
+    if (const std::string* rule = args.FindString("rule")) {
+      Reply(std::move(reply),
+            base::Value(Dict().Set("problem",
+                                   merlin_adblock::RuleProblem(*rule))));
+      return true;
+    }
+  } else if (method == shell::method::kAdblockSetRules) {
+    if (const List* rules = args.FindList("rules")) {
+      error = merlin_adblock::SetRules(prefs, *rules)
+                  ? ""
+                  : "These rules are too long to keep";
+    }
+  } else if (method == shell::method::kAdblockPutBack) {
+    const std::string* site = args.FindString("site");
+    const std::string* selector = args.FindString("selector");
+    if (site && selector) {
+      merlin_adblock::RemoveHidden(prefs, *site, *selector);
+      error.clear();
+    }
+  } else if (!lists) {
+    error = "Filter lists are managed by your main profile";
+  } else if (method == shell::method::kAdblockAddList) {
+    if (const std::string* url = args.FindString("url")) {
+      lists->Add(*url, base::BindOnce(
+                           [](ShellServiceReply reply, std::string error) {
+                             if (error.empty()) {
+                               Reply(std::move(reply), base::Value());
+                             } else {
+                               Fail(std::move(reply), error);
+                             }
+                           },
+                           std::move(reply)));
+      return true;
+    }
+  } else if (method == shell::method::kAdblockRemoveList) {
+    if (const std::string* url = args.FindString("url")) {
+      error = lists->Remove(*url) ? "" : "That list is already gone";
+    }
+  }
+  if (error.empty()) {
+    Reply(std::move(reply), base::Value());
+  } else {
+    Fail(std::move(reply), error);
   }
   return true;
 }
@@ -1022,6 +1115,7 @@ bool RunShellService(BrowserWindowInterface* browser,
          RunFavicons(browser, method, args, reply) ||
          RunBookmarks(browser, method, args, reply) ||
          RunExtensions(browser, method, args, reply) ||
+         RunAdblock(browser, method, args, reply) ||
          RunDownloads(browser, method, args, reply) ||
          RunBrowsingData(browser, method, args, reply) ||
          RunSpaces(browser, method, args, reply);
@@ -1200,6 +1294,12 @@ void ShowShellSiteInfo(BrowserWindowInterface* browser) {
       case merlin_adblock::Protection::kNotApplicable:
         break;
     }
+    if (CanHideOnPage(contents)) {
+      actions.Append(Dict()
+                         .Set("id", "hide")
+                         .Set("label", "Hide something…")
+                         .Set("emphasis", "normal"));
+    }
     actions.Append(Dict()
                        .Set("id", "settings")
                        .Set("label", "Site settings")
@@ -1211,6 +1311,16 @@ void ShowShellSiteInfo(BrowserWindowInterface* browser) {
   }
   actions.Append(
       Dict().Set("id", "done").Set("label", "Done").Set("emphasis", "primary"));
+  // What the person hid here, each with a way back (adblock.putBack).
+  const std::string site = merlin_adblock::HiddenSite(url);
+  List hidden;
+  for (auto& block :
+       merlin_adblock::HiddenOn(browser->GetProfile()->GetPrefs(), site)) {
+    hidden.Append(Dict()
+                      .Set("site", site)
+                      .Set("selector", std::move(block.selector))
+                      .Set("label", std::move(block.label)));
+  }
   // The answer acts on the tab and page the panel describes, even if
   // another tab is active by then or this one has moved on.
   tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(contents);
@@ -1227,6 +1337,7 @@ void ShowShellSiteInfo(BrowserWindowInterface* browser) {
           .Set("origin", web ? FormatShellDisplayUrl(url).host : std::string("Merlin"))
           .Set("title", web ? "About this site" : "About this page")
           .Set("message", message)
+          .Set("hidden", std::move(hidden))
           .Set("actions", std::move(actions)),
       base::BindOnce(
           [](base::WeakPtr<BrowserWindowInterface> browser, GURL url,
@@ -1251,6 +1362,13 @@ void ShowShellSiteInfo(BrowserWindowInterface* browser) {
               }
             } else if (reply.action == "forget") {
               ConfirmForgetSite(browser.get(), url);
+            } else if (reply.action == "hide") {
+              ModalBrowserController* controller = Controller(browser.get());
+              if (controller && browser->GetActiveTabInterface() &&
+                  browser->GetActiveTabInterface()->GetHandle() == handle &&
+                  !controller->hide_mode().on()) {
+                controller->hide_mode().Run("");
+              }
             } else if (reply.action == "adblock-settings") {
               OpenShellPanel(browser.get(), shell::panel::kSettings);
             } else if (reply.action == "settings") {

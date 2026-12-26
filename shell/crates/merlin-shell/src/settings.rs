@@ -72,6 +72,8 @@ pub struct SettingsData {
     pub sleeping: Option<(usize, usize, f64)>,
     /// The preferences are to be read again (the config file changed).
     pub reload_prefs: bool,
+    /// Arc has left spaces on this Mac.
+    pub arc: bool,
 
     pub login: Option<merlin_macos::services::LoginItem>,
     pub login_error: Option<String>,
@@ -80,6 +82,8 @@ pub struct SettingsData {
     pub export: Option<merlin_state::bookmarks::ExportOutcome>,
     /// The space colour's mixer is open.
     pub mixing: bool,
+    pub links: crate::link_rules::LinkRulesData,
+    pub blocking: crate::own_blocking::BlockingData,
 }
 
 pub type Data = Entity<SettingsData>;
@@ -297,13 +301,22 @@ impl SettingsView {
         let panel = model.read(cx).state().panel;
         let open = matches!(panel, Some(Panel::Settings | Panel::Updates));
         if open && !self.open {
-            self.data.update(cx, |d, _| *d = SettingsData::default());
+            let arc = merlin_macos::onboarding_import::arc_available();
+            self.data.update(cx, |d, _| *d = SettingsData { arc, ..SettingsData::default() });
             self.search_field.update(cx, |f, cx| f.set_text("", cx));
             // Opened for an update: General shows it.
             if panel == Some(Panel::Updates) {
                 self.navigate(Navigation::Open { section: Section::General, highlight: None }, cx);
             }
             load_prefs(&self.data, model, cx);
+        }
+        // Something led to one setting, perhaps with Settings open already.
+        if open && let Some((section, title)) = model.update(cx, |model, _| model.settings_at.take()) {
+            self.navigate(Navigation::Open { section, highlight: Some(title.into()) }, cx);
+        }
+        if self.open && !open {
+            // A rule still being typed counts.
+            crate::own_blocking::save_rules(&self.data, model, cx);
         }
         self.open = open;
         if open && self.data.read(cx).reload_prefs {
@@ -975,31 +988,28 @@ impl Pane {
                 .into_any_element(),
         ];
         let status = if a.available { a.status.clone() } else { "Ad blocking is not available in this build.".to_owned() };
-        let lists: Vec<AnyElement> = FILTER_LISTS
-            .iter()
-            .map(|(id, name, detail)| {
-                let (data, model, groups, id) = (self.data.clone(), self.model.clone(), a.groups.clone(), *id);
-                FormRow::new(row_id(name), *name)
-                    .detail(*detail)
-                    .control(
-                        Toggle::new(
-                            ElementId::Name(format!("settings-list-{id}").into()),
-                            *name,
-                            a.groups.iter().any(|g| g == id),
-                        )
+        let mut lists = crate::own_blocking::list_rows(self, &a.own_lists);
+        lists.extend(FILTER_LISTS.iter().map(|(id, name, detail)| {
+            let (data, model, groups, id) = (self.data.clone(), self.model.clone(), a.groups.clone(), *id);
+            FormRow::new(row_id(name), *name)
+                .detail(*detail)
+                .control(
+                    Toggle::new(ElementId::Name(format!("settings-list-{id}").into()), *name, a.groups.iter().any(|g| g == id))
                         .capsule(true)
                         .disabled(!a.available)
                         .on_change(move |on, _, cx| {
                             set(&data, &model, PreferenceKey::AdblockLists, serde_json::json!(with_list(&groups, id, on)), cx)
                         }),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        let mut parts = vec![
-            self.group("adblock", Some("Ad and tracker blocking"), Some(status), rows, window, cx),
-            self.group("lists", Some("Filter lists"), None, lists, window, cx),
-        ];
+                )
+                .into_any_element()
+        }));
+        let mut parts = Vec::new();
+        if a.available {
+            lists.push(crate::own_blocking::add_list(self, window, cx));
+            parts = crate::own_blocking::yours(self, window, cx);
+        }
+        parts.push(self.group("adblock", Some("Ad and tracker blocking"), Some(status), rows, window, cx));
+        parts.push(self.group("lists", Some("Filter lists"), None, lists, window, cx));
         if !a.exceptions.is_empty() {
             let sites: Vec<AnyElement> = a
                 .exceptions

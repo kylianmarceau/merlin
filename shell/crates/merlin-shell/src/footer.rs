@@ -11,7 +11,7 @@ use merlin_state::store::{AnchorName, Panel, PopoverName};
 use merlin_theme::Role;
 use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{geometry, space};
-use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, frame_probe, warmed};
+use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, frame_probe, warmed};
 use merlin_ui::feedback::{BadgeTone, ProgressRing, badge};
 use merlin_ui::motion::use_nudge;
 use merlin_ui::popover::Frame;
@@ -127,8 +127,7 @@ pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window,
 /// The extensions button when the address is in the sidebar.
 fn extensions_button(model: &Entity<WindowModel>, cx: &App) -> AnyElement {
     let state = model.read(cx);
-    let selected =
-        state.state().popover == Some(PopoverName::Extensions) || state.snapshot().is_some_and(|s| s.extension_popup.is_some());
+    let selected = crate::pinned::list_is_open(state);
     let toggle = model.clone();
     IconButton::new("footer-extensions", "Extensions", "puzzlepiece")
         .tip(Some(TooltipSpec::new("Extensions")))
@@ -178,11 +177,18 @@ pub fn sidebar_footer(
     let room = width - others as f32 * (geometry::CONTROL + space::SM);
     let keep = (keep > 0.0).then(|| keep_open(model, room >= geometry::KEEP_OPEN, keep, window, cx));
     let gap = if spaces { space::XS + geometry::HAIRLINE } else { space::HAIR };
+    let pins = show_extensions
+        .then(|| {
+            let room = if keep.is_some() { room - geometry::CONTROL - space::SM } else { room };
+            crate::pinned::pinned_extensions(model, IconButtonSize::Regular, room, space::HAIR, window, cx)
+        })
+        .flatten();
     let trailing = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(pt(gap))
+        .children(pins)
         .when(show_extensions, |row| row.child(extensions_button(model, cx)))
         .when(more, |row| row.child(crate::spaces::more_button(model)));
     let trailing = if spaces { trailing } else { private_controls(trailing, modal, model) };
@@ -211,7 +217,13 @@ const KEEP_TIP: &str = "peek-keep-tip";
 
 /// Keeps a sidebar that is only out for a moment, with its name where
 /// there is room.
-fn keep_open(model: &Entity<WindowModel>, named: bool, strength: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn keep_open(
+    model: &Entity<WindowModel>,
+    named: bool,
+    strength: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let press = model.clone();
     let keep = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
         press.update(cx, |model, cx| {

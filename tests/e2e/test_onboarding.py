@@ -173,3 +173,6 @@ class OnboardingTest(unittest.TestCase):
         batch = {"category": "tabs", "entries": [{"url": "https://example.test/"}]}
         self.assertFalse(self.browser.shell_call("setup.importBatch", batch)["ok"])
         self.assertFalse(any(t["url"] == "https://example.test/" for t in self.browser.tabs()))
+        # Another browser's spaces can come at any time, but never its history.
+        spaces = {"category": "history", "spaces": True, "entries": [{"url": "https://example.test/", "time": time.time()}]}
+        self.assertFalse(self.browser.shell_call("setup.importBatch", spaces)["ok"])

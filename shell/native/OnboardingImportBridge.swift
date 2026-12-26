@@ -20,3 +20,20 @@ public func merlinOnboardingReadImport(_ browser: UnsafePointer<CChar>, _ profil
     }
   }
 }
+
+@_cdecl("merlin_arc_available")
+public func merlinArcAvailable() -> Bool { SetupImport.hasArcSpaces() }
+
+/// Gives Arc's spaces as one JSON list, or a readable failure.
+@_cdecl("merlin_arc_spaces")
+public func merlinArcSpaces(_ context: UnsafeMutableRawPointer, _ emit: MerlinImportBatch) {
+  autoreleasepool {
+    do {
+      let data = try JSONSerialization.data(withJSONObject: SetupImport.arcSpaces(), options: [.withoutEscapingSlashes])
+      String(decoding: data, as: UTF8.self).withCString { emit(context, $0, false) }
+    } catch {
+      let message = (error as? SetupImport.ImportFailure)?.errorDescription ?? "Arc’s spaces couldn’t be read."
+      message.withCString { emit(context, $0, true) }
+    }
+  }
+}

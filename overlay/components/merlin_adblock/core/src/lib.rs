@@ -22,6 +22,7 @@ pub const MAX_GENERATION_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_RESOURCE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_URL_BYTES: usize = 64 * 1024;
 pub const MAX_TOKENS: usize = 1024;
+pub const MAX_RULE_BYTES: usize = 4096;
 const CACHE_MAGIC: &[u8] = b"MERLIN-ADBLOCK-4\n0.13.3/css-validation/popup-adapter-1\n";
 
 /// Only the release build embeds the precompiled offline catalog. Its data
@@ -107,6 +108,8 @@ impl ResourceType {
 pub enum Decision {
     #[default]
     Allow,
+    /// An `@@` rule matched. Other engines' rules don't apply either.
+    Exempt,
     Block,
     Replace {
         mime: String,
@@ -435,6 +438,120 @@ fn preprocess<'a>(
     Ok(Cow::Owned(result))
 }
 
+/// Why the engine can't use `rule`, one line of a person's own; `None` when
+/// it can. Comments and empty lines are fine.
+pub fn rule_problem(rule: &str) -> Option<String> {
+    let line = rule.trim();
+    if line.is_empty() || line.starts_with('!') || line.starts_with('[') {
+        return None;
+    }
+    if line.len() > MAX_RULE_BYTES || line.contains(['\r', '\n']) {
+        return Some("rule is too long".into());
+    }
+    let adapted = popup::adapt(line);
+    let mut failure = "unsupported rule".to_string();
+    for candidate in [
+        adapted.network.as_deref(),
+        adapted.popup.as_deref(),
+        adapted.popunder.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        match parse_filter(candidate, false, ParseOptions::default()) {
+            Ok(_) => return None,
+            Err(error) => failure = error.to_string(),
+        }
+    }
+    Some(failure)
+}
+
+/// Keeps the lines of a person's own list the engine can use. The engine
+/// refuses a whole catalog list for one replacement it doesn't have, since
+/// the lists are made together; a person's list only loses that line.
+pub fn usable_rules(text: &str, resources_json: &str) -> String {
+    let resources = validated_resources(resources_json).ok();
+    let known = |name: &str| {
+        resources
+            .as_ref()
+            .is_some_and(|r| r.worlds.contains_key(name))
+    };
+    let mut kept = String::with_capacity(text.len());
+    // Whether each open `!#if` holds. Conditions Merlin doesn't know don't.
+    let mut open: Vec<bool> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if let Some(condition) = line.strip_prefix("!#if ") {
+            open.push(match condition.trim() {
+                "env_chromium" => true,
+                other => matches!(
+                    other.strip_prefix('!'),
+                    Some("env_firefox" | "env_safari" | "env_mobile" | "env_mv3" | "ext_ubol")
+                ),
+            });
+            continue;
+        } else if line == "!#else" {
+            if let Some(holds) = open.last_mut() {
+                *holds = !*holds;
+            }
+            continue;
+        } else if line == "!#endif" {
+            open.pop();
+            continue;
+        }
+        if open.contains(&false)
+            || line.is_empty()
+            || line.starts_with('!')
+            || line.starts_with('[')
+            || line.len() > MAX_RULE_BYTES
+        {
+            continue;
+        }
+        let adapted = popup::adapt(line);
+        let candidates = [
+            adapted.network.as_deref(),
+            adapted.popup.as_deref(),
+            adapted.popunder.as_deref(),
+        ];
+        let usable = candidates.into_iter().flatten().any(|candidate| {
+            match parse_filter(candidate, false, ParseOptions::default()) {
+                Ok(ParsedLine::Network(filter)) => match filter.modifier_option {
+                    Some(name) if filter.is_redirect() => {
+                        let name = name
+                            .rsplit_once(':')
+                            .filter(|(_, priority)| priority.parse::<i32>().is_ok())
+                            .map_or(name, |(name, _)| name);
+                        name == "none" || known(name)
+                    }
+                    _ => true,
+                },
+                Ok(ParsedLine::Cosmetic(filter)) => {
+                    if !filter.mask.contains(CosmeticFilterMask::SCRIPT_INJECT) {
+                        return true;
+                    }
+                    let Some(CosmeticFilterOperator::CssSelector(args)) = filter.selector.first()
+                    else {
+                        return true;
+                    };
+                    let name = args
+                        .split(',')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .trim_matches(['\'', '"']);
+                    name.is_empty() || known(name) || known(&format!("{name}.js"))
+                }
+                Err(_) => false,
+            }
+        });
+        if usable {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept
+}
+
 impl Generation {
     pub fn build(lists: &[List], resources_json: &str) -> Result<Self, String> {
         Self::build_with_identity(lists, resources_json, identity(lists, resources_json))
@@ -618,6 +735,29 @@ impl Generation {
         method: &str,
         kind: ResourceType,
     ) -> Result<Decision, String> {
+        self.decide(url, source, method, kind, false)
+    }
+
+    /// `check` for a person's own rules, asked before the lists': an `@@`
+    /// rule answers `Exempt` even when no rule here blocks the request.
+    pub fn check_own(
+        &self,
+        url: &str,
+        source: &str,
+        method: &str,
+        kind: ResourceType,
+    ) -> Result<Decision, String> {
+        self.decide(url, source, method, kind, true)
+    }
+
+    fn decide(
+        &self,
+        url: &str,
+        source: &str,
+        method: &str,
+        kind: ResourceType,
+        exceptions: bool,
+    ) -> Result<Decision, String> {
         if url.len() > MAX_URL_BYTES
             || source.len() > MAX_URL_BYTES
             || method.len() > 32
@@ -646,13 +786,18 @@ impl Generation {
             } else {
                 &self.popunder_engine
             };
-            return Ok(if engine.check_network_request(&request).should_block() {
+            let result = engine.check_network_request_subset(&request, false, exceptions);
+            return Ok(if result.should_block() {
                 Decision::Block
+            } else if exceptions && result.exception.is_some() {
+                Decision::Exempt
             } else {
                 Decision::Allow
             });
         }
-        let result = self.engine.check_network_request(&request);
+        let result = self
+            .engine
+            .check_network_request_subset(&request, false, exceptions);
         if result.should_block() {
             if let Some(resource) = result.redirect {
                 let (meta, encoded) = resource
@@ -677,6 +822,9 @@ impl Generation {
         }
         if let Some(rewritten) = result.rewritten_url {
             return Ok(Decision::Rewrite(rewritten));
+        }
+        if exceptions && result.exception.is_some() {
+            return Ok(Decision::Exempt);
         }
         Ok(Decision::Allow)
     }

@@ -53,25 +53,30 @@ impl WindowModel {
     /// Opens row `index` of the latest query's rows. A greyed row, from an
     /// older query, opens nothing. Chromium is sent the row's query, index
     /// and address, and opens it only if its list still has that match there.
-    pub fn open_suggestion(&mut self, index: usize, new_tab: bool, cx: &mut Context<Self>) -> bool {
+    ///
+    /// A page open in a tab is switched to, unless `again` opens it once more.
+    pub fn open_suggestion(&mut self, index: usize, new_tab: bool, again: bool, cx: &mut Context<Self>) -> bool {
         let Some(choice) = suggestion_choice(self.state().omnibox.as_ref(), index) else {
             return false;
         };
         self.update_state(cx, |state| state.omnibox = None);
-        if self.webkit_takes(Some(&choice.url), new_tab, cx) {
+        if self.webkit_takes(Some(&choice.url), new_tab || again, cx) {
             return true;
         }
-        self.run(Call::OmniboxOpen { query_id: choice.query_id, index: choice.index as i64, url: choice.url, new_tab }, cx)
+        self.run(Call::OmniboxOpen { query_id: choice.query_id, index: choice.index as i64, url: choice.url, new_tab, again }, cx)
     }
 
-    /// Return in the address field, with the completion it showed.
-    pub fn submit_address(&mut self, text: String, new_tab: bool, cx: &mut Context<Self>) -> bool {
+    /// Return in the address field, with the completion it showed. `again`:
+    /// with Command, which opens an open page once more.
+    pub fn submit_address(&mut self, text: String, new_tab: bool, again: bool, cx: &mut Context<Self>) -> bool {
         let omnibox = self.state().omnibox.clone();
         self.update_state(cx, |state| state.omnibox = None);
         let prefer_search = crate::prefs::get(cx).search_preference == SearchPreference::Search;
         match address_enter(omnibox.as_ref(), &text, prefer_search) {
-            AddressEnter::Open(choice) => self
-                .run(Call::OmniboxOpen { query_id: choice.query_id, index: choice.index as i64, url: choice.url, new_tab }, cx),
+            AddressEnter::Open(choice) => self.run(
+                Call::OmniboxOpen { query_id: choice.query_id, index: choice.index as i64, url: choice.url, new_tab, again },
+                cx,
+            ),
             AddressEnter::Enter { query_id } => {
                 // Enter takes the default suggestion, as Chromium does;
                 // without one only Chromium knows.
@@ -80,7 +85,7 @@ impl WindowModel {
                 if self.webkit_takes(url.as_deref(), new_tab, cx) {
                     return true;
                 }
-                self.run(Call::OmniboxEnter { query_id, text, new_tab }, cx)
+                self.run(Call::OmniboxEnter { query_id, text, new_tab, again }, cx)
             }
         }
     }

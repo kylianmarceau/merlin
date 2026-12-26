@@ -267,7 +267,7 @@ impl WindowModel {
 }
 
 /// The space showing, if the window has spaces.
-fn active_space(model: &Entity<WindowModel>, cx: &App) -> Option<Space> {
+pub(crate) fn active_space(model: &Entity<WindowModel>, cx: &App) -> Option<Space> {
     let active = model.read(cx).state().active_space.as_deref()?;
     prefs::get(cx).spaces.iter().find(|space| space.id == active).cloned()
 }

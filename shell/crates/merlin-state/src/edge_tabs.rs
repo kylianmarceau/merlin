@@ -103,9 +103,31 @@ pub fn place(size: f64, rest: f64, docked: f64, out: f64, edge: bool) -> EdgePla
     EdgePlace { tabs, card, shows, shade: (out * 3.0).min(1.0) * (1.0 - docked) }
 }
 
+/// The same for a sidebar that folds to a column of icons `rail` wide
+/// rather than hiding: it never leaves, and `out` is how far its names have
+/// come out over the card. It is as wide as `shows`.
+pub fn fold(size: f64, rail: f64, docked: f64, out: f64) -> EdgePlace {
+    let card = rail + (size - rail) * docked;
+    let shows = card.max(rail + (size - rail) * out);
+    EdgePlace { tabs: 0.0, card, shows, shade: (out * 3.0).min(1.0) * (1.0 - docked) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folded_sidebar_keeps_its_icons_and_opens_over_the_card() {
+        let at = |docked, out| fold(200.0, 72.0, docked, out);
+        assert_eq!(at(1.0, 0.0), EdgePlace { tabs: 0.0, card: 200.0, shows: 200.0, shade: 0.0 });
+        assert_eq!(at(0.0, 0.0), EdgePlace { tabs: 0.0, card: 72.0, shows: 72.0, shade: 0.0 });
+        // Its names out, the card gives up the room and stays where it is.
+        assert_eq!(at(0.0, 1.0), EdgePlace { tabs: 0.0, card: 72.0, shows: 200.0, shade: 1.0 });
+        assert_eq!(at(0.0, 1.0).taken(), 128.0);
+        // Kept open from there it stays as wide while the card moves over.
+        assert!((0..=10).all(|step| at(f64::from(step) / 10.0, 1.0).shows == 200.0));
+        assert!((0..=10).all(|step| at(f64::from(step) / 10.0, 0.0).taken() == 0.0));
+    }
 
     const WINDOW: (f64, f64) = (1100.0, 700.0);
 

@@ -4,17 +4,24 @@
 
 use gpui::{AnyElement, App, Entity, ParentElement, Window, prelude::*};
 use merlin_protocol::{Suggestion, SuggestionKind};
+use merlin_state::format::display_host;
 use merlin_state::omnibox::{SearchOwner, current_suggestions, row_highlighted};
 use merlin_state::store::{AnchorName, Panel};
+use merlin_theme::Role;
 use merlin_theme::motion::{curve, duration};
 use merlin_theme::tokens::{geometry, radius, space};
+use merlin_ui::enter_choice::{ChoiceLook, enter_choice};
 use merlin_ui::highlight::use_highlight;
 use merlin_ui::motion::{use_deadline, use_tween};
 use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, place_popover};
 use merlin_ui::rows::{MenuRow, selection_scroll};
-use merlin_ui::style::theme;
+use merlin_ui::style::{TextVariant, theme};
 
 use crate::model::WindowModel;
+
+/// The width from which a row has room for both of what Return and
+/// Command-Return do beside its title.
+const CHOICE_ROOM: f32 = 440.0;
 
 /// The dropdown's rows, where it hangs and how it meets the field.
 pub struct Dropdown {
@@ -65,11 +72,12 @@ fn icon(kind: SuggestionKind) -> &'static str {
 /// The dropdown, while the address field is being typed in and Chromium
 /// has suggestions. Rows of an older query stay until the new ones arrive
 /// and can't be chosen; they grey out only if the answer is slow, or the
-/// list would flash on every keystroke.
+/// list would flash on every keystroke. `on_open` is given the row, and
+/// whether to open a page that is open in a tab once more.
 pub fn suggestions(
     model: &Entity<WindowModel>,
     sidebar: bool,
-    on_open: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    on_open: impl Fn(&(usize, bool), &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -97,22 +105,42 @@ pub fn suggestions(
         .map(|(index, item)| {
             let label = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
             let detail = match item.kind {
-                SuggestionKind::Tab => Some("Switch to this tab".to_owned()),
+                SuggestionKind::Tab => Some(display_host(&item.url)).filter(|host| !host.is_empty()),
                 _ => Some(item.detail.clone()).filter(|d| !d.is_empty()),
             };
+            let lit = selected == Some(index);
+            let end = (item.kind == SuggestionKind::Tab).then(|| {
+                let theme = theme(cx);
+                if !lit {
+                    return merlin_ui::style::text("Switch to tab", TextVariant::Label, Some(Role::TextTertiary), &theme)
+                        .flex_none()
+                        .into_any_element();
+                }
+                let again = on_open.clone();
+                let look = ChoiceLook::new(theme.colors.get(Role::SuggestionSelectedText)).narrow(dropdown.width < CHOICE_ROOM);
+                let act = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                    if !pending {
+                        again(&(index, true), window, cx);
+                    }
+                };
+                enter_choice(format!("suggestion-{index}-enter"), look, act, &theme, window, cx)
+            });
             let opener = on_open.clone();
             let mut row = MenuRow::new(("suggestion", index), label)
                 .icon(icon(item.kind))
                 .disabled(stale)
-                .selected(selected == Some(index))
+                .selected(lit)
                 .highlight(&highlight)
                 .on_click(move |_, window, cx| {
                     if !pending {
-                        opener(&index, window, cx);
+                        opener(&(index, false), window, cx);
                     }
                 });
             if let Some(detail) = detail {
                 row = row.detail(detail);
+            }
+            if let Some(end) = end {
+                row = row.trailing(end);
             }
             row.into_any_element()
         })

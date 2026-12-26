@@ -103,6 +103,8 @@ pub struct SpaceManager {
     /// Spaces a saved space is opening into, until the window shows them
     /// (by when to give up).
     incoming: HashMap<String, u64>,
+    /// Spaces another browser's tabs are arriving in: they stay there.
+    filling: HashSet<String>,
     /// What Chromium was last told.
     told: Option<Activation>,
 }
@@ -115,7 +117,7 @@ struct Activation {
 }
 
 /// An icon no other space uses yet, so new spaces are told apart.
-fn fresh_icon(spaces: &[Space]) -> String {
+pub(crate) fn fresh_icon(spaces: &[Space]) -> String {
     // Use the illustrated set first. Never rewrite a saved choice.
     ["house", "leaf", "sun.max"]
         .into_iter()
@@ -256,7 +258,12 @@ impl SpaceManager {
             let target = self.arriving.as_ref().map_or_else(|| active.to_owned(), |(space, _)| space.clone());
             for tab in fresh {
                 let Some(space) = &tab.space else { continue };
-                if tab.pinned || *space == target || self.incoming.contains_key(space) || !all.iter().any(|s| &s.id == space) {
+                if tab.pinned
+                    || *space == target
+                    || self.incoming.contains_key(space)
+                    || self.filling.contains(space)
+                    || !all.iter().any(|s| &s.id == space)
+                {
                     continue;
                 }
                 self.place(&tab.id, &target, &mut out);
@@ -374,6 +381,28 @@ impl SpaceManager {
         let after = SpaceFacts { spaces: &next, ..*facts };
         out.extend(self.switch_to(&after, &id, Some(1)));
         out
+    }
+
+    /// Adds spaces brought from another browser after the others, or in place
+    /// of the ones there (`instead`: Merlin's first space, not used yet). Tabs
+    /// arriving in them stay in them until [`Self::brought`].
+    pub fn bring(&mut self, facts: &SpaceFacts<'_>, spaces: &[Space], instead: bool) -> Vec<SpaceEffect> {
+        if !facts.enabled() || spaces.is_empty() {
+            return vec![];
+        }
+        let mut next = if instead { Vec::new() } else { facts.spaces.to_vec() };
+        if next.len() + spaces.len() > MAX_SPACES {
+            return vec![SpaceEffect::Fail(format!("Merlin keeps at most {MAX_SPACES} spaces"))];
+        }
+        self.filling = spaces.iter().map(|space| space.id.clone()).collect();
+        next.extend(spaces.iter().map(|space| Space { data: own_data(facts.data()), ..space.clone() }));
+        vec![SpaceEffect::Save { spaces: next, closed: None }]
+    }
+
+    /// Their tabs are all here: shows the first of them.
+    pub fn brought(&mut self, facts: &SpaceFacts<'_>, first: &str) -> Vec<SpaceEffect> {
+        self.filling.clear();
+        self.switch_to(facts, first, None)
     }
 
     /// Close puts the space aside with its identity intact; its own tabs close.
@@ -664,6 +693,28 @@ mod tests {
         pinned.pinned = true;
         let next = snapshot(vec![tab("1", Some("work")), tab("2", Some("home")), Arc::new(pinned)], "1");
         assert_eq!(calls(&manager.sync(&facts(&next, &all, Some("work"), &last))), ["place 2 work"]);
+    }
+
+    #[test]
+    fn spaces_brought_from_another_browser_keep_their_tabs() {
+        let (all, last) = (spaces(), BTreeMap::new());
+        let mut manager = SpaceManager::default();
+        let first = snapshot(vec![tab("1", Some("home"))], "1");
+        manager.sync(&facts(&first, &all, Some("home"), &last));
+        let arc = [Space::new("arc", "Trips", "🚀")];
+        let effects = manager.bring(&facts(&first, &all, Some("home"), &last), &arc, false);
+        let [SpaceEffect::Save { spaces: next, .. }] = &effects[..] else { panic!("{effects:?}") };
+        assert_eq!(next.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["home", "work", "arc"]);
+        // They arrive while Home shows, and stay where they were put.
+        let filled = snapshot(vec![tab("1", Some("home")), tab("2", Some("arc")), tab("3", Some("arc"))], "1");
+        assert!(calls(&manager.sync(&facts(&filled, next, Some("home"), &last))).is_empty());
+        let shown = manager.brought(&facts(&filled, next, Some("home"), &last), "arc");
+        assert!(shown.contains(&SpaceEffect::Show { id: "arc".into(), direction: None }));
+        // In place of a first space nobody used.
+        let effects = manager.bring(&facts(&first, &all, Some("home"), &last), &arc, true);
+        assert!(matches!(&effects[..], [SpaceEffect::Save { spaces, .. }] if spaces.len() == 1));
+        let many: Vec<Space> = (0..MAX_SPACES).map(|n| Space::new(format!("s{n}"), "S", "star")).collect();
+        assert!(matches!(&manager.bring(&facts(&first, &all, Some("home"), &last), &many, false)[..], [SpaceEffect::Fail(_)]));
     }
 
     #[test]

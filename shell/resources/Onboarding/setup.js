@@ -105,6 +105,8 @@ function populate(name,choices,disabled=false){
 }
 
 const categories=[['bookmarks','Bookmarks'],['history','History'],['openTabs','Open tabs']];
+// Arc keeps its tabs in spaces, which come as they are.
+const called=(key,title)=>key==='openTabs'&&settings.browser==='Arc'?'Spaces and tabs':title;
 function importing(){
   return settings.browser!=='Start fresh' && categories.some(([key])=>settings[key]);
 }
@@ -115,7 +117,7 @@ function bring(){
   if(browser!=='Start fresh' && profiles.length){
     if(profiles.length>1) choices+=picker('profile','Profile');
     choices+=`<div class="checks">${categories.map(([key,title])=>
-      `<button data-name="${key}" aria-pressed="${settings[key]}"><i>${icon('tick')}</i>${title}</button>`).join('')}</div>`;
+      `<button data-name="${key}" aria-pressed="${settings[key]}"><i>${icon('tick')}</i>${called(key,title)}</button>`).join('')}</div>`;
   }
   return picker('browser','Import from')+choices+'<p class="note import-note" role="status"></p>'+
     group('Pin your favorite sites',`<div class="favorites">${sites.map(name=>
@@ -131,7 +133,9 @@ function showImportStatus(){
   }else if(!profiles.length){
     note.textContent=profileError||'No profiles found. Choose another browser or Start fresh.';
   }else{
-    note.textContent=importing()?'Only the items you select will be imported when you start browsing. History covers the last 90 days.':'Nothing selected for import.';
+    note.textContent=!importing()?'Nothing selected for import.':settings.browser==='Arc'&&settings.openTabs
+      ?'You choose which spaces to bring when you start browsing. History covers the last 90 days.'
+      :'Only the items you select will be imported when you start browsing. History covers the last 90 days.';
   }
   main.querySelector('[data-do=next]').disabled=importing()&&!settings.profile;
 }
@@ -165,7 +169,7 @@ function keys(){
 }
 function summary(){
   const s=settings;
-  const selected=categories.filter(([key])=>s[key]).map(([,label])=>label.toLowerCase());
+  const selected=categories.filter(([key])=>s[key]).map(([key,label])=>called(key,label).toLowerCase());
   const source=profiles.find(p=>p.id===s.profile);
   const browser=profiles.length>1&&source?s.browser+' · '+source.name:s.browser;
   const rows=[
@@ -316,6 +320,7 @@ document.addEventListener('change',event=>{
   settings[name]=event.target.value;
   if(name==='browser'){
     const browser=settings.browser;
+    if(browser==='Arc') settings.openTabs=true;
     settings.profile='';
     profiles=[];
     profileError='';

@@ -79,7 +79,14 @@ impl BrowserWindow {
                     crate::onboarding_import::apply(&model, choices, cx).await?;
                 }
                 engine.call(&Call::SetupFinish {}).map_err(|error| error.0)?;
-                cx.update(|cx| model.update(cx, |model, cx| model.read_snapshot(cx)));
+                cx.update(|cx| {
+                    model.update(cx, |model, cx| {
+                        model.read_snapshot(cx);
+                        if save && crate::onboarding_import::brings_spaces(choices) {
+                            model.find_arc_spaces(cx);
+                        }
+                    })
+                });
                 if save && choices["useDefault"] == true && !services::is_default_browser() {
                     services::make_default_browser();
                 }

@@ -243,9 +243,13 @@ fn route_shortcut(window: &AnyObject, event: &NSEvent, after_responder: bool) ->
     else {
         return false;
     };
-    // Web editors have first refusal on ⌘S and ⌘K. Chromium handles them
-    // when the renderer declines. Shell fields have no such fallback.
-    if after_responder != matches!(command, Shortcut::ToggleTabs | Shortcut::CommandMenu) {
+    // Web editors have first refusal on ⌘K. Chromium handles it when the
+    // renderer declines. Shell fields have no such fallback.
+    //
+    // ⌘S is the window's, as ⌘T is: a page with a use for it, or too busy to
+    // answer, would leave the tabs where they are. Only a page in Passthrough
+    // hears it first (the handler declines it), and Chromium has the fallback.
+    if after_responder != (command == Shortcut::CommandMenu) {
         return false;
     }
     let suppress_repeat = event.isARepeat() && matches!(command, Shortcut::NewTab | Shortcut::ToggleTabs | Shortcut::CommandMenu);

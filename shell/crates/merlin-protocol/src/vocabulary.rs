@@ -174,6 +174,22 @@ pub mod method {
     pub const EXTENSIONS_RUN: &str = "extensions.run";
     /// `extensions.manage` (request).
     pub const EXTENSIONS_MANAGE: &str = "extensions.manage";
+    /// `extensions.icon` (request).
+    pub const EXTENSIONS_ICON: &str = "extensions.icon";
+    /// `extensions.pin` (request).
+    pub const EXTENSIONS_PIN: &str = "extensions.pin";
+    /// `extensions.move` (request).
+    pub const EXTENSIONS_MOVE: &str = "extensions.move";
+    /// `adblock.checkRule` (request).
+    pub const ADBLOCK_CHECK_RULE: &str = "adblock.checkRule";
+    /// `adblock.setRules` (request).
+    pub const ADBLOCK_SET_RULES: &str = "adblock.setRules";
+    /// `adblock.putBack` (request).
+    pub const ADBLOCK_PUT_BACK: &str = "adblock.putBack";
+    /// `adblock.addList` (request).
+    pub const ADBLOCK_ADD_LIST: &str = "adblock.addList";
+    /// `adblock.removeList` (request).
+    pub const ADBLOCK_REMOVE_LIST: &str = "adblock.removeList";
     /// `downloads.list` (request).
     pub const DOWNLOADS_LIST: &str = "downloads.list";
     /// `privacy.clearData` (request).
@@ -257,7 +273,7 @@ pub mod method {
         SHELL_RELOAD_WINDOW,
     ];
     /// Every request method, in the table's order.
-    pub const REQUESTS: [&str; 29] = [
+    pub const REQUESTS: [&str; 37] = [
         SETTINGS_GET,
         SETTINGS_SET,
         SETTINGS_CHOOSE_DOWNLOAD_DIR,
@@ -281,6 +297,14 @@ pub mod method {
         EXTENSIONS_SET_ENABLED,
         EXTENSIONS_RUN,
         EXTENSIONS_MANAGE,
+        EXTENSIONS_ICON,
+        EXTENSIONS_PIN,
+        EXTENSIONS_MOVE,
+        ADBLOCK_CHECK_RULE,
+        ADBLOCK_SET_RULES,
+        ADBLOCK_PUT_BACK,
+        ADBLOCK_ADD_LIST,
+        ADBLOCK_REMOVE_LIST,
         DOWNLOADS_LIST,
         PRIVACY_CLEAR_DATA,
         SPACES_NEW_DATA,

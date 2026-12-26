@@ -17,6 +17,7 @@
 #include "base/version_info/version_info.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/merlin_adblock/own_rules.h"
 #include "chrome/browser/merlin_adblock/service.h"
 #include "chrome/browser/merlin_adblock/updater.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
@@ -147,6 +148,18 @@ base::DictValue MerlinAdblockState(Profile* profile) {
   }
   data.Set("groups", std::move(groups));
   data.Set("exceptions", std::move(exceptions));
+  data.Set("rules", prefs->GetList(merlin_adblock::kRulesPref).Clone());
+  data.Set("ownLists", prefs->GetList(merlin_adblock::kOwnListsPref).Clone());
+  base::ListValue hidden;
+  for (const auto [site, unused] : prefs->GetDict(merlin_adblock::kHiddenPref)) {
+    for (auto& block : merlin_adblock::HiddenOn(prefs, site)) {
+      hidden.Append(base::DictValue()
+                        .Set("site", site)
+                        .Set("selector", std::move(block.selector))
+                        .Set("label", std::move(block.label)));
+    }
+  }
+  data.Set("hidden", std::move(hidden));
   return data;
 }
 

@@ -17,8 +17,21 @@ pub struct GridZone {
     pub gap: f64,
     pub tile_height: f64,
     pub adaptive: bool,
+    /// One to a row, in the sidebar folded to icons.
+    pub rows: bool,
     /// The first pinned tab of each visible slot. A folder takes one slot.
     pub slots: Arc<[String]>,
+}
+
+impl GridZone {
+    /// The grid with `count` tiles in it.
+    pub fn shape(&self, count: usize) -> GridShape {
+        if self.rows {
+            GridShape::rows(count, self.width, self.tile_height, self.gap)
+        } else {
+            GridShape::new(count, self.width, self.tile_height, self.gap, self.adaptive)
+        }
+    }
 }
 
 /// Use the fewest rows that fit, then balance their lengths. With no
@@ -84,6 +97,11 @@ impl GridShape {
     pub fn new(count: usize, width: f64, tile_height: f64, gap: f64, adaptive: bool) -> Self {
         let columns = columns_for(count, adaptive.then_some(width), gap);
         Self { count: count.max(1), adaptive, columns, tile: (tile_width(width, columns, gap), tile_height), gap }
+    }
+
+    /// One tile to a row, each as wide as the grid.
+    pub fn rows(count: usize, width: f64, tile_height: f64, gap: f64) -> Self {
+        Self { count: count.max(1), adaptive: false, columns: 1, tile: (width, tile_height), gap }
     }
 
     /// In an adaptive grid a shorter last row is centred, with the
@@ -193,6 +211,15 @@ mod tests {
     }
 
     #[test]
+    fn in_rows_a_tile_goes_up_and_down() {
+        let shape = GridShape::rows(4, 172.0, 36.0, 4.0);
+        assert_eq!([0, 1, 3].map(|slot| shape.origin(slot)), [(0.0, 0.0), (0.0, 40.0), (0.0, 120.0)]);
+        assert_eq!(shape.slot_at(160.0, 50.0), 1);
+        assert_eq!(shape.slot_at(10.0, 900.0), 3);
+        assert_eq!(grid_height(4, 36.0, 4.0, shape.columns), 156.0);
+    }
+
+    #[test]
     fn slots_run_left_to_right_then_down() {
         let tile = (50.0, 44.0);
         assert_eq!(slot_origin(0, 4, tile, 6.0), (0.0, 0.0));
@@ -234,6 +261,7 @@ mod tests {
             gap: 6.0,
             tile_height: 44.0,
             adaptive: false,
+            rows: false,
             slots: Arc::default(),
         };
         assert!(over_zone(&zone, 5.0, 98.0, 8.0));

@@ -76,6 +76,7 @@ mod tests {
             origin: "https://example.com".into(),
             title: "Site permission".into(),
             message: "Use your camera".into(),
+            hidden: None,
             actions: vec![PromptAction { id: "deny".into(), label: "Block".into(), emphasis: Emphasis::Normal }],
             quiet: None,
             can_suppress: None,

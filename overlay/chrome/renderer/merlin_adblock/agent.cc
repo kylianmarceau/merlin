@@ -249,6 +249,24 @@ void Agent::QueueForCommit(mojom::DocumentConfigPtr config) {
   // it.
   pending_ = std::move(config);
 }
+void Agent::SetHidden(const std::vector<std::string>& selectors) {
+  auto document = render_frame()->GetWebFrame()->GetDocument();
+  if (hidden_sheet_) {
+    document.RemoveInsertedStyleSheet(*hidden_sheet_,
+                                      blink::WebCssOrigin::kUser);
+    hidden_sheet_.reset();
+  }
+  // One rule each: a selector the page's CSS can't read costs only itself.
+  // As the person's own style, they beat anything the site says.
+  std::string css;
+  for (const auto& selector : selectors) {
+    css.append(selector).append("{display:none!important;}\n");
+  }
+  if (!css.empty()) {
+    hidden_sheet_ = document.InsertStyleSheet(
+        blink::WebString::FromUtf8(css), nullptr, blink::WebCssOrigin::kUser);
+  }
+}
 void Agent::UpdateRequestPolicy(bool controlled) {
   mojo::PendingRemote<mojom::AdblockHost> host;
   if (controlled)
@@ -277,6 +295,7 @@ void Agent::DidCreateNewDocument() {
   }
   injected_ = false;
   helper_installed_ = false;
+  hidden_sheet_.reset();
   SetCachePartition();
 }
 void Agent::ReuseParentRulesIfIdentical() {
@@ -452,12 +471,15 @@ void Agent::EnsureCosmeticHelper(bool generic_only) {
 }
 void Agent::DidCreateDocumentElement() {
   InheritInitialConfiguration();
-  if (!rules_) {
+  if (!current_ || GURL(render_frame()->GetWebFrame()->GetDocument().Url()) !=
+                       current_->url)
     return;
+  if (!current_->hidden.empty() && !hidden_sheet_) {
+    SetHidden(current_->hidden);
   }
-  if (GURL(render_frame()->GetWebFrame()->GetDocument().Url()) != current_->url)
-    return;
-  InsertInitialSelectors();
+  if (rules_) {
+    InsertInitialSelectors();
+  }
 }
 void Agent::InheritInitialConfiguration() {
   if (current_)
@@ -481,6 +503,7 @@ void Agent::InheritInitialConfiguration() {
   rules_ = parent_agent->rules_;
   current_ = parent_agent->current_->Clone();
   current_->url = url;
+  current_->hidden.clear();
   current_->token = base::UnguessableToken::Create().ToString();
   current_->scripts_allowed &= blink::IsScriptExecutionAllowed(*frame);
   SetCachePartition();

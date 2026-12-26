@@ -1,6 +1,7 @@
 #include "chrome/browser/merlin_adblock/service.h"
 #include "chrome/browser/merlin_adblock/cache.h"
 #include "chrome/browser/merlin_adblock/handshake.h"
+#include "chrome/browser/merlin_adblock/own_rules.h"
 #include "chrome/browser/merlin_adblock/updater.h"
 
 #include <algorithm>
@@ -29,7 +30,9 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "crypto/hash.h"
+#include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "url/origin.h"
 
 namespace merlin_adblock {
@@ -171,9 +174,13 @@ Service::Service(Profile* profile)
           self->InvalidateResourceCaches();
         }
       }, weak_factory_.GetWeakPtr()));
-  for (const char* pref : {kEnabledPref, kListsPref})
+  for (const char* pref : {kEnabledPref, kListsPref, kRulesPref, kOwnListsPref})
     pref_changes_.Add(pref, base::BindRepeating(&Service::Initialize,
                                                 weak_factory_.GetWeakPtr()));
+  pref_changes_.Add(kHiddenPref, base::BindRepeating(&Service::HiddenChanged,
+                                                     weak_factory_.GetWeakPtr()));
+  if (!profile_->IsOffTheRecord())
+    own_lists_ = std::make_unique<OwnLists>(profile_);
   if (base::FeatureList::IsEnabled(kMerlinAdblock)) {
     content::SetWebSocketConnectionPolicy(
         profile_, base::BindRepeating(&CheckHandshake,
@@ -267,13 +274,24 @@ void Service::Install(Bundle bundle, base::OnceCallback<void(bool)> done) {
     return;
   }
   const uint64_t request = ++install_request_;
-  if (!bundle.key.empty()) {
+  OwnRules own = OwnRules::Read(
+      profile_->GetPrefs(),
+      profile_->GetOriginalProfile()->GetPath().AppendASCII("MerlinAdblock"));
+  if (!bundle.key.empty() && own.empty()) {
     InstallIdentified(std::move(bundle), std::move(done), request);
     return;
   }
   base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(&IdentifyBundle, std::move(bundle)),
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](Bundle bundle, OwnRules own) {
+            if (bundle.key.empty())
+              bundle = IdentifyBundle(std::move(bundle));
+            if (!own.empty())
+              own.AddTo(&bundle);
+            return bundle;
+          },
+          std::move(bundle), std::move(own)),
       base::BindOnce(
           [](base::WeakPtr<Service> self, base::OnceCallback<void(bool)> done,
              uint64_t request, Bundle bundle) {
@@ -302,7 +320,8 @@ void Service::InstallIdentified(Bundle bundle,
       return;
     }
   }
-  auto candidate = Evaluator::Acquire(bundle.key);
+  // Profiles share an engine only when their own rules are the same too.
+  auto candidate = Evaluator::Acquire(bundle.key + bundle.own_key);
   auto still_requested = bundle.still_requested;
   candidate->Install(
       std::move(bundle),
@@ -425,6 +444,28 @@ void Service::SetGroups(std::vector<std::string> groups) {
 void Service::Refresh() {
   if (updater_)
     updater_->Refresh();
+  if (own_lists_)
+    own_lists_->Refresh();
+}
+void Service::HiddenChanged() {
+  if (!base::FeatureList::IsEnabled(kMerlinAdblock))
+    return;
+  for (auto it = content::RenderProcessHost::AllHostsIterator(); !it.IsAtEnd();
+       it.Advance()) {
+    auto* process = it.GetCurrentValue();
+    if (process->GetBrowserContext() != profile_ ||
+        !process->IsInitializedAndNotDead())
+      continue;
+    process->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
+      if (!frame->IsInPrimaryMainFrame() || !frame->IsRenderFrameLive() ||
+          !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS())
+        return;
+      mojo::AssociatedRemote<mojom::AdblockAgent> agent;
+      frame->GetRemoteAssociatedInterfaces()->GetInterface(&agent);
+      agent->SetHidden(
+          HiddenSelectors(profile_->GetPrefs(), frame->GetLastCommittedURL()));
+    });
+  }
 }
 std::string Service::UpdateStatus() const {
   return updater_                     ? updater_->status()
@@ -498,6 +539,18 @@ void Service::Configure(
     const GURL& url,
     const GURL& top,
     base::OnceCallback<void(mojom::DocumentConfigPtr)> done) {
+  // What the person hid stays hidden with blocking off, here or everywhere.
+  // It is only ever a part of the page itself, not of a frame in it.
+  if (url == top) {
+    done = base::BindOnce(
+        [](std::vector<std::string> hidden,
+           base::OnceCallback<void(mojom::DocumentConfigPtr)> done,
+           mojom::DocumentConfigPtr config) {
+          config->hidden = std::move(hidden);
+          std::move(done).Run(std::move(config));
+        },
+        HiddenSelectors(profile_->GetPrefs(), url), std::move(done));
+  }
   if (!EnabledFor(top)) {
     auto config = mojom::DocumentConfig::New();
     config->url = url;
@@ -680,6 +733,7 @@ void Service::Shutdown() {
   content::SetWebSocketConnectionPolicy(profile_, {});
   if (updater_)
     updater_->Stop();
+  own_lists_.reset();
   weak_factory_.InvalidateWeakPtrs();
   startup_timer_.Stop();
   state_ = Readiness::kDisabled;
@@ -723,6 +777,7 @@ void ServiceFactory::RegisterProfilePrefs(
   registry->RegisterDoublePref(kLastUpdatePref, 0);
   registry->RegisterTimePref(kIncompatibleRetryPref, base::Time());
   registry->RegisterDictionaryPref(kExceptionsPref);
+  RegisterOwnRulePrefs(registry);
   base::ListValue groups;
   for (const char* group : {"easylist", "easyprivacy", "ublock", "brave"})
     groups.Append(group);

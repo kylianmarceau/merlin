@@ -1,9 +1,11 @@
 #include "chrome/browser/merlin_adblock/evaluator.h"
 #include "chrome/browser/merlin_adblock/cache.h"
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -146,6 +148,17 @@ class EngineState {
     if (!candidate->valid())
       return false;
     engine_ = std::move(candidate);
+    own_.reset();
+    if (!bundle.own_engine.empty()) {
+      const auto own_identity = Identity(bundle.own_key);
+      auto own = ffi::load_generation(
+          Bytes(own_identity), bundle.resources,
+          rust::Slice<const uint8_t>(
+              reinterpret_cast<const uint8_t*>(bundle.own_engine.data()),
+              bundle.own_engine.size()));
+      if (own->valid())
+        own_ = std::move(own);
+    }
     return true;
   }
   bool InstallCached(std::shared_ptr<Bundle> bundle) {
@@ -160,10 +173,21 @@ class EngineState {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
     TRACE_EVENT("loading", "MerlinAdblock.Match");
+    if (own_) {
+      // Yours come first, and their exceptions hold against every list.
+      auto value = (*own_)->check_own(url.spec(), source.spec(), method, kind);
+      if (value.kind == ffi::DecisionKind::Exempt)
+        return Decision();
+      if (auto decision = Convert(value);
+          decision.kind != DecisionKind::kAllow)
+        return decision;
+    }
+    return engine_ ? Convert((*engine_)->check(url.spec(), source.spec(),
+                                               method, kind))
+                   : Decision();
+  }
+  static Decision Convert(const ffi::Decision& value) {
     Decision result;
-    if (!engine_)
-      return result;
-    auto value = (*engine_)->check(url.spec(), source.spec(), method, kind);
     switch (value.kind) {
       case ffi::DecisionKind::Block:
         result.kind = DecisionKind::kBlock;
@@ -198,14 +222,44 @@ class EngineState {
     result->exceptions = Strings(value.exceptions);
     result->main_script = std::string(value.script);
     result->isolated_script = std::string(value.isolated_script);
+    if (own_)
+      AddOwn(url, *result);
     return result;
+  }
+  void AddOwn(const GURL& url, mojom::DocumentConfig& config) {
+    auto own = (*own_)->cosmetics(url.spec());
+    // `#@#` of yours shows again what a list hides.
+    const auto shown = Strings(own.exceptions);
+    const std::set<std::string> back(shown.begin(), shown.end());
+    std::erase_if(config.selectors, [&](const std::string& selector) {
+      return back.contains(selector);
+    });
+    for (auto& selector : Strings(own.selectors))
+      config.selectors.push_back(std::move(selector));
+    // The page's side searches them.
+    std::ranges::sort(config.selectors);
+    const auto twice = std::ranges::unique(config.selectors);
+    config.selectors.erase(twice.begin(), twice.end());
+    for (auto& rule : Strings(own.procedural))
+      config.procedural.push_back(std::move(rule));
+    config.exceptions.insert(config.exceptions.end(), back.begin(), back.end());
+    config.generichide |= own.generichide;
+    config.main_script += std::string(own.script);
+    config.isolated_script += std::string(own.isolated_script);
   }
   std::string Csp(GURL url, GURL source, bool main_document) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-    return engine_ ? std::string((*engine_)->csp(url.spec(), source.spec(),
-                                                 main_document))
-                   : std::string();
+    std::string csp = engine_ ? std::string((*engine_)->csp(
+                                    url.spec(), source.spec(), main_document))
+                              : std::string();
+    if (own_) {
+      const std::string own(
+          (*own_)->csp(url.spec(), source.spec(), main_document));
+      if (!own.empty())
+        csp += (csp.empty() ? "" : ", ") + own;
+    }
+    return csp;
   }
   std::vector<std::string> Generic(std::vector<std::string> classes,
                                    std::vector<std::string> ids,
@@ -214,13 +268,20 @@ class EngineState {
     DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
     if (!engine_)
       return {};
-    return Strings((*engine_)->generic_selectors(Strings(classes), Strings(ids),
-                                                 Strings(exceptions)));
+    auto selectors = Strings((*engine_)->generic_selectors(
+        Strings(classes), Strings(ids), Strings(exceptions)));
+    if (own_) {
+      for (auto& selector : Strings((*own_)->generic_selectors(
+               Strings(classes), Strings(ids), Strings(exceptions))))
+        selectors.push_back(std::move(selector));
+    }
+    return selectors;
   }
 
  private:
   const scoped_refptr<Matcher> matcher_;
   std::optional<rust::Box<ffi::Generation>> engine_;
+  std::optional<rust::Box<ffi::Generation>> own_;
   THREAD_CHECKER(thread_checker_);
   SEQUENCE_CHECKER(sequence_checker_);
 };

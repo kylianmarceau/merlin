@@ -19,6 +19,8 @@
 #include <optional>
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -1043,6 +1045,22 @@ bool ReloadReactShell(const std::string& reason) {
   if (!api || api->struct_size < offsetof(MerlinShellAPI, reload) + sizeof(api->reload) || !api->reload) return false;
   api->reload(reason.c_str());
   return true;
+}
+Dict RouteShellLink(const Dict& link) {
+  if (!ReactShellEnabled()) return {};
+  auto get = reinterpret_cast<MerlinShellGetAPIFn>(dlsym(RTLD_DEFAULT, "MerlinShellGetAPI"));
+  const auto* api = get ? get(1) : nullptr;
+  // route_link was added within ABI 1; an older host has no such field.
+  if (!api || api->struct_size < offsetof(MerlinShellAPI, route_link) + sizeof(api->route_link) || !api->route_link)
+    return {};
+  std::string json;
+  base::JSONWriter::Write(link, &json);
+  std::string answer;
+  api->route_link(json.c_str(), [](const char* json, void* context) {
+    if (json) *static_cast<std::string*>(context) = json;
+  }, &answer);
+  auto value = base::JSONReader::ReadDict(answer, base::JSON_PARSE_RFC);
+  return value ? std::move(*value) : Dict();
 }
 std::unique_ptr<BrowserWindow, BrowserWindowDeleter> CreateReactBrowserWindow(BrowserWindowInterface* browser) {
   return std::unique_ptr<BrowserWindow, BrowserWindowDeleter>(new ReactBrowserWindow(browser));

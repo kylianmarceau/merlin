@@ -18,7 +18,7 @@ use merlin_state::prompts::{prompt_chip_label, prompt_icon};
 use merlin_state::security::{BadgeTone, security_badge};
 use merlin_state::store::AnchorName;
 use merlin_theme::chrome::{GlassState, panel_theme};
-use merlin_theme::tokens::{geometry, radius};
+use merlin_theme::tokens::{geometry, radius, space};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize, frame_probe};
 use merlin_ui::feedback::loading_bar;
@@ -330,19 +330,30 @@ impl AddressField {
         if !self.editing && !start && !webkit {
             let badge = security_badge(tab.as_ref().and_then(|t| t.security));
             let site = model.clone();
-            trailing.push(
-                IconButton::new(key("site"), format!("{}. Show site controls", badge.label), badge.icon)
-                    .size(IconButtonSize::Small)
-                    .tone(site_tone(badge.tone))
-                    .tip(Some(TooltipSpec::new(format!("{} · Site settings", badge.label))))
-                    .when(self.anchors, |button| button.on_frame(crate::footer::anchor(model, AnchorName::Site)))
-                    .on_click(move |_, _, cx| {
-                        site.update(cx, |model, cx| {
-                            model.run(Call::SiteInfo {}, cx);
-                        });
-                    })
-                    .into_any_element(),
-            );
+            let hidden = tab.as_ref().and_then(|tab| tab.hidden).unwrap_or(0);
+            let mut label = format!("{}. Show site controls", badge.label);
+            if hidden > 0 {
+                label = format!("{label}. {hidden} hidden by you");
+            }
+            let button = IconButton::new(key("site"), label, badge.icon)
+                .size(IconButtonSize::Small)
+                .tone(site_tone(badge.tone))
+                .tip(Some(TooltipSpec::new(format!("{} · Site settings", badge.label))))
+                .when(self.anchors, |button| button.on_frame(crate::footer::anchor(model, AnchorName::Site)))
+                .on_click(move |_, _, cx| {
+                    site.update(cx, |model, cx| {
+                        model.run(Call::SiteInfo {}, cx);
+                    });
+                });
+            // What is missing from the page by the person's own hand.
+            let count = (hidden > 0).then(|| {
+                div().absolute().top(pt(-space::XS)).right(pt(-space::XS)).child(merlin_ui::feedback::badge(
+                    hidden.to_string(),
+                    merlin_ui::feedback::BadgeTone::Accent,
+                    theme,
+                ))
+            });
+            trailing.push(div().relative().flex_none().child(button).children(count).into_any_element());
         }
 
         let watch = hovered_state.clone();

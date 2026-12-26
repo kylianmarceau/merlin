@@ -29,6 +29,7 @@ use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
 use crate::prefs;
+use crate::rail::Rail;
 use crate::sidebar::sidebar_icon;
 use crate::tab_menu::menu_item;
 
@@ -264,7 +265,7 @@ fn folder_level<'a>(
 }
 
 /// The section, when Settings shows bookmarks in the sidebar and there are any.
-pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub fn sidebar_bookmarks(model: &Entity<WindowModel>, rail: Rail, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let prefs = prefs::get(cx);
     if !(prefs.show_bookmarks && prefs.sidebar_bookmarks) {
         return None;
@@ -278,7 +279,11 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
     // It rolls up under its heading, whose arrow turns with it.
     let turn = if folded { 0.0 } else { 0.25 };
     let turn = use_tween("bookmarks-arrow", turn, duration::SLOW, curve::GLIDE, theme.reduce_motion, window, cx) as f32;
+    // Folded, the rows go on without their heading, which has no icon.
     let heading = div()
+        .h(pt(rail.between(geometry::CONTROL_COMPACT + Space::Xs.value(), 0.0)))
+        .opacity(1.0 - rail.fold)
+        .overflow_hidden()
         .flex()
         .flex_row()
         .items_center()
@@ -330,10 +335,10 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
             .flex()
             .flex_col()
             .gap(pt(geometry::HAIRLINE))
-            .children(items.iter().take(SIDEBAR_ROWS).map(|item| bookmark_row(model, item, window, cx)))
+            .children(items.iter().take(SIDEBAR_ROWS).map(|item| bookmark_row(model, item, rail, window, cx)))
             .children((more > 0).then(|| {
                 let (row, interaction) =
-                    row_shell("bookmarks-more", format!("{more} more bookmarks, in the Library"), window, cx);
+                    row_shell("bookmarks-more", format!("{more} more bookmarks, in the Library"), rail, window, cx);
                 let row = row
                     .child(sidebar_icon(icon(
                         "ellipsis",
@@ -344,7 +349,11 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
                         window,
                         cx,
                     )))
-                    .child(text(format!("{more} more"), TextVariant::Body, Some(Role::TextSecondary), &theme))
+                    .child(
+                        text(format!("{more} more"), TextVariant::Body, Some(Role::TextSecondary), &theme)
+                            .whitespace_nowrap()
+                            .opacity(rail.names),
+                    )
                     .on_click(move |_, _, cx| library.update(cx, |model, cx| model.open_panel(Panel::Bookmarks, cx)));
                 interaction.wire(row, true).into_any_element()
             }))
@@ -360,7 +369,7 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
                     reload.update(cx, |model, cx| model.check_bar_on_hover(cx));
                 }
             })
-            .child(heading)
+            .when(rail.fold < 1.0, |section| section.child(heading))
             .children(rows)
             .into_any_element(),
     )
@@ -370,6 +379,7 @@ pub fn sidebar_bookmarks(model: &Entity<WindowModel>, window: &mut Window, cx: &
 fn row_shell(
     id: impl Into<SharedString>,
     label: String,
+    rail: Rail,
     window: &mut Window,
     cx: &mut App,
 ) -> (gpui::Stateful<gpui::Div>, Interaction) {
@@ -388,8 +398,9 @@ fn row_shell(
         .items_center()
         .gap(pt(geometry::TAB_ROW_TITLE_GAP))
         .min_h(pt(geometry::TAB_ROW))
-        .pl(pt(geometry::TAB_ROW_INSET))
-        .pad_right(Space::Sm)
+        .pl(pt(rail.lead()))
+        .pr(pt(rail.names * Space::Sm.value()))
+        .overflow_hidden()
         .radius(Radius::Row)
         .child(div().absolute().inset_0().radius(Radius::Row).fill(Role::TabHover, &theme).opacity(wash as f32))
         .when(pressed, |row| row.child(div().absolute().inset_0().radius(Radius::Row).fill(Role::TabPressed, &theme)));
@@ -397,7 +408,7 @@ fn row_shell(
 }
 
 /// A bookmark: it opens here (⌘: in a new tab); a folder opens as a menu.
-fn bookmark_row(model: &Entity<WindowModel>, item: &BookmarkItem, window: &mut Window, cx: &mut App) -> AnyElement {
+fn bookmark_row(model: &Entity<WindowModel>, item: &BookmarkItem, rail: Rail, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
     let title = bookmark_title(item);
     let face = if item.folder {
@@ -407,17 +418,20 @@ fn bookmark_row(model: &Entity<WindowModel>, item: &BookmarkItem, window: &mut W
     };
     let (press, menu) = (model.clone(), model.clone());
     let (pressed_item, menu_item_) = (item.clone(), item.clone());
-    let (row, interaction) = row_shell(format!("bookmark-{}", item.id), bookmark_label(item), window, cx);
+    let (row, interaction) = row_shell(format!("bookmark-{}", item.id), bookmark_label(item), rail, window, cx);
     let row = row
         .child(sidebar_icon(face))
-        .child(text(title, TextVariant::Body, Some(Role::TabText), &theme).flex_1().min_w_0().truncate())
-        .when(item.folder && item.count.is_some_and(|c| c > 0.0), |row| {
-            row.child(text(
-                format!("{}", item.count.unwrap_or_default() as u64),
-                TextVariant::Caption,
-                Some(Role::TextTertiary),
-                &theme,
-            ))
+        .child(text(title, TextVariant::Body, Some(Role::TabText), &theme).flex_1().min_w_0().truncate().opacity(rail.names))
+        .when(rail.named() && item.folder && item.count.is_some_and(|c| c > 0.0), |row| {
+            row.child(
+                text(
+                    format!("{}", item.count.unwrap_or_default() as u64),
+                    TextVariant::Caption,
+                    Some(Role::TextTertiary),
+                    &theme,
+                )
+                .opacity(rail.names),
+            )
         })
         .on_click(move |event, _, cx| {
             let new_tab = event.modifiers().platform;

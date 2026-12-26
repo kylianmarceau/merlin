@@ -105,9 +105,10 @@ fn reveal_tab(scroll: f32, lane: f32, end: f32, slot: Slot) -> f32 {
 fn tab_label(tab: &Tab, title: &str) -> String {
     let muted = tab.muted == Some(true);
     format!(
-        "{}{title}{}{}{}",
+        "{}{title}{}{}{}{}",
         if tab.pinned { "Pinned: " } else { "" },
         if tab.loading { ", loading" } else { "" },
+        if tab.peek == Some(true) { ", Peek open" } else { "" },
         if muted {
             ", muted"
         } else if tab.audible {
@@ -719,7 +720,7 @@ fn strip_tab(
                 .items_center()
                 .justify_center()
                 .scale(dip)
-                .child(favicon.busy(tab.loading && !active).badges(true)),
+                .child(favicon.busy(tab.loading && !active).badges(true).card(1.0)),
         )
         .when(show_title, |row| {
             row.child(

@@ -17,6 +17,7 @@ use merlin_theme::tokens::{
     opacity, space,
 };
 use merlin_theme::{Mode, Rgba};
+use merlin_ui::enter_choice::{ChoiceLook, enter_choice};
 use merlin_ui::icon::{IconWeight, icon_ink};
 use merlin_ui::motion::{use_eased, use_tween};
 use merlin_ui::style::{Tokens, Weight, color, pt, theme};
@@ -97,12 +98,14 @@ impl Layout {
         Self { design, mode, tint, compact, step, inset, gap, title, detail, visible }
     }
 
+    #[allow(clippy::too_many_arguments, reason = "a row's facts, each read once")]
     fn row(
         &self,
         item: &Suggestion,
         index: usize,
         active: bool,
         still: bool,
+        again: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> gpui::Stateful<Div> {
@@ -164,6 +167,11 @@ impl Layout {
         let title = text(title.clone(), self.title, ink)
             .when(self.design == Keycap, |title| title.weight(Weight::Medium))
             .when(self.design != Keycap, |title| title.flex_1());
+        if active && item.kind == SuggestionKind::Tab {
+            let look = ChoiceLook::new(secondary).narrow(self.compact).square(self.design == Merlin98);
+            let choice = enter_choice(format!("start-{index}-enter"), look, again, &theme(cx), window, cx);
+            return row.child(title.flex_1()).child(choice);
+        }
         let detail = detail.filter(|_| item.kind != SuggestionKind::Search || !matches!(self.design, Echo | Merlin98));
         row.child(title).children(detail.map(|value| {
             let inline = self.design == Keycap;
@@ -352,7 +360,17 @@ pub(super) fn render(
     }
     for (index, item) in rows.items.iter().enumerate() {
         let active = rows.selected == index as isize;
-        let row = layout.row(item, index, active, still, window, cx).aria_disabled(rows.pending);
+        let again = {
+            let (model, query, pending) = (model.clone(), omnibox.query_id.clone(), rows.pending);
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                model.update(cx, |model, cx| {
+                    if !pending && model.state().omnibox.as_ref().is_some_and(|o| o.query_id == query) {
+                        model.open_suggestion(index, true, true, cx);
+                    }
+                });
+            }
+        };
+        let row = layout.row(item, index, active, still, again, window, cx).aria_disabled(rows.pending);
         list = list.child(row.when(!rows.pending, |row| {
             let hover = model.clone();
             let open = model.clone();
@@ -378,7 +396,7 @@ pub(super) fn render(
             .on_click(move |_, _, cx| {
                 open.update(cx, |model, cx| {
                     if model.state().omnibox.as_ref().is_some_and(|o| o.query_id == click_query) {
-                        model.open_suggestion(index, false, cx);
+                        model.open_suggestion(index, false, false, cx);
                     }
                 });
             })

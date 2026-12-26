@@ -25,6 +25,7 @@ pub fn snapshot_value() -> Snapshot {
         kind: None,
         toolbar_hidden: None,
         extension_popup: None,
+        extensions: None,
         tabs: vec![],
         active_tab_id: None,
         groups: None,
