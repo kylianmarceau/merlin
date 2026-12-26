@@ -1,3 +1,36 @@
+## Merlin 0.6.19
+
+**Fixes Merlin quitting when the mouse moves over the bird on a new tab.**
+If you use Echo, the default new tab design, update now.
+
+Fixed:
+
+* Moving the mouse onto Echo's falcon, or pressing it, closed Merlin. It
+  could look as if Merlin quit by itself soon after opening a new tab. The
+  fault dates from 0.6.2 and needed the new tab's motion to be on.
+* An error in Merlin's own interface while it answers the mouse, a key or a
+  background task no longer closes the browser. The interface rebuilds
+  itself and your tabs stay open. If an error keeps coming back, Merlin
+  offers **Reload Interface**.
+* Merlin could be reported as having quit unexpectedly after you quit it
+  normally.
+
+Merlin now writes errors in its interface to
+`~/Library/Logs/Merlin/interface-errors.log`. The file stays on your Mac, and
+helps if you report a problem.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.18, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.19/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.18
 
 **Mix your Space's colours, and watch them everywhere.** A new colour panel
