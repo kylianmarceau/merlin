@@ -1,3 +1,32 @@
+## Merlin 0.6.20
+
+**Fixes Merlin quitting when you send an address in a form.** It
+could happen at a checkout, a delivery page or a sign-up. Update now.
+
+Fixed:
+
+* Sending a form with a full postal address in it closed Merlin. We have
+  seen it from 0.6.11 to 0.6.19. Chromium tried to offer to save the address from a window Merlin doesn't have.
+  Merlin no longer makes that offer. Addresses you already saved still fill
+  in, and Merlin still offers to save cards.
+* In rare cases, quitting or closing a window just after looking at hidden
+  tabs could end in a crash.
+
+0.6.19, released earlier the same day, fixed Merlin quitting when the mouse
+moves over the bird on a new tab.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.19, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.20/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.19
 
 **Fixes Merlin quitting when the mouse moves over the bird on a new tab.**
