@@ -1,3 +1,64 @@
+## Merlin 0.6.21
+
+**Eight new ways to make the web yours, and ⌘S that works every time.** Fold
+your tabs to a column of icons, take anything you don't like off a page, and
+bring your spaces over from Arc.
+
+**⌘S works differently now.** It folds the sidebar to icons instead of hiding
+it. To hide it completely, as before, choose **Settings › Appearance › Hiding
+the Sidebar › Hide it all**. Tabs along the top still hide completely.
+
+New:
+
+* **A sidebar of icons.** Press ⌘S and your tabs shrink to their icons. Point
+  at them and the names slide out over the page.
+* **Hide anything on a page.** Press `gz`, then type the letter on a part of
+  the page or click it. The site stays without it until you put it back.
+  **Bigger** and **Smaller** change how much goes, and **Undo** brings the
+  last part back. You can also right-click and choose **Hide This**. The site
+  button in the address field lists what you hid. This works in Chromium
+  tabs, not WebKit ones.
+* **Your spaces from Arc.** Go to **Settings › General › Bring your spaces
+  from Arc** and choose which to bring. They arrive with their names, icons,
+  colours, folders and tabs. The tabs load when you open them.
+* **Pinned extensions.** Pin the extensions you use from the Extensions
+  button. Their icons stay beside it, and you can drag them into order.
+* **Your own blocking rules.** Add rules in uBlock Origin's format, or any
+  filter list by its address, in **Settings › Blocking**. Each rule says in
+  plain words what it does.
+* **Links from other apps.** Choose where they open in **Settings ›
+  General**, by the app that sent them or the site they go to: a new tab, a
+  compact window or one of your spaces. **Try a link** shows which rule
+  applies.
+* **Peeks stay with their tab.** Go to another tab with a peek open, and it
+  is still there when you come back.
+* **Open a page twice.** When the address field finds a page you already
+  have open, Return goes to that tab and ⌘Return opens it again in a new one.
+
+Fixed:
+
+* ⌘S sometimes did nothing. The page got it first, so a busy page, or one
+  with its own use for ⌘S, could keep it. Merlin now takes it before the
+  page. To use ⌘S in a web editor such as Figma, press Control-V for
+  Passthrough mode, or add the site to `passthrough_sites` in `config.toml` to
+  have it every time.
+
+Still open: if your Mac has less than 2% of its disk free and a page can't
+save its data, Chromium's low-storage warning closes Merlin. Until that is
+fixed, keep more than that free.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.20, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.21/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.20
 
 **Fixes more ways a page could close Merlin**, including sending your address
