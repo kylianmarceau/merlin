@@ -1,3 +1,34 @@
+## Merlin 0.6.17
+
+**New tabs take on your Space's colour.** Every New Tab design now wears the
+colour of the Space you are in, so the page belongs with the tabs around it.
+
+* **All four designs.** In Echo, Keycap, Merlin 98 and Signal, the page,
+  search field, text cursor and chosen suggestion follow the Space, light and
+  dark. So does the falcon, except in Merlin 98. Text stays as easy to read
+  in every colour, including your own mix.
+* **Switching Spaces.** The page melts from one colour into the next along
+  with your tabs. A colour you pick in Settings does the same.
+* **A light as a tab opens.** In Echo and Keycap, a glow in the Space's colour
+  comes up around the search bar and fades. Reduce Motion, Quiet New Tab and
+  Low Power Mode leave it out.
+* **Private windows** keep a grey page, whichever Space they came from.
+* **Settings.** The New Tab design previews show your Space's colour.
+
+Fixed: a new window could show squashed text for an instant as it opened.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.16, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.17/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.16
 
 **Space colours work again, and Merlin answers everything you do.** Choosing
