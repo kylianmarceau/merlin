@@ -228,10 +228,10 @@ class AppearanceTest(MerlinTestCase):
                 return False
             panel = under[0]
             if address:
-                # The editor and results share one continuous plate. The
-                # sidebar may widen the editor while the list is open.
+                # The field opens into one continuous plate with room round
+                # it, which ends where its list does.
                 ax, ay, aw, ah = map(float, address.split())
-                return (abs(panel.y - ay) <= 1.5 and panel.x <= ax and ax + aw <= panel.x + panel.width
+                return (panel.y < ay and panel.x < ax and ax + aw < panel.x + panel.width
                         and abs(panel.y + panel.height - y - h) <= 1.5
                         and sum(plate.holds(ax + aw / 2, ay + ah / 2) for plate in plates) == 1)
             # Its arrow is cut from the same glass.

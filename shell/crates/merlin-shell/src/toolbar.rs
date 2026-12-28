@@ -42,6 +42,9 @@ pub struct ToolbarLayout {
     /// How strongly the address and Extensions show, 0 to 1. With the
     /// address in the sidebar they aren't here at all.
     pub trailing: f32,
+    /// How much of the buttons beside the address is seen, 0 to 1: its
+    /// panel opens over them.
+    pub uncovered: f32,
 }
 
 /// The toolbar's controls; the card they are on paints its colour.
@@ -91,7 +94,7 @@ pub fn toolbar(
         .pad_x(Space::Sm)
         .child(drag_region("toolbar-drag").absolute().inset_0())
         .child(toggle)
-        .children(navigation_buttons(model, size, window, cx));
+        .children(navigation_buttons(model, size, layout.uncovered, window, cx));
     if layout.trailing > 0.0 {
         let field = div().flex_1().min_w_0().flex().flex_row().margin_x(Space::Sm).children(address);
         // The toggle, three for the page, Extensions, and the address.
@@ -100,9 +103,9 @@ pub fn toolbar(
         let pins = crate::pinned::pinned_extensions(model, size, width - taken, space::HAIR, window, cx);
         row = row
             .child(field.opacity(layout.trailing))
-            .children(pins.map(|pins| div().opacity(layout.trailing).child(pins)))
+            .children(pins.map(|pins| div().opacity(layout.trailing * layout.uncovered).child(pins)))
             .child(
-                div().opacity(layout.trailing).child(
+                div().opacity(layout.trailing * layout.uncovered).child(
                     IconButton::new("toolbar-extensions", "Extensions", "shippingbox")
                         .tip(Some(TooltipSpec::new("Extensions")))
                         .disabled(tab.is_none())
@@ -123,8 +126,15 @@ struct HistoryHold {
 }
 
 /// Back, forward and reload (stop while loading). Holding or right-clicking Back or
-/// Forward lists the pages that way, as in Safari and Dia.
-fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+/// Forward lists the pages that way, as in Safari and Dia. The address
+/// field's panel covers the last of them.
+fn navigation_buttons(
+    model: &Entity<WindowModel>,
+    size: IconButtonSize,
+    uncovered: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     let tab = model.read(cx).active_tab().cloned();
     let reduce = theme(cx).reduce_motion;
     // Reload's arrow turns away into Stop as it is clicked, and turns back
@@ -231,29 +241,33 @@ fn navigation_buttons(model: &Entity<WindowModel>, size: IconButtonSize, window:
             "chevron.right",
             tab.as_ref().is_some_and(|t| t.can_go_forward),
         ),
-        IconButton::new("toolbar-reload", reload_tip.text.clone(), "arrow.clockwise")
-            .tip(Some(reload_tip))
-            .size(size)
-            .turn(turn as f32)
-            .becoming((stop > 0.0).then(|| Becoming::Symbol { symbol: "xmark".into(), shown: stop }))
-            .disabled(tab.is_none())
-            .on_click(move |event, _, cx| {
-                // It does what its icon says, but a double click only
-                // reloads: its second click doesn't stop the page.
-                if loading && event.click_count() > 1 {
-                    return;
-                }
-                if loading {
-                    reload.update(cx, |model, cx| {
-                        model.reload_or_stop(cx);
-                    });
-                } else if let Some(id) = &reload_id {
-                    reload.update(cx, |model, cx| {
-                        model.nudge(Nudged::Reload, cx);
-                        model.reload_tab(id.clone(), cx);
-                    });
-                }
-            })
+        div()
+            .opacity(uncovered)
+            .child(
+                IconButton::new("toolbar-reload", reload_tip.text.clone(), "arrow.clockwise")
+                    .tip(Some(reload_tip))
+                    .size(size)
+                    .turn(turn as f32)
+                    .becoming((stop > 0.0).then(|| Becoming::Symbol { symbol: "xmark".into(), shown: stop }))
+                    .disabled(tab.is_none())
+                    .on_click(move |event, _, cx| {
+                        // It does what its icon says, but a double click only
+                        // reloads: its second click doesn't stop the page.
+                        if loading && event.click_count() > 1 {
+                            return;
+                        }
+                        if loading {
+                            reload.update(cx, |model, cx| {
+                                model.reload_or_stop(cx);
+                            });
+                        } else if let Some(id) = &reload_id {
+                            reload.update(cx, |model, cx| {
+                                model.nudge(Nudged::Reload, cx);
+                                model.reload_tab(id.clone(), cx);
+                            });
+                        }
+                    }),
+            )
             .into_any_element(),
     ]
 }

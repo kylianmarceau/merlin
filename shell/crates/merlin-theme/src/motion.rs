@@ -127,6 +127,8 @@ pub mod duration {
     /// The address's suggestions unfolding out of the field, and a centred
     /// pop-up's list following its rows.
     pub const GROW: Duration = ms(130);
+    /// The address field opening into its panel. It closes in `FAST`.
+    pub const ADDRESS_OPEN: Duration = ms(170);
     /// A press stays down at least this long, so a quick click still shows.
     pub const PRESS_HOLD: Duration = ms(90);
     /// The new tab page's area light breathing (each way).
@@ -645,8 +647,6 @@ pub mod presence {
 
     pub const POPOVER: Presence =
         Presence { enter: duration::BASE, exit: duration::FAST, scale_from: 0.94, shift_from: -4.0, spring_in: false };
-    pub const MENU: Presence =
-        Presence { enter: duration::FAST, exit: duration::FAST, scale_from: 0.98, shift_from: -2.0, spring_in: false };
     pub const DIALOG: Presence =
         Presence { enter: duration::SLOW, exit: duration::BASE, scale_from: APPEAR_FROM, shift_from: 4.0, spring_in: true };
     /// The command bar, the new-tab pop-up, Run a Command and naming.

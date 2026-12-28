@@ -527,3 +527,87 @@ fn a_popups_height_follows_its_rows(cx: &mut TestAppContext) {
     let most = under(cx);
     assert!(near(most, f64::from(geometry::POPUP_LIST - space::SM)), "it scrolls from there: {most}");
 }
+
+/// The address field's panel over a field in the toolbar, with two rows.
+#[gpui::test]
+fn the_address_panel_speaks_its_rows_and_opens_them(cx: &mut TestAppContext) {
+    use merlin_theme::tokens::address_panel as token;
+    use merlin_ui::address_panel::{AddressPanel, AddressRow, PanelPlace, list_height};
+    use merlin_ui::highlight::Highlight;
+    use merlin_ui::popover::Frame;
+
+    let (opened, cx) = harness(cx, None::<usize>, |_, opened| {
+        let place = PanelPlace::toolbar(Frame::new(130.0, 48.0, 500.0, 34.0), Some(668.0), (800.0, 600.0));
+        let highlight = Highlight::default();
+        let row = |index: usize, title: &'static str| {
+            let opened = opened.clone();
+            AddressRow::new(("row", index), place, div(), title, &highlight, move |_, _, _| *opened.borrow_mut() = Some(index))
+        };
+        let rows = vec![
+            row(0, "Skerry Light")
+                .detail(Some("tidewater.film"))
+                .hint("Switch to tab", Some("↩"))
+                .selected(true)
+                .into_any_element(),
+            row(1, "skerry").disabled(true).into_any_element(),
+        ];
+        let list = (list_height(2), gpui::ScrollHandle::new(), highlight);
+        AddressPanel::new(place, 1.0, list, rows, |_, _, _| {}).into_any_element()
+    });
+    let tree = spoken(cx);
+    let (first, row) = only(&tree, "Skerry Light, tidewater.film, Switch to tab");
+    assert_eq!((row.role(), row.is_selected()), (AxRole::MenuItem, Some(true)));
+    // The rows' group ends where the panel does, as far under the last row
+    // as the rows are from its sides.
+    let (group, last) = (only(&tree, "Suggestions").1, only(&tree, "skerry"));
+    let scale = cx.update(|window, _| f64::from(window.scale_factor()));
+    let (group, bottom) = (group.bounds().unwrap(), last.1.bounds().unwrap().y1);
+    assert_eq!(group.y1 - group.y0, f64::from(list_height(2)) * scale);
+    assert_eq!(group.y1 - bottom, f64::from(token::FOOT) * scale);
+    let greyed = last.0;
+    act(cx, greyed, Action::Click);
+    assert_eq!(*opened.borrow(), None, "a greyed row opens nothing");
+    act(cx, first, Action::Click);
+    assert_eq!(*opened.borrow(), Some(0));
+}
+
+#[gpui::test]
+fn a_completion_is_typed_through_taken_or_turned_down(cx: &mut TestAppContext) {
+    install_theme(cx, AppearanceMode::Light);
+    cx.update(merlin_ui::field::bind_keys);
+    let (field, cx) = cx.add_window_view(|_, cx| TextField::new("Search or enter an address", cx).handing_keys());
+    cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
+    let shows = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        field.read_with(cx, |field, _| (field.text().to_owned(), field.completion().to_owned(), field.selection()))
+    };
+    let expect = |cx: &mut VisualTestContext, rest: &str| {
+        field.update(cx, |field, cx| {
+            field.set_completion(rest);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    cx.simulate_input("yo");
+    expect(cx, "utube.com");
+    assert_eq!(shows(cx), ("yo".into(), "utube.com".into(), 2..2));
+    // Typing what it expected leaves the rest; anything else drops it.
+    cx.simulate_input("u");
+    assert_eq!(shows(cx), ("you".into(), "tube.com".into(), 3..3));
+    cx.simulate_input("r");
+    assert_eq!(shows(cx), ("your".into(), String::new(), 4..4));
+    // It is what is selected, so Delete takes it and nothing typed.
+    expect(cx, "s.test");
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(shows(cx), ("your".into(), String::new(), 4..4));
+    // The arrows take it, as they leave any selection.
+    expect(cx, "s.test");
+    cx.simulate_keystrokes("right");
+    assert_eq!(shows(cx), ("yours.test".into(), String::new(), 10..10));
+    expect(cx, "/a");
+    cx.simulate_keystrokes("left");
+    assert_eq!(shows(cx), ("yours.test/a".into(), String::new(), 10..10));
+    // It only shows after a caret at the end.
+    expect(cx, "/b");
+    assert_eq!(shows(cx).1, "");
+}

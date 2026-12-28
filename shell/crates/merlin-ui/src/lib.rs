@@ -14,6 +14,7 @@ macro_rules! debug_fields {
     };
 }
 
+pub mod address_panel;
 pub mod artwork;
 pub mod blend_picture;
 pub mod bloom;

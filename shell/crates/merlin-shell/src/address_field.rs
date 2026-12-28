@@ -5,31 +5,31 @@
 //! title, and with the pointer on it the whole address and the page's
 //! actions (bookmark, copy link) show. A filled bookmark says the page is
 //! already saved. With modal browsing, Insert mode rings it in the accent.
-//! While it is typed in, Chromium's suggestions hang from it, joined to it.
+//! While it is typed in it opens into a panel ([`crate::suggestions`]), and
+//! only its text is drawn, over that panel and where it was.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AnyElement, App, Entity, Focusable, InteractiveElement, MouseButton, SharedString, Window, div, prelude::*};
 use merlin_protocol::{Call, Tab, TabEngine};
-use merlin_state::format::{address_parts, display_host, is_start_url, left_to_right, page_title};
-use merlin_state::omnibox::current_suggestions;
+use merlin_state::format::{address_parts, is_start_url, left_to_right, page_title};
 use merlin_state::prompts::{prompt_chip_label, prompt_icon};
 use merlin_state::security::{BadgeTone, security_badge};
 use merlin_state::store::AnchorName;
-use merlin_theme::chrome::{GlassState, panel_theme};
+use merlin_theme::chrome::{GlassState, address_theme};
 use merlin_theme::tokens::{geometry, radius, space};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize, frame_probe};
 use merlin_ui::feedback::loading_bar;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::motion::use_pop;
-use merlin_ui::popover::joined_field_surface;
 use merlin_ui::style::{Space, TextVariant, Tokens, Weight, pt, text};
 use merlin_ui::surface::control_plate;
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
+use crate::suggestions::AddressSheet;
 
 /// Starts editing the address.
 pub type OnEdit = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -41,11 +41,11 @@ pub struct AddressField {
     /// The sidebar's pill, rather than the toolbar's field.
     pub shell: bool,
     pub compact: bool,
-    /// Being typed in: the text field shows, with its suggestions.
+    /// Being typed in: the text field shows.
     pub editing: bool,
-    /// The top suggestion's rest of the address, after what was typed.
-    pub completion: String,
-    /// Reports its frame, for the suggestions to hang from.
+    /// The panel it has opened into.
+    pub sheet: Option<AddressSheet>,
+    /// Reports its frame, for the panel to open from.
     pub anchors: bool,
     /// Starts editing.
     pub on_edit: OnEdit,
@@ -72,13 +72,11 @@ impl AddressField {
         let key = move |part: &str| gpui::ElementId::Name(format!("{id}-{part}").into());
         let hovered_state = window.use_keyed_state(key("hovered"), cx, |_, _| false);
         let hovered = *hovered_state.read(cx);
-        let dropdown = (self.editing && self.anchors).then(|| crate::suggestions::address_dropdown(model, self.shell, cx));
-        let joined = dropdown.as_ref().and_then(|d| d.joined);
-        let (tab, insert, top, bookmarks, waiting) = {
+        let sheet = self.sheet.filter(|sheet| self.editing && !sheet.leaving);
+        let (tab, insert, bookmarks, waiting) = {
             let model_ref = model.read(cx);
             let tab: Option<Arc<Tab>> = model_ref.active_tab().cloned();
             let insert = model_ref.snapshot().is_some_and(|s| s.modal.modal_browsing != Some(false) && s.modal.mode == "Insert");
-            let top = current_suggestions(model_ref.state().omnibox.as_ref()).first().cloned();
             // A quiet question waits on its chip until it is asked to show.
             let revealed = model_ref.state().revealed_prompt_id.as_deref();
             let waiting = model_ref
@@ -86,12 +84,12 @@ impl AddressField {
                 .and_then(|s| s.prompt.as_ref())
                 .filter(|p| p.quiet.unwrap_or(false) && Some(p.id.as_str()) != revealed)
                 .cloned();
-            (tab, insert, top, crate::prefs::get(cx).show_bookmarks, waiting)
+            (tab, insert, crate::prefs::get(cx).show_bookmarks, waiting)
         };
-        // A joined field shares the popover's colours, even on a site
-        // whose toolbar has the opposite light/dark appearance.
-        let list_theme = joined.is_some().then(|| panel_theme(&merlin_ui::style::theme(cx)));
-        let theme = list_theme.as_ref().unwrap_or(theme);
+        // Its text takes the panel's colours, even on a site whose toolbar
+        // has the opposite light/dark appearance.
+        let panel_colours = sheet.is_some().then(|| address_theme(&merlin_ui::style::theme(cx)));
+        let theme = panel_colours.as_ref().unwrap_or(theme);
         let url = tab.as_ref().map_or("", |t| t.url.as_str());
         let start = is_start_url(Some(url));
         let page = tab.is_some()
@@ -125,8 +123,6 @@ impl AddressField {
         } else {
             geometry::CONTROL_LARGE
         };
-        let solid_join = joined.filter(|_| !theme.glass.on);
-        let hair = if solid_join.is_some() { geometry::HAIRLINE } else { 0.0 };
 
         // While not editing, the site reads first and the rest of the address
         // stays quiet, as Chromium formats it.
@@ -215,28 +211,7 @@ impl AddressField {
                     .aria_pressable()
             });
 
-        // The completion's site gives way first when the field is narrow.
-        let completion = (!self.completion.is_empty())
-            .then(|| {
-                top.as_ref().map(|top| {
-                    let host = display_host(&top.url);
-                    format!("→ {}", if host.is_empty() { top.title.clone() } else { host })
-                })
-            })
-            .flatten();
-
         let mut trailing: Vec<AnyElement> = Vec::new();
-        if let Some(completion) = completion {
-            // The list's glass can be as dark or light as the usual tone.
-            let tone = if theme.glass.on && joined.is_some() { Role::TextSecondary } else { Role::OmniboxCompletion };
-            trailing.push(
-                text(completion, TextVariant::Caption, Some(tone), theme)
-                    .min_w_0()
-                    .max_w(gpui::relative(0.4))
-                    .truncate()
-                    .into_any_element(),
-            );
-        }
         if webkit && !self.editing && !self.shell {
             trailing.push(
                 text("WebKit", TextVariant::Caption, Some(Role::TextTertiary), theme)
@@ -358,7 +333,7 @@ impl AddressField {
 
         let watch = hovered_state.clone();
         let probe = self.anchors.then(|| frame_probe(Rc::new(crate::footer::anchor(model, AnchorName::Address))));
-        let bar = (!start).then(|| {
+        let bar = (!start && sheet.is_none()).then(|| {
             loading_bar(
                 key(&format!("loading-{}", tab.as_ref().map_or("", |t| t.id.as_str()))),
                 tab.as_ref().is_some_and(|t| t.loading),
@@ -367,7 +342,11 @@ impl AddressField {
             )
             .into_any_element()
         });
-        let search = start.then(|| {
+        // The panel has an icon of its own before the text, which moves up
+        // to where this one was.
+        let glass = IconSize::Small.points() + Space::Xs.value();
+        let given_up = sheet.filter(|sheet| start && sheet.place.covers_buttons()).map(|sheet| glass * (1.0 - sheet.shown));
+        let search = (start && given_up.is_none()).then(|| {
             icon("magnifyingglass", Role::IconSecondary, IconSize::Small, IconWeight::Regular, theme, window, cx)
                 .into_any_element()
         });
@@ -382,15 +361,15 @@ impl AddressField {
             .items_center()
             .gap(pt(Space::Xs.value()))
             .h(pt(height))
-            .pl(pt(Space::Md.value() + hair))
-            .pr(pt(if self.editing { Space::Md.value() } else { Space::Xs.value() } + hair))
+            .pl(pt(Space::Md.value() + given_up.unwrap_or_default()))
+            .pr(pt(if self.editing { Space::Md.value() } else { Space::Xs.value() }))
             .when(self.editing, |f| {
                 f.on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     cx.stop_propagation();
                     window.focus(&focus, cx);
                 })
             })
-            .when(joined.is_none(), |f| {
+            .when(sheet.is_none(), |f| {
                 f.rounded(pt(radius::FIELD))
                     .border(pt(geometry::HAIRLINE))
                     .border_color(merlin_ui::style::color(theme.colors.get(ring.unwrap_or(Role::FillTransparent))))
@@ -402,12 +381,9 @@ impl AddressField {
                     cx.notify();
                 })
             })
-            .children(solid_join.map(|(left, right)| {
-                joined_field_surface(Role::SurfacePopoverSolid, radius::FIELD, left, right, theme).into_any_element()
-            }))
             // Only the sidebar's field is glass. The toolbar's is painted, as
             // its buttons are, in colours that follow the site's own.
-            .children((theme.glass.on && self.shell && joined.is_none()).then(|| {
+            .children((theme.glass.on && self.shell && sheet.is_none()).then(|| {
                 let state = if self.editing || hovered { GlassState::Lit } else { GlassState::Rest };
                 control_plate(radius::FIELD, state, None, theme)
             }))
@@ -418,11 +394,11 @@ impl AddressField {
         // Include the insets and search glyph. Child controls stop the
         // press there so copying or opening site controls never edits.
         let field = if self.editing { field } else { merlin_ui::gesture::press_or_move(field, self.id, edit, window, cx) };
-        if let Some(dropdown) = dropdown.filter(|_| theme.glass.on && joined.is_some()) {
+        if let Some(sheet) = sheet {
             // Leave the probe in the field's original slot, including its
-            // border inset. Only the live editor extends to the list width.
-            // Paint it above the shared lens without replacing its input.
-            let editor = field.absolute().left_0().top_0().w(pt(dropdown.width)).h_full().occlude();
+            // border inset. Only the live editor extends across the panel,
+            // which it is painted over without replacing its input.
+            let editor = field.absolute().left_0().top_0().w(pt(sheet.place.editor_width())).h_full().occlude();
             return div()
                 .relative()
                 .flex_1()
@@ -435,11 +411,6 @@ impl AddressField {
                 .child(gpui::deferred(merlin_ui::style::ThemeScope::new(theme.clone(), editor)))
                 .into_any_element();
         }
-        let field = field.children(probe);
-        if joined.is_some() {
-            merlin_ui::style::ThemeScope::new(theme.clone(), field).into_any_element()
-        } else {
-            field.into_any_element()
-        }
+        field.children(probe).into_any_element()
     }
 }

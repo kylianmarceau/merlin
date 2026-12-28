@@ -196,6 +196,17 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   keeps its filled bookmark in the accent, which pops as it is saved. The bookmark saves into the
   Bookmarks Bar folder, so the page appears in the bar and the sidebar. With
   modal browsing on, Insert mode rings the field in `modeInsert`.
+- **Address panel** (`address_panel.rs`, its sizes in `tokens/address_panel.rs`):
+  a click opens the field into one rounded panel with room around it, over the
+  buttons beside it, and the suggestions grow under it. The address never
+  moves. A magnifying glass, or the icon of the page Return would open, sits
+  before it, and every row lines up with it: icon under icon, title under
+  text. **(tested)** A row is one line, its title then its address, quiet. What
+  Return does is said only where it isn't simply to open the row: "Switch to
+  tab", or "Open again" with Command held. The rest of the address Return
+  would open shows selected after what is typed. There are no buttons under
+  the list. The sidebar's field opens the same panel out over the page, at
+  least 520 wide, without the icon, for which it has no room.
 - **Bookmarks bar** (Settings > Appearance > Bookmarks: Always, New Tab only
   (the default) or Never): under the toolbar, or at the top of the card when
   there is none. The Bookmarks Bar folder with each page's icon, then Other
@@ -291,7 +302,9 @@ plate holds (`GlassRole`, from Ardia's glass roles):
 The colour is white in light mode and `#2A2A2A` in dark. **Tint glass with
 the space colour** leans it towards the Space's hue and never changes how
 strong it is. **(tested)** The address field and its suggestions share a
-single plate while the list is open.
+single plate while it is typed in. **(tested)** Its chosen row takes the
+Space's colour whether or not the glass does, only as strongly as its words
+still read on it over a bright photo (`address_theme`). **(tested)**
 
 Controls on the window's shell each have one clear plate, at half strength,
 that brightens as they are hovered, pressed and selected (`control_plate`):
@@ -324,7 +337,7 @@ so the desktop still shows faintly through the tinted shell.
 | Surface | Fill | Radius | Shadow | Blocks the page |
 | --- | --- | --- | --- | --- |
 | Popover (with arrow) | glass panel | `bubble` 12 | `popover` | No |
-| Suggestions | glass panel, no arrow | `bubble` 12 | `menu` | No |
+| Address panel | glass panel, no arrow | 24, its rows `panel` 16 | `menu` | No |
 | Find bar | glass panel | pill | `popover` | No |
 | Command bar, new-tab and ⌘L pop-ups | glass panel | 18 | `dialog` | No dimming; a press outside cancels |
 | Dialog | glass, `surfaceDialog` | 18 | `dialog` | Yes, with `scrim` |
@@ -469,7 +482,6 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
 - A row taken out of a list slides 30 pt to the side as it fades (220 ms) and
   the list closes up behind it 70 ms later (`departing`). Clear sends the
   rows off 45 ms apart, and the panel folds away with the last.
-- Menus and suggestions: 100 ms, from 98%.
 - Things in the middle of the window grow in from 92% on the `appear`
   spring while they fade in, and fade out in 150 ms: dialogs and sheets
   (`presence` with `springIn`), and centred pop-ups (`useEntrance`).
@@ -539,9 +551,9 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
 - Things just made pop: a page's bookmark as it is saved and a newly pinned
   favourite tile spring from 135% on the bouncy `pop` spring (`usePop`,
   `useArrival`).
-- The address field's suggestions unfold from it over 130 ms on an
-  exponential ease-out, as Dia's command bar grows (`useUnfold`); the field
-  and its text hold still.
+- The address field opens into its panel over 170 ms on `enter` and folds
+  back into place in 100 ms; the list grows and shrinks over 130 ms as its
+  rows change. The address itself holds still.
 - A segmented control's thumb slides to the new choice on the `snappy`
   spring.
 - As a new tab opens in Echo or Keycap, a light in the Space's colour comes up

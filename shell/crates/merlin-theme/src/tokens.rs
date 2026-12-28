@@ -7,6 +7,7 @@
 
 use crate::color::Rgba;
 
+pub mod address_panel;
 pub mod colour_panel;
 pub mod keycap;
 pub mod merlin98;

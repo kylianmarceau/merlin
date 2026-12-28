@@ -34,6 +34,11 @@ pub fn current_suggestions(omnibox: Option<&Omnibox>) -> &[Suggestion] {
     }
 }
 
+/// Whether the latest query's rows have arrived, none of them included.
+pub fn answered(omnibox: Option<&Omnibox>) -> bool {
+    omnibox.is_none_or(|o| o.items_query_id.as_deref() == Some(o.query_id.as_str()))
+}
+
 /// A new query; the field's last rows stay, greyed, until its own arrive.
 pub fn start_query(
     current: Option<&Omnibox>,

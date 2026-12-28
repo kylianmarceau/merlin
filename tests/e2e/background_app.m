@@ -182,7 +182,8 @@ static void AnswerVisiblePrompt(void) {
 //   key NAME       (GPUI) one key: up, down, tab, return, escape or backspace,
 //                  "cmd-" before it for ⌘
 //   shortcut KEYS  (GPUI) one or more strokes through the host NSWindow,
-//                  e.g. "ctrl-down tab shift-tab ctrl-up". "tab-down" and
+//                  e.g. "ctrl-down tab shift-tab ctrl-up". "cmd-down" and
+//                  "cmd-up" hold Command alone. "tab-down" and
 //                  "tab-up" leave time to inspect a held Tab, and "hold-"
 //                  before a stroke repeats it as a held key does.
 //   tab-latency TITLE  time from pressing Tab to TITLE being highlighted
@@ -469,11 +470,13 @@ static void SetPagesInFront(BOOL front) {
 static NSString* SendShortcuts(NSWindow* window, NSArray<NSString*>* strokes) {
   static NSEventModifierFlags held = 0;
   for (NSString* stroke in strokes) {
-    if ([stroke isEqual:@"ctrl-down"] || [stroke isEqual:@"ctrl-up"]) {
-      held = [stroke isEqual:@"ctrl-down"] ? NSEventModifierFlagControl : 0;
+    BOOL command = [stroke isEqual:@"cmd-down"] || [stroke isEqual:@"cmd-up"];
+    if (command || [stroke isEqual:@"ctrl-down"] || [stroke isEqual:@"ctrl-up"]) {
+      NSEventModifierFlags flag = command ? NSEventModifierFlagCommand : NSEventModifierFlagControl;
+      held = [stroke hasSuffix:@"-down"] ? flag : 0;
       [window sendEvent:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:held
                                          timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
-                                           context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:59]];
+                                           context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:command ? 55 : 59]];
       continue;
     }
     NSDictionary<NSString*, NSArray*>* keys = @{

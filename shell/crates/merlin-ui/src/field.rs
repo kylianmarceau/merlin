@@ -187,6 +187,8 @@ pub struct TextField {
     caret_on: bool,
     blink: Option<Task<()>>,
     was_focused: bool,
+    /// The rest of what is being typed, as the owner expects it to go on.
+    completion: SharedString,
 }
 
 impl std::fmt::Debug for TextField {
@@ -220,6 +222,7 @@ impl TextField {
             caret_on: true,
             blink: None,
             was_focused: false,
+            completion: SharedString::default(),
         }
     }
 
@@ -265,7 +268,34 @@ impl TextField {
 
     /// The last drawn line, if it still shows the text.
     fn current_layout(&self) -> Option<&ShapedLine> {
-        self.last_layout.as_ref().filter(|layout| layout.text.as_ref() == self.shown().as_ref())
+        self.last_layout.as_ref().filter(|layout| layout.text.strip_suffix(self.completion()) == Some(self.shown().as_ref()))
+    }
+
+    /// Shows `rest` selected after the text, as though it had been typed
+    /// ahead: typing goes through it, moving the caret takes it, deleting
+    /// lets it go. Its owner sets it as it draws the field.
+    pub fn set_completion(&mut self, rest: &str) {
+        if self.completion.as_ref() != rest {
+            self.completion = rest.to_owned().into();
+        }
+    }
+
+    /// The completion as it shows: only after a caret at the text's end.
+    pub fn completion(&self) -> &str {
+        let end = self.buffer.text().len();
+        let shows = end > 0 && self.buffer.selection() == (end..end) && self.buffer.marked().is_none();
+        if shows && !self.secure && !self.multiline { &self.completion } else { "" }
+    }
+
+    /// Makes the completion part of the text, still selected.
+    fn take_completion(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let typed = self.buffer.text().len();
+        let rest = self.completion().to_owned();
+        self.completion = SharedString::default();
+        if !rest.is_empty() && self.buffer.insert(&rest) {
+            self.buffer.select(typed..self.buffer.text().len());
+            self.changed(window, cx);
+        }
     }
 
     /// Changes what shows while the field is empty.
@@ -384,6 +414,7 @@ impl TextField {
     /// Replaces the text, selecting all of it.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.buffer.set_text(text.into().to_string());
+        self.completion = SharedString::default();
         self.scroll_x = px(0.0);
         cx.notify();
     }
@@ -400,6 +431,7 @@ impl TextField {
     /// so typing goes on from its end).
     pub fn set_text_at_end(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.buffer.set_text(text.into().to_string());
+        self.completion = SharedString::default();
         self.buffer.move_to(self.buffer.text().len());
         cx.notify();
     }
@@ -422,6 +454,7 @@ impl TextField {
     /// Empties the field.
     pub fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.buffer = TextBuffer::default();
+        self.completion = SharedString::default();
         self.scroll_x = px(0.0);
         self.is_selecting = false;
         window.notify_text_input_changed(&self.focus_handle);
@@ -437,6 +470,7 @@ impl TextField {
     }
 
     fn changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.completion = SharedString::default();
         window.notify_text_input_changed(&self.focus_handle);
         self.touched(window, cx);
         cx.emit(FieldEvent::Changed);
@@ -465,6 +499,7 @@ impl TextField {
     }
 
     fn go(&mut self, motion: Motion, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_completion(window, cx);
         if self.multiline && matches!(motion, Motion::LineStart | Motion::LineEnd) {
             let edge = self.line_edge(motion == Motion::LineEnd);
             if extend {
@@ -481,6 +516,10 @@ impl TextField {
     fn erase(&mut self, motion: Motion, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editable {
             return;
+        }
+        if !self.completion().is_empty() {
+            // It is what is selected, so it is all that goes.
+            return self.changed(window, cx);
         }
         if self.multiline && matches!(motion, Motion::LineStart | Motion::LineEnd) {
             let (cursor, edge) = (self.buffer.cursor(), self.line_edge(motion == Motion::LineEnd));
@@ -509,6 +548,7 @@ impl TextField {
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_completion(window, cx);
         let at = self.index_for_mouse_position(event.position);
         match event.click_count {
             2 => self.buffer.select_word_at(at),
@@ -585,7 +625,11 @@ action_handlers! {
     SelectWordRight => |this, window, cx| this.go(Motion::WordRight, true, window, cx);
     SelectLineStart => |this, window, cx| this.go(Motion::LineStart, true, window, cx);
     SelectLineEnd => |this, window, cx| this.go(Motion::LineEnd, true, window, cx);
-    SelectAll => |this, window, cx| { this.buffer.select_all(); this.touched(window, cx) };
+    SelectAll => |this, window, cx| {
+        this.take_completion(window, cx);
+        this.buffer.select_all();
+        this.touched(window, cx)
+    };
     DeleteBackward => |this, window, cx| this.erase(Motion::Left, window, cx);
     DeleteForward => |this, window, cx| this.erase(Motion::Right, window, cx);
     DeleteWordBackward => |this, window, cx| this.erase(Motion::WordLeft, window, cx);
@@ -677,8 +721,12 @@ impl EntityInputHandler for TextField {
             return;
         }
         let range = range_utf16.map(|range| self.buffer.range_from_utf16(&range));
+        // Typing what it expected leaves the rest of the completion.
+        let through = range.is_none() && !new_text.is_empty();
+        let rest = self.completion().strip_prefix(new_text).filter(|_| through).unwrap_or_default().to_owned();
         self.buffer.replace(range, new_text);
         self.changed(window, cx);
+        self.completion = rest.into();
     }
 
     fn replace_and_mark_text_in_range(
@@ -899,8 +947,11 @@ impl Element for TextElement {
             caret: color(theme.colors.get(Role::TextPrimary)),
             selection: color(theme.colors.get(Role::TextSelection)),
         });
+        let rest = input.completion();
         let (display, ink) = if content.is_empty() {
             (input.placeholder.clone(), inks.placeholder)
+        } else if !rest.is_empty() {
+            (SharedString::from(format!("{content}{rest}")), inks.text)
         } else {
             (content, if input.refused { color(theme.colors.get(Role::TextDanger)) } else { inks.text })
         };
@@ -933,6 +984,7 @@ impl Element for TextElement {
         // Selecting a long address should show the site, not its final
         // query parameters. Drag selections still follow the moving end.
         let show_start = !input.is_selecting && selection == (0..line.text.len());
+        let selection = if rest.is_empty() { selection } else { cursor..line.text.len() };
         let caret_x = if input.buffer.text().is_empty() { px(0.0) } else { line.x_for_index(cursor) };
         let width = bounds.size.width;
         let room = (width - pt(geometry::CARET)).max(px(0.0));

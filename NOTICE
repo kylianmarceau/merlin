@@ -11,6 +11,8 @@ licensed under the Apache License, Version 2.0
 
 - shell/crates/merlin-ui/src/popover.rs: where the popover bubble goes
   and its outline (from Ardia's PopoverBubble).
+- shell/crates/merlin-ui/src/address_panel.rs: the shape of the panel the
+  address field opens into, and of its rows (from Ardia's omnibox).
 - shell/native/docktile/DockTilePlugIn.swift: the Dock tile plug-in
   (from Ardia's DockTilePlugIn).
 - shell/native/docktile/AppIcons.swift, shell/crates/merlin-shell/src/

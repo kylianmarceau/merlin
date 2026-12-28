@@ -304,6 +304,7 @@ pub struct PageIcon {
     icon: CachedIcon,
     otherwise: &'static str,
     on_visible: Option<PageRequest>,
+    blank: bool,
 }
 
 impl std::fmt::Debug for PageIcon {
@@ -314,12 +315,19 @@ impl std::fmt::Debug for PageIcon {
 
 impl PageIcon {
     pub fn new(cached: Option<&CachedIcon>) -> Self {
-        Self { icon: cached.cloned().unwrap_or_default(), otherwise: "globe", on_visible: None }
+        Self { icon: cached.cloned().unwrap_or_default(), otherwise: "globe", on_visible: None, blank: false }
     }
 
     /// The symbol without an icon, in place of the globe.
     pub fn otherwise(mut self, symbol: &'static str) -> Self {
         self.otherwise = symbol;
+        self
+    }
+
+    /// Nothing in place of the globe while its icon is still being looked
+    /// up, for a list that changes with every letter.
+    pub fn blank_until_known(mut self) -> Self {
+        self.blank = true;
         self
     }
 
@@ -336,6 +344,7 @@ impl RenderOnce for PageIcon {
         let theme = theme(cx);
         let side = pt(geometry::FAVICON);
         let mut slot = div().size(side).flex_none().flex().items_center().justify_center();
+        let blank = self.blank && self.on_visible.is_some();
         if let Some(load) = self.on_visible {
             slot = slot.on_children_prepainted(move |children, window, cx| {
                 let viewport = window.content_mask().bounds.dilate(side);
@@ -347,6 +356,7 @@ impl RenderOnce for PageIcon {
         let ink = is_template(self.icon.tone, theme.mode == Mode::Dark).then(|| theme.colors.get(Role::IconPrimary));
         match self.icon.data.as_deref().and_then(|data| render_image(data, Paint::new(ink), cx)) {
             Some(image) => slot.child(img(ImageSource::Render(image)).size(side).object_fit(ObjectFit::Contain)),
+            None if blank => slot.child(div().size(side)),
             None => {
                 slot.child(icon(self.otherwise, Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx))
             }

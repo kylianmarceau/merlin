@@ -27,6 +27,7 @@ use merlin_theme::Role;
 use merlin_theme::motion::{Curve, curve, duration, presence};
 use merlin_theme::tokens::{geometry, opacity, radius};
 use merlin_ui::button::IconButton;
+use merlin_ui::dismiss::CloseReason;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
 use merlin_ui::motion::{use_eased, use_presence, use_shown, use_tween};
 use merlin_ui::style::{CurrentTheme, Radius, Space, TextVariant, Tokens, pt, text, theme};
@@ -37,6 +38,7 @@ use crate::nudges::Nudged;
 use crate::page_area::{CardFit, page_area};
 use crate::rail::Rail;
 use crate::status_line::status_line;
+use crate::suggestions::AddressSheet;
 use crate::toolbar::{ToolbarLayout, toolbar};
 use merlin_ui::tabs_motion::{TabsFacts, TabsMotion};
 
@@ -1137,23 +1139,27 @@ impl BrowserWindow {
         self.model.update(cx, |model, cx| model.stop_suggesting(cx));
     }
 
-    /// The completion the field shows after the typed text.
-    fn completion(&self, cx: &gpui::App) -> String {
-        if !self.editing {
-            return String::new();
+    /// Has the field show the rest of the address Return would open, unless
+    /// another row has been chosen. While an answer is on its way it keeps
+    /// what is left of the last one.
+    fn complete_address(&self, cx: &mut Context<Self>) {
+        use merlin_state::omnibox::{answered, inline_completion};
+        let omnibox = self.model.read(cx).state().omnibox.as_ref();
+        if answered(omnibox) {
+            let first = omnibox.filter(|omnibox| omnibox.selected <= 0);
+            let rest = inline_completion(first, &self.address_text, self.deleting).to_owned();
+            self.address.update(cx, |field, _| field.set_completion(&rest));
         }
-        let state = self.model.read(cx).state();
-        merlin_state::omnibox::inline_completion(state.omnibox.as_ref(), &self.address_text, self.deleting).to_owned()
     }
 
     /// Return opens the highlighted suggestion, or what was typed with
     /// its completion, as Chromium's own field does; ⌘Return in a new tab.
     fn submit_address(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.address.read(cx).text().to_owned();
+        let field = self.address.read(cx);
+        let (text, completion) = (field.text().to_owned(), field.completion().to_owned());
         if text.trim().is_empty() {
             return;
         }
-        let completion = self.completion(cx);
         let selected = self.model.read(cx).state().omnibox.as_ref().map_or(-1, |o| o.selected);
         self.blur_task = None;
         self.editing = false;
@@ -1177,6 +1183,22 @@ impl BrowserWindow {
         cx.notify();
     }
 
+    /// A press beside the field's panel ends editing, and the keyboard goes
+    /// back to the page unless the press took it. A window going to the back
+    /// only closes the list.
+    fn close_address(&mut self, reason: CloseReason, window: &mut Window, cx: &mut Context<Self>) {
+        if reason == CloseReason::Blur {
+            return self.model.update(cx, |model, cx| model.stop_suggesting(cx));
+        }
+        self.end_editing(cx);
+        cx.notify();
+        cx.defer_in(window, |this, window, cx| {
+            if this.address.focus_handle(cx).is_focused(window) {
+                this.focus_page(window, cx);
+            }
+        });
+    }
+
     fn on_address_event(&mut self, field: &Entity<TextField>, event: &FieldEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             FieldEvent::Changed => {
@@ -1184,7 +1206,8 @@ impl BrowserWindow {
                 self.editing = true;
                 self.blur_task = None;
                 let text = field.read(cx).text().to_owned();
-                self.deleting = text.len() < self.address_text.len();
+                // The same text again is a completion turned down.
+                self.deleting = text.len() < self.address_text.len() || text == self.address_text;
                 self.address_text = text.clone();
                 let deleting = self.deleting;
                 self.model.update(cx, |model, cx| {
@@ -1194,7 +1217,7 @@ impl BrowserWindow {
             FieldEvent::Key(FieldKey::Down) => self.model.update(cx, |model, cx| model.move_suggestion(1, cx)),
             FieldEvent::Key(FieldKey::Up) => self.model.update(cx, |model, cx| model.move_suggestion(-1, cx)),
             FieldEvent::Key(FieldKey::Tab) => {
-                let completion = self.completion(cx);
+                let completion = field.read(cx).completion().to_owned();
                 if !completion.is_empty() {
                     field.update(cx, |field, cx| field.append(&completion, window, cx));
                 }
@@ -1599,14 +1622,15 @@ impl BrowserWindow {
                 let _ = me.update(cx, |this, cx| this.edit_address(window, cx));
             })
         };
-        let completion = self.completion(cx);
         let navigation_only = side && !address_in_toolbar;
+        self.complete_address(cx);
+        let sheet = crate::suggestions::use_address_sheet(&self.model, self.editing && !fullscreen, navigation_only, window, cx);
         let address = crate::address_field::AddressField {
             id: "address",
             shell: navigation_only,
             compact: prefs.compact_toolbar,
             editing: self.editing,
-            completion,
+            sheet,
             anchors: true,
             on_edit: on_edit.clone(),
         }
@@ -1626,14 +1650,19 @@ impl BrowserWindow {
                 shell: !navigation_only,
                 compact: navigation_only && prefs.compact_toolbar,
                 editing: false,
-                completion: String::new(),
+                sheet: None,
                 anchors: false,
                 on_edit: on_edit.clone(),
             }
             .render(&self.model, &self.address, &look, window, cx)
         });
         let (sidebar_address, toolbar_address) = if navigation_only { (Some(address), copy) } else { (copy, Some(address)) };
-        let layout = ToolbarLayout { height: toolbar_height, compact: prefs.compact_toolbar, trailing };
+        let layout = ToolbarLayout {
+            height: toolbar_height,
+            compact: prefs.compact_toolbar,
+            trailing,
+            uncovered: AddressSheet::uncovered(sheet.as_ref()),
+        };
         // It glides up as the page scrolls down, and the page follows it.
         let away = if hide_on_scroll { 1.0 } else { 0.0 };
         let away = use_tween("toolbar-away", away, duration::TOOLBAR_AWAY, curve::MOVE, theme.reduce_motion, window, cx) as f32;
@@ -1931,10 +1960,11 @@ impl BrowserWindow {
             .child(crate::colour_panel::colour_panel(&self.colours, &self.model, window, cx))
             .child(crate::extensions::extensions_popover(&self.model, window, cx))
             .child(self.extension_popup(window, cx))
-            .child(crate::suggestions::suggestions(
+            .children(crate::suggestions::suggestions(
                 &self.model,
-                navigation_only,
+                sheet.as_ref(),
                 cx.listener(|this, (index, again): &(usize, bool), window, cx| this.open_suggestion(*index, *again, window, cx)),
+                cx.listener(|this, reason, window, cx| this.close_address(*reason, window, cx)),
                 window,
                 cx,
             ))

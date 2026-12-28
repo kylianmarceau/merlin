@@ -36,6 +36,10 @@ use crate::tab_menu::menu_item;
 /// Only ask history about icons near the scroll viewport. The full row
 /// stays in layout and accessibility, including items scrolled out of view.
 pub(crate) fn page_icon(model: &Entity<WindowModel>, url: &str, cx: &mut App) -> AnyElement {
+    page_icon_slot(model, url, cx).into_any_element()
+}
+
+pub(crate) fn page_icon_slot(model: &Entity<WindowModel>, url: &str, cx: &mut App) -> PageIcon {
     let key = page_icon_key(url);
     let state = model.read(cx).state();
     let cached = state.favicons.get(&key);
@@ -50,7 +54,7 @@ pub(crate) fn page_icon(model: &Entity<WindowModel>, url: &str, cx: &mut App) ->
             });
         });
     }
-    icon.into_any_element()
+    icon
 }
 
 #[derive(Clone, PartialEq)]

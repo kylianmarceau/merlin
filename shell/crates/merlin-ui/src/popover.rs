@@ -11,13 +11,12 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, ElementId, Role as AxRole, SharedString, Window, div, prelude::*, px};
 use merlin_theme::Role;
-use merlin_theme::chrome::{GlassRole, panel_theme};
+use merlin_theme::chrome::panel_theme;
 use merlin_theme::motion::{Presence, presence};
 use merlin_theme::tokens::{geometry, space};
 use smallvec::SmallVec;
 
 use crate::dismiss::{self, CloseReason, OnClose};
-use crate::highlight::{Highlight, Wash};
 use crate::leaving::Ghost;
 use crate::motion::use_presence;
 use crate::style::{Radius, ThemeScope, pt, theme};
@@ -164,8 +163,6 @@ pub enum PopoverLook {
     Plain,
     /// A card-cornered panel that scrolls, flush with the page.
     Flush,
-    /// Continues the anchor's fill and edges down; `(left, right)` edges.
-    Joined(bool, bool),
 }
 
 /// A popover. Place it in a [`crate::surface::Level::Popover`] layer that
@@ -187,8 +184,6 @@ pub struct Popover {
     leaving: bool,
     toggled_by_anchor: bool,
     corner_radius: Option<f32>,
-    scroll_list: Option<(gpui::ScrollHandle, Option<f32>)>,
-    highlight: Option<Highlight>,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -220,8 +215,6 @@ impl Popover {
             leaving: false,
             toggled_by_anchor: false,
             corner_radius: None,
-            scroll_list: None,
-            highlight: None,
             children: SmallVec::new(),
         }
     }
@@ -243,12 +236,6 @@ impl Popover {
         self
     }
 
-    /// Moves as a menu does.
-    pub fn menu(mut self) -> Self {
-        self.kind = presence::MENU;
-        self
-    }
-
     /// Comes and goes in its own way.
     pub fn presence(mut self, kind: Presence) -> Self {
         self.kind = kind;
@@ -265,8 +252,7 @@ impl Popover {
         self
     }
 
-    /// Shows and hides at once, like the address field's suggestions, and
-    /// leaves Escape to its field.
+    /// Shows and hides at once, and leaves Escape to its field.
     pub fn instant(mut self) -> Self {
         self.instant = true;
         self
@@ -282,19 +268,6 @@ impl Popover {
 
     pub fn corner_radius(mut self, radius: f32) -> Self {
         self.corner_radius = Some(radius);
-        self
-    }
-
-    /// Track the dropdown's individual rows, including during its
-    /// opening animation. The panel remains responsible for window limits.
-    pub fn scroll_list(mut self, handle: gpui::ScrollHandle, max_height: Option<f32>) -> Self {
-        self.scroll_list = Some((handle, max_height));
-        self
-    }
-
-    /// The highlight the scrolled list's [`crate::rows::MenuRow`]s share.
-    pub fn highlight(mut self, highlight: Highlight) -> Self {
-        self.highlight = Some(highlight);
         self
     }
 }
@@ -313,7 +286,7 @@ impl RenderOnce for Popover {
         // the same frame, so an empty strip cannot flash under the anchor.
         let reduce = theme.reduce_motion || self.instant || !(showing || self.leaving);
         let progress = use_presence((self.id.clone(), "presence"), showing, self.kind, reduce, window, cx);
-        let (Some(progress), Some(mut frame)) = (progress, self.anchor) else {
+        let (Some(progress), Some(frame)) = (progress, self.anchor) else {
             return div().into_any_element();
         };
         let close = self.on_close;
@@ -322,12 +295,6 @@ impl RenderOnce for Popover {
         }
         let (bw, bh) = self.bounds;
         let w = self.width.min(bw - 2.0 * space::SM).max(0.0);
-        let joined_glass = theme.glass.on && matches!(self.look, PopoverLook::Joined(..));
-        if joined_glass {
-            // The live editor spans the whole header while the list is
-            // open. A press anywhere in it may move the insertion point.
-            frame.width = w;
-        }
         let fill = self.fill.unwrap_or(Role::SurfacePopoverSolid);
         let content_pad = geometry::PANEL_ROW_INSET;
         let children = self.children;
@@ -360,8 +327,7 @@ impl RenderOnce for Popover {
                 (positioned(place.left, place.top, place.bottom, place.width), upward, body.into_any_element())
             }
             look => {
-                let joined = matches!(look, PopoverLook::Joined(..));
-                let place = place_popover(frame, w, self.bounds, self.placement, if joined { 0.0 } else { POPOVER_GAP });
+                let place = place_popover(frame, w, self.bounds, self.placement, POPOVER_GAP);
                 let upward = place.bottom.is_some();
                 let body = match look {
                     PopoverLook::Flush => {
@@ -382,54 +348,20 @@ impl RenderOnce for Popover {
                             .into_any_element()
                     }
                     _ => {
-                        let hair = if joined && !joined_glass { geometry::HAIRLINE } else { 0.0 };
-                        let room = (place.max_height - 2.0 * content_pad - hair).max(0.0);
-                        let height = self.scroll_list.as_ref().and_then(|(_, h)| *h).unwrap_or(room).clamp(0.0, room);
-                        let surface = if let PopoverLook::Joined(left, right) = look
-                            && !joined_glass
-                        {
-                            joined_surface(fill, self.corner_radius.unwrap_or(0.0), left, right, &theme).into_any_element()
-                        } else {
-                            let elevation = if self.kind == presence::MENU { Elevation::Menu } else { Elevation::Popover };
-                            let mut surface = PopoverSurface::new().fill(fill).elevation(elevation);
-                            if let Some(radius) = self.corner_radius {
-                                surface = surface.radius(radius);
-                            }
-                            if joined_glass {
-                                surface = surface.role(GlassRole::Command);
-                                joined_glass_surface(surface, frame.height, &theme).into_any_element()
-                            } else {
-                                surface.into_any_element()
-                            }
-                        };
+                        let room = (place.max_height - 2.0 * content_pad).max(0.0);
+                        let mut surface = PopoverSurface::new().fill(fill);
+                        if let Some(radius) = self.corner_radius {
+                            surface = surface.radius(radius);
+                        }
                         div()
                             .relative()
-                            .px(pt(hair))
-                            .pt(pt(content_pad))
-                            .pb(pt(content_pad + hair))
+                            .py(pt(content_pad))
                             .child(surface)
-                            .child(
-                                div()
-                                    .relative()
-                                    .children(self.highlight.map(|highlight| {
-                                        highlight.wash(Wash::Fill, Role::SuggestionSelected, Radius::BubbleRow, &theme)
-                                    }))
-                                    .child(
-                                        div()
-                                            .id(scroll_id)
-                                            .overflow_y_scroll()
-                                            .max_h(pt(height))
-                                            .when_some(self.scroll_list, |list, (handle, _)| list.track_scroll(&handle))
-                                            .children(children),
-                                    ),
-                            )
+                            .child(div().id(scroll_id).relative().overflow_y_scroll().max_h(pt(room)).children(children))
                             .into_any_element()
                     }
                 };
-                // The sidebar field can be closer to the window edge than
-                // the standard popover margin. Its left edge wins here.
-                let left = if joined_glass { frame.x } else { place.left };
-                (positioned(left, place.top, place.bottom, w), upward, body)
+                (positioned(place.left, place.top, place.bottom, w), upward, body)
             }
         };
 
@@ -454,10 +386,7 @@ impl RenderOnce for Popover {
                 }
                 let button =
                     gpui::Bounds::new(gpui::point(pt(frame.x), pt(frame.y)), gpui::size(pt(frame.width), pt(frame.height)));
-                if !((self.toggled_by_anchor || joined_glass)
-                    && event.button == gpui::MouseButton::Left
-                    && button.contains(&event.position))
-                {
+                if !(self.toggled_by_anchor && event.button == gpui::MouseButton::Left && button.contains(&event.position)) {
                     close(CloseReason::Press, window, cx);
                 }
             })
@@ -475,55 +404,6 @@ fn positioned(left: f32, top: Option<f32>, bottom: Option<f32>, width: f32) -> g
         container = container.bottom(pt(bottom));
     }
     container
-}
-
-/// Extend the same lens up behind the editor. Only the background crosses
-/// the join, so the results keep their own hit area and scroll viewport.
-fn joined_glass_surface(surface: PopoverSurface, header: f32, theme: &merlin_theme::Theme) -> impl IntoElement {
-    let separator = div()
-        .absolute()
-        .left(pt(space::MD))
-        .right(pt(space::MD))
-        .top(pt(header))
-        .h(pt(geometry::HAIRLINE / 2.0))
-        .bg(crate::style::color(theme.colors.get(Role::SurfaceBorder)));
-    div().absolute().inset_0().top(pt(-header)).child(surface).child(separator)
-}
-
-/// The address field's half of a joined surface (`JoinedSurface.tsx`
-/// with `join="bottom"`): the popover's fill, its edge line on the top
-/// and sides, and its bottom corners square where the popover meets them.
-pub fn joined_field_surface(fill: Role, radius: f32, left: bool, right: bool, theme: &merlin_theme::Theme) -> impl IntoElement {
-    let edge = crate::style::color(theme.colors.get(Role::SurfaceBorder));
-    let hair = pt(geometry::HAIRLINE);
-    let r = pt(radius);
-    div()
-        .absolute()
-        .inset_0()
-        .bg(crate::style::color(theme.colors.get(fill)))
-        .rounded_t(r)
-        .when(!left, |s| s.rounded_bl(r))
-        .when(!right, |s| s.rounded_br(r))
-        .border_t(hair)
-        .border_l(hair)
-        .border_r(hair)
-        .border_color(edge)
-}
-
-/// A solid surface whose fill runs on across its shared top edge
-/// (`JoinedSurface.tsx`): no top edge line, and its top corners square.
-fn joined_surface(fill: Role, radius: f32, left: bool, right: bool, theme: &merlin_theme::Theme) -> impl IntoElement {
-    let edge = crate::style::color(theme.colors.get(Role::SurfaceBorder));
-    let hair = pt(geometry::HAIRLINE);
-    div()
-        .absolute()
-        .inset_0()
-        .bg(crate::style::color(theme.colors.get(fill)))
-        .rounded_b(pt(radius))
-        .border_b(hair)
-        .when(left, |s| s.border_l(hair))
-        .when(right, |s| s.border_r(hair))
-        .border_color(edge)
 }
 
 #[cfg(test)]

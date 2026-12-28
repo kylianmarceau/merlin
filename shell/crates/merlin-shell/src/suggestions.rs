@@ -1,161 +1,193 @@
-//! Chromium's suggestions for what is typed in the address field
-//! (`omnibox/Suggestions.tsx`, `useAddressDropdown.ts`). They unfold out of
-//! the field. In Glass the editor and its results share a single lens.
+//! The panel the address field opens into while it is typed in, with
+//! Chromium's suggestions in it (`omnibox/Suggestions.tsx`,
+//! `useAddressDropdown.ts`).
 
-use gpui::{AnyElement, App, Entity, ParentElement, Window, prelude::*};
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, Entity, Window, prelude::*};
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
 use merlin_state::omnibox::{SearchOwner, current_suggestions, row_highlighted};
 use merlin_state::store::{AnchorName, Panel};
-use merlin_theme::Role;
+use merlin_theme::chrome::address_theme;
 use merlin_theme::motion::{curve, duration};
-use merlin_theme::tokens::{geometry, radius, space};
-use merlin_ui::enter_choice::{ChoiceLook, enter_choice};
+use merlin_theme::tokens::{address_panel as token, geometry};
+use merlin_theme::{Rgba, Role};
+use merlin_ui::address_panel::{AddressPanel, AddressRow, PanelPlace, list_height};
+use merlin_ui::dismiss::CloseReason;
 use merlin_ui::highlight::use_highlight;
+use merlin_ui::icon::{IconWeight, icon_ink};
+use merlin_ui::leaving::use_held;
 use merlin_ui::motion::{use_deadline, use_tween};
-use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, place_popover};
-use merlin_ui::rows::{MenuRow, selection_scroll};
-use merlin_ui::style::{TextVariant, theme};
+use merlin_ui::popover::Frame;
+use merlin_ui::rows::selection_scroll;
+use merlin_ui::style::theme;
 
 use crate::model::WindowModel;
+use crate::sidebar_bookmarks::page_icon_slot;
 
-/// The width from which a row has room for both of what Return and
-/// Command-Return do beside its title.
-const CHOICE_ROOM: f32 = 440.0;
-
-/// The dropdown's rows, where it hangs and how it meets the field.
-pub struct Dropdown {
-    pub items: Vec<Suggestion>,
-    pub anchor: Option<Frame>,
-    pub bounds: (f32, f32),
-    pub width: f32,
-    /// The edges shared with the field, or None when closed.
-    pub joined: Option<(bool, bool)>,
+/// The panel this frame: where it is, and how much of the way open.
+#[derive(Clone, Copy, Debug)]
+pub struct AddressSheet {
+    pub place: PanelPlace,
+    pub shown: f32,
+    /// Editing has ended, and it is on its way back into the field.
+    pub leaving: bool,
 }
 
-/// What the address field's dropdown shows (`useAddressDropdown`).
-pub fn address_dropdown(model: &Entity<WindowModel>, sidebar: bool, cx: &App) -> Dropdown {
-    let state = model.read(cx).state();
-    let popup = matches!(state.panel, Some(Panel::NewTab | Panel::Location));
-    let items =
-        state.omnibox.as_ref().filter(|o| !popup && o.owner == SearchOwner::Address).map(|o| o.items.clone()).unwrap_or_default();
-    let anchor = state.anchors.get(&AnchorName::Address).map(|r| Frame {
-        x: r.x as f32,
-        y: r.y as f32,
-        width: r.width as f32,
-        height: r.height as f32,
-    });
-    let bounds = (state.window_size.0 as f32, state.window_size.1 as f32);
-    let glass = theme(cx).glass.on;
-    // The sidebar editor has room to extend over the page. A toolbar
-    // editor must stay between its buttons even in a narrow window.
-    let minimum = if glass && !sidebar { 0.0 } else { geometry::DIALOG_WIDE };
-    let width = (bounds.0 - space::SM * 2.0).min(anchor.map_or(0.0, |a| a.width).max(minimum));
-    let joined = anchor.filter(|_| !items.is_empty() && width > 0.0).map(|anchor| {
-        if glass {
-            return (true, true);
-        }
-        let left = place_popover(anchor, width, bounds, Placement::BelowStart, 0.0).left;
-        ((left - anchor.x).abs() < geometry::HAIRLINE, (left + width - anchor.x - anchor.width).abs() < geometry::HAIRLINE)
-    });
-    Dropdown { items, anchor, bounds, width, joined }
-}
-
-fn icon(kind: SuggestionKind) -> &'static str {
-    match kind {
-        SuggestionKind::Search => "magnifyingglass",
-        SuggestionKind::Url => "globe",
-        SuggestionKind::Tab => "square.on.square",
+impl AddressSheet {
+    /// How much of the toolbar's buttons beside the field is still seen.
+    pub fn uncovered(sheet: Option<&Self>) -> f32 {
+        sheet.filter(|sheet| sheet.place.covers_buttons()).map_or(1.0, |sheet| 1.0 - sheet.shown)
     }
 }
 
-/// The dropdown, while the address field is being typed in and Chromium
-/// has suggestions. Rows of an older query stay until the new ones arrive
-/// and can't be chosen; they grey out only if the answer is slow, or the
-/// list would flash on every keystroke. `on_open` is given the row, and
-/// whether to open a page that is open in a tab once more.
-pub fn suggestions(
+/// The address field's panel, from when editing starts until it has gone.
+pub fn use_address_sheet(
     model: &Entity<WindowModel>,
+    editing: bool,
     sidebar: bool,
-    on_open: impl Fn(&(usize, bool), &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
-    let on_open = std::rc::Rc::new(on_open);
-    let dropdown = address_dropdown(model, sidebar, cx);
-    let omnibox = model.read(cx).state().omnibox.clone();
-    let pending = current_suggestions(omnibox.as_ref()).is_empty();
-    let waiting = pending && !dropdown.items.is_empty();
-    let stale = use_deadline("suggestions-waiting", waiting, true, duration::STALE_ROWS, window, cx);
+) -> Option<AddressSheet> {
+    let place = {
+        let state = model.read(cx).state();
+        let popup = matches!(state.panel, Some(Panel::NewTab | Panel::Location));
+        let anchor = |name| {
+            state.anchors.get(&name).filter(|r| r.width > 0.0).map(|r| Frame {
+                x: r.x as f32,
+                y: r.y as f32,
+                width: r.width as f32,
+                height: r.height as f32,
+            })
+        };
+        let bounds = (state.window_size.0 as f32, state.window_size.1 as f32);
+        anchor(AnchorName::Address).filter(|_| editing && !popup).map(|inside| {
+            // It is measured inside its edge line.
+            let line = geometry::HAIRLINE;
+            let field = Frame::new(inside.x - line, inside.y - line, inside.width + 2.0 * line, inside.height + 2.0 * line);
+            if sidebar {
+                PanelPlace::sidebar(field, bounds)
+            } else {
+                PanelPlace::toolbar(field, anchor(AnchorName::Extensions).map(|last| last.x + last.width), bounds)
+            }
+        })
+    };
     let reduce = theme(cx).reduce_motion;
-    let open = dropdown.joined.is_some();
-    // It unfolds the first time it opens; later answers change its height at once.
-    let unfold =
-        use_tween("suggestions-unfold", if open { 1.0 } else { 0.0 }, duration::GROW, curve::EXPO_OUT, reduce, window, cx);
-    let (left, right) = dropdown.joined.unwrap_or((true, true));
-    let closing = model.clone();
-    let selected =
-        dropdown.items.iter().enumerate().position(|(index, item)| row_highlighted(omnibox.as_ref(), index, item.default, stale));
+    let (to, length, curve) =
+        if place.is_some() { (1.0, duration::ADDRESS_OPEN, curve::ENTER) } else { (0.0, duration::FAST, curve::EXIT) };
+    let shown = use_tween("address-panel-shown", to, length, curve, reduce, window, cx) as f32;
+    let held = use_held("address-panel-held", place, duration::FAST, reduce, window, cx)?;
+    Some(AddressSheet { place: held.value, shown, leaving: held.leaving })
+}
+
+/// What the panel lists. Kept as it was while the panel, or its list, closes.
+#[derive(Clone)]
+struct Listed {
+    items: Vec<Suggestion>,
+    selected: Option<usize>,
+    /// Rows of an older query, which can't be chosen.
+    pending: bool,
+}
+
+/// A row's icon: the page's own, or a magnifying glass for a search.
+fn row_icon(model: &Entity<WindowModel>, item: &Suggestion, glass: (f32, Rgba), window: &mut Window, cx: &mut App) -> AnyElement {
+    if item.kind == SuggestionKind::Search {
+        return magnifier(glass, window, cx);
+    }
+    page_icon_slot(model, &item.url, cx).blank_until_known().into_any_element()
+}
+
+fn magnifier((points, ink): (f32, Rgba), window: &mut Window, cx: &mut App) -> AnyElement {
+    let glass = icon_ink("magnifyingglass", ink, points, IconWeight::Medium, window, cx);
+    gpui::div().flex_none().min_w(merlin_ui::style::pt(geometry::FAVICON)).flex().justify_center().child(glass).into_any_element()
+}
+
+/// The panel, under the field that is drawn over it. Rows of an older query
+/// stay until the new ones arrive and can't be chosen; they grey out only
+/// if the answer is slow, or the list would flash on every keystroke.
+/// `on_open` is given the row, and whether to open it in a new tab, once
+/// more if it is open in one.
+pub fn suggestions(
+    model: &Entity<WindowModel>,
+    sheet: Option<&AddressSheet>,
+    on_open: impl Fn(&(usize, bool), &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&CloseReason, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let omnibox = model.read(cx).state().omnibox.clone().filter(|o| o.owner == SearchOwner::Address);
+    let items = omnibox.as_ref().map(|o| o.items.clone()).unwrap_or_default();
+    let pending = current_suggestions(omnibox.as_ref()).is_empty();
+    let stale = use_deadline("suggestions-waiting", pending && !items.is_empty(), true, duration::STALE_ROWS, window, cx);
+    let reduce = theme(cx).reduce_motion;
+    let rows = if sheet.is_some_and(|sheet| !sheet.leaving) { items.len() } else { 0 };
+    let listed = (rows > 0).then(|| {
+        let selected = items.iter().enumerate().position(|(i, item)| row_highlighted(omnibox.as_ref(), i, item.default, stale));
+        Listed { items, selected, pending }
+    });
+    // They stay while the panel closes over them, and while a list that has
+    // emptied folds up.
+    let kept = use_held("address-suggestions-held", listed, duration::GROW, reduce, window, cx);
+    let open = sheet.is_some_and(|sheet| !sheet.leaving);
+    let natural =
+        if sheet.is_some_and(|sheet| sheet.leaving) { kept.as_ref().map_or(0, |kept| kept.value.items.len()) } else { rows };
+    // A panel that has closed starts again from nothing.
+    let list = use_tween(
+        "address-suggestions-height",
+        f64::from(list_height(natural)),
+        duration::GROW,
+        curve::ENTER,
+        reduce || !open,
+        window,
+        cx,
+    ) as f32;
+    let selected = kept.as_ref().and_then(|kept| kept.value.selected);
     let scroll = selection_scroll("address-suggestion-scroll", selected, window, cx);
     let highlight = use_highlight("address-suggestion-highlight", Some(&scroll), window, cx);
-    let rows: Vec<AnyElement> = dropdown
-        .items
+    let AddressSheet { place, shown, leaving } = *sheet?;
+
+    let on_open = Rc::new(on_open);
+    let (items, dead) = kept.map(|kept| (kept.value.items, kept.leaving || kept.value.pending)).unwrap_or_default();
+    let command = window.modifiers().platform;
+    let ink = address_theme(&theme(cx)).colors.get(Role::IconSecondary);
+    let lead = match selected.and_then(|index| items.get(index)) {
+        Some(item) => row_icon(model, item, (token::LEAD, ink), window, cx),
+        None => magnifier((token::LEAD, ink), window, cx),
+    };
+    let rows = items
         .iter()
         .enumerate()
         .map(|(index, item)| {
-            let label = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
-            let detail = match item.kind {
-                SuggestionKind::Tab => Some(display_host(&item.url)).filter(|host| !host.is_empty()),
-                _ => Some(item.detail.clone()).filter(|d| !d.is_empty()),
-            };
+            let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
+            let tab = item.kind == SuggestionKind::Tab;
+            let detail = if tab { display_host(&item.url) } else { item.detail.clone() };
+            // A page without a title goes by its address already.
+            let detail = Some(detail).filter(|detail| !detail.is_empty() && *detail != title);
             let lit = selected == Some(index);
-            let end = (item.kind == SuggestionKind::Tab).then(|| {
-                let theme = theme(cx);
-                if !lit {
-                    return merlin_ui::style::text("Switch to tab", TextVariant::Label, Some(Role::TextTertiary), &theme)
-                        .flex_none()
-                        .into_any_element();
-                }
-                let again = on_open.clone();
-                let look = ChoiceLook::new(theme.colors.get(Role::SuggestionSelectedText)).narrow(dropdown.width < CHOICE_ROOM);
-                let act = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                    if !pending {
-                        again(&(index, true), window, cx);
-                    }
-                };
-                enter_choice(format!("suggestion-{index}-enter"), look, act, &theme, window, cx)
-            });
             let opener = on_open.clone();
-            let mut row = MenuRow::new(("suggestion", index), label)
-                .icon(icon(item.kind))
-                .disabled(stale)
-                .selected(lit)
-                .highlight(&highlight)
-                .on_click(move |_, window, cx| {
-                    if !pending {
-                        opener(&(index, false), window, cx);
-                    }
-                });
-            if let Some(detail) = detail {
-                row = row.detail(detail);
-            }
-            if let Some(end) = end {
-                row = row.trailing(end);
-            }
+            let icon = row_icon(model, item, (token::GLYPH, ink), window, cx);
+            let row = AddressRow::new(("suggestion", index), place, icon, title, &highlight, move |event, window, cx| {
+                if !dead {
+                    opener(&(index, event.modifiers().platform), window, cx);
+                }
+            })
+            .detail(detail)
+            .selected(lit)
+            .disabled(stale);
+            let row = match (tab, lit) {
+                (false, _) => row,
+                (true, false) => row.hint("Switch to tab", None),
+                (true, true) if command => row.hint("Open again", Some("⌘↩")),
+                (true, true) => row.hint("Switch to tab", Some("↩")),
+            };
             row.into_any_element()
         })
         .collect();
-    let natural = dropdown.items.len() as f32 * geometry::PANEL_ROW;
-    Popover::new("suggestions", "Suggestions", open, dropdown.anchor, dropdown.bounds, move |_, _, cx| {
-        closing.update(cx, |model, cx| model.stop_suggesting(cx));
+    let panel = AddressPanel::new(place, shown, (list, scroll, highlight), rows, move |reason, window, cx| {
+        on_close(&reason, window, cx);
     })
-    .look(PopoverLook::Joined(left, right))
-    .instant()
-    .menu()
-    .corner_radius(if theme(cx).glass.on { radius::FIELD } else { radius::POPOVER })
-    .width(dropdown.width)
-    .scroll_list(scroll, (unfold < 1.0).then_some(natural * unfold as f32))
-    .highlight(highlight)
-    .children(rows)
-    .into_any_element()
+    .leaving(leaving)
+    .icon(lead);
+    Some(panel.into_any_element())
 }

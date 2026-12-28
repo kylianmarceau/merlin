@@ -404,6 +404,37 @@ pub fn panel_theme(theme: &Theme) -> Theme {
     ])
 }
 
+/// Dark panel glass over a bright photo, measured on macOS 27. Over a plain
+/// white page it is lighter still, and white words reach only about 3.7:1
+/// on it before anything is chosen.
+const BRIGHT_DARK_PANEL: Rgba = Rgba::hex(0x686161);
+/// The most of the Space's colour the address panel's chosen row takes.
+const CHOSEN_SHARE: u8 = 27;
+const CHOSEN_SHARE_LIGHT: f32 = 0.24;
+
+/// The theme inside the address field's panel, whose chosen row takes the
+/// Space's colour, tinted glass or not, as far as its words still read on it.
+pub fn address_theme(theme: &Theme) -> Theme {
+    let theme = panel_theme(theme);
+    if !theme.glass.on {
+        return theme;
+    }
+    // Dark glass over a white page is the same grey as the usual icons.
+    let theme = theme.with_roles(&[(Role::IconSecondary, theme.colors.text_secondary)]);
+    let Some(hue) = theme.glass.workspace_color else {
+        return theme;
+    };
+    let wash = if theme.dark() {
+        let (hue, words) = (hue.mix(Rgba::WHITE, 0.38), theme.colors.suggestion_selected_text);
+        let reads = |share: &f64| contrast_ratio(words, BRIGHT_DARK_PANEL.mix(hue, *share)) >= 4.5;
+        let share = (0..=CHOSEN_SHARE).rev().map(|share| f64::from(share) / 100.0).find(reads).unwrap_or_default();
+        hue.with_alpha(share as f32)
+    } else {
+        hue.with_alpha(CHOSEN_SHARE_LIGHT)
+    };
+    theme.with_roles(&[(Role::SuggestionSelected, wash)])
+}
+
 /// The theme inside a dialog. Its glass holds no colour, so more of the page
 /// shows behind its words than behind any other panel's: they take the
 /// strongest ink there is, and its fields a solid face.
@@ -647,6 +678,33 @@ mod tests {
                     assert!(contrast >= 4.5, "{behind}: {contrast}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_address_panels_chosen_row_takes_the_spaces_colour_and_still_reads() {
+        let (dark, light) = (["#594646", "#0F0F12", "#686161"], ["#FFFFFF", "#EDEDEE", "#D8D4D6"]);
+        for (mode, behind) in [(true, dark), (false, light)] {
+            let mut theme = look(Accent::Ocean, mode);
+            let plain = theme.colors.suggestion_selected;
+            theme.glass.workspace_color = Some(Rgba::hex(0xCB7484));
+            assert_eq!(address_theme(&theme).colors.suggestion_selected, plain, "Classic is neutral");
+            theme.glass.on = true;
+            for hue in ["#CB7484", "#4A86AD", "#5F9A6C", "#F6C667", "#8A8A8A"] {
+                theme.glass.workspace_color = Some(c(hue));
+                let panel = address_theme(&theme).colors;
+                let wash = panel.suggestion_selected;
+                assert_ne!(wash, plain);
+                for behind in behind.map(c) {
+                    let row = behind.mix(wash, f64::from(wash.a));
+                    for (words, least) in [(panel.suggestion_selected_text, 4.5), (panel.text_secondary, 3.0)] {
+                        let contrast = contrast_ratio(words, row);
+                        assert!(contrast >= least, "{hue} on {behind:?}: {contrast}");
+                    }
+                }
+            }
+            theme.glass.workspace_color = None;
+            assert_eq!(address_theme(&theme).colors.suggestion_selected, plain, "a Space without a colour is neutral");
         }
     }
 
