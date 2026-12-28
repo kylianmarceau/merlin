@@ -1,3 +1,41 @@
+## Merlin 0.6.23
+
+**The address bar opens into one glass panel.** Click the address and the
+field grows into a single rounded panel, with your results on one clear line
+each. The address itself stays where it was.
+
+New:
+
+* **One panel instead of a list under the field.** Every result has its site's
+  icon, its name and its address on one line. With the address in the sidebar,
+  the panel opens out over the page, so long names have room.
+* **The rest of the address fills in as you type.** It shows selected, right in
+  the field. Press Return to open it, or keep typing to go past it. The first
+  press of Delete removes only the part Merlin added.
+* **Open tabs say so.** A page you already have open says **Switch to tab**. On
+  the highlighted one, hold ⌘ and it says **Open again**.
+* **⌘-click a result** to open it in a new tab.
+* **Your Space's colour** tints the highlighted result.
+
+**Clicking outside works differently.** One click now closes the address bar
+completely. Before, it closed only the list and left you in the field.
+
+Still open: if your Mac has less than 2% of its disk free and a page can't
+save its data, Chromium's low-storage warning closes Merlin. Until that is
+fixed, keep more than that free.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.22, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.23/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.22
 
 **Merlin has a new logo: a tulip, painted in thick strokes.** It's the app
