@@ -25,8 +25,27 @@ const DARK_BASE: Art = ("keycap-space-base-dark", include_bytes!("art/keycap/spa
 const DARK_FACE: Art = ("keycap-space-face-dark", include_bytes!("art/keycap/space-face-dark.png"));
 const DARK_LOUPE: Art = ("keycap-loupe-dark", include_bytes!("art/keycap/loupe-dark.png"));
 const GO_BASE: Art = ("keycap-go-base", include_bytes!("art/keycap/go-base.png"));
-const FALCON: Art = ("keycap-falcon", include_bytes!("art/keycap/go-falcon.png"));
+const BLANK: Art = ("keycap-blank", include_bytes!("art/keycap/go-blank.png"));
+// The tulip on it, in 17 pictures from a bud to a little past open.
+const TULIP: Art = ("keycap-tulip", include_bytes!("art/keycap/tulip.png"));
 const RETURN: Art = ("keycap-return", include_bytes!("art/keycap/go-return.png"));
+
+/// The tulip moulded into the key, `open` so far: 0 is a bud, 1 the logo.
+fn legend(open: f32, scale: f32, window: &mut Window, cx: &mut App) -> Option<gpui::Div> {
+    let step = (open / key::TULIP_STEP).round().clamp(0., key::TULIP_STEPS - 1.);
+    let side = key::TULIP * scale;
+    let art = layer(TULIP, SpaceTint::GREY, window, cx)?;
+    let left = (key::GO_WIDTH - key::TULIP) / 2. * scale;
+    Some(
+        div()
+            .absolute()
+            .left(pt(left))
+            .top(pt(key::TULIP_TOP * scale))
+            .size(pt(side))
+            .overflow_hidden()
+            .child(art.absolute().top_0().left(pt(-step * side)).h(pt(side)).w(pt(key::TULIP_STEPS * side))),
+    )
+}
 
 pub(super) fn height(width: f32) -> f32 {
     (width * key::HEIGHT / key::WIDTH).round().clamp(key::MIN_HEIGHT, key::HEIGHT)
@@ -68,6 +87,7 @@ pub(super) fn render(
     worn: Worn,
     width: f32,
     press: f32,
+    open: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -146,10 +166,18 @@ pub(super) fn render(
         .h(pt(h))
         .when(ready, |key| key.cursor_pointer())
         .children(base(GO_BASE, worn, (go_width, key::GO_WIDTH), scale, window, cx))
-        .children(
-            face(if ready { RETURN } else { FALCON }, worn, window, cx)
-                .into_iter()
-                .map(|image| image.absolute().left_0().top(pt(travel * scale)).size_full()),
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top(pt(travel * scale))
+                .size_full()
+                .children(
+                    face(if ready { RETURN } else { BLANK }, worn, window, cx)
+                        .into_iter()
+                        .map(|image| image.absolute().inset_0().size_full()),
+                )
+                .when(!ready, |face| face.children(legend(open, scale, window, cx))),
         )
         .on_click(move |_, window, cx| {
             if ready {

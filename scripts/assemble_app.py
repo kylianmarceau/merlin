@@ -86,7 +86,7 @@ def merge_directory(source, destination):
         target = destination / item.name
         if target.exists() or target.is_symlink():
             raise ValueError(f'Conflicting resource: {target.name}')
-        subprocess.run(['ditto', str(item), str(target)], check=True)
+        subprocess.run(['ditto', '--clone', str(item), str(target)], check=True)
 
 
 def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=False):
@@ -127,7 +127,7 @@ def assemble(engine_app, shell_app, destination, check_only=False, allow_stale=F
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.merlin-assemble-', dir=destination.parent) as temp:
         stage = Path(temp) / 'Merlin.app'
-        subprocess.run(['ditto', str(engine_app), str(stage)], check=True)
+        subprocess.run(['ditto', '--clone', str(engine_app), str(stage)], check=True)
         shutil.copy2(executable, stage / 'Contents/MacOS' / engine_info['CFBundleExecutable'])
         merge_directory(shell_app / 'Contents/Frameworks', stage / 'Contents/Frameworks')
         merge_directory(shell_app / 'Contents/Resources', stage / 'Contents/Resources')

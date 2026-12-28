@@ -20,7 +20,7 @@ index 78d9a2d6f5..e186e8c5b0 100644
    constexpr int kIconDipSize = 32;
  #else
 -  constexpr int kIconDipSize = 16;
-+  // Merlin: its falcon, at menu bar height, not Chromium's magnifier. Black,
++  // Merlin: its tulip, at menu bar height, not Chromium's magnifier. Black,
 +  // used as a template image on macOS so it follows the menu bar's colour.
 +  constexpr int kIconDipSize = 18;
  #endif

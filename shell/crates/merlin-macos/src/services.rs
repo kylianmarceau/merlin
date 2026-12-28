@@ -180,7 +180,16 @@ pub fn resource_path(name: &str, kind: &str) -> Option<String> {
 
 /// macOS's icon style (System Settings › Appearance), when one is set.
 pub fn icon_style() -> Option<String> {
-    let key = NSString::from_str("AppleIconAppearanceTheme");
+    system_setting("AppleIconAppearanceTheme")
+}
+
+/// Whether macOS itself is dark.
+pub fn dark_mode() -> bool {
+    system_setting("AppleInterfaceStyle").as_deref() == Some("Dark")
+}
+
+fn system_setting(name: &str) -> Option<String> {
+    let key = NSString::from_str(name);
     autoreleasepool(|_| {
         // SAFETY: Reads a string from the standard user defaults, nil checked.
         unsafe {

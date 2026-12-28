@@ -61,6 +61,8 @@ pub fn set_appearance(appearance: Appearance, cx: &mut App) {
 
 /// macOS switched between light and dark.
 pub fn system_appearance_changed(cx: &mut App) {
+    // The default app icon can be light or dark with the screen.
+    crate::app_icon::restore();
     refresh(cx);
 }
 

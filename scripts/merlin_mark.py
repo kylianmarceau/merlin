@@ -2,7 +2,7 @@
 # Copyright 2026 The modal_browser Authors
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-"""Generate Merlin's product tiles and glyphs from the Ice Blue falcon silhouette.
+"""Generate Merlin's product tiles and glyphs from the tulip in one colour (branding/tulip/mark.py draws it).
 
     python3 scripts/merlin_mark.py --write
 
@@ -20,12 +20,12 @@ ROOT = Path(__file__).resolve().parent.parent
 CREAM = "#F5E9D7"
 RUST = "#AA4C32"
 SVG_NS = "http://www.w3.org/2000/svg"
-SOURCE = ET.parse(ROOT / "branding/merlin-falcon.svg").getroot()
-FALCON = SOURCE.find(f"{{{SVG_NS}}}path")
-FALCON_PATH = FALCON.attrib["d"]
-FALCON_INK = FALCON.attrib["fill"]
+SOURCE = ET.parse(ROOT / "branding/merlin-tulip.svg").getroot()
+TULIP = SOURCE.find(f"{{{SVG_NS}}}path")
+TULIP_PATH = TULIP.attrib["d"]
+TULIP_INK = TULIP.attrib["fill"]
 FILL_RULE = "evenodd"
-ICE_BLUE = "#D2E9F7"
+PAPER = "#FAFAF9"
 
 
 def parse_polygon(path: str) -> list[tuple[str, list[float]]]:
@@ -34,12 +34,12 @@ def parse_polygon(path: str) -> list[tuple[str, list[float]]]:
     for command, coordinates in re.findall(r"([A-Za-z])([^A-Za-z]*)", path):
         values = [float(value) for value in coordinates.split()]
         if (command, len(values)) not in {("M", 2), ("L", 2), ("Z", 0)}:
-            raise ValueError(f"Unexpected command in falcon contour: {command}{coordinates}")
+            raise ValueError(f"Unexpected command in the tulip's contours: {command}{coordinates}")
         commands.append((command, values))
     return commands
 
 
-CONTOURS = parse_polygon(FALCON_PATH)
+CONTOURS = parse_polygon(TULIP_PATH)
 X, Y = zip(*(values for _, values in CONTOURS if values))
 BOX = (min(X), min(Y), max(X), max(Y))
 
@@ -59,7 +59,7 @@ def _path(k=1.0, ox=0.0, oy=0.0):
                    for command, values in _commands(k, ox, oy))
 
 
-def _falcon(path: str, color: str | None) -> str:
+def _tulip(path: str, color: str | None) -> str:
     fill = f' fill="{color}"' if color is not None else ""
     return f'<path d="{path}" fill-rule="{FILL_RULE}"{fill}/>'
 
@@ -72,13 +72,13 @@ def _fit(x0: float, y0: float, size: float, frac: float) -> tuple:
 
 def glyph(x0: float, y0: float, size: float, color: str | None = None, frac: float = 0.9) -> str:
     """The foreground mark fitted to a square, optionally in a surface's ink color."""
-    return _falcon(_path(*_fit(x0, y0, size, frac)), color)
+    return _tulip(_path(*_fit(x0, y0, size, frac)), color)
 
 
 def vector_icon(size: int, frac: float = 0.92) -> str:
     """The same contours in Chromium's native .icon path language."""
     names = {"M": "MOVE_TO", "L": "LINE_TO", "Z": "CLOSE"}
-    # Views uses even-odd fill by default, matching the pixel artwork.
+    # Views uses even-odd fill by default; its parts don't overlap.
     lines = [f"CANVAS_DIMENSIONS, {size},"]
     for command, values in _commands(*_fit(0, 0, size, frac)):
         # Explicit f suffixes avoid narrowing decimal doubles in C++ arrays.
@@ -87,15 +87,15 @@ def vector_icon(size: int, frac: float = 0.92) -> str:
     return ("// Copyright 2026 The modal_browser Authors\n"
             "// Use of this source code is governed by a BSD-style license that can be\n"
             "// found in the LICENSE file.\n//\n"
-            "// Merlin's falcon (scripts/merlin_mark.py).\n\n"
+            "// Merlin's tulip (scripts/merlin_mark.py).\n\n"
             + "\n".join(lines) + "\n")
 
 
 def tile_svg() -> str:
     """The vector tile for UI surfaces that consume SVG."""
     return (f'<svg xmlns="{SVG_NS}" viewBox="0 0 32 32" role="img" aria-label="Merlin">'
-            f'<rect width="32" height="32" rx="7.4" fill="{ICE_BLUE}"/>'
-            f'{glyph(0, 0, 32, FALCON_INK, frac=0.83)}</svg>\n')
+            f'<rect width="32" height="32" rx="7.4" fill="{PAPER}"/>'
+            f'{glyph(0, 0, 32, TULIP_INK, frac=0.8)}</svg>\n')
 
 
 def mark_svg() -> str:
@@ -103,7 +103,7 @@ def mark_svg() -> str:
     x, y = BOX[0] - margin, BOX[1] - margin
     width, height = BOX[2] - BOX[0] + 2 * margin, BOX[3] - BOX[1] + 2 * margin
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{_f(x)} {_f(y)} {_f(width)} {_f(height)}" '
-            f'role="img" aria-label="Merlin">{_falcon(FALCON_PATH, FALCON_INK)}</svg>\n')
+            f'role="img" aria-label="Merlin">{_tulip(TULIP_PATH, TULIP_INK)}</svg>\n')
 
 
 def mono_svg(size: int = 22, color: str = "#000000") -> str:
@@ -141,6 +141,7 @@ def outputs(root: str) -> dict:
         theme / "product_logo_animation.svg": tile_svg(),
         icons / "product.icon": vector_icon(24),
         icons / "product_refresh.icon": vector_icon(24),
+        root / "shell/resources/Onboarding/assets/merlin-mono.svg": mono_svg(),
     }
 
 

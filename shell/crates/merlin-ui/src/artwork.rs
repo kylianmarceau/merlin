@@ -1,5 +1,5 @@
-//! Bundled pictures drawn in a colour: template masks (the start page's
-//! falcon, the Go button's prompt) whose alpha is the shape, tinted as
+//! Bundled pictures drawn in a colour: template masks (the Go
+//! button's prompt) whose alpha is the shape, tinted as
 //! React Native's `tintColor` tints them, or drawn as they are.
 
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ struct Pictures {
 impl Global for Pictures {}
 
 /// Decoded pictures at least this large (a 128-pixel square: the start
-/// page's falcons and grain) keep one copy,
+/// page's keys and pixel tulips) keep one copy,
 /// in the window's atlas, once drawn. Smaller ones, drawn in every window,
 /// stay decoded.
 const LARGE_PICTURE_BYTES: usize = 64 * 1024;

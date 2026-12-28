@@ -110,13 +110,13 @@ pub const BUTTON_HEIGHT: f32 = 30.;
 pub const GLYPH: f32 = 20.;
 pub const LOGO: (f32, f32) = (32., 28.);
 pub const ARROW: (f32, f32) = (26., 24.);
-pub const GLOBE: (f32, f32) = (68., 64.);
+pub const BLOOM: (f32, f32) = (68., 64.);
 pub const ENTRY: f32 = 46.;
 pub const BOTTOM: f32 = 2.;
 pub const SHORTCUT_GAP: f32 = 10.;
 
 /// Keep the text and Go button usable on narrow split panes by dropping
-/// the globe before reducing the width of the field further.
+/// the tulip before reducing the width of the field further.
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
     pub height: f32,
@@ -124,16 +124,16 @@ pub struct Layout {
     pub font_size: f32,
     pub gap: f32,
     pub padding: f32,
-    pub globe_scale: f32,
+    pub bloom_scale: f32,
 }
 
 pub fn layout(width: f32) -> Layout {
     if width >= 580. {
-        Layout { height: 156., go_width: 108., font_size: TYPE, gap: 18., padding: 20., globe_scale: 1. }
+        Layout { height: 156., go_width: 108., font_size: TYPE, gap: 18., padding: 20., bloom_scale: 1. }
     } else if width >= 438. {
-        Layout { height: 132., go_width: 80., font_size: 17., gap: 10., padding: 10., globe_scale: 0.75 }
+        Layout { height: 132., go_width: 80., font_size: 17., gap: 10., padding: 10., bloom_scale: 0.75 }
     } else {
-        Layout { height: 132., go_width: 68., font_size: 16., gap: 8., padding: 10., globe_scale: 0. }
+        Layout { height: 132., go_width: 68., font_size: 16., gap: 8., padding: 10., bloom_scale: 0. }
     }
 }
 

@@ -94,36 +94,96 @@ pub mod light {
     }
 }
 
-/// How far a new tab's field rises, how small it starts, and how far its
-/// falcon rises.
+/// How far a new tab's field rises, and how small it starts.
 pub const FIELD_RISE: f32 = 8.;
 pub const FIELD_SCALE: f32 = 0.985;
-pub const FALCON_RISE: f32 = 14.;
 
-/// Merlin's falcon in a Space's colours: they run through its feathers, and
-/// its body has the first.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Falcon {
-    pub feathers: [Rgba; 6],
-    pub body: [Rgba; 2],
-}
+/// Merlin's tulip in a Space's colours. Its petals are in the order they lie
+/// over one another: the middle one, the left and the right.
+pub mod tulip {
+    use super::{Hue, Mode, Rgba, along};
+    use crate::blend::{RIM, eased_in};
+    use crate::space_tint::from_oklab;
 
-/// The colour of feather `index`, from the topmost: a little further round
-/// the wheel than its place among the Space's own, so that a Space of one
-/// colour has a wing of several.
-pub fn feather(ramp: &[Hue; 3], index: usize) -> Hue {
-    let index = index as f32;
-    along(ramp, index / 5.).turned((index - 2.5) * 5.)
-}
+    /// The foot of the flower, where its petals turn, in the logo's own
+    /// 1024 units.
+    pub const FOOT: (f32, f32) = (512., 752.);
+    /// The flower's height in them, from its foot.
+    pub const HEIGHT: f32 = 590.;
+    /// How far a petal turns to shut, in degrees, and the middle one drops.
+    pub const SHUT: f32 = 20.;
+    pub const DROP: f32 = 40.;
+    /// What the left and right petals move by as they do, to stay together.
+    pub const GATHER: [(f32, f32); 2] = [(-42., -1.), (22., -9.)];
 
-pub fn falcon(mode: Mode, feathers: [Hue; 6], body: Hue) -> Falcon {
-    let (lights, shares, ends) = match mode {
-        Mode::Dark => ([0.88, 0.8, 0.71, 0.63, 0.54, 0.42], [0.45, 0.7, 0.95, 1.1, 1.1, 0.9], [(0.98, 0.1), (0.82, 0.55)]),
-        Mode::Light => ([0.54, 0.6, 0.67, 0.75, 0.82, 0.88], [1.1, 1.1, 0.95, 0.75, 0.55, 0.4], [(0.4, 0.85), (0.6, 1.1)]),
-    };
-    Falcon {
-        feathers: std::array::from_fn(|i| feathers[i].ink(lights[i], shares[i])),
-        body: ends.map(|(light, share)| body.ink(light, share)),
+    /// One paint in OKLab: dark, plain, light, cooler and warmer.
+    pub type Paint = [[f32; 3]; 5];
+
+    /// The petals' colours: the Space's own, left to right, each a little
+    /// round the wheel so that one colour still makes a flower of several.
+    pub fn petals(ramp: &[Hue; 3]) -> [Hue; 3] {
+        [along(ramp, 0.5).turned(-7.), along(ramp, 0.08).turned(-3.), along(ramp, 0.92).turned(13.)]
+    }
+
+    /// How light petal `index` is, and how much of its colour's richness it
+    /// has. Yellow turns olive when it is dark, so it keeps its light.
+    fn tone(mode: Mode, index: usize, hue: Hue) -> (f32, f32) {
+        let (light, share) = match mode {
+            Mode::Dark => [(0.53, 1.02), (0.665, 1.04), (0.79, 0.82)],
+            Mode::Light => [(0.47, 1.02), (0.6, 1.06), (0.735, 0.88)],
+        }[index];
+        const YELLOW: f32 = 100.;
+        let yellow = (hue.degrees() - YELLOW).to_radians().cos().max(0.).powi(3) * (hue.rich() * 1.6).min(1.);
+        (light + 0.3 * yellow * (1.1 - light), share)
+    }
+
+    /// Petal `index` in one colour.
+    pub fn ink(mode: Mode, index: usize, hue: Hue) -> Rgba {
+        let (light, share) = tone(mode, index, hue);
+        hue.ink(light, share)
+    }
+
+    /// Petal `index` in the five mixes its brush strokes are made of.
+    pub fn paint(mode: Mode, index: usize, hue: Hue) -> Paint {
+        let (light, share) = tone(mode, index, hue);
+        let (rich, turn) = (hue.rich() * RIM * share, hue.degrees());
+        // Warmer is towards orange, by the short way round.
+        const WARM: f32 = 70.;
+        const TURN: f32 = 22.;
+        let way = (WARM - turn + 540.).rem_euclid(360.) - 180.;
+        let sign = if way < 0. { -1. } else { 1. };
+        let mixed = |light: f32, share: f32, turn: f32| {
+            let (sin, cos) = turn.to_radians().sin_cos();
+            eased_in([light, rich * share * cos, rich * share * sin])
+        };
+        [
+            mixed(light * 0.8, 0.98, turn),
+            mixed(light, 1., turn),
+            mixed(light + (0.985 - light) * 0.46, 0.8, turn),
+            mixed(light * 0.97, 0.95, turn - sign * TURN),
+            mixed((light * 1.03).min(0.97), 1.02, turn + sign * way.abs().min(TURN)),
+        ]
+    }
+
+    /// The light the field throws up on it, linear.
+    pub fn lamp(hue: Hue) -> [f32; 3] {
+        from_oklab(eased_in([0.86, hue.x * RIM * 0.7, hue.y * RIM * 0.7]))
+    }
+
+    /// How much of that light reaches it.
+    pub fn lit(mode: Mode) -> f32 {
+        if mode.is_dark() { 0.75 } else { 0.4 }
+    }
+
+    /// The shade it casts on the page behind it.
+    pub fn cast(mode: Mode, hue: Hue) -> Rgba {
+        if mode.is_dark() { hue.ink(0.1, 0.5).with_alpha(0.55) } else { hue.ink(0.42, 0.9).with_alpha(0.26) }
+    }
+
+    /// The stem of the small one: green, leaning to the Space's own.
+    pub fn stem(mode: Mode, hue: Hue) -> Rgba {
+        let green = Hue::at(152., 0.42 * (hue.rich() * 2.4).min(1.));
+        green.towards(hue, 0.16).ink(if mode.is_dark() { 0.6 } else { 0.5 }, 0.95)
     }
 }
 
@@ -156,7 +216,7 @@ fn retro_drawn(mode: Mode) -> Palette {
 
 /// Preserve the original Merlin input's center line independent of artwork and suggestions.
 pub fn field_center(height: f32) -> f32 {
-    let top = (height * 0.36).round().max(space::XL + geometry::START_FALCON - geometry::START_FALCON_TUCK);
+    let top = (height * 0.36).round().max(space::XL + geometry::START_MARK);
     top + space::SM + geometry::NEW_TAB_INPUT / 2.
 }
 
@@ -172,9 +232,17 @@ pub mod echo {
     use super::{Mode, Palette, Rgba, SpaceTint, accent, shadow, worn, worn_clear};
     pub const WIDTH: f32 = 510.;
     pub const HEIGHT: f32 = 58.;
-    pub const MARK_GAP: f32 = 34.;
     pub const MARK_MIN: f32 = 84.;
     pub const MARK_MAX: f32 = 116.;
+    /// The flower's height for a mark this wide, how much of it is behind the
+    /// field, and how much further it goes in while someone types.
+    pub const MARK_SIZE: f32 = 0.95;
+    pub const MARK_TUCK: f32 = 0.19;
+    pub const MARK_SINK: f32 = 0.17;
+    /// Room over it for a petal to swing, and its shade.
+    pub const MARK_ROOM: f32 = 24.;
+    /// How wide it can be pressed.
+    pub const MARK_PRESS: f32 = 1.1;
     pub const RADIUS: f32 = 18.;
     pub const INSET: f32 = 20.;
     pub const TRAILING: f32 = 13.;
@@ -489,13 +557,22 @@ mod tests {
     }
 
     #[test]
-    fn a_falcon_of_one_colour_still_has_feathers_of_several() {
+    fn a_tulip_of_one_colour_still_has_petals_of_several() {
         let one = ramp(&[Hue::at(220., 0.7)]);
         for mode in [Mode::Light, Mode::Dark] {
-            let bird = falcon(mode, std::array::from_fn(|i| feather(&one, i)), one[0]);
-            for pair in bird.feathers.windows(2) {
-                assert_ne!(pair[0], pair[1]);
-            }
+            let hues = tulip::petals(&one);
+            let inks: [Rgba; 3] = std::array::from_fn(|i| tulip::ink(mode, i, hues[i]));
+            assert!(inks[0] != inks[1] && inks[1] != inks[2]);
+            // The front petal is the lightest and the one behind the darkest.
+            assert!(inks[0].luminance() < inks[1].luminance() && inks[1].luminance() < inks[2].luminance());
+        }
+    }
+
+    #[test]
+    fn a_petals_paint_runs_from_dark_to_light() {
+        for hue in [Hue::GREY, Hue::at(20., 0.8), Hue::at(100., 1.), Hue::at(260., 0.9)] {
+            let [dark, plain, light, ..] = tulip::paint(Mode::Dark, 1, hue);
+            assert!(dark[0] < plain[0] && plain[0] < light[0], "{hue:?}");
         }
     }
 

@@ -1,4 +1,4 @@
-//! Merlin's app icons (`AppIcons.swift`): the painted falcon in eight
+//! Merlin's app icons (`AppIcons.swift`): the painted tulip in seventeen
 //! colourways. The choice is a shell preference; the Dock shows it while
 //! Merlin runs and, through the Dock tile plug-in, after it quits.
 //!
@@ -9,15 +9,24 @@
 pub const KEY: &str = "appIcon";
 
 /// Each icon's id and name, in Settings' order. "default" is the bundle's.
-pub const VARIANTS: [(&str, &str); 8] = [
-    ("default", "Ice Blue"),
-    ("sea-glass", "Sea Glass"),
-    ("lapis", "Lapis"),
-    ("graphite", "Graphite"),
+pub const VARIANTS: [(&str, &str); 17] = [
+    ("default", "Paper"),
+    ("ink", "Ink"),
+    ("butter", "Butter"),
     ("poppy", "Poppy"),
-    ("mulberry", "Mulberry"),
-    ("orchid", "Orchid"),
-    ("citron", "Citron"),
+    ("blush", "Blush"),
+    ("raspberry", "Raspberry"),
+    ("sunshine", "Sunshine"),
+    ("tangerine", "Tangerine"),
+    ("parade", "Parade"),
+    ("mint", "Mint"),
+    ("cobalt", "Cobalt"),
+    ("lilac", "Lilac"),
+    ("crocus", "Crocus"),
+    ("snow", "Snow"),
+    ("terracotta", "Terracotta"),
+    ("night-queen", "Queen of Night"),
+    ("midnight", "Midnight"),
 ];
 
 /// A saved choice, or the default for one that is missing or unknown.
@@ -28,6 +37,14 @@ pub fn validated(id: Option<&str>) -> &'static str {
 /// The bundled picture's name, without `.png`.
 pub fn file_name(id: &str) -> String {
     format!("MerlinAppIcon-{id}")
+}
+
+/// The icon whose picture stands for `id` in the Dock. The default is a
+/// black tulip on white, and turns into Ink where macOS has icons dark:
+/// always, or with the rest of the screen (`dark`).
+pub fn shown<'a>(id: &'a str, theme: Option<&str>, dark: bool) -> &'a str {
+    let wears_dark = theme.is_some_and(|t| t == "RegularDark" || (t == "RegularAutomatic" && dark));
+    if id == "default" && wears_dark { "ink" } else { id }
 }
 
 /// macOS 26's Tinted and Clear icon styles restyle only the bundle's own
@@ -42,10 +59,10 @@ mod tests {
 
     #[test]
     fn unknown_choices_fall_back_to_the_default() {
-        assert_eq!(validated(Some("lapis")), "lapis");
-        assert_eq!(validated(Some("aurora")), "default");
+        assert_eq!(validated(Some("cobalt")), "cobalt");
+        assert_eq!(validated(Some("lapis")), "default");
         assert_eq!(validated(None), "default");
-        assert_eq!(file_name("sea-glass"), "MerlinAppIcon-sea-glass");
+        assert_eq!(file_name("night-queen"), "MerlinAppIcon-night-queen");
     }
 
     #[test]
@@ -54,5 +71,14 @@ mod tests {
         assert!(restyles_icons(Some("ClearLight")));
         assert!(!restyles_icons(Some("Dark")));
         assert!(!restyles_icons(None));
+    }
+
+    #[test]
+    fn only_the_default_follows_dark_icons() {
+        assert_eq!(shown("default", None, true), "default");
+        assert_eq!(shown("default", Some("RegularDark"), false), "ink");
+        assert_eq!(shown("default", Some("RegularAutomatic"), true), "ink");
+        assert_eq!(shown("default", Some("RegularAutomatic"), false), "default");
+        assert_eq!(shown("poppy", Some("RegularDark"), true), "poppy");
     }
 }

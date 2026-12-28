@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Regenerates Merlin's product tiles, favicons, glyphs, wordmarks and default
-# app icon from the Ice Blue falcon artwork. The macOS asset catalog is compiled
-# with Chromium's tools/mac/icons/compile_car.py (Xcode 26+ and the checkout).
+# Regenerates Merlin's product tiles, favicons, glyphs, wordmarks, new tab art
+# and app icons from the painted tulip (branding/tulip). The macOS asset catalog
+# is compiled with Chromium's tools/mac/icons/compile_car.py (Xcode 26+ and the
+# checkout). Needs a Python with numpy and pillow (PYTHON=...). TULIP_ART=<folder>
+# takes the pictures from an earlier branding/tulip/build.sh and doesn't paint.
 # Commit the in-tree build outputs after changing the artwork.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,11 +16,13 @@ START="$ROOT/shell/assets/start"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+ART="${TULIP_ART:-$work/art}"
+[[ -n "${TULIP_ART:-}" ]] || "$ROOT/branding/tulip/build.sh" "$ART"
 python3 "$ROOT/scripts/merlin_mark.py" --write
 swiftc -module-cache-path "$work/swift-cache" -O "$ROOT/scripts/render_svg.swift" -o "$work/render_svg"
 swiftc -module-cache-path "$work/swift-cache" -O "$ROOT/scripts/render_wordmark.swift" -o "$work/render_wordmark"
-TILE="$ROOT/branding/merlin-ice-blue.png"
-render() { "$work/render_svg" "$TILE" "$1" "$2"; }
+# The painted tile in the size asked for: each is drawn for its own size.
+render() { cp "$ART/tile-$2.png" "$1"; }
 
 # Product tiles, template glyph and password favicon at every resource scale.
 for s in 64 128 256; do
@@ -34,17 +38,18 @@ for scale in 1 2; do
   render "$components/favicon_product.png" $((16 * scale))
   "$work/render_svg" "$ROOT/branding/merlin-password-favicon.svg" "$theme/favicon_password_manager.png" $((16 * scale))
   for variant in normal white; do
-    suffix=""; ink="1738AB"
-    if [[ "$variant" == white ]]; then suffix="_white"; ink="E1ECFF"; fi
-    "$work/render_wordmark" "$TILE" "$ROOT/branding/merlin-wordmark-toolbar-mask.png" "$theme/product_logo_name_22$suffix.png" $((22 * scale)) "$ink"
-    "$work/render_wordmark" "$TILE" "$ROOT/branding/merlin-wordmark-version-mask.png" "$components/product_logo$suffix.png" $((32 * scale)) "$ink"
+    suffix=""; ink="191A1C"
+    if [[ "$variant" == white ]]; then suffix="_white"; ink="F1F0EC"; fi
+    "$work/render_wordmark" "$ART/tile-$((32 * scale)).png" "$ROOT/branding/merlin-wordmark-toolbar-mask.png" "$theme/product_logo_name_22$suffix.png" $((22 * scale)) "$ink"
+    "$work/render_wordmark" "$ART/tile-$((32 * scale)).png" "$ROOT/branding/merlin-wordmark-version-mask.png" "$components/product_logo$suffix.png" $((32 * scale)) "$ink"
   done
 done
 
-# New Tab's painted falcon, as three masks the page tints with the space colour.
-swiftc -module-cache-path "$work/swift-cache" -O "$ROOT/scripts/render_start_falcon.swift" -o "$work/render_start_falcon"
-"$work/render_start_falcon" "$TILE" "$START" 108
-"$work/render_start_falcon" "$TILE" "$START" 216 @2x
+# The new tab pages' tulips, moved by merlin-ui and start_page.
+cp "$ART/new-tab/tulip-petals.png" "$START/"
+for page in keycap merlin98; do
+  cp "$ART/new-tab/$page/"*.png "$ROOT/shell/crates/merlin-shell/src/start_page/art/$page/"
+done
 
 # The New Tab button uses a small monochrome terminal prompt in both themes.
 render_start_prompt() {
@@ -56,24 +61,25 @@ render_start_prompt() {
 render_start_prompt merlin-prompt '#1F2421'
 render_start_prompt merlin-prompt-light '#FFFFFF'
 
-# The artwork already has a small transparent border. Pad it to macOS's
-# standard icon footprint for the default Dock override and older systems.
-render_app_icon() { "$work/render_svg" "$TILE" "$1" "$2" 0.07; }
-render_app_icon "$ROOT/shell/resources/AppIcons/MerlinAppIcon-default.png" 512
+# Every app icon Settings offers, on macOS's standard footprint, for the Dock.
+rm -f "$ROOT/shell/resources/AppIcons/"*.png
+cp "$ART/icons/"*.png "$ROOT/shell/resources/AppIcons/"
 
 # Icon Composer supplies the background and system mask. Give it the painted
-# falcon alone so macOS can restyle the foreground and background separately.
-"$work/render_svg" "$TILE" "$MAC/AppIcon.icon/Assets/mark.png" 1024 -0.044 --falcon-layer
+# tulip alone so macOS can restyle the foreground and background separately,
+# and the white one for dark icons.
+rm -rf "$MAC/AppIcon.icon"
+cp -R "$ART/AppIcon.icon" "$MAC/AppIcon.icon"
 
 # Pre-macOS 26 app icon and the document badge, in the asset catalog.
 for s in 16 32 64 128 256 512; do
-  render_app_icon "$XC/AppIcon.appiconset/appicon_$s.png" "$s"
+  cp "$ART/icon-$s.png" "$XC/AppIcon.appiconset/appicon_$s.png"
 done
-render_app_icon "$XC/Icon.iconset/icon_256x256.png" 256
-render_app_icon "$XC/Icon.iconset/icon_256x256@2x.png" 512
+cp "$ART/icon-256.png" "$XC/Icon.iconset/icon_256x256.png"
+cp "$ART/icon-512.png" "$XC/Icon.iconset/icon_256x256@2x.png"
 
-# A native-size reference PNG for artwork tools.
-render_app_icon "$ROOT/branding/merlin-app-icon-1024.png" 1024
+# The logo at full size, for the README and artwork tools.
+cp "$ART/icon-1024.png" "$ROOT/branding/merlin-tulip.png"
 
 # Use Chromium's tool to write its 1x-only compatibility icon.
 [[ -f "$SRC/tools/mac/icons/compile_car.py" ]] ||
@@ -85,7 +91,6 @@ for s in 16 32 128 256 512; do
   cp "$XC/AppIcon.appiconset/appicon_$s.png" "$work/app.iconset/$s.png"
 done
 "$work/makeicns2" "$work/app.iconset"
-cp "$work/app.icns" "$ROOT/branding/merlin.icns"
 cp "$work/app.icns" "$MAC/app.icns"
 python3 "$SRC/tools/mac/icons/compile_car.py" "$XC"
-echo "Rebuilt: branding/merlin.icns, $MAC/{app.icns,Assets.car}"
+echo "Rebuilt: $MAC/{app.icns,Assets.car}"

@@ -51,7 +51,7 @@ struct Layout {
 
 impl Layout {
     fn new(design: NewTabDesign, mode: Mode, tint: SpaceTint, width: f32, height: f32) -> Self {
-        let compact = if design == Merlin98 { retro::layout(width).globe_scale < 1. } else { width < new_tab::COMPACT_WIDTH };
+        let compact = if design == Merlin98 { retro::layout(width).bloom_scale < 1. } else { width < new_tab::COMPACT_WIDTH };
         let title = if compact { font::size::CALLOUT } else { font::size::TITLE };
         let small = if width < new_tab::COMPACT_WIDTH - space::XL { font::size::CAPTION } else { font::size::BODY };
         // Reserve the bottom of the field and the list's surrounding trim.

@@ -1,4 +1,4 @@
-//! The light round the new tab page's field: from under the falcon it runs
+//! The light round the new tab page's field: from under the tulip it runs
 //! both ways and meets at the foot. A fine bright line, and the soft one
 //! that falls from it.
 

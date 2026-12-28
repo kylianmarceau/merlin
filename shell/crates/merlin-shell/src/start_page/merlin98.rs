@@ -107,15 +107,16 @@ pub(super) fn suggestion_icon(kind: SuggestionKind, compact: bool) -> AnyElement
     SuggestionIcon { kind, compact }.into_any_element()
 }
 
-// 23 frames from the prototype's pixel globe. Clip the strip to the
-// current longitude so an edit doesn't require decoding a new picture.
-fn globe(step: usize, scale: f32, cx: &mut App) -> Div {
-    const FRAMES: usize = 23;
-    let (w, h) = (GLOBE.0 * scale, GLOBE.1 * scale);
+// Nine pictures of the pixel tulip, from a bud to open. Clip the strip to
+// the one shown so that opening doesn't require decoding a new picture.
+fn bloom(open: f32, scale: f32, cx: &mut App) -> Div {
+    const FRAMES: usize = 9;
+    let (w, h) = (BLOOM.0 * scale, BLOOM.1 * scale);
+    let step = (open.clamp(0., 1.) * (FRAMES - 1) as f32).round();
     div().relative().flex_none().overflow_hidden().w(pt(w)).h(pt(h)).child(
-        icon("merlin98-globe", include_bytes!("art/merlin98/globe.png"), w * FRAMES as f32, h, None, cx)
+        icon("merlin98-bloom", include_bytes!("art/merlin98/bloom.png"), w * FRAMES as f32, h, None, cx)
             .absolute()
-            .left(pt(-((step % FRAMES) as f32) * w))
+            .left(pt(-step * w))
             .top_0(),
     )
 }
@@ -184,7 +185,7 @@ fn title_bar(
                 .flex()
                 .items_center()
                 .gap(pt(space::SM))
-                .child(icon("merlin98-falcon", include_bytes!("art/merlin98/falcon.png"), LOGO.0, LOGO.1, None, cx))
+                .child(icon("merlin98-tulip", include_bytes!("art/merlin98/tulip.png"), LOGO.0, LOGO.1, None, cx))
                 .child(
                     div()
                         .text_color(color(WHITE))
@@ -206,7 +207,7 @@ pub(super) fn render(
     tint: SpaceTint,
     width: f32,
     suggestions: Option<AnyElement>,
-    still: bool,
+    open: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -217,8 +218,8 @@ pub(super) fn render(
     let mode = *state.read(cx);
     let focus = field.focus_handle(cx);
     let layout = layout(width);
-    let small = layout.globe_scale == 0.;
-    let wide = layout.globe_scale == 1.;
+    let small = layout.bloom_scale == 0.;
+    let wide = layout.bloom_scale == 1.;
     let panel = div()
         .relative()
         .flex_none()
@@ -249,7 +250,7 @@ pub(super) fn render(
                         .items_center()
                         .gap(pt(SHORTCUT_GAP))
                         .text_color(color(WHITE))
-                        .child(globe(0, 1., cx))
+                        .child(bloom(1., 1., cx))
                         .child("Merlin 98")
                         .on_click(move |_, window, cx| {
                             state.write(cx, Mode::Open);
@@ -261,7 +262,6 @@ pub(super) fn render(
         state.write(cx, Mode::Open);
     }
 
-    let step = if still { 0 } else { field.read(cx).text().chars().count() };
     let input = div()
         .id("merlin98-well")
         .flex_1()
@@ -306,7 +306,7 @@ pub(super) fn render(
         .pb(pt(BOTTOM))
         .when(!small, |row| {
             row.child(
-                globe(step, layout.globe_scale, cx).id("merlin98-globe").on_click(move |_, window, cx| window.focus(&focus, cx)),
+                bloom(open, layout.bloom_scale, cx).id("merlin98-bloom").on_click(move |_, window, cx| window.focus(&focus, cx)),
             )
         })
         .child(input)

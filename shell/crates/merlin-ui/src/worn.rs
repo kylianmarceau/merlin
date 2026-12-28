@@ -29,7 +29,7 @@ fn lead(theme: &Theme) -> Option<Rgba> {
 pub struct Dress {
     /// The first colour, for what takes only one.
     pub tint: SpaceTint,
-    /// Every colour in order, as the falcon's feathers run.
+    /// Every colour in order, as the tulip's petals run.
     pub ramp: [Hue; 3],
     /// Them over the window, which the page shows its own part of.
     pub blend: Blend,

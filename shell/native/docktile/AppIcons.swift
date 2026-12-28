@@ -1,6 +1,6 @@
 import AppKit
 
-// Merlin's app icons use the painted falcon in eight colourways. The PNGs
+// Merlin's app icons use the painted tulip in seventeen colourways. The PNGs
 // from shell/resources/AppIcons are bundled as MerlinAppIcon-<id>.png.
 // Partly adapted from Ardia's AppIcons (packages/shell/ios,
 // Apache License 2.0, Copyright 2026 Mantra Patel; see NOTICE). As in
@@ -24,17 +24,26 @@ enum AppIcons {
 
   /// In Settings order. "default" is the bundle's icon.
   static let variants: [Variant] = [
-    Variant(id: "default", name: "Ice Blue"),
-    Variant(id: "sea-glass", name: "Sea Glass"),
-    Variant(id: "lapis", name: "Lapis"),
-    Variant(id: "graphite", name: "Graphite"),
+    Variant(id: "default", name: "Paper"),
+    Variant(id: "ink", name: "Ink"),
+    Variant(id: "butter", name: "Butter"),
     Variant(id: "poppy", name: "Poppy"),
-    Variant(id: "mulberry", name: "Mulberry"),
-    Variant(id: "orchid", name: "Orchid"),
-    Variant(id: "citron", name: "Citron"),
+    Variant(id: "blush", name: "Blush"),
+    Variant(id: "raspberry", name: "Raspberry"),
+    Variant(id: "sunshine", name: "Sunshine"),
+    Variant(id: "tangerine", name: "Tangerine"),
+    Variant(id: "parade", name: "Parade"),
+    Variant(id: "mint", name: "Mint"),
+    Variant(id: "cobalt", name: "Cobalt"),
+    Variant(id: "lilac", name: "Lilac"),
+    Variant(id: "crocus", name: "Crocus"),
+    Variant(id: "snow", name: "Snow"),
+    Variant(id: "terracotta", name: "Terracotta"),
+    Variant(id: "night-queen", name: "Queen of Night"),
+    Variant(id: "midnight", name: "Midnight"),
   ]
 
-  /// Saved choices from earlier releases fall back to Ice Blue.
+  /// Saved choices from earlier releases fall back to Paper.
   static func validated(_ id: String?) -> String {
     guard let id, variants.contains(where: { $0.id == id }) else { return "default" }
     return id
@@ -49,8 +58,11 @@ enum AppIcons {
   /// show the icon macOS cached for the bundle, and that can be an older
   /// Merlin's (the bundle version is Chromium's, the same across releases).
   static func dockImage(for id: String) -> NSImage? {
-    IconStyle.restylesIcons(theme: IconStyle.systemTheme) ? nil : image(id)
+    IconStyle.restylesIcons(theme: IconStyle.systemTheme) ? nil : image(shown(for: id))
   }
+
+  /// The default is a black tulip on white, and turns into Ink where macOS has icons dark.
+  static func shown(for id: String) -> String { id == "default" && IconStyle.wearsDark ? "ink" : id }
 
   private static var styleWatcher: IconStyleWatcher?
 
@@ -123,10 +135,17 @@ enum AppIcons {
 /// macOS 26's icon style (System Settings › Appearance › Icon & widget style).
 enum IconStyle {
   static let defaultsKey = "AppleIconAppearanceTheme"
+  static let modeKey = "AppleInterfaceStyle"
 
   static func restylesIcons(theme: String?) -> Bool {
     guard let theme else { return false }
     return theme.hasPrefix("Tinted") || theme.hasPrefix("Clear")
+  }
+
+  /// Icons are dark always, or with the rest of the screen.
+  static var wearsDark: Bool {
+    systemTheme == "RegularDark"
+      || (systemTheme == "RegularAutomatic" && UserDefaults.standard.string(forKey: modeKey) == "Dark")
   }
 
   static var systemTheme: String? { UserDefaults.standard.string(forKey: defaultsKey) }
@@ -136,16 +155,17 @@ enum IconStyle {
 final class IconStyleWatcher: NSObject {
   private let defaults: UserDefaults
   private let onChange: () -> Void
+  private static let keys = [IconStyle.defaultsKey, IconStyle.modeKey]
 
   init(_ defaults: UserDefaults = .standard, onChange: @escaping () -> Void) {
     self.defaults = defaults
     self.onChange = onChange
     super.init()
-    defaults.addObserver(self, forKeyPath: IconStyle.defaultsKey, options: [], context: nil)
+    for key in Self.keys { defaults.addObserver(self, forKeyPath: key, options: [], context: nil) }
   }
 
   deinit {
-    defaults.removeObserver(self, forKeyPath: IconStyle.defaultsKey)
+    for key in Self.keys { defaults.removeObserver(self, forKeyPath: key) }
   }
 
   override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,

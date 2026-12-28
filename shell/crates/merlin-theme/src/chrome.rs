@@ -1,6 +1,6 @@
 //! Colours worked out from a site, a workspace or the glass settings
-//! (`tokens.ts`): the toolbar in a site's colour, the glass plates, the New
-//! Tab falcon and the pinned tiles.
+//! (`tokens.ts`): the toolbar in a site's colour, the glass plates and the
+//! pinned tiles.
 
 use merlin_protocol::vocabulary::AppearanceAccent as Accent;
 
@@ -59,39 +59,6 @@ pub fn pinned_tile_ring(site: Option<&str>, dark: bool) -> Option<Rgba> {
         return Some(c("rgba(0, 0, 0, 0.18)"));
     }
     Some(with_alpha(site, if dark { 0.85 } else { 0.7 }))
-}
-
-/// The least contrast a space's own colour keeps as the falcon's paint.
-const FALCON_CONTRAST: f64 = 3.0;
-
-/// New Tab's painted falcon and the colour behind its card.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StartFalcon {
-    pub paint: Rgba,
-    pub shade: Rgba,
-    pub light: Rgba,
-    pub fields: [Rgba; 2],
-    pub area_light: Rgba,
-}
-
-/// The falcon in the space's colour: its own if it has one, else the accent.
-pub fn start_falcon(mode: Mode, accent: Accent, space_color: Option<&str>) -> StartFalcon {
-    let dark = mode.is_dark();
-    let a = scale(accent).shades(mode);
-    let (mut paint, mut ring) = (a.base, a.ring);
-    if let Some(space) = space_color.and_then(Rgba::parse_opaque_hex) {
-        // A custom colour can be as dark as the page: lift it until the falcon reads.
-        paint =
-            readable(space, if dark { dark_ink(850) } else { ink(25) }, if dark { white() } else { black() }, FALCON_CONTRAST);
-        ring = paint.mix(if dark { black() } else { white() }, if dark { 0.3 } else { 0.35 });
-    }
-    StartFalcon {
-        paint,
-        shade: paint.mix(black(), if dark { 0.32 } else { 0.38 }),
-        light: paint.mix(white(), if dark { 0.38 } else { 0.48 }),
-        fields: [with_alpha(paint, if dark { 0.135 } else { 0.153 }), with_alpha(ring, if dark { 0.09 } else { 0.117 })],
-        area_light: with_alpha(if dark { paint } else { ring }, if dark { 0.045 } else { 0.081 }),
-    }
 }
 
 /// Settings › Appearance › Toolbar colour.

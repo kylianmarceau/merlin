@@ -520,18 +520,33 @@ pub mod spring {
     pub fn hint() -> Spring {
         Spring::response(0.28, 0.62)
     }
-    /// A feather of the new tab page's falcon turning about the shoulder,
-    /// from the topmost: each a little slower than the one above, with a swing.
-    pub fn feather(index: usize) -> Spring {
-        Spring::response(std::f64::consts::TAU / (15.0 - index as f64), 0.55)
+    fn swing(speed: f64, ratio: f64) -> Spring {
+        Spring::response(std::f64::consts::TAU / speed, ratio)
     }
-    /// The same feather taking a new colour.
-    pub fn feather_colour(index: usize) -> Spring {
-        Spring::response(std::f64::consts::TAU / (19.0 - 2.1 * index as f64), 1.0)
+    /// A petal of the new tab page's tulip turning about its foot: the middle
+    /// one, the left and the right, each at its own pace and with a swing.
+    pub fn petal(index: usize) -> Spring {
+        [swing(10.0, 0.62), swing(13.0, 0.5), swing(11.5, 0.5)][index]
     }
-    /// That falcon coming up into place.
-    pub fn falcon_rise() -> Spring {
-        Spring::response(std::f64::consts::TAU / 12.0, 1.0)
+    /// The same petal taking a new colour.
+    pub fn petal_colour(index: usize) -> Spring {
+        swing([11.0, 18.0, 14.0][index], 1.0)
+    }
+    /// The same petal coming up from behind the field.
+    pub fn petal_rise(index: usize) -> Spring {
+        swing([11.5, 12.0, 12.5][index], 0.74)
+    }
+    /// The flower leaning to the pointer.
+    pub fn tulip_lean() -> Spring {
+        swing(9.0, 0.55)
+    }
+    /// The flower going down behind the field as someone types.
+    pub fn tulip_sink() -> Spring {
+        swing(12.0, 1.0)
+    }
+    /// The dots of Signal's tulip coming on, from the foot.
+    pub fn tulip_grow() -> Spring {
+        swing(7.0, 1.0)
     }
     /// The new tab page's search card settling as the page opens.
     pub fn settle() -> Spring {
@@ -824,14 +839,21 @@ pub mod colour_panel {
 /// The new-tab designs settle without a repeating idle animation.
 pub mod new_tab {
     use super::{Curve, Duration, ms};
-    pub const FOLD: Duration = ms(520);
     pub const PRESS: Duration = ms(132);
     pub const SIGNAL: Duration = ms(410);
     pub const GLIDE: Curve = Curve::Bezier(0.22, 0.91, 0.26, 1.);
-    /// How far apart the falcon's feathers are at rest, in degrees.
-    pub const SPREAD: f64 = 8.;
-    /// A new tab's falcon holds its wing shut this long, then opens it.
-    pub const UNFOLD: Duration = ms(90);
+    /// How much further the tulip opens under the pointer, and how far it
+    /// leans that way, in degrees.
+    pub const WELCOME: f64 = 0.34;
+    pub const LEAN: f64 = 7.;
+    /// When each petal comes up as a tab opens: the right one first, then the
+    /// left and the middle one.
+    pub const PETALS: [Duration; 3] = [ms(190), ms(115), ms(40)];
+    /// When they open: once they are up, or where they are up already.
+    pub const BLOOM: Duration = ms(230);
+    pub const BLOOM_IN_PLACE: Duration = ms(110);
+    /// How far behind the field a petal starts, in the logo's units.
+    pub const HIDDEN: f64 = 520.;
     /// Its field rises into place.
     pub const RISE: Duration = ms(380);
     /// The light round the field as a tab opens, from first to last.
@@ -839,15 +861,10 @@ pub mod new_tab {
     /// Once round while the page asked for is on its way.
     pub const LAP: Duration = ms(820);
 
-    /// How fast feather `index` starts as the wing opens, in degrees a second.
-    pub fn unfurl(index: usize) -> f64 {
-        26. + 4. * index as f64
-    }
-
-    /// How much wider the wing is ruffled by colours running through it at
-    /// `speed`, in degrees.
+    /// How much further the petals open while colours run through them at
+    /// `speed`.
     pub fn ruffle(speed: f64) -> f64 {
-        (speed * 0.45).min(7.)
+        (speed * 0.08).min(0.3)
     }
 
     /// A light running round the field both ways at once, from the middle

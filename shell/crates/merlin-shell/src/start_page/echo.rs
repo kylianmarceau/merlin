@@ -1,19 +1,17 @@
-//! Echo: Merlin's falcon in all the Space's colours over a field that lets
-//! the page's own through.
+//! Echo: Merlin's tulip in all the Space's colours, coming out of a field
+//! that lets the page's own through.
 
 use gpui::{AnyElement, App, Bounds, Entity, Focusable, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, rgb, rgba};
-use merlin_theme::motion::new_tab as motion;
+use merlin_theme::Mode;
 use merlin_theme::tokens::{
     font,
-    new_tab::{self as design, echo as token, field_center},
-    space,
+    new_tab::{echo as token, tulip},
 };
-use merlin_ui::falcon::{Stance, falcon};
+use merlin_ui::bloom::Pose;
 use merlin_ui::field::TextField;
 use merlin_ui::field_light::field_light;
-use merlin_ui::motion::use_tween;
+use merlin_ui::painted_tulip::{Canvas, Flower};
 use merlin_ui::press::Interaction;
-use merlin_ui::quills::Quills;
 use merlin_ui::style::{color, pt, theme};
 use merlin_ui::surface::shadow_of;
 use merlin_ui::worn::Dress;
@@ -21,14 +19,31 @@ use merlin_ui::worn::Dress;
 use super::Lit;
 use crate::address_field::OnEdit;
 
-pub(super) fn mark_width(page_height: f32) -> f32 {
-    // Even in a very short window, leave the input on its usual centerline.
-    let available = (field_center(page_height) - space::SM - baseline(0.)) / 1.25;
-    (page_height * 0.12).clamp(token::MARK_MIN, token::MARK_MAX).min(available)
-}
+const MARK: &str = "echo-tulip";
 
-pub(super) fn baseline(mark: f32) -> f32 {
-    mark * 1.25 + token::MARK_GAP + token::HEIGHT / 2.
+/// The field's middle, from the top of the page's column: the flower is over it.
+pub(super) const BASELINE: f32 = token::HEIGHT / 2.;
+
+/// The flower on a page `height` tall, as it stands this frame.
+fn flower(height: f32, pose: &Pose, dress: &Dress, lit: Lit, mode: Mode) -> Flower {
+    let mark = (height * 0.12).clamp(token::MARK_MIN, token::MARK_MAX);
+    let tall = mark * token::MARK_SIZE;
+    let shown = (tall * (1. - token::MARK_TUCK) + token::MARK_ROOM).round();
+    // The light under it is the one round the field, where it starts.
+    let glow = lit.light.map_or(0., |light| light.at(0.).clamp(0., 1.));
+    Flower {
+        tall,
+        width: mark.round() * 2.,
+        height: shown,
+        foot: shown + tall * (token::MARK_TUCK + token::MARK_SINK * pose.sunk),
+        open: pose.open,
+        below: pose.below,
+        lean: pose.lean,
+        paints: std::array::from_fn(|i| tulip::paint(mode, i, pose.hues[i])),
+        lamp: tulip::lamp(dress.ramp[0]),
+        lit: glow * tulip::lit(mode),
+        cast: tulip::cast(mode, dress.ramp[0]),
+    }
 }
 
 fn prompt(ink: u32) -> impl IntoElement {
@@ -61,53 +76,39 @@ pub(super) fn render(
     ready: bool,
     on_go: OnEdit,
     dress: &Dress,
-    quills: &mut Quills,
+    (tulip, pose): (&mut Canvas, &Pose),
     lit: Lit,
-    mark: f32,
+    height: f32,
     suggestions: Option<AnyElement>,
-    still: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let mode = theme(cx).mode;
     let colors = token::colors(mode, dress.tint);
-    let id = gpui::ElementId::from("echo-falcon");
-    let interaction = Interaction::of(&id, window, cx);
-    let top = window.use_keyed_state("echo-top", cx, |_, _| Pixels::default());
-    let track = !still && !ready;
-    // The bird looks at the pointer, so it is drawn again as the pointer
-    // moves. A mouse event has no current view to ask a frame of.
-    let page = window.current_view();
-    let spread = if ready {
-        0.
-    } else if track && interaction.hovered(cx) {
-        let fraction = f32::from(window.mouse_position().y - *top.read(cx)) / (mark * 1.25);
-        11. - 7. * f64::from(fraction.clamp(0., 1.))
-    } else {
-        8.
-    };
-    let pose = quills.step(&dress.ramp, spread, still, std::time::Instant::now());
-    if pose.moving {
-        window.request_animation_frame();
-    }
-    let inks = design::falcon(mode, pose.feathers, pose.body);
-    let fold = use_tween("echo-fold", if ready { 1. } else { 0. }, motion::FOLD, motion::GLIDE, still, window, cx) as f32;
+    let flower = flower(height, pose, dress, lit, mode);
     let focus = field.focus_handle(cx);
-    let bird = div()
-        .id(id)
+    // It opens to the pointer and leans that way, so the page is drawn again
+    // as the pointer moves. A mouse event has no current view to ask a frame of.
+    let page = window.current_view();
+    let place = place(window, cx);
+    let (press, tall) = ((flower.width / 2. * token::MARK_PRESS).round(), flower.height - token::MARK_ROOM);
+    let mark = div()
+        .id(MARK)
         .relative()
-        .w(pt(mark))
-        .h(pt(mark * 1.25))
-        .mb(pt(token::MARK_GAP))
         .flex_none()
+        .w(pt(press))
+        .h(pt(tall))
+        .on_mouse_move(move |_, _, cx| cx.notify(page))
+        .on_click(move |_, window, cx| window.focus(&focus, cx))
         .child(
-            canvas(move |bounds: Bounds<Pixels>, _, cx| top.update(cx, |y, _| *y = bounds.top()), |_, _, _, _| {})
+            canvas(move |bounds: Bounds<Pixels>, _, cx| place.update(cx, |place, _| *place = Some(bounds)), |_, _, _, _| {})
                 .absolute()
                 .size_full(),
         )
-        .child(falcon(mark, Stance { turns: pose.turns, fold, down: design::FALCON_RISE * pose.rise }, inks))
-        .when(track, |bird| bird.on_mouse_move(move |_, _, cx| cx.notify(page)))
-        .on_click(move |_, window, cx| window.focus(&focus, cx));
+        .child(tulip.flower(flower, cx).absolute().bottom_0().left(pt((press - flower.width) / 2.)));
+    let mark = Interaction::of(&MARK.into(), window, cx).watch_hover(mark);
+    // The field's edge cuts it off: it comes out from behind.
+    let mark = div().absolute().bottom(gpui::relative(1.)).left_0().right_0().flex().justify_center().child(mark);
     let focus = field.focus_handle(cx);
     let edge = if focus.is_focused(window) { colors.focused } else { colors.border };
     let bar = div()
@@ -148,14 +149,18 @@ pub(super) fn render(
         .child(bar)
         .children(suggestions)
         .children(lit.light.map(|light| field_light(light, dress.ramp, mode, token::RADIUS)));
-    let surface = lit.arriving(div().relative().w_full().flex_none().child(surface));
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .flex_none()
-        .child(interaction.watch_hover(bird))
-        .child(surface)
-        .into_any_element()
+    // The flower comes up with the field it is behind.
+    lit.arriving(div().relative().w_full().flex_none().child(surface).child(mark)).into_any_element()
+}
+
+/// Where the flower was last drawn.
+fn place(window: &mut Window, cx: &mut App) -> Entity<Option<Bounds<Pixels>>> {
+    window.use_keyed_state("echo-place", cx, |_, _| None)
+}
+
+/// Where the pointer is across the flower, -1 to 1, while it is over it.
+pub(super) fn pointer(window: &mut Window, cx: &mut App) -> Option<f32> {
+    let hovered = Interaction::of(&MARK.into(), window, cx).hovered(cx);
+    let bounds = place(window, cx).read(cx).filter(|bounds| hovered && bounds.size.width > Pixels::ZERO)?;
+    Some((window.mouse_position().x - bounds.center().x) / (bounds.size.width / 2.))
 }

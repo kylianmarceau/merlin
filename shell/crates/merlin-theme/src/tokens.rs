@@ -254,9 +254,8 @@ pub mod geometry {
     pub const START_COLUMN: f32 = 600.0;
     pub const START_INPUT: f32 = 48.0;
     pub const SITE_CIRCLE: f32 = 44.0;
-    pub const START_FALCON: f32 = 88.0;
-    pub const START_FALCON_WIDTH: f32 = 108.0;
-    pub const START_FALCON_TUCK: f32 = 9.0;
+    /// What the new tab page keeps free over its field for a mark.
+    pub const START_MARK: f32 = 79.0;
     pub const START_PROMPT: f32 = 18.0;
     pub const NEW_TAB_INPUT: f32 = 52.0;
     pub const SITE_WIDTH: f32 = 64.0;

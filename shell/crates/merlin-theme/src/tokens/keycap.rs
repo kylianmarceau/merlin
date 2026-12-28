@@ -1,6 +1,12 @@
 //! Keycap dimensions in points, measured from the unpressed key faces.
 
 pub const SPACE_WIDTH: f32 = 478.0;
+/// The tulip on the Go key: its pictures' size, how far down the key they
+/// start, how many there are and how much further each is open.
+pub const TULIP: f32 = 52.;
+pub const TULIP_TOP: f32 = 11.;
+pub const TULIP_STEPS: f32 = 17.;
+pub const TULIP_STEP: f32 = 0.08;
 pub const GO_WIDTH: f32 = 88.0;
 pub const KEY_GAP: f32 = 8.0;
 pub const WIDTH: f32 = SPACE_WIDTH + KEY_GAP + GO_WIDTH;

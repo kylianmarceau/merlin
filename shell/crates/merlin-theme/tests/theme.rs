@@ -6,7 +6,6 @@ use merlin_protocol::vocabulary::AppearanceAccent as Accent;
 use merlin_theme::Rgba;
 use merlin_theme::chrome::{
     GlassLook, GlassState, ToolbarColor, control_glass, pinned_tile_ring, pinned_tile_tint, shell_tint_for, site_chrome,
-    start_falcon,
 };
 use merlin_theme::motion::{Curve, Spring};
 use merlin_theme::palette::{Mode, Role, palette};
@@ -115,19 +114,8 @@ fn glass_matches_for_every_look() {
 }
 
 #[test]
-fn the_falcon_and_pinned_tiles_match() {
+fn the_pinned_tiles_match() {
     let fixture = fixture();
-    for case in fixture["falcon"].as_array().unwrap() {
-        let got = start_falcon(mode(&case["mode"]), accent(&case["accent"]), case["space"].as_str());
-        let want = &case["falcon"];
-        let what = format!("{case}");
-        same(got.paint, &want["paint"], &what);
-        same(got.shade, &want["shade"], &what);
-        same(got.light, &want["light"], &what);
-        same(got.fields[0], &want["fields"][0], &what);
-        same(got.fields[1], &want["fields"][1], &what);
-        same(got.area_light, &want["areaLight"], &what);
-    }
     for case in fixture["tiles"].as_array().unwrap() {
         let (site, dark) = (case["site"].as_str(), case["dark"].as_bool().unwrap());
         for (got, want) in [(pinned_tile_tint(site, dark), &case["tint"]), (pinned_tile_ring(site, dark), &case["ring"])] {

@@ -6,7 +6,7 @@
 //! Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
 use merlin_macos::{defaults, services};
-use merlin_state::app_icons::{KEY, file_name, restyles_icons, validated};
+use merlin_state::app_icons::{KEY, file_name, restyles_icons, shown, validated};
 
 /// The saved choice.
 pub fn current() -> &'static str {
@@ -35,6 +35,8 @@ pub fn set(id: &str) {
 /// Even the default is drawn from its picture: given none, the Dock shows
 /// the icon macOS cached for the bundle, which can be an older Merlin's.
 fn apply(id: &str) {
-    let path = if restyles_icons(services::icon_style().as_deref()) { None } else { picture(id) };
+    let style = services::icon_style();
+    let style = style.as_deref();
+    let path = if restyles_icons(style) { None } else { picture(shown(id, style, services::dark_mode())) };
     services::set_dock_icon(path.as_deref());
 }

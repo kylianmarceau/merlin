@@ -31,7 +31,6 @@ use merlin_ui::colour_wheel::{
     Pull, Ripple, SliderLook, WheelFace, dial_angle, needle, off_wheel, paint_feather, paint_sand, wheel_face,
 };
 use merlin_ui::controls::{Segment, Segmented, Slider};
-use merlin_ui::falcon::{Stance, falcon};
 use merlin_ui::icon::{IconWeight, icon_ink};
 use merlin_ui::leaving::use_held;
 use merlin_ui::motion::{SpringValue, use_eased, use_hover_fade, use_spring};
@@ -41,15 +40,15 @@ use merlin_ui::shell_wash::hues;
 use merlin_ui::style::{TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::shadow_of;
 use merlin_ui::tooltip::{TooltipSpec, with_tooltip};
+use merlin_ui::tulip::tulip;
 
 use crate::model::WindowModel;
 use crate::settings_panes::set_look;
 
 /// Changes that can be taken back, the oldest forgotten first.
 const UNDO: usize = 60;
-/// How far apart a bird's feathers are, and how much further under the pointer.
-const SPREAD: f64 = 8.0;
-const UNFURLED: f64 = 11.0;
+/// How much further a blend's tulip opens under the pointer.
+const WELCOME: f64 = 1.3;
 /// Pressed this far from the notch, the dial's comes to the pointer.
 const GRIP: f64 = 40.0;
 
@@ -765,7 +764,7 @@ fn handle(panel: &Panel, shown: &Shown, index: usize, held: bool, window: &mut W
     )
 }
 
-/// The twelve birds, each as the falcon a new tab would have.
+/// The twelve blends, each as the tulip a new tab would have.
 fn birds(panel: &Panel, shown: &Shown, theme: &Theme, window: &mut Window, cx: &mut App) -> AnyElement {
     let rows = PLUMAGES.chunks(token::BIRDS_ACROSS).map(|row| {
         let birds: Vec<AnyElement> = row.iter().map(|bird| bird_tile(panel, shown, bird, theme, window, cx)).collect();
@@ -797,12 +796,13 @@ fn bird_tile(
     let over = interaction.hovered(cx);
     let chosen = mix::wears_plumage(&shown.wears, bird);
     let reduce = theme.reduce_motion;
-    let spread = use_spring((id.clone(), "wing"), spring::nudge(), if over { UNFURLED } else { SPREAD }, reduce, window, cx);
+    let open = use_spring((id.clone(), "petals"), spring::nudge(), if over { WELCOME } else { 1.0 }, reduce, window, cx);
     let near = use_hover_fade((id.clone(), "near"), over, reduce, window, cx) as f32;
     let on = use_eased((id.clone(), "on"), chosen, reduce, window, cx) as f32;
     let hues: Vec<Hue> = bird.hues().collect();
     let ramp = ramp(&hues);
-    let inks = new_tab::falcon(theme.mode, std::array::from_fn(|i| new_tab::feather(&ramp, i)), ramp[0]);
+    let petals = new_tab::tulip::petals(&ramp);
+    let inks = std::array::from_fn(|i| new_tab::tulip::ink(theme.mode, i, petals[i]));
     let back = theme.colors.get(Role::FillTransparent).towards(theme.colors.get(Role::FillHover), near);
     let back = back.towards(theme.colors.get(Role::FillSelectedStrong), on);
     let wear = panel.clone();
@@ -816,7 +816,7 @@ fn bird_tile(
         .h(pt(token::BIRD))
         .rounded(pt(token::BIRD_RADIUS))
         .bg(color(back))
-        .child(falcon(token::BIRD_MARK, Stance { turns: [spread as f32; 6], ..Default::default() }, inks))
+        .child(tulip(token::BIRD_MARK, open as f32, inks, new_tab::tulip::stem(theme.mode, ramp[0])))
         .on_click(move |_, _, cx| {
             wear.update(cx, |panel, cx| {
                 let subject = panel.subject(cx);

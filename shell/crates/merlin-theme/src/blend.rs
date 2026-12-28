@@ -7,7 +7,7 @@ use crate::space_tint::{encoded, from_oklab, linear, oklab};
 use crate::{Mode, Rgba};
 
 /// The chroma at the wheel's rim, in OKLab.
-const RIM: f32 = 0.2;
+pub(crate) const RIM: f32 = 0.2;
 
 /// A place on the colour wheel: the hue is its angle, and how rich it is
 /// its distance from the middle, 1 at the rim.
@@ -91,7 +91,18 @@ fn shown(lab: [f32; 3]) -> (Rgba, f32) {
 }
 
 /// The same before it is rounded, each part 0 to 255.
-fn finely([l, a, b]: [f32; 3]) -> ([f32; 3], f32) {
+fn finely(lab: [f32; 3]) -> ([f32; 3], f32) {
+    let (lab, share) = held_in(lab);
+    (from_oklab(lab).map(encoded), share)
+}
+
+/// A colour in OKLab made only as rich as the screen can show.
+pub(crate) fn eased_in(lab: [f32; 3]) -> [f32; 3] {
+    held_in(lab).0
+}
+
+/// The same, and how much of its richness is left.
+fn held_in([l, a, b]: [f32; 3]) -> ([f32; 3], f32) {
     const SLACK: f32 = 0.0005;
     let inside = |c: [f32; 3]| c.iter().all(|v| (-SLACK..1.0 + SLACK).contains(v));
     let at = |share: f32| from_oklab([l, a * share, b * share]);
@@ -104,7 +115,7 @@ fn finely([l, a, b]: [f32; 3]) -> ([f32; 3], f32) {
         }
         share = low;
     }
-    (at(share).map(encoded), share)
+    ([l, a * share, b * share], share)
 }
 
 /// The colours in order, as three: one is all three, and two have their

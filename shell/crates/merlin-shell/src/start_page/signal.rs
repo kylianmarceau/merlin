@@ -1,4 +1,4 @@
-//! Signal's 70 × 17 dot display. The first 22 columns belong to the falcon.
+//! Signal's 70 × 17 dot display. The first 22 columns belong to the tulip.
 //! The remaining columns alternate between the wordmark and the query's waveform.
 
 use gpui::{AnyElement, App, Bounds, Entity, Focusable, Pixels, Window, canvas, div, fill, point, prelude::*, rgb, size};
@@ -12,26 +12,10 @@ use merlin_theme::tokens::{
 use merlin_ui::field::TextField;
 use merlin_ui::motion::use_tween;
 use merlin_ui::style::{pt, theme};
+use merlin_ui::tulip::{DOTS_WIDE, dotted};
 
 use crate::address_field::OnEdit;
 
-const BIRD: [(usize, usize); 15] = [
-    (0, 1),
-    (0, 3),
-    (1, 8),
-    (2, 12),
-    (3, 13),
-    (4, 14),
-    (6, 19),
-    (9, 17),
-    (10, 16),
-    (9, 15),
-    (8, 14),
-    (7, 12),
-    (6, 9),
-    (5, 7),
-    (4, 5),
-];
 // One mask per row, low bit on the right, two columns between letters.
 const LETTERS: [(usize, [u16; 11]); 6] = [
     (11, [1539, 1799, 1935, 2015, 1783, 1635, 1539, 1539, 1539, 1539, 1539]),
@@ -50,7 +34,7 @@ pub(super) fn baseline(width: f32) -> f32 {
     display_width(width) * token::ROWS / token::COLUMNS + space::LG + token::HEIGHT / 2.
 }
 
-fn display(width: f32, progress: f32, tail: Vec<char>, accent: u32) -> impl IntoElement {
+fn display(width: f32, progress: f32, (open, grown): (f32, f32), tail: Vec<char>, accent: u32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, _| {
@@ -65,13 +49,17 @@ fn display(width: f32, progress: f32, tail: Vec<char>, accent: u32) -> impl Into
                 ink.a = alpha;
                 window.paint_quad(fill(Bounds::new(at, size(d, d)), ink).corner_radii(d / 2.));
             };
-            for (row, (start, end)) in BIRD.into_iter().enumerate() {
-                for x in start..end {
-                    dot(x, row + 1, 1.);
+            // It comes on from the foot of its stem.
+            let up = grown * (token::ROWS + 2.);
+            for y in 0..token::ROWS as usize {
+                let on = (up - (token::ROWS - 1. - y as f32)).clamp(0., 1.);
+                for x in 0..DOTS_WIDE {
+                    let bright = dotted(x, y, open) * on;
+                    if bright > 0.02 {
+                        dot(x + 2, y, bright);
+                    }
                 }
             }
-            dot(16, 6, 1.);
-            dot(17, 6, 1.);
             if progress < 1. {
                 let mut left = 22;
                 for (width, rows) in LETTERS {
@@ -108,6 +96,7 @@ pub(super) fn render(
     tint: SpaceTint,
     width: f32,
     still: bool,
+    tulip: (f32, f32),
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -129,7 +118,7 @@ pub(super) fn render(
         .w_full()
         .flex_none()
         .on_click(move |_, window, cx| window.focus(&focus, cx))
-        .child(display(display_width(width), progress as f32, tail, accent))
+        .child(display(display_width(width), progress as f32, tulip, tail, accent))
         .child(
             div()
                 .relative()

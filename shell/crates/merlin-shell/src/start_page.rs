@@ -23,10 +23,11 @@ use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{font, keycap as key, merlin98 as retro, new_tab as design, space};
 use merlin_theme::{Mode, Rgba, Theme};
 use merlin_ui::blend_picture::blend_page;
+use merlin_ui::bloom::{Bloom, Wish};
 use merlin_ui::field::{FieldEvent, FieldInk};
 use merlin_ui::field_light::field_light;
 use merlin_ui::motion::use_since;
-use merlin_ui::quills::Quills;
+use merlin_ui::painted_tulip::Canvas;
 use merlin_ui::style::{color, pt, theme};
 use merlin_ui::worn::{Arrivals, Dress, Wardrobe, Worn};
 
@@ -82,7 +83,9 @@ pub struct StartPage {
     wardrobe: Wardrobe,
     worn: Option<Worn>,
     arrivals: Arrivals,
-    quills: Option<Quills>,
+    bloom: Option<Bloom>,
+    /// Echo's painted flower, as it last was.
+    canvas: Canvas,
     /// The tab whose page has been asked for, and when.
     waiting: Option<(String, Instant)>,
 }
@@ -108,7 +111,8 @@ impl StartPage {
             wardrobe: Wardrobe::default(),
             worn: None,
             arrivals: Arrivals::default(),
-            quills: None,
+            bloom: None,
+            canvas: Canvas::default(),
             waiting: None,
         }
     }
@@ -130,11 +134,11 @@ impl StartPage {
     }
 
     /// How the field of `tab` is lit at `now`, and whether that goes on.
-    fn lit(&mut self, tab: &Tab, still: bool, plain: bool, ramp: [Hue; 3], now: Instant) -> (Lit, bool) {
+    fn lit(&mut self, tab: &Tab, still: bool, plain: bool, rises: bool, ramp: [Hue; 3], now: Instant) -> (Lit, bool) {
         let since = self.arrivals.since(&tab.id, now);
-        let quills = self.quills.get_or_insert_with(|| Quills::new(&ramp, motion::SPREAD));
+        let bloom = self.bloom.get_or_insert_with(|| Bloom::new(&ramp));
         if since.is_some_and(|since| since.is_zero()) && !still {
-            quills.arrive(now);
+            bloom.arrive(rises, now);
         }
         // Chromium shows the address asked for as soon as it has set out.
         let asked = tab.loading && !is_start_url(Some(&tab.url));
@@ -184,6 +188,7 @@ impl StartPage {
                 self.search.reset(model, cx);
             }
             self.wardrobe.leave();
+            self.canvas.clear(cx);
             return None;
         };
         // Chromium asks for the address to be focused as a new tab opens; on
@@ -212,7 +217,7 @@ impl StartPage {
         let still = theme.reduce_motion || prefs.quiet_new_tab || !ambient;
         // The light goes round a bar: the other two designs have none.
         let plain = private || !matches!(style, NewTabDesign::Echo | NewTabDesign::Keycap);
-        let (lit, lighting) = self.lit(&tab, still, plain, dress.ramp, now);
+        let (lit, lighting) = self.lit(&tab, still, plain, style == NewTabDesign::Echo, dress.ramp, now);
         let ready = self.search.typing();
         // Someone who hasn't mixed colours here is shown where, once.
         let meets = !still
@@ -228,7 +233,15 @@ impl StartPage {
         if lighting || since.is_some_and(|since| since < colour_panel::MEET) {
             window.request_animation_frame();
         }
-        let quills = self.quills.get_or_insert_with(|| Quills::new(&dress.ramp, motion::SPREAD));
+        let pointer = if still || style != NewTabDesign::Echo { None } else { echo::pointer(window, cx) };
+        let bloom = self.bloom.get_or_insert_with(|| Bloom::new(&dress.ramp));
+        let pose = bloom.step(&dress.ramp, Wish { shut: ready, pointer }, still, now);
+        if pose.moving {
+            window.request_animation_frame();
+        }
+        if style != NewTabDesign::Echo {
+            self.canvas.clear(cx);
+        }
         let field = &self.search.field;
         let max_width = match style {
             NewTabDesign::Echo => design::echo::WIDTH,
@@ -265,11 +278,8 @@ impl StartPage {
         let mut results = suggestions::render(&self.search, model, style, tint, (width, height), still, window, cx);
         let (center, content) = match style {
             NewTabDesign::Echo => {
-                let mark = echo::mark_width(height);
-                (
-                    echo::baseline(mark),
-                    echo::render(field, ready, on_go, &dress, quills, lit, mark, results.take(), still, window, cx),
-                )
+                let tulip = (&mut self.canvas, &pose);
+                (echo::BASELINE, echo::render(field, ready, on_go, &dress, tulip, lit, height, results.take(), window, cx))
             }
             NewTabDesign::Keycap => {
                 let elapsed = use_since("keycap-edit", self.edits, true, window, cx);
@@ -280,20 +290,21 @@ impl StartPage {
                 } else {
                     0.
                 };
-                (keycap::height(width) / 2., keycap::render(field, ready, on_go, worn, width, press, window, cx))
+                (keycap::height(width) / 2., keycap::render(field, ready, on_go, worn, width, press, pose.openness(), window, cx))
             }
             NewTabDesign::Merlin98 => {
                 let namespace = gpui::SharedString::from(format!("merlin98-{}-{focus}", tab.id));
                 (
                     retro::search_center(width),
                     window.with_element_namespace(namespace, |window| {
-                        merlin98::render(field, ready, on_go, tint, width, results.take(), still, window, cx)
+                        merlin98::render(field, ready, on_go, tint, width, results.take(), pose.openness(), window, cx)
                     }),
                 )
             }
-            NewTabDesign::Signal => {
-                (signal::baseline(width), signal::render(field, ready, on_go, tint, width, still, window, cx))
-            }
+            NewTabDesign::Signal => (
+                signal::baseline(width),
+                signal::render(field, ready, on_go, tint, width, still, (pose.openness(), pose.grown), window, cx),
+            ),
         };
         let top = (design::field_center(height) - center).max(space::SM);
         // Echo's goes round its field with the suggestions in it.

@@ -29,8 +29,8 @@ class BrandingBoundaries(unittest.TestCase):
     def test_app_icon_choices_match_bundled_resources(self):
         choices = re.findall(r'\("([a-z-]+)", "([^"]+)"\)',
                              (ROOT / 'shell/crates/merlin-state/src/app_icons.rs').read_text().split('];')[0])
-        self.assertEqual(choices[0], ('default', 'Ice Blue'))
-        self.assertEqual(len(choices), 8)
+        self.assertEqual(choices[0], ('default', 'Paper'))
+        self.assertEqual(len(choices), 17)
         # The Dock tile plug-in keeps the same list, in the same order.
         swift = re.findall(r'Variant\(id: "([^"]+)", name: "([^"]+)"\)',
                            (ROOT / 'shell/native/docktile/AppIcons.swift').read_text())
@@ -40,12 +40,12 @@ class BrandingBoundaries(unittest.TestCase):
         # The shell's build copies every one of them into the app.
         self.assertIn('shell/resources/AppIcons/*.png', (ROOT / 'scripts/build_gpui_shell.sh').read_text())
 
-    def test_generated_falcon_assets_are_current(self):
+    def test_generated_mark_assets_are_current(self):
         for path, expected in art.merlin_mark.outputs(ROOT).items():
             with self.subTest(asset=str(path.relative_to(ROOT))):
                 self.assertEqual(path.read_text(), expected)
 
-    def test_native_falcon_coordinates_are_valid_float_literals(self):
+    def test_native_mark_coordinates_are_valid_float_literals(self):
         # Integer-valued coordinates must still have a decimal before C++'s f.
         for size in (15, 16, 24, 32, 96):
             with self.subTest(size=size):
