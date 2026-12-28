@@ -57,7 +57,7 @@ window.chime = (() => {
     source.stop(start + duration);
   }
 
-  // Echo the stylus contact on each step. Save the falcon's D–A–E for the finish.
+  // Echo the stylus contact on each step. Save the mark's D–A–E for the finish.
   function voyagerStep(finish) {
     voice('noise', 0, 3600, 1400, .13, .001, .039, -.06);
     voice('sine', 0, 330, 208, .079, .002, .105, 0);

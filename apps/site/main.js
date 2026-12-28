@@ -184,15 +184,16 @@
 
   /* ---------------- App icons ---------------- */
   (function icons() {
-    const NAMES = ["daylight", "aurora", "blush", "cobalt", "ember", "forest", "gilt", "midnight", "ocean"];
+    const NAMES = ["paper", "ink", "butter", "poppy", "blush", "raspberry", "sunshine", "tangerine", "parade", "mint", "cobalt", "lilac", "crocus", "snow", "terracotta", "queen of night", "midnight"];
+    const file = (n) => `assets/icons/${n.replaceAll(" ", "-")}.png`;
     const shelf = $("#iconShelf");
     NAMES.forEach((n, i) => {
       const b = el("button", { class: "icon-b", type: "button", style: `--i:${i}`, "aria-pressed": i === 0 ? "true" : "false", "aria-label": `Use the ${n} icon on this page` },
-        `<img src="assets/icons/${n}.png" alt="" width="320" height="320"><span>${n}</span>`);
+        `<img src="${file(n)}" alt="" width="320" height="320"><span>${n}</span>`);
       b.addEventListener("click", () => {
         $$(".icon-b", shelf).forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
-        $$(".brand img").forEach((img) => (img.src = `assets/icons/${n}.png`));
-        $("link[rel=icon]").href = `assets/icons/${n}.png`;
+        $$(".brand img").forEach((img) => (img.src = file(n)));
+        $("link[rel=icon]").href = file(n);
       });
       shelf.append(b);
     });

@@ -160,17 +160,20 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   a veil (`new_tab::veil`), and the toolbar above it is the same picture.
   Neutral gives greys, and so does a private window whatever Space it came
   from. **(tested)**
-- **The falcon** has the whole blend, a colour or a shade of it to each
-  feather (`new_tab::feather`), and opens its wing as a tab opens: six
-  feathers on springs, one after another (`Quills`).
+- **The tulip** has the whole blend, a colour or a shade of it to each of its
+  three petals (`new_tab::tulip::petals`). As a tab opens it comes up out of
+  the field and opens, each petal on a spring of its own (`Bloom`); it leans
+  to the pointer, and closes and sinks while an address is typed. Echo's is
+  painted, on the processor and only when it has moved (`painted_tulip`). The
+  key's, the pixel one and the dots follow the same `Bloom`.
 - **The light round the field** (`FieldLight`) sets out from the top as a
   tab opens, runs round both ways and meets at the bottom. After Return it
   keeps going round until the page arrives. Reduce Motion, Quiet New Tab and
-  Low Power Mode leave it, the wing and the rise out.
+  Low Power Mode leave it, the petals and the rise out.
 - **Space colours** are mixed on the panel the palette button opens, at the
   lower right of a new tab page, or from the Space's menu. A wheel of 640
   dots takes one to three colours; twelve blends named for birds are shown as
-  the falcon each would give; the nine single colours are below them. Strength
+  the tulip each would give; the nine single colours are below them. Strength
   is a feather, texture is sand, and the dial says which way the colours run,
   its notch on the first colour's side. Every change goes on at once. Undo
   (Command-Z in the panel) takes back up to 60, one stroke of a slider or

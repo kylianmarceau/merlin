@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="branding/merlin-ice-blue.png" alt="Merlin Ice Blue falcon" width="112">
+<img src="branding/merlin-tulip.png" alt="Merlin's painted tulip" width="112">
 
 <h1>Merlin</h1>
 
@@ -244,7 +244,7 @@ current view are sleeping and when the count was taken.
 **New tabs.** Echo is the default. Choose Echo, Keycap, Merlin 98 or Signal
 in **Settings › Appearance › New Tab design**. Each design has its own search
 suggestions list. In Keycap, press ⌥ and the number on a result to open it.
-The page and its falcon take the colours of the Space you are in; private
+The page and its tulip take the colours of the Space you are in; private
 windows stay grey. The palette button at the lower right opens the Space's
 colours.
 Turn on **Quiet New Tab** to reduce motion. If ⌘T opens a search over the
@@ -260,7 +260,8 @@ takes them back.
 **Looks.** **Settings › Appearance** offers the same Space colours, Glass (Liquid Glass, on macOS 26) or Classic surfaces (macOS 14 and 15 always draw
 Classic panels, over a translucent window), the address bar in the sidebar or the
 toolbar, toolbars that take the site's colour, a bookmarks bar, a frame
-around the page, and eight painted falcon app icons. Ice Blue is the default.
+around the page, and seventeen painted tulip app icons. Paper, a black tulip on
+white, is the default, and turns white on black when macOS shows dark icons.
 Dark mode uses neutral charcoal surfaces. Merlin follows macOS's light and
 dark mode and Reduce Motion.
 

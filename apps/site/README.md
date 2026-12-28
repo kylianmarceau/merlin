@@ -48,5 +48,6 @@ done
 ```
 
 The posters (`assets/scenes/*.jpg`) are the studies' `*_paint-poster.jpg`
-files, scaled to 1440 px. `assets/icons/` holds the nine app icons from
-`branding/app-icons/`, scaled to 320 px.
+files, scaled to 1440 px. `assets/icons/` holds the seventeen app icons from
+`shell/resources/AppIcons/`, scaled to 320 px. The mark and favicon are copies
+of the ones in `branding/`.

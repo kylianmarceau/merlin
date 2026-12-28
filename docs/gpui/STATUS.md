@@ -44,7 +44,7 @@ goes into phase 7's engine-change batch instead.
 - [x] `merlin-state`: the store, omnibox, surfaces, spaces, favourites,
   tab drag, tab looks, unread counts, engines, private site preferences
   and preferences, with their tests.
-- [x] `merlin-theme`: palette, site colours, glass, falcon, tokens, curves
+- [x] `merlin-theme`: palette, site colours, glass, tulip, tokens, curves
   and springs, compared with the React values and React Native's own
   maths.
 - [x] `merlin-state`: the WebKit model, updates, bookmark export and
@@ -169,7 +169,7 @@ goes into phase 7's engine-change batch instead.
   pass 97 of 97.
 - [x] 3.3 The address field's waiting-request chip (with prompts, 3.5).
 - [x] 3.3 WebKit's engine badge and menu (3.8).
-- [x] 3.4 The start page (the falcon in the space colour over the frosted
+- [x] 3.4 The start page (the tulip in the space colour over the frosted
   search card, its drifting fields, grain and area light, suggestions in
   place, Go, Jump to a tab or file, the window's other pages or the
   private note) and the new-tab pop-up (New tab and ⌘L's Address). The

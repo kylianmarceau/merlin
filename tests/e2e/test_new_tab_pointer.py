@@ -2,9 +2,9 @@
 
 The page moves only in the window in front, which a test's never is, so every
 other module sees it still. Here background_app.m's `front` has the instance
-take itself for the app in front, as it is for whoever uses it. Echo's falcon
-looks at the pointer only then, and a mouse move over it ended the browser
-from 0.6.2 to 0.6.18.
+take itself for the app in front, as it is for whoever uses it. Echo's tulip
+leans to the pointer only then, and a mouse move over the falcon before it
+ended the browser from 0.6.2 to 0.6.18.
 """
 
 from __future__ import annotations
@@ -57,13 +57,13 @@ class NewTabPointerTest(WindowKeysCase):
         built = self.built()
         for design, value in (("Keycap", "keycap"), ("Merlin 98", "merlin98"), ("Signal", "signal"), ("Echo", None)):
             self.cross(design, value)
-        # Pressing the falcon puts the caret in the field below it.
+        # Pressing the tulip puts the caret in the field it comes out of.
         middle, top, _ = self.field()
-        for up in range(40, 140, 20):
+        for up in range(16, 116, 20):
             self.pointer(f"click {middle} {top - up}")
-        url = self.server.url("/page?from-the-falcon")
+        url = self.server.url("/page?from-the-tulip")
         self.pointer(f"type {url}")
-        self.wait(lambda: "/page?from-the-falcon" in self.pointer("selected Suggestions"), "the address to be typed")
+        self.wait(lambda: "/page?from-the-tulip" in self.pointer("selected Suggestions"), "the address to be typed")
         self.pointer("key return")
         self.wait(lambda: self.browser.active_tab()["url"] == url, "the address to open")
         self.assertEqual(self.built(), built, "the interface never to have failed or been built again")

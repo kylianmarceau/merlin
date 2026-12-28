@@ -1,3 +1,43 @@
+## Merlin 0.6.22
+
+**Merlin has a new logo: a tulip, painted in thick strokes.** It's the app
+icon, it's on every new tab, and it replaces the falcon everywhere else.
+
+New:
+
+* **A new app icon.** A black tulip on white. If your Mac shows dark icons, it
+  turns white on black.
+* **Seventeen colours to choose from.** Go to **Settings › Appearance › App
+  Icon**. Paper is the default, and there are Ink, Butter, Poppy, Blush,
+  Raspberry, Sunshine, Tangerine, Parade, Mint, Cobalt, Lilac, Crocus, Snow,
+  Terracotta, Queen of Night and Midnight. If you had chosen a falcon in a
+  colour that is gone, you now have Paper.
+* **A tulip on every new tab.** In **Echo** it comes up out of the search bar
+  and opens, in your Space's colours. It leans towards the pointer, and closes
+  while you type. **Keycap** has it on the key, **Merlin 98** has it in pixels
+  instead of the globe, and **Signal** has it in dots.
+* **Space colours show as tulips.** The twelve blends in the colour panel are
+  small tulips now, each in the colours it would give you.
+
+**Quiet New Tab** and **Reduce Motion** keep the tulip still, as they did the
+falcon.
+
+Still open: if your Mac has less than 2% of its disk free and a page can't
+save its data, Chromium's low-storage warning closes Merlin. Until that is
+fixed, keep more than that free.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.21, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.22/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.21
 
 **Eight new ways to make the web yours, and ⌘S that works every time.** Fold

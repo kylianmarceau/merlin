@@ -660,8 +660,8 @@ mod tests {
 
     #[test]
     fn search_center_matches_the_original_new_tab_card() {
-        // The previous card began at 36% of the page, with room for its
-        // falcon on short pages. The 52pt field had 8pt of top padding.
+        // The previous card began at 36% of the page, with room for the mark
+        // above it on short pages. The 52pt field had 8pt of top padding.
         for (height, center) in [(240., 137.), (600., 250.), (831., 333.), (1024., 403.)] {
             assert_eq!(field_center(height), center);
         }

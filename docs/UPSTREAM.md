@@ -99,7 +99,7 @@ checkout changes; it fails on conflicts rather than resetting files.
 | 0039 `merlin-devtools-presentation` | DevTools tokens and localizable labels |
 | 0042 `merlin-diagnostic-decoration` | DevTools product and frame art, diagnostic labels |
 | 0043 `merlin-devtools-controls` | DevTools navigation, checkbox and focus roles, button geometry |
-| 0056 `merlin-menu-bar-icon` | The menu bar item shows Merlin's falcon |
+| 0056 `merlin-menu-bar-icon` | The menu bar item shows Merlin's tulip |
 
 DevTools is Chromium's pinned nested Git dependency
 (`3d48567555b6795967c376050698efe2bf4f0f98`). Verify those patches against the
