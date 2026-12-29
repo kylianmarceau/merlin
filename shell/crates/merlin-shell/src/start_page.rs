@@ -22,9 +22,9 @@ use merlin_theme::motion::new_tab::{self as motion, Light};
 use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{font, keycap as key, merlin98 as retro, new_tab as design, space};
 use merlin_theme::{Mode, Rgba, Theme};
-use merlin_ui::blend_picture::blend_page;
+use merlin_ui::blend_picture::{blend_page, page_under_glass};
 use merlin_ui::bloom::{Bloom, Wish};
-use merlin_ui::field::{FieldEvent, FieldInk};
+use merlin_ui::field::{FieldEvent, FieldInk, FieldKey};
 use merlin_ui::field_light::field_light;
 use merlin_ui::motion::use_since;
 use merlin_ui::painted_tulip::Canvas;
@@ -64,13 +64,16 @@ struct Lit {
 }
 
 impl Lit {
-    /// `field` on its way up into place.
-    fn arriving(self, field: Div) -> Div {
+    /// `field` on its way up into place, coming in unless it does so itself.
+    fn arriving(self, field: Div, fades: bool) -> Div {
         if self.here >= 1. {
             return field;
         }
         let from = design::FIELD_SCALE;
-        field.opacity(self.here).top(pt(design::FIELD_RISE * (1. - self.here))).scale(from + (1. - from) * self.here)
+        field
+            .when(fades, |field| field.opacity(self.here))
+            .top(pt(design::FIELD_RISE * (1. - self.here)))
+            .scale(from + (1. - from) * self.here)
     }
 }
 
@@ -253,17 +256,17 @@ impl StartPage {
         let height = (page_height - bookmarks_inset).max(0.0);
         let margin = if page_width < design::COMPACT_WIDTH { space::MD } else { space::XL };
         let width = (page_width - 2. * margin).clamp(0., max_width);
+        let echo = (style == NewTabDesign::Echo).then(|| echo::Look::of(&dress, private, window, cx));
+        let inks = FieldInk {
+            text: rgb(ink.text).into(),
+            placeholder: rgb(ink.placeholder).into(),
+            caret: rgb(ink.caret).into(),
+            selection: rgba(ink.selection).into(),
+        };
+        let inks = echo.as_ref().map_or(inks, |look| look.ink(inks));
         // Keep the editor alive across preference changes, including marked text.
         field.update(cx, |input, cx| {
-            input.set_ink(
-                FieldInk {
-                    text: rgb(ink.text).into(),
-                    placeholder: rgb(ink.placeholder).into(),
-                    caret: rgb(ink.caret).into(),
-                    selection: rgba(ink.selection).into(),
-                },
-                cx,
-            );
+            input.set_ink(inks, cx);
             input.set_placeholder(
                 if width < design::MIN_PAGE_WIDTH {
                     "Search"
@@ -275,11 +278,17 @@ impl StartPage {
                 cx,
             );
         });
-        let mut results = suggestions::render(&self.search, model, style, tint, (width, height), still, window, cx);
+        self.search.complete(echo.is_some(), model, cx);
+        let field = &self.search.field;
+        let mut results = suggestions::Pictured::of(style)
+            .and_then(|design| suggestions::render(&self.search, model, design, tint, (width, height), still, window, cx));
+        let mut seen = None;
         let (center, content) = match style {
             NewTabDesign::Echo => {
-                let tulip = (&mut self.canvas, &pose);
-                (echo::BASELINE, echo::render(field, ready, on_go, &dress, tulip, lit, height, results.take(), window, cx))
+                let (look, tulip) = (echo.as_ref()?, (&mut self.canvas, &pose));
+                let (content, under) = echo::render(&self.search, model, &tab.id, look, &dress, tulip, lit, height, window, cx);
+                seen = under;
+                (echo::BASELINE, content)
             }
             NewTabDesign::Keycap => {
                 let elapsed = use_since("keycap-edit", self.edits, true, window, cx);
@@ -318,6 +327,9 @@ impl StartPage {
         });
         let backdrop =
             blended(style).then(|| blend_page(&dress.blend, theme.mode, corners, cx)).map(IntoElement::into_any_element);
+        // Under all of it, for the glass over the page to see: the field's,
+        // and any panel's that opens there.
+        let under = (blended(style) && theme.glass.on).then(|| page_under_glass(&dress.blend, theme.mode, corners));
         let mut column = div()
             .relative()
             .w(pt(width))
@@ -363,6 +375,8 @@ impl StartPage {
                 .absolute()
                 .inset_0()
                 .overflow_hidden()
+                .children(under)
+                .children(seen)
                 .map(|page| match backdrop {
                     Some(backdrop) => page.child(backdrop),
                     None => page.bg(color(surface)),
@@ -387,9 +401,12 @@ impl StartPage {
     }
 
     /// Return opens; Escape closes a popover first, then empties the field.
-    pub fn on_event(&mut self, model: &Entity<WindowModel>, event: &FieldEvent, cx: &mut App) {
-        if matches!(event, FieldEvent::Changed) {
-            self.edits = self.edits.wrapping_add(1);
+    /// Tab takes the rest of the address the field shows.
+    pub fn on_event(&mut self, model: &Entity<WindowModel>, event: &FieldEvent, window: &mut Window, cx: &mut App) {
+        match event {
+            FieldEvent::Changed => self.edits = self.edits.wrapping_add(1),
+            FieldEvent::Key(FieldKey::Tab) => self.search.take_completion(window, cx),
+            _ => {}
         }
         if self.search.on_event(model, event, cx) == SearchOutcome::Escape
             && !model.update(cx, |model, cx| model.escape_popover(cx))

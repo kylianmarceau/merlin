@@ -222,7 +222,9 @@ impl BrowserWindow {
             cx.subscribe_in(&find.field, window, |this, _, event, _, cx| this.find.on_event(&this.model, event, cx)),
             cx.subscribe_in(&palette.field, window, |this, _, event, _, cx| this.palette.on_field_event(&this.model, event, cx)),
             cx.observe(&colours, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&start.search.field, window, |this, _, event, _, cx| this.start.on_event(&this.model, event, cx)),
+            cx.subscribe_in(&start.search.field, window, |this, _, event, window, cx| {
+                this.start.on_event(&this.model, event, window, cx)
+            }),
             cx.subscribe_in(&new_tab.search.field, window, |this, _, event, _, cx| this.new_tab.on_event(&this.model, event, cx)),
             cx.subscribe_in(&prompt.input, window, |this, _, event, window, cx| {
                 this.prompt.on_input_event(&this.model, event, window, cx)

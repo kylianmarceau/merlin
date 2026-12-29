@@ -1,5 +1,6 @@
 """An address that is already open: Return goes to its tab, and Command-Return
-opens it once more."""
+opens it once more. In a design whose rows have a button for each; Echo's are
+the address panel's (test_new_tab_dropdown)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,8 @@ from test_shortcuts import WindowKeysCase
 
 
 class OpenAgainTest(WindowKeysCase):
+    shell_preferences = {"newTabDesign": "keycap"}
+
     def setUp(self) -> None:
         super().setUp()
         self.browser.open("/icon-page?name=Alpha")

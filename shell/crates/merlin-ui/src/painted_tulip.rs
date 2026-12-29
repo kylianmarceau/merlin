@@ -3,14 +3,23 @@
 //! petal at a time and in no colour (`branding/tulip/new_tab.py`); the
 //! colour goes on here, once for each colour it takes. After that a frame
 //! only turns the petals, into a picture no larger than the flower.
+//!
+//! Glass can't see it: that is a view of the system's, under all the window
+//! paints. For the part of the flower behind some there is a coarse copy in
+//! such a view as well, as much of it as the glass, which blurs it, lets
+//! through ([`Canvas::behind_glass`]).
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
-use gpui::{App, Bounds, IntoElement, Pixels, RenderImage, Styled, canvas, point};
-use merlin_theme::Rgba;
+use gpui::{App, BackdropPicture, Bounds, Corners, IntoElement, Pixels, RenderImage, Styled, canvas, point};
+use merlin_theme::blend::Blend;
 use merlin_theme::tokens::new_tab::tulip::{FOOT, HEIGHT, Paint};
+use merlin_theme::{Mode, Rgba};
 
 use crate::artwork::bitmap;
+use crate::blend_picture::{PLACES, paint_under_glass};
 use crate::image_cache::retire;
 use crate::style::pt;
 use crate::tulip::turned;
@@ -145,6 +154,8 @@ pub struct Flower {
     pub width: f32,
     pub height: f32,
     pub foot: f32,
+    /// How much of the picture, from its foot up, glass is to see.
+    pub behind: f32,
     pub open: [f32; 3],
     pub below: [f32; 3],
     pub lean: f32,
@@ -160,6 +171,8 @@ pub struct Flower {
 #[derive(Debug, Default)]
 pub struct Canvas {
     painted: Option<(Flower, Option<Arc<RenderImage>>)>,
+    /// The foot of the picture as glass sees it, and how much of it that is.
+    behind: Option<(f32, Behind)>,
     /// Its petals in their colours, while it is on show: 2.9 MB.
     petals: [Option<Coloured>; 3],
 }
@@ -170,6 +183,10 @@ impl Canvas {
         if self.painted.as_ref().is_none_or(|(last, _)| *last != flower) {
             self.petals = coloured(&flower, std::mem::take(&mut self.petals));
             let (width, height, pixels) = paint(&flower, &self.petals);
+            self.behind = (flower.behind > 0.).then(|| {
+                let rows = ((flower.behind * DENSE).round() as usize).min(height);
+                (flower.behind, behind(&pixels[(height - rows) * width * 4..], (width, rows)))
+            });
             let last = self.painted.replace((flower, bitmap(width as u32, height as u32, pixels)));
             retire(last.and_then(|(_, picture)| picture).into_iter().collect(), cx);
         }
@@ -190,11 +207,65 @@ impl Canvas {
         .h(pt(flower.height))
     }
 
+    /// What glass sees of the flower last drawn, `shown` of the way in, on a
+    /// page of `blend`: an element to paint before the page, which hides it
+    /// again. `place` is where the flower's picture is, once laid out.
+    pub fn behind_glass(
+        &self,
+        blend: &Blend,
+        mode: Mode,
+        shown: f32,
+        place: Rc<Cell<Option<Bounds<Pixels>>>>,
+    ) -> Option<impl IntoElement + use<>> {
+        let (height, behind) = self.behind.as_ref()?;
+        let (height, blend) = (pt(*height), *blend);
+        let over: Behind = Arc::new(behind.map(|place| place.map(|part| part * shown)));
+        Some(canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                let Some(whole) = place.get() else { return };
+                let bounds = Bounds::from_corners(point(whole.left(), whole.bottom() - height), whole.bottom_right());
+                paint_under_glass(&blend, mode, bounds, Corners::default(), Some(&over), window);
+            },
+        ))
+    }
+
     /// The page has gone: its picture is let go.
     pub fn clear(&mut self, cx: &mut App) {
         self.petals = [None, None, None];
+        self.behind = None;
         retire(self.painted.take().and_then(|(_, picture)| picture).into_iter().collect(), cx);
     }
+}
+
+/// A picture's colours in a few places, each times its cover, then that.
+type Behind = Arc<[[f32; 4]; PLACES]>;
+
+/// `pixels`, blue first, averaged round each place of a [`BackdropPicture`].
+/// The outer places lie on the picture's edges.
+fn behind(pixels: &[u8], (width, height): (usize, usize)) -> Behind {
+    const ACROSS: usize = BackdropPicture::WIDTH;
+    const DOWN: usize = BackdropPicture::HEIGHT;
+    // The place each row or column is nearest to.
+    let nearest = |at: usize, of: usize, places: usize| ((at as f32 + 0.5) / of as f32 * (places - 1) as f32).round() as usize;
+    let mut sums = [[0.0f32; 4]; PLACES];
+    let mut counts = [0.0f32; PLACES];
+    for (y, row) in pixels.chunks(width.max(1) * 4).enumerate() {
+        let down = nearest(y, height, DOWN) * ACROSS;
+        for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
+            let place = down + nearest(x, width, ACROSS);
+            counts[place] += 1.;
+            let cover = f32::from(pixel[3]) / 255.;
+            if cover > 0. {
+                let sum = &mut sums[place];
+                for (part, value) in sum.iter_mut().zip([pixel[2], pixel[1], pixel[0]]) {
+                    *part += f32::from(value) / 255. * cover;
+                }
+                sum[3] += cover;
+            }
+        }
+    }
+    Arc::new(std::array::from_fn(|i| sums[i].map(|sum| sum / counts[i].max(1.))))
 }
 
 fn smooth(from: f32, to: f32, v: f32) -> f32 {
@@ -429,6 +500,7 @@ mod tests {
             width: 200.,
             height: 105.,
             foot: 124.,
+            behind: 0.,
             open: [1.; 3],
             below: [0.; 3],
             lean: 0.,
@@ -469,6 +541,24 @@ mod tests {
         let (plain, lamp) = (painted(&flower()), painted(&Flower { lit: 0.75, ..flower() }));
         assert!(mean(&plain, 250..270, 90..130) > mean(&plain, 130..150, 90..130) + 40);
         assert!(mean(&lamp, 190..230, 190..209) > mean(&plain, 190..230, 190..209) + 20);
+    }
+
+    #[test]
+    fn glass_sees_the_flower_where_it_is_and_nothing_beside_it() {
+        // All of it down to its foot, with the last 90 points for the glass.
+        let (width, height, pixels) = painted(&Flower { height: 165., ..flower() });
+        let rows = 90 * 2;
+        let seen = behind(&pixels[(height - rows) * width * 4..], (width, rows));
+        let place = |x: usize, y: usize| seen[y * BackdropPicture::WIDTH + x];
+        let last = BackdropPicture::WIDTH - 1;
+        // Solid in the middle of its top, clear at the sides and under its foot.
+        assert!(place(last / 2, 0)[3] > 0.95, "{:?}", place(last / 2, 0));
+        for y in 0..BackdropPicture::HEIGHT {
+            assert!(place(0, y)[3] < 0.03 && place(last, y)[3] < 0.03, "row {y}: {:?} {:?}", place(0, y), place(last, y));
+        }
+        assert!((0..=last).all(|x| place(x, BackdropPicture::HEIGHT - 1)[3] < 0.03));
+        // Red as the flower is, not blue.
+        assert!(place(last / 2, 0)[0] > place(last / 2, 0)[2]);
     }
 
     #[test]

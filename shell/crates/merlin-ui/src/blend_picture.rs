@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Bounds, Corners, Global, IntoElement, Pixels, RenderImage, Styled, Window, canvas, point, size};
+use gpui::{
+    App, BackdropPicture, Bounds, Corners, Global, IntoElement, PaintVisualEffect, Pixels, RenderImage, Styled,
+    VisualEffectBlending, VisualEffectLayers, VisualEffectMaterial, VisualEffectState, Window, canvas, point, size,
+};
 use image::{Frame, RgbaImage};
 use merlin_theme::Mode;
 use merlin_theme::blend::Blend;
@@ -46,17 +49,8 @@ fn grain(x: usize, y: usize) -> f32 {
 /// The picture's pixels, blue first as GPUI takes them. `page` is as a
 /// page in that mode shows them.
 fn pixels(blend: &Blend, page: Option<Mode>) -> Vec<u8> {
-    let cover = page.map(veil);
-    let coarse: Vec<[f32; 3]> = blend
-        .fine_picture(COARSE.0, COARSE.1)
-        .map(|part| match cover {
-            Some(cover) => {
-                let over = [cover.r, cover.g, cover.b];
-                std::array::from_fn(|i| part[i] + (f32::from(over[i]) - part[i]) * cover.a)
-            }
-            None => part,
-        })
-        .collect();
+    let coarse: Vec<[f32; 3]> =
+        blend.fine_picture(COARSE.0, COARSE.1).map(|part| page.map_or(part, |mode| on_page(part, mode))).collect();
     let between = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
     let split = |at: usize, of: usize| {
         let at = at.saturating_sub(1).min(of - 1);
@@ -108,6 +102,75 @@ pub fn blend_sample(blend: &Blend, corners: Corners<Pixels>, cx: &mut App) -> im
 /// over one, shows where its parent is.
 pub fn blend_page(blend: &Blend, mode: Mode, corners: Corners<Pixels>, cx: &mut App) -> impl IntoElement + use<> {
     stretched(image(blend, Some(mode), false, cx), corners, true)
+}
+
+/// The same colours under the window's own paint, for whatever glass comes
+/// to lie over the page: glass is a view of the system's and sees only what
+/// other such views show. The page is painted over this one, and hides it
+/// but for where glass is.
+pub fn page_under_glass(blend: &Blend, mode: Mode, corners: Corners<Pixels>) -> impl IntoElement + use<> {
+    let blend = *blend;
+    canvas(|_, _, _| (), move |bounds, (), window: &mut Window, _| paint_under_glass(&blend, mode, bounds, corners, None, window))
+        .absolute()
+        .size_full()
+}
+
+/// A place in a [`BackdropPicture`], and how many there are.
+pub(crate) const PLACES: usize = BackdropPicture::WIDTH * BackdropPicture::HEIGHT;
+
+/// `blend` as a page shows it in `bounds`, with `over` on it: red, green and
+/// blue times how much each covers, then that, all 0 to 1.
+pub(crate) fn paint_under_glass(
+    blend: &Blend,
+    mode: Mode,
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    over: Option<&[[f32; 4]; PLACES]>,
+    window: &mut Window,
+) {
+    if !window.composites_liquid_glass() {
+        return;
+    }
+    let whole = window.viewport_size();
+    let (width, height) = (f32::from(whole.width).max(1.0), f32::from(whole.height).max(1.0));
+    let place = |x: Pixels, y: Pixels| (f32::from(x) / width, f32::from(y) / height);
+    let part = (place(bounds.left(), bounds.top()), place(bounds.right(), bounds.bottom()));
+    window.paint_visual_effect(PaintVisualEffect {
+        bounds,
+        corner_radii: corners,
+        // Nothing of the material shows through the picture.
+        material: VisualEffectMaterial::ContentBackground,
+        blending: VisualEffectBlending::WithinWindow,
+        state: VisualEffectState::Active,
+        layers: Some(Arc::new(VisualEffectLayers {
+            picture: Some(BackdropPicture { pixels: under_glass(blend, mode, part, over), opacity: 1.0 }),
+            ..Default::default()
+        })),
+        ..Default::default()
+    });
+}
+
+fn under_glass(
+    blend: &Blend,
+    mode: Mode,
+    part: ((f32, f32), (f32, f32)),
+    over: Option<&[[f32; 4]; PLACES]>,
+) -> [[[u16; 3]; BackdropPicture::WIDTH]; BackdropPicture::HEIGHT] {
+    let mut pixels = [[[0; 3]; BackdropPicture::WIDTH]; BackdropPicture::HEIGHT];
+    let colours = blend.fine_part(part, BackdropPicture::WIDTH, BackdropPicture::HEIGHT);
+    for (i, (pixel, colour)) in pixels.as_flattened_mut().iter_mut().zip(colours).enumerate() {
+        let on = over.map_or([0.0; 4], |over| over[i]);
+        let page = on_page(colour, mode);
+        *pixel = std::array::from_fn(|c| ((page[c] * (1.0 - on[3]) + on[c] * 255.0).clamp(0.0, 255.0) * 257.0).round() as u16);
+    }
+    pixels
+}
+
+/// One of a blend's colours under the veil a page has over them, 0 to 255.
+fn on_page(colour: [f32; 3], mode: Mode) -> [f32; 3] {
+    let cover = veil(mode);
+    let over = [cover.r, cover.g, cover.b];
+    std::array::from_fn(|i| colour[i] + (f32::from(over[i]) - colour[i]) * cover.a)
 }
 
 /// `image` over its parent, or that part of it if it lay over the window.

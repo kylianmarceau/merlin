@@ -248,7 +248,9 @@ current view are sleeping and when the count was taken.
 
 **New tabs.** Echo is the default. Choose Echo, Keycap, Merlin 98 or Signal
 in **Settings › Appearance › New Tab design**. Each design has its own search
-suggestions list. In Keycap, press ⌥ and the number on a result to open it.
+suggestions list. Echo's opens inside its search bar and works like the address
+bar's: the rest of an address fills in as you type, and Return or Tab takes it.
+In Keycap, press ⌥ and the number on a result to open it.
 The page and its tulip take the colours of the Space you are in; private
 windows stay grey. The palette button at the lower right opens the Space's
 colours.

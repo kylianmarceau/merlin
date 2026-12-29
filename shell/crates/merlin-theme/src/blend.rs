@@ -253,6 +253,22 @@ impl Blend {
         (0..height).flat_map(move |y| (0..width).map(move |x| self.mixed(&spots, part(x, width), part(y, height))))
     }
 
+    /// The same for the part of the window from `from` to `to`, each across
+    /// and down it from 0 to 1.
+    pub fn fine_part(
+        &self,
+        (from, to): ((f32, f32), (f32, f32)),
+        width: usize,
+        height: usize,
+    ) -> impl Iterator<Item = [f32; 3]> + '_ {
+        let spots = self.spots();
+        let place = move |at: usize, of: usize, from: f32, to: f32| from + (to - from) * at as f32 / (of.max(2) - 1) as f32;
+        (0..height).flat_map(move |y| {
+            let down = place(y, height, from.1, to.1);
+            (0..width).map(move |x| finely(self.mixed(&spots, place(x, width, from.0, to.0), down)).0)
+        })
+    }
+
     /// `self` as a key.
     pub fn key(&self) -> [u32; 14] {
         let colours = self.colours.as_flattened();
@@ -373,6 +389,16 @@ mod tests {
         assert_eq!(picture[0], blend.at(0.0, 0.0));
         assert_eq!(picture[23], blend.at(1.0, 0.0));
         assert_eq!(picture[24 * 14], blend.at(0.0, 1.0));
+    }
+
+    #[test]
+    fn a_part_of_it_is_what_the_whole_has_there() {
+        let hues: Vec<Hue> = PLUMAGES[0].hues().collect();
+        let blend = Blend::new(&hues, PLUMAGES[0].angle, 0.7, Mode::Dark);
+        let whole: Vec<[f32; 3]> = blend.fine_picture(5, 5).collect();
+        assert_eq!(blend.fine_part(((0.0, 0.0), (1.0, 1.0)), 5, 5).collect::<Vec<_>>(), whole);
+        let part: Vec<[f32; 3]> = blend.fine_part(((0.25, 0.5), (0.75, 1.0)), 3, 3).collect();
+        assert_eq!((part[0], part[2], part[6], part[8]), (whole[11], whole[13], whole[21], whole[23]));
     }
 
     #[test]

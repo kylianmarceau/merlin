@@ -168,6 +168,20 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   to the pointer, and closes and sinks while an address is typed. Echo's is
   painted, on the processor and only when it has moved (`painted_tulip`). The
   key's, the pixel one and the dots follow the same `Bloom`.
+- **Echo's field** is the address panel on the page (`start_page/echo.rs`,
+  its sizes in `tokens/new_tab.rs`'s `echo`): the same 24 pt corners, and one
+  sheet of glass that is a 58 pt field at rest and grows down round its list.
+  The rows are the address panel's, a little taller (38), with icons under
+  the field's icon and titles under what is typed. The rest of the address is
+  filled in there too. **(tested)** At rest a prompt stands where the icon
+  will be. It has no Return button, and no line between field and list. The
+  other three designs keep lists of their own.
+- **What Echo's glass sees.** Native glass blurs only the native views under
+  it, and the page and the tulip are painted above those. So a small native
+  picture of both lies under the field (`page_under_glass`,
+  `Canvas::behind_glass`), hidden by the page everywhere but behind the glass,
+  and the tulip's colours glow through the field's top edge. In Classic, and
+  wherever glass is off, the field is painted.
 - **The light round the field** (`FieldLight`) sets out from the top as a
   tab opens, runs round both ways and meets at the bottom. After Return it
   keeps going round until the page arrives. Reduce Motion, Quiet New Tab and
@@ -315,12 +329,16 @@ plate holds (`GlassRole`, from Ardia's glass roles):
 | `Popover` | 65% | menus, page and site controls, Downloads, Extensions, hover cards, "Link copied" |
 | `Command` | 70% | the New Tab and ⌘L pop-ups, suggestions, the find bar, the tab switcher, Settings' search |
 | `Control` | 40% | the arrow of a swipe back or forward |
+| `Page` | 20%, or 50% of a lighter grey in dark | Echo's field on a new tab page, which no website is ever under |
 | `Sheet` | none | dialogs, over the dimmed window |
 | `Sidebar` | 85% | the shell's colour where it blends within the window (vibrancy, not glass) |
 
 The colour is white in light mode and `#2A2A2A` in dark. **Tint glass with
 the space colour** leans it towards the Space's hue and never changes how
-strong it is. **(tested)** The address field and its suggestions share a
+strong it is. **(tested)** macOS draws the same glass otherwise in the window
+in front than in any other: over a dark page `Command` comes out darker than
+the page in front (`#201215` over `#2E191F`) and lighter than it behind
+(`#543D44`). Judge a tint in a window that is in front. The address field and its suggestions share a
 single plate while it is typed in. **(tested)** Its chosen row takes the
 Space's colour whether or not the glass does, only as strongly as its words
 still read on it over a bright photo (`address_theme`). **(tested)**
@@ -357,6 +375,7 @@ so the desktop still shows faintly through the tinted shell.
 | --- | --- | --- | --- | --- |
 | Popover (with arrow) | glass panel | `bubble` 12 | `popover` | No |
 | Address panel | glass panel, no arrow | 24, its rows `panel` 16 | `menu` | No |
+| Echo's field and its list | glass panel (`Page`), no arrow | 24, its rows `panel` 16 | `menu` | No |
 | Page controls | glass panel, no arrow | 20, its tiles 12 | `popover` | No |
 | Find bar | glass panel | pill | `popover` | No |
 | Command bar, new-tab and ⌘L pop-ups | glass panel | 18 | `dialog` | No dimming; a press outside cancels |

@@ -1,6 +1,8 @@
 //! The panel the address field opens into while it is typed in: one sheet
 //! round the field, with Chromium's suggestions under it. The field itself
 //! stays where it is, so its text never moves; its owner draws it on top.
+//! Echo's field on a new tab page is a panel too, and lists the same rows a
+//! size up ([`RowShape`]).
 //!
 //! Its shape, and a line of one row's title and address, are adapted from
 //! Ardia's omnibox. Copyright 2026 Mantra Patel. Licensed under Apache-2.0
@@ -8,11 +10,11 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ClickEvent, ElementId, Role as AxRole, ScrollHandle, SharedString, Window, div, prelude::*};
-use merlin_theme::Role;
+use gpui::{AnyElement, App, ClickEvent, Div, ElementId, Role as AxRole, ScrollHandle, SharedString, Window, div, prelude::*};
 use merlin_theme::chrome::{GlassRole, GlassState, address_theme};
 use merlin_theme::tokens::address_panel as token;
 use merlin_theme::tokens::{geometry, opacity, radius, space};
+use merlin_theme::{Role, Theme};
 
 use crate::dismiss::{self, CloseReason, OnClose};
 use crate::highlight::{Highlight, Wash};
@@ -25,9 +27,48 @@ use crate::surface::{Elevation, PopoverSurface};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// How tall its list is with `rows` in it, all of them showing.
-pub fn list_height(rows: usize) -> f32 {
-    if rows == 0 { 0.0 } else { rows as f32 * (token::ROW + 2.0 * token::ROW_GAP) + token::FOOT }
+/// How a panel's rows are laid out, all of them alike.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowShape {
+    /// Where their icons start, from the panel's left, and the space after them.
+    icon: f32,
+    gap: f32,
+    height: f32,
+    text: TextVariant,
+}
+
+impl RowShape {
+    /// Icons in the middle of `icon`, and titles from `text` on.
+    pub fn new(icon: f32, text: f32, height: f32, variant: TextVariant) -> Self {
+        let icon = icon - geometry::FAVICON / 2.0;
+        Self { icon, gap: (text - icon - geometry::FAVICON).max(space::XS), height, text: variant }
+    }
+
+    /// From one row to the next.
+    pub const fn step(&self) -> f32 {
+        self.height + 2.0 * token::ROW_GAP
+    }
+
+    /// How tall a list is with `rows` in it, all of them showing.
+    pub fn list(&self, rows: usize) -> f32 {
+        if rows == 0 { 0.0 } else { rows as f32 * self.step() + token::FOOT }
+    }
+}
+
+/// A list of rows as tall as it is now, with the highlight they share under
+/// them. `id` names what scrolls.
+pub fn row_list(
+    id: &'static str,
+    (height, scroll, highlight): (f32, &ScrollHandle, &Highlight),
+    rows: Vec<AnyElement>,
+    theme: &Theme,
+) -> Div {
+    let rows = div().id(id).overflow_y_scroll().h(pt((height - token::FOOT).max(0.0))).track_scroll(scroll).children(rows);
+    div()
+        .w_full()
+        .h(pt(height))
+        .overflow_hidden()
+        .child(div().relative().child(highlight.wash(Wash::Fill, Role::SuggestionSelected, Radius::Panel, theme)).child(rows))
 }
 
 /// Where the panel is, in the window.
@@ -87,13 +128,14 @@ impl PanelPlace {
         self.field.x + geometry::HAIRLINE + space::MD - self.line.x
     }
 
-    /// Where its rows' icons start, from its left, and the space after them.
-    fn row(&self) -> (f32, f32) {
+    /// Its rows: under the icon and the text, or without an icon with their
+    /// own under the text.
+    pub fn rows(&self) -> RowShape {
+        let (height, text) = (token::ROW, TextVariant::Row);
         if self.icon {
-            let icon = token::ICON - geometry::FAVICON / 2.0;
-            (icon, (self.text() - icon - geometry::FAVICON).max(space::XS))
+            RowShape::new(token::ICON, self.text(), height, text)
         } else {
-            (self.text(), space::MD)
+            RowShape { icon: self.text(), gap: space::MD, height, text }
         }
     }
 
@@ -181,28 +223,13 @@ impl RenderOnce for AddressPanel {
                 .child(icon)
         });
         let rows = (!self.rows.is_empty()).then(|| {
-            let rows = div()
-                .id("address-suggestions-scroll")
-                .overflow_y_scroll()
-                .h(pt((list - token::FOOT).max(0.0)))
-                .track_scroll(&self.scroll)
-                .children(self.rows);
-            div()
+            row_list("address-suggestions-scroll", (list, &self.scroll, &self.highlight), self.rows, &theme)
                 .id("address-suggestions")
                 .role(AxRole::Menu)
                 .aria_label("Suggestions")
                 .absolute()
                 .left_0()
                 .top(pt(line.height))
-                .w_full()
-                .h(pt(list))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .relative()
-                        .child(self.highlight.wash(Wash::Fill, Role::SuggestionSelected, Radius::Panel, &theme))
-                        .child(rows),
-                )
         });
         // What is in it stays where it is while the panel grows round it.
         let content = div()
@@ -238,7 +265,7 @@ impl RenderOnce for AddressPanel {
 #[derive(IntoElement)]
 pub struct AddressRow {
     id: ElementId,
-    place: PanelPlace,
+    shape: RowShape,
     title: SharedString,
     detail: Option<SharedString>,
     icon: AnyElement,
@@ -254,7 +281,7 @@ debug_fields!(AddressRow { id, title, detail, selected, disabled });
 impl AddressRow {
     pub fn new(
         id: impl Into<ElementId>,
-        place: PanelPlace,
+        shape: RowShape,
         icon: impl IntoElement,
         title: impl Into<SharedString>,
         highlight: &Highlight,
@@ -262,7 +289,7 @@ impl AddressRow {
     ) -> Self {
         Self {
             id: id.into(),
-            place,
+            shape,
             title: title.into(),
             detail: None,
             icon: icon.into_any_element(),
@@ -302,7 +329,7 @@ impl RenderOnce for AddressRow {
             GlassState::Lit => Some(Role::RowHover),
             _ => None,
         };
-        let (icon, gap) = self.place.row();
+        let RowShape { icon, gap, height, text: variant } = self.shape;
         let quiet = if self.selected { Role::TextPrimary } else { Role::TextSecondary };
         let title = if self.selected { Role::SuggestionSelectedText } else { Role::TextPrimary };
         let label = [Some(&self.title), self.detail.as_ref(), self.hint.as_ref().map(|(does, _)| does)];
@@ -314,7 +341,7 @@ impl RenderOnce for AddressRow {
             .flex()
             .flex_row()
             .items_center()
-            .child(text(self.title, TextVariant::Row, Some(title), &theme).flex_shrink(1.0).min_w_0().truncate())
+            .child(text(self.title, variant, Some(title), &theme).flex_shrink(1.0).min_w_0().truncate())
             .children(self.detail.map(|detail| {
                 const APART: f32 = 4.0;
                 div()
@@ -322,8 +349,8 @@ impl RenderOnce for AddressRow {
                     .min_w_0()
                     .flex()
                     .flex_row()
-                    .child(text("\u{2002}–\u{2002}", TextVariant::Row, Some(quiet), &theme).flex_none())
-                    .child(text(detail, TextVariant::Row, Some(quiet), &theme).min_w_0().truncate())
+                    .child(text("\u{2002}–\u{2002}", variant, Some(quiet), &theme).flex_none())
+                    .child(text(detail, variant, Some(quiet), &theme).min_w_0().truncate())
             }));
         let hint = self.hint.map(|(does, keys)| {
             let word = |word: SharedString| {
@@ -336,7 +363,7 @@ impl RenderOnce for AddressRow {
             .flex()
             .flex_row()
             .items_center()
-            .h(pt(token::ROW))
+            .h(pt(height))
             .pl(pt(icon - token::INSET))
             .pr(pt(space::MD))
             .gap(pt(gap))
@@ -380,13 +407,13 @@ mod tests {
         let place = PanelPlace::toolbar(FIELD, WINDOW);
         assert_eq!(place.line, Frame::new(94.0, 36.5, 1016.0, 57.0));
         // The titles of its rows start under the text, their icons before it.
-        let (icon, gap) = place.row();
-        assert_eq!(place.line.x + icon + geometry::FAVICON + gap, FIELD.x + geometry::HAIRLINE + space::MD);
+        let rows = place.rows();
+        assert_eq!(place.line.x + rows.icon + geometry::FAVICON + rows.gap, FIELD.x + geometry::HAIRLINE + space::MD);
         assert_eq!(FIELD.x + place.editor_width(), FIELD.x + FIELD.width - token::END);
         // It starts as the field and ends round it and its rows.
-        assert_eq!(place.at(list_height(3), 0.0), FIELD);
-        assert_eq!(place.at(list_height(3), 1.0), Frame { height: 57.0 + 126.0, ..place.line });
-        assert_eq!(list_height(0), 0.0);
+        assert_eq!(place.at(rows.list(3), 0.0), FIELD);
+        assert_eq!(place.at(rows.list(3), 1.0), Frame { height: 57.0 + 126.0, ..place.line });
+        assert_eq!(rows.list(0), 0.0);
     }
 
     #[test]
@@ -404,7 +431,7 @@ mod tests {
         let place = PanelPlace::sidebar(field, WINDOW);
         assert_eq!(place.line, Frame::new(2.0, 38.0, geometry::DIALOG_WIDE, 48.0));
         // Its rows' icons start where the text does.
-        assert_eq!(place.line.x + place.row().0, field.x + geometry::HAIRLINE + space::MD);
+        assert_eq!(place.line.x + place.rows().icon, field.x + geometry::HAIRLINE + space::MD);
         assert_eq!(PanelPlace::sidebar(field, (400.0, 800.0)).line.width, 390.0);
     }
 }

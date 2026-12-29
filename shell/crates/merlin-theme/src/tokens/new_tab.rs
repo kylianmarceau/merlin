@@ -2,7 +2,7 @@
 //! window modes, from the toolbar surface down to the selected result, and
 //! wears the Space's colour: the tables here are what each was drawn in, and
 //! `colors` gives them in a Space's hue at the same brightness.
-use super::{geometry, shadow, space};
+use super::{address_panel, geometry, shadow, space};
 use crate::blend::{Blend, Hue, along};
 use crate::space_tint::SpaceTint;
 use crate::{Mode, Rgba};
@@ -229,7 +229,7 @@ pub const COMPACT_WIDTH: f32 = 390.;
 pub const MIN_PAGE_WIDTH: f32 = 300.;
 pub const MERLIN98_WIDTH: f32 = 618.;
 pub mod echo {
-    use super::{Mode, Palette, Rgba, SpaceTint, accent, shadow, worn, worn_clear};
+    use super::{Mode, Palette, Rgba, SpaceTint, address_panel, shadow};
     pub const WIDTH: f32 = 510.;
     pub const HEIGHT: f32 = 58.;
     pub const MARK_MIN: f32 = 84.;
@@ -243,10 +243,22 @@ pub mod echo {
     pub const MARK_ROOM: f32 = 24.;
     /// How wide it can be pressed.
     pub const MARK_PRESS: f32 = 1.1;
-    pub const RADIUS: f32 = 18.;
-    pub const INSET: f32 = 20.;
-    pub const TRAILING: f32 = 13.;
-    pub const GAP: f32 = 14.;
+    /// The field is a panel like the address field's, a size up: its icon and
+    /// its rows' icons are in the middle of `ICON`, and its text and their
+    /// titles start at `TEXT`.
+    pub const RADIUS: f32 = address_panel::RADIUS;
+    pub const ICON: f32 = 32.;
+    /// The box those icons are in the middle of.
+    pub const LEAD: f32 = 2. * ICON;
+    pub const TEXT: f32 = 58.;
+    pub const ROW: f32 = 38.;
+    pub const GLYPH: f32 = 15.;
+    /// How large the icon before the text comes in, and the one before it leaves.
+    pub const LEAD_FROM: f32 = 0.7;
+    /// How much of the flower's picture, over the field's edge and behind it,
+    /// the glass can see: past where it stops blurring, and the whole foot.
+    pub const SEEN: f32 = 40.;
+    pub const BEHIND: f32 = 56.;
     pub const PROMPT: f32 = 22.;
     pub const STROKE: f32 = 1.9;
     pub const EDGE: f32 = 1.;
@@ -256,20 +268,18 @@ pub mod echo {
     #[derive(Clone, Copy, Debug)]
     pub struct Colors {
         pub page: Palette,
-        /// The field and its edge, clear enough for the page's colours.
+        /// The field without glass, and its edge: clear enough for the
+        /// page's colours.
         pub field: Rgba,
         pub border: Rgba,
         pub focused: Rgba,
-        pub arrow: u32,
-        pub button: u32,
         pub shadow: Rgba,
-        pub rule: u32,
+        /// What is in it, on that.
         pub text: Rgba,
         pub detail: Rgba,
         pub symbol: Rgba,
         pub active: Rgba,
-        pub accent: Rgba,
-        pub highlight: [u32; 2],
+        pub highlight: Rgba,
     }
 
     const LIGHT: Colors = Colors {
@@ -284,16 +294,12 @@ pub mod echo {
         field: Rgba::hexa(0xffffff, 0xd1),
         border: Rgba::hexa(0x191b1f, 0x1f),
         focused: Rgba::hexa(0x191b1f, 0x33),
-        arrow: 0x315cce,
-        button: 0x315cce10,
         shadow: Rgba::hex(0x415384),
-        rule: 0x283e671c,
         text: Rgba::hex(0x2a3448),
         detail: Rgba::hex(0x626e83),
         symbol: Rgba::hex(0x748098),
         active: Rgba::hex(0x132d60),
-        accent: Rgba::hex(0x2852a9),
-        highlight: [0xdbe8ff, 0xeef3ff],
+        highlight: Rgba::hex(0xdbe8ff),
     };
 
     const DARK: Colors = Colors {
@@ -308,36 +314,27 @@ pub mod echo {
         field: Rgba::hexa(0xffffff, 0x14),
         border: Rgba::hexa(0xffffff, 0x1f),
         focused: Rgba::hexa(0xffffff, 0x38),
-        arrow: 0xe6ecff,
-        button: 0xffffff10,
         shadow: Rgba::BLACK,
-        rule: 0xffffff15,
         text: Rgba::hex(0xe0e1e7),
         detail: Rgba::hex(0xb3b7c1),
         symbol: Rgba::hex(0xa4a8b4),
         active: Rgba::hex(0xf7fbff),
-        accent: Rgba::hex(0xb6d4ff),
-        highlight: [0x324362, 0x2b3345],
+        highlight: Rgba::hex(0x324362),
     };
 
     pub fn colors(mode: Mode, tint: SpaceTint) -> Colors {
         let own = if mode.is_dark() { DARK } else { LIGHT };
-        let all = |inks: [u32; 2]| inks.map(|ink| worn(tint, ink));
         Colors {
             page: own.page.wearing(tint, mode),
             field: own.field,
             border: tint.wear(own.border),
             focused: tint.wear(own.focused),
-            arrow: worn(tint, own.arrow),
-            button: worn_clear(tint, own.button),
             shadow: tint.wear(own.shadow),
-            rule: worn_clear(tint, own.rule),
             text: tint.wear(own.text),
             detail: tint.wear(own.detail),
             symbol: tint.wear(own.symbol),
             active: tint.wear(own.active),
-            accent: accent(tint, mode, own.accent),
-            highlight: all(own.highlight),
+            highlight: tint.wear(own.highlight),
         }
     }
 }
@@ -625,8 +622,8 @@ mod tests {
                 };
                 check(on(echo.field, echo.page.surface), &[echo.text, echo.detail]);
                 check(signal.page.surface, &[signal.text, signal.detail, Rgba::hex(signal.page.caret)]);
+                check(echo.highlight, &[echo.active, echo.text]);
                 for end in 0..2 {
-                    check(Rgba::hex(echo.highlight[end]), &[echo.active, echo.accent]);
                     check(Rgba::hex(keys.tray[end]), &[keys.text, keys.detail, keys.active]);
                     check(Rgba::hex(keys.face[end]), &[keys.digit]);
                 }
@@ -674,9 +671,7 @@ pub mod results {
     pub const STEP: f32 = 41.;
     pub const INSET: f32 = 9.;
     pub const GUTTER: f32 = 13.;
-    pub const GAP: f32 = 15.;
     pub const RADIUS: f32 = 10.;
-    pub const LOUPE: f32 = 19.;
 
     pub const TRAY_GAP: f32 = 18.;
     pub const TRAY_RADIUS: f32 = 17.;

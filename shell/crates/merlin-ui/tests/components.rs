@@ -532,16 +532,20 @@ fn a_popups_height_follows_its_rows(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_address_panel_speaks_its_rows_and_opens_them(cx: &mut TestAppContext) {
     use merlin_theme::tokens::address_panel as token;
-    use merlin_ui::address_panel::{AddressPanel, AddressRow, PanelPlace, list_height};
+    use merlin_ui::address_panel::{AddressPanel, AddressRow, PanelPlace};
     use merlin_ui::highlight::Highlight;
     use merlin_ui::popover::Frame;
 
+    fn place() -> PanelPlace {
+        PanelPlace::toolbar(Frame::new(130.0, 48.0, 500.0, 34.0), (800.0, 600.0))
+    }
     let (opened, cx) = harness(cx, None::<usize>, |_, opened| {
-        let place = PanelPlace::toolbar(Frame::new(130.0, 48.0, 500.0, 34.0), (800.0, 600.0));
         let highlight = Highlight::default();
         let row = |index: usize, title: &'static str| {
             let opened = opened.clone();
-            AddressRow::new(("row", index), place, div(), title, &highlight, move |_, _, _| *opened.borrow_mut() = Some(index))
+            AddressRow::new(("row", index), place().rows(), div(), title, &highlight, move |_, _, _| {
+                *opened.borrow_mut() = Some(index)
+            })
         };
         let rows = vec![
             row(0, "Skerry Light")
@@ -551,8 +555,8 @@ fn the_address_panel_speaks_its_rows_and_opens_them(cx: &mut TestAppContext) {
                 .into_any_element(),
             row(1, "skerry").disabled(true).into_any_element(),
         ];
-        let list = (list_height(2), gpui::ScrollHandle::new(), highlight);
-        AddressPanel::new(place, 1.0, list, rows, |_, _, _| {}).into_any_element()
+        let list = (place().rows().list(2), gpui::ScrollHandle::new(), highlight);
+        AddressPanel::new(place(), 1.0, list, rows, |_, _, _| {}).into_any_element()
     });
     let tree = spoken(cx);
     let (first, row) = only(&tree, "Skerry Light, tidewater.film, Switch to tab");
@@ -562,7 +566,7 @@ fn the_address_panel_speaks_its_rows_and_opens_them(cx: &mut TestAppContext) {
     let (group, last) = (only(&tree, "Suggestions").1, only(&tree, "skerry"));
     let scale = cx.update(|window, _| f64::from(window.scale_factor()));
     let (group, bottom) = (group.bounds().unwrap(), last.1.bounds().unwrap().y1);
-    assert_eq!(group.y1 - group.y0, f64::from(list_height(2)) * scale);
+    assert_eq!(group.y1 - group.y0, f64::from(place().rows().list(2)) * scale);
     assert_eq!(group.y1 - bottom, f64::from(token::FOOT) * scale);
     let greyed = last.0;
     act(cx, greyed, Action::Click);

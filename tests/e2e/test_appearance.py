@@ -166,8 +166,9 @@ class AppearanceTest(MerlinTestCase):
                                 f"{label}'s address suggestion")
             self.assertFalse(self.shown("Jump to a tab or file"))
             self.pointer("key down")
-            self.wait(lambda: self.pointer("selected Suggestions") == f"{url}, Search",
-                      f"{label} to highlight the search")
+            # Echo's rows are the address panel's, where the icon says it.
+            search = url if label == "Echo" else f"{url}, Search"
+            self.wait(lambda: self.pointer("selected Suggestions") == search, f"{label} to highlight the search")
             if label == "Keycap":
                 # Choose the first key while the second result is selected.
                 self.assertEqual(self.pointer("shortcut alt-1"), "ok")

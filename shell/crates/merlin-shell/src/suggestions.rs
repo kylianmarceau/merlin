@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Entity, Window, prelude::*};
+use gpui::{AnyElement, App, Entity, ScrollHandle, Window, prelude::*};
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
 use merlin_state::omnibox::{SearchOwner, current_suggestions, row_highlighted};
@@ -13,9 +13,9 @@ use merlin_theme::chrome::address_theme;
 use merlin_theme::motion::{curve, duration};
 use merlin_theme::tokens::{address_panel as token, geometry};
 use merlin_theme::{Rgba, Role};
-use merlin_ui::address_panel::{AddressPanel, AddressRow, PanelPlace, list_height};
+use merlin_ui::address_panel::{AddressPanel, AddressRow, PanelPlace, RowShape};
 use merlin_ui::dismiss::CloseReason;
-use merlin_ui::highlight::use_highlight;
+use merlin_ui::highlight::{Highlight, use_highlight};
 use merlin_ui::icon::{IconWeight, icon_ink};
 use merlin_ui::leaving::use_held;
 use merlin_ui::motion::{use_deadline, use_tween};
@@ -77,13 +77,120 @@ pub fn use_address_sheet(
     Some(AddressSheet { place: held.value, shown, leaving: held.leaving })
 }
 
-/// What the panel lists. Kept as it was while the panel, or its list, closes.
+/// What a panel lists. Kept as it was while the panel, or its list, closes.
 #[derive(Clone)]
-struct Listed {
-    items: Vec<Suggestion>,
-    selected: Option<usize>,
+pub(crate) struct Listed {
+    pub items: Vec<Suggestion>,
+    pub selected: Option<usize>,
     /// Rows of an older query, which can't be chosen.
-    pending: bool,
+    pub pending: bool,
+    /// They have been for a while.
+    pub stale: bool,
+}
+
+/// The panel round a list.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Around {
+    pub shape: RowShape,
+    /// How tall the list may be.
+    pub room: f32,
+    /// It is on its way out, with what it had in it.
+    pub leaving: bool,
+}
+
+/// A panel's list this frame: the address field's, or Echo's on a new tab page.
+pub(crate) struct PanelList {
+    listed: Option<Listed>,
+    /// Its rows are on their way out, or answer an older query.
+    dead: bool,
+    pub height: f32,
+    pub scroll: ScrollHandle,
+    pub highlight: Highlight,
+}
+
+impl PanelList {
+    /// `listed` in the panel there is `around` it, if there is one. It opens
+    /// and folds as rows come and go, and a panel that has closed starts
+    /// again from nothing.
+    pub fn new(listed: Listed, around: Option<&Around>, window: &mut Window, cx: &mut App) -> Self {
+        let reduce = theme(cx).reduce_motion;
+        let leaving = around.is_some_and(|around| around.leaving);
+        let open = around.is_some() && !leaving;
+        let listed = Some(listed).filter(|listed| open && !listed.items.is_empty());
+        let rows = listed.as_ref().map_or(0, |listed| listed.items.len());
+        // They stay while the panel closes over them, and while a list that
+        // has emptied folds up.
+        let kept = use_held("panel-list-held", listed, duration::GROW, reduce, window, cx);
+        let rows = if leaving { kept.as_ref().map_or(0, |kept| kept.value.items.len()) } else { rows };
+        let height = use_tween(
+            "panel-list-height",
+            f64::from(around.map_or(0.0, |around| around.shape.list(rows).min(around.room))),
+            duration::GROW,
+            curve::ENTER,
+            reduce || !open,
+            window,
+            cx,
+        ) as f32;
+        let dead = kept.as_ref().is_some_and(|kept| kept.leaving || kept.value.pending);
+        let listed = kept.map(|kept| kept.value);
+        let selected = listed.as_ref().and_then(|listed| listed.selected);
+        let scroll = selection_scroll("panel-list-scroll", selected, window, cx);
+        let highlight = use_highlight("panel-list-highlight", Some(&scroll), window, cx);
+        Self { listed, dead, height, scroll, highlight }
+    }
+
+    /// What goes before the field's text: the icon of what Return opens.
+    pub fn lead(&self, model: &Entity<WindowModel>, glass: (f32, Rgba), window: &mut Window, cx: &mut App) -> AnyElement {
+        let chosen = self.listed.as_ref().and_then(|listed| listed.items.get(listed.selected?));
+        match chosen {
+            Some(item) => row_icon(model, item, glass, window, cx),
+            None => magnifier(glass, window, cx),
+        }
+    }
+
+    /// Its rows. `glass` is the size and ink of a search's magnifying glass;
+    /// `on_open` is given the row, and whether to open it in a new tab, once
+    /// more if it is open in one.
+    pub fn rows(
+        &self,
+        model: &Entity<WindowModel>,
+        shape: RowShape,
+        glass: (f32, Rgba),
+        on_open: impl Fn(&(usize, bool), &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let Some(listed) = &self.listed else { return Vec::new() };
+        let on_open = Rc::new(on_open);
+        let command = window.modifiers().platform;
+        let dead = self.dead;
+        let row = |(index, item): (usize, &Suggestion)| {
+            let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
+            let tab = item.kind == SuggestionKind::Tab;
+            let detail = if tab { display_host(&item.url) } else { item.detail.clone() };
+            // A page without a title goes by its address already.
+            let detail = Some(detail).filter(|detail| !detail.is_empty() && *detail != title);
+            let lit = listed.selected == Some(index);
+            let opener = on_open.clone();
+            let icon = row_icon(model, item, glass, window, cx);
+            let row = AddressRow::new(("suggestion", index), shape, icon, title, &self.highlight, move |event, window, cx| {
+                if !dead {
+                    opener(&(index, event.modifiers().platform), window, cx);
+                }
+            })
+            .detail(detail)
+            .selected(lit)
+            .disabled(listed.stale);
+            let row = match (tab, lit) {
+                (false, _) => row,
+                (true, false) => row.hint("Switch to tab", None),
+                (true, true) if command => row.hint("Open again", Some("⌘↩")),
+                (true, true) => row.hint("Switch to tab", Some("↩")),
+            };
+            row.into_any_element()
+        };
+        listed.items.iter().enumerate().map(row).collect()
+    }
 }
 
 /// A row's icon: the page's own, or a magnifying glass for a search.
@@ -116,71 +223,17 @@ pub fn suggestions(
     let items = omnibox.as_ref().map(|o| o.items.clone()).unwrap_or_default();
     let pending = current_suggestions(omnibox.as_ref()).is_empty();
     let stale = use_deadline("suggestions-waiting", pending && !items.is_empty(), true, duration::STALE_ROWS, window, cx);
-    let reduce = theme(cx).reduce_motion;
-    let rows = if sheet.is_some_and(|sheet| !sheet.leaving) { items.len() } else { 0 };
-    let listed = (rows > 0).then(|| {
-        let selected = items.iter().enumerate().position(|(i, item)| row_highlighted(omnibox.as_ref(), i, item.default, stale));
-        Listed { items, selected, pending }
-    });
-    // They stay while the panel closes over them, and while a list that has
-    // emptied folds up.
-    let kept = use_held("address-suggestions-held", listed, duration::GROW, reduce, window, cx);
-    let open = sheet.is_some_and(|sheet| !sheet.leaving);
-    let natural =
-        if sheet.is_some_and(|sheet| sheet.leaving) { kept.as_ref().map_or(0, |kept| kept.value.items.len()) } else { rows };
-    // A panel that has closed starts again from nothing.
-    let list = use_tween(
-        "address-suggestions-height",
-        f64::from(list_height(natural)),
-        duration::GROW,
-        curve::ENTER,
-        reduce || !open,
-        window,
-        cx,
-    ) as f32;
-    let selected = kept.as_ref().and_then(|kept| kept.value.selected);
-    let scroll = selection_scroll("address-suggestion-scroll", selected, window, cx);
-    let highlight = use_highlight("address-suggestion-highlight", Some(&scroll), window, cx);
+    let selected = items.iter().enumerate().position(|(i, item)| row_highlighted(omnibox.as_ref(), i, item.default, stale));
+    let listed = Listed { items, selected, pending, stale };
+    // The panel itself keeps to the room there is under it.
+    let around = sheet.map(|sheet| Around { shape: sheet.place.rows(), room: f32::MAX, leaving: sheet.leaving });
+    let list = window.with_element_namespace("address-list", |window| PanelList::new(listed, around.as_ref(), window, cx));
     let AddressSheet { place, shown, leaving } = *sheet?;
 
-    let on_open = Rc::new(on_open);
-    let (items, dead) = kept.map(|kept| (kept.value.items, kept.leaving || kept.value.pending)).unwrap_or_default();
-    let command = window.modifiers().platform;
     let ink = address_theme(&theme(cx)).colors.get(Role::IconSecondary);
-    let lead = match selected.and_then(|index| items.get(index)) {
-        Some(item) => row_icon(model, item, (token::LEAD, ink), window, cx),
-        None => magnifier((token::LEAD, ink), window, cx),
-    };
-    let rows = items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| {
-            let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
-            let tab = item.kind == SuggestionKind::Tab;
-            let detail = if tab { display_host(&item.url) } else { item.detail.clone() };
-            // A page without a title goes by its address already.
-            let detail = Some(detail).filter(|detail| !detail.is_empty() && *detail != title);
-            let lit = selected == Some(index);
-            let opener = on_open.clone();
-            let icon = row_icon(model, item, (token::GLYPH, ink), window, cx);
-            let row = AddressRow::new(("suggestion", index), place, icon, title, &highlight, move |event, window, cx| {
-                if !dead {
-                    opener(&(index, event.modifiers().platform), window, cx);
-                }
-            })
-            .detail(detail)
-            .selected(lit)
-            .disabled(stale);
-            let row = match (tab, lit) {
-                (false, _) => row,
-                (true, false) => row.hint("Switch to tab", None),
-                (true, true) if command => row.hint("Open again", Some("⌘↩")),
-                (true, true) => row.hint("Switch to tab", Some("↩")),
-            };
-            row.into_any_element()
-        })
-        .collect();
-    let panel = AddressPanel::new(place, shown, (list, scroll, highlight), rows, move |reason, window, cx| {
+    let lead = list.lead(model, (token::LEAD, ink), window, cx);
+    let rows = list.rows(model, place.rows(), (token::GLYPH, ink), on_open, window, cx);
+    let panel = AddressPanel::new(place, shown, (list.height, list.scroll, list.highlight), rows, move |reason, window, cx| {
         on_close(&reason, window, cx);
     })
     .leaving(leaving)

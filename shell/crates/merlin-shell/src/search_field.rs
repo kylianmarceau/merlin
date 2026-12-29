@@ -5,7 +5,7 @@
 use gpui::{AnyElement, App, AppContext as _, Entity, IntoElement, Window};
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
-use merlin_state::omnibox::{Omnibox, SearchOwner, search_rows, suggestion_detail};
+use merlin_state::omnibox::{Omnibox, SearchOwner, answered, inline_completion, search_rows, suggestion_detail};
 use merlin_theme::Role;
 use merlin_theme::motion::duration;
 use merlin_ui::enter_choice::{ChoiceLook, enter_choice};
@@ -34,6 +34,10 @@ pub struct SearchField {
     typed: String,
     /// What it started with: the page's address in the ⌘L pop-up.
     initial: String,
+    /// It shows the rest of the address Return would open.
+    completes: bool,
+    /// The last edit deleted something, or turned that rest down.
+    deleting: bool,
 }
 
 impl std::fmt::Debug for SearchField {
@@ -53,7 +57,7 @@ pub(crate) struct Results<'a> {
     pub stale: bool,
 }
 
-pub(crate) fn kind_icon(kind: SuggestionKind) -> &'static str {
+fn kind_icon(kind: SuggestionKind) -> &'static str {
     match kind {
         SuggestionKind::Search => "magnifyingglass",
         SuggestionKind::Url => "globe",
@@ -68,7 +72,7 @@ impl SearchField {
             let field = TextField::new(label, cx).with_label(label).handing_keys();
             if glass { field.on_glass() } else { field }
         });
-        Self { field, typed: String::new(), initial: String::new() }
+        Self { field, typed: String::new(), initial: String::new(), completes: false, deleting: false }
     }
 
     /// Something to search for or go to has been typed.
@@ -83,6 +87,7 @@ impl SearchField {
 
     /// Starts again with `text`, selected so typing replaces it.
     pub fn start_with(&mut self, text: String, model: &Entity<WindowModel>, cx: &mut App) {
+        self.deleting = false;
         self.typed = text.clone();
         self.initial = text.clone();
         self.field.update(cx, |field, cx| field.set_text(text, cx));
@@ -99,13 +104,39 @@ impl SearchField {
     pub fn clear(&mut self, cx: &mut App) {
         self.typed.clear();
         self.initial.clear();
+        self.deleting = false;
         self.field.update(cx, |field, cx| field.set_text("", cx));
     }
 
+    /// Whether the field shows the rest of the address Return would open,
+    /// selected after what was typed, as the toolbar's does; asked as it is
+    /// drawn. Not once another row is chosen, and what is left of the last
+    /// answer stays while the next is on its way.
+    pub fn complete(&mut self, completes: bool, model: &Entity<WindowModel>, cx: &mut App) {
+        self.completes = completes;
+        let omnibox = model.read(cx).state().omnibox.as_ref().filter(|o| completes && o.owner == SearchOwner::Search);
+        if answered(omnibox) {
+            let first = omnibox.filter(|omnibox| omnibox.selected <= 0);
+            let rest = inline_completion(first, &self.typed, self.deleting).to_owned();
+            self.field.update(cx, |field, _| field.set_completion(&rest));
+        }
+    }
+
+    /// Makes the rest it shows part of what was typed.
+    pub fn take_completion(&self, window: &Window, cx: &mut App) {
+        self.field.update(cx, |field, cx| {
+            let rest = field.completion().to_owned();
+            if !rest.is_empty() {
+                field.append(&rest, window, cx);
+            }
+        });
+    }
+
     /// Opens the highlighted suggestion, or what was typed. The row is
-    /// opened by index: this field shows no inline completion, so sending
-    /// the text would never match Chromium's default and would search
-    /// "youtu" instead of opening youtube.com.
+    /// opened by index: a field without inline completion would never send
+    /// the text Chromium's default is for, and would search for "youtu"
+    /// instead of opening youtube.com. Before the rows are there it is the
+    /// text, with the completion it shows.
     ///
     /// `again`: with Command, which opens an open page once more.
     pub fn submit(&mut self, model: &Entity<WindowModel>, new_tab: bool, again: bool, cx: &mut App) -> bool {
@@ -113,7 +144,7 @@ impl SearchField {
             return false;
         }
         let chosen = search_rows(model.read(cx).state().omnibox.as_ref(), &self.typed).chosen;
-        let typed = self.typed.clone();
+        let typed = format!("{}{}", self.typed, self.field.read(cx).completion());
         model.update(cx, |model, cx| {
             if chosen >= 0 {
                 model.open_suggestion(chosen as usize, new_tab, again, cx);
@@ -128,7 +159,9 @@ impl SearchField {
         match event {
             FieldEvent::Changed => {
                 let next = self.field.read(cx).text().to_owned();
-                let deleting = next.len() < self.typed.len();
+                // The same text again is a completion turned down.
+                let deleting = next.len() < self.typed.len() || self.completes && next == self.typed;
+                self.deleting = deleting;
                 self.typed = next.clone();
                 model.update(cx, |model, cx| {
                     if next.trim().is_empty() {

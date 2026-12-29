@@ -88,9 +88,10 @@ pub struct PopoverSurface {
     fill: Role,
     elevation: Elevation,
     role: GlassRole,
+    shade: f32,
 }
 
-debug_fields!(PopoverSurface { arrow, arrow_x, radius, fill, elevation, role });
+debug_fields!(PopoverSurface { arrow, arrow_x, radius, fill, elevation, role, shade });
 
 impl Default for PopoverSurface {
     fn default() -> Self {
@@ -101,6 +102,7 @@ impl Default for PopoverSurface {
             fill: Role::SurfacePopoverSolid,
             elevation: Elevation::Popover,
             role: GlassRole::default(),
+            shade: 1.0,
         }
     }
 }
@@ -138,6 +140,12 @@ impl PopoverSurface {
         self.role = role;
         self
     }
+
+    /// How much of its shadow there is, 0 to 1, as it comes in.
+    pub fn shade(mut self, shade: f32) -> Self {
+        self.shade = shade;
+        self
+    }
 }
 
 impl RenderOnce for PopoverSurface {
@@ -162,11 +170,13 @@ impl RenderOnce for PopoverSurface {
             Arrow::Bottom => body = body.bottom(arrow_h),
             Arrow::None => {}
         }
-        let mut body = body.shadow(if native && self.elevation != Elevation::None {
+        let mut shadow = if native && self.elevation != Elevation::None {
             material_shadow(true, theme.dark())
         } else {
             drop_shadow(self.elevation, &theme)
-        });
+        };
+        shadow.iter_mut().for_each(|drop| drop.color.a *= self.shade);
+        let mut body = body.shadow(shadow);
         if glass {
             body = body.shadow_outside_only().child(
                 liquid_glass()

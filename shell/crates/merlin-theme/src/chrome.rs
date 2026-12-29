@@ -381,6 +381,9 @@ pub enum GlassRole {
     Control,
     /// The hidden sidebar or tab strip, slid out over the page.
     Sidebar,
+    /// Echo's field. No website is ever under it, only the new tab page, so
+    /// it lets the flower behind it through and is lighter than the page.
+    Page,
 }
 
 impl GlassRole {
@@ -391,6 +394,7 @@ impl GlassRole {
             Self::Sheet => 0.0,
             Self::Control => 0.40,
             Self::Sidebar => 0.85,
+            Self::Page => 0.20,
         }
     }
 }
@@ -404,6 +408,12 @@ fn panel_color(theme: &Theme) -> Rgba {
 
 /// The colour a panel's native glass takes.
 pub fn panel_tint(theme: &Theme, role: GlassRole) -> Rgba {
+    // macOS draws the glass of the window in front darker than it does any
+    // other's in Dark mode. A lighter tint, and more of it, is the same in
+    // both: about #513F45 over a page of #2E191F.
+    if role == GlassRole::Page && theme.dark() {
+        return panel_color(theme).mix(Rgba::WHITE, 0.28).with_alpha(0.5);
+    }
     panel_color(theme).with_alpha(role.density())
 }
 
@@ -488,6 +498,24 @@ pub fn address_theme(theme: &Theme) -> Theme {
         hue.with_alpha(CHOSEN_SHARE_LIGHT)
     };
     theme.with_roles(&[(Role::SuggestionSelected, wash)])
+}
+
+/// The theme in Echo's field on a new tab page, whose hue is `hue`, or none.
+/// On glass it is the address panel's. The field is a clear one without, and
+/// what is in it wears the page's own inks (`echo`).
+pub fn page_field_theme(theme: &Theme, glass: bool, hue: Option<Rgba>, echo: &crate::tokens::new_tab::echo::Colors) -> Theme {
+    if glass {
+        let mut theme = theme.clone();
+        theme.glass.workspace_color = hue;
+        return address_theme(&theme);
+    }
+    theme.with_roles(&[
+        (Role::TextPrimary, echo.text),
+        (Role::TextSecondary, echo.detail),
+        (Role::IconSecondary, echo.symbol),
+        (Role::SuggestionSelected, echo.highlight),
+        (Role::SuggestionSelectedText, echo.active),
+    ])
 }
 
 /// The theme inside a dialog. Its glass holds no colour, so more of the page
@@ -736,6 +764,46 @@ mod tests {
                 assert_eq!((plain.a, tinted.a), (density, density));
                 assert_ne!((plain.r, plain.g, plain.b), (tinted.r, tinted.g, tinted.b));
             }
+        }
+    }
+
+    #[test]
+    fn the_new_tab_fields_glass_is_lighter_and_clearer_than_a_panels() {
+        for dark in [false, true] {
+            let mut theme = look(Accent::Ocean, dark);
+            theme.glass.on = true;
+            let (field, panel) = (panel_tint(&theme, GlassRole::Page), panel_tint(&theme, GlassRole::Command));
+            assert!(field.a < panel.a, "the flower shows through it");
+            assert!(field.luminance() >= panel.luminance());
+        }
+    }
+
+    #[test]
+    fn an_address_reads_over_the_flower_behind_the_new_tab_field() {
+        // The field in front on macOS 27, plain and where the flower glows
+        // behind the words, open and closed.
+        let dark = ["#513F45", "#7E4F5A", "#87545F", "#915C67"];
+        let light = ["#FFF9FA", "#FFE2E9", "#FFD8E1", "#FFCDD6"];
+        for (mode, behind) in [(true, dark), (false, light)] {
+            let mut theme = look(Accent::Ocean, mode);
+            theme.glass.on = true;
+            let echo = &crate::tokens::new_tab::echo::colors(theme.mode, crate::space_tint::SpaceTint::default());
+            let inside = page_field_theme(&theme, true, Some(c("#CB7484")), echo).colors;
+            for behind in behind {
+                let contrast = contrast_ratio(inside.text_primary, c(behind));
+                assert!(contrast >= 4.5, "{behind}: {contrast}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_painted_new_tab_field_keeps_the_pages_own_inks() {
+        for dark in [false, true] {
+            let theme = look(Accent::Ocean, dark);
+            let echo = &crate::tokens::new_tab::echo::colors(theme.mode, crate::space_tint::SpaceTint::default());
+            let inside = page_field_theme(&theme, false, Some(c("#CB7484")), echo).colors;
+            assert_eq!((inside.text_primary, inside.icon_secondary), (echo.text, echo.symbol));
+            assert_eq!(inside.suggestion_selected, echo.highlight);
         }
     }
 

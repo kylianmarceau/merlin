@@ -1,15 +1,15 @@
-//! The page owns the list's appearance. Chromium still decides its order,
+//! The list under the pictured designs' fields; Echo's opens into a panel
+//! (`echo.rs`). The page owns the list's appearance. Chromium still decides its order,
 //! default item and destination, including when a result switches tabs.
 
 use gpui::{
     AnyElement, App, Bounds, Div, Entity, Keystroke, Modifiers, Role, ScrollHandle, Window, canvas, div, fill, linear_color_stop,
-    linear_gradient, point, prelude::*, relative, rgb, rgba, size,
+    linear_gradient, point, prelude::*, relative, rgb, size,
 };
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
 use merlin_state::omnibox::{current_suggestions, suggestion_detail};
-use merlin_state::prefs::NewTabDesign::{self, Echo, Keycap, Merlin98, Signal};
-use merlin_theme::motion::{duration, new_tab::GLIDE};
+use merlin_state::prefs::NewTabDesign;
 use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{
     font, geometry, merlin98 as retro,
@@ -18,14 +18,13 @@ use merlin_theme::tokens::{
 };
 use merlin_theme::{Mode, Rgba};
 use merlin_ui::enter_choice::{ChoiceLook, enter_choice};
-use merlin_ui::icon::{IconWeight, icon_ink};
-use merlin_ui::motion::{use_eased, use_tween};
+use merlin_ui::motion::use_eased;
 use merlin_ui::style::{Tokens, Weight, color, pt, theme};
 use merlin_ui::surface::shadow_of;
 
 use super::{keycap, merlin98};
 use crate::model::WindowModel;
-use crate::search_field::{SearchField, kind_icon};
+use crate::search_field::SearchField;
 
 /// Only the numbered design uses Option+number. Leave other key chords
 /// and any number with no matching row to the editor.
@@ -36,8 +35,28 @@ pub(super) fn key_index(key: &Keystroke) -> Option<usize> {
     key.key.parse::<usize>().ok()?.checked_sub(1)
 }
 
+/// The designs whose list this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pictured {
+    Keycap,
+    Merlin98,
+    Signal,
+}
+use Pictured::{Keycap, Merlin98, Signal};
+
+impl Pictured {
+    pub(super) fn of(design: NewTabDesign) -> Option<Self> {
+        match design {
+            NewTabDesign::Echo => None,
+            NewTabDesign::Keycap => Some(Keycap),
+            NewTabDesign::Merlin98 => Some(Merlin98),
+            NewTabDesign::Signal => Some(Signal),
+        }
+    }
+}
+
 struct Layout {
-    design: NewTabDesign,
+    design: Pictured,
     mode: Mode,
     tint: SpaceTint,
     compact: bool,
@@ -50,21 +69,13 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(design: NewTabDesign, mode: Mode, tint: SpaceTint, width: f32, height: f32) -> Self {
+    fn new(design: Pictured, mode: Mode, tint: SpaceTint, width: f32, height: f32) -> Self {
         let compact = if design == Merlin98 { retro::layout(width).bloom_scale < 1. } else { width < new_tab::COMPACT_WIDTH };
         let title = if compact { font::size::CALLOUT } else { font::size::TITLE };
         let small = if width < new_tab::COMPACT_WIDTH - space::XL { font::size::CAPTION } else { font::size::BODY };
         // Reserve the bottom of the field and the list's surrounding trim.
         // On short pages only the results scroll when navigating the list.
         let (step, inset, gap, title, detail, trim) = match design {
-            Echo => (
-                t::STEP,
-                if compact { t::INSET } else { t::GUTTER },
-                if compact { t::RADIUS } else { t::GAP },
-                title,
-                small,
-                new_tab::echo::HEIGHT / 2. + 2. * t::INSET,
-            ),
             Keycap => (
                 t::KEY_STEP,
                 if compact { space::XS } else { t::INSET },
@@ -126,12 +137,6 @@ impl Layout {
             .gap(pt(self.gap))
             .when(self.design != Merlin98, |row| row.cursor_pointer());
         let (ink, secondary) = match self.design {
-            Echo => {
-                let colors = new_tab::echo::colors(self.mode, self.tint);
-                let symbol = if active { colors.accent } else { colors.symbol };
-                row = row.child(icon_ink(kind_icon(item.kind), symbol, t::LOUPE, IconWeight::Regular, window, cx));
-                if active { (colors.active, colors.accent) } else { (colors.text, colors.detail) }
-            }
             Keycap => {
                 let colors = new_tab::keycap::colors(self.mode, self.tint);
                 let travel = use_eased(("start-key", index), active, still, window, cx);
@@ -172,7 +177,7 @@ impl Layout {
             let choice = enter_choice(format!("start-{index}-enter"), look, again, &theme(cx), window, cx);
             return row.child(title.flex_1()).child(choice);
         }
-        let detail = detail.filter(|_| item.kind != SuggestionKind::Search || !matches!(self.design, Echo | Merlin98));
+        let detail = detail.filter(|_| item.kind != SuggestionKind::Search || self.design != Merlin98);
         row.child(title).children(detail.map(|value| {
             let inline = self.design == Keycap;
             let value = if inline { format!("·  {value}") } else { value };
@@ -190,15 +195,6 @@ impl Layout {
             .opacity(reveal)
             .when(matches!(self.design, Keycap | Signal), |panel| panel.top(pt(space::XS * (reveal - 1.))));
         match self.design {
-            Echo => panel.p(pt(t::INSET)).child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(pt(new_tab::echo::INSET))
-                    .right(pt(new_tab::echo::INSET))
-                    .h(pt(geometry::HAIRLINE))
-                    .bg(rgba(new_tab::echo::colors(self.mode, self.tint).rule)),
-            ),
             Keycap => {
                 let colors = new_tab::keycap::colors(self.mode, self.tint);
                 panel
@@ -306,7 +302,7 @@ fn rule(ink: u32) -> impl IntoElement + Styled {
 pub(super) fn render(
     search: &SearchField,
     model: &Entity<WindowModel>,
-    design: NewTabDesign,
+    design: Pictured,
     tint: SpaceTint,
     (width, height): (f32, f32),
     still: bool,
@@ -332,26 +328,12 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .when(rows.stale, |list| list.opacity(opacity::DISABLED));
-    let glide = design == Echo && rows.selected >= 0;
-    if glide {
-        let position = use_tween("echo-result", rows.selected as f64, duration::BASE, GLIDE, still, window, cx);
-        list = list.child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(pt(position as f32 * layout.step))
-                .h(pt(layout.step))
-                .rounded(pt(t::RADIUS))
-                .bg(gradient(103., new_tab::echo::colors(layout.mode, layout.tint).highlight)),
-        );
-    }
     if rows.items.len() > layout.visible {
         let state = window.use_keyed_state("start-results-scroll", cx, |_, _| (ScrollHandle::new(), None));
         let scroll = state.update(cx, |(handle, previous), _| {
-            let key = (rows.selected, layout.visible, glide);
+            let key = (rows.selected, layout.visible);
             if *previous != Some(key) {
-                handle.scroll_to_item(rows.selected.max(0) as usize + usize::from(glide));
+                handle.scroll_to_item(rows.selected.max(0) as usize);
                 *previous = Some(key);
             }
             handle.clone()
@@ -420,7 +402,7 @@ mod tests {
 
     #[test]
     fn short_windows_scroll_the_results_instead_of_moving_the_field() {
-        for design in [Echo, Keycap, Merlin98, Signal] {
+        for design in [Keycap, Merlin98, Signal] {
             assert_eq!(Layout::new(design, Mode::Dark, SpaceTint::GREY, 320., 240.).visible, 2);
             assert!(Layout::new(design, Mode::Light, SpaceTint::GREY, 560., 900.).visible >= 8);
         }
