@@ -229,6 +229,17 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   would open shows selected after what is typed. There are no buttons under
   the list. The sidebar's field opens the same panel out over the page, at
   least 520 wide, without the icon, for which it has no room.
+- **Tab switcher** (`tab_switcher.rs`, sizes in `tokens/tab_switcher.rs`):
+  Control-Tab's panel is the address panel's sheet in the middle of the
+  window, with every open tab in it and nothing else: no heading, no dimmed
+  page, and the chosen tab filled with the Space's colour as a chosen
+  suggestion is. **Grid** puts cards five to a row, their pictures 160 wide.
+  With more tabs they shrink a little, then the panel gets taller, then
+  pictures get flatter from the bottom, since a page is known by its top; only
+  after that do rows get longer. **Vertical** is one column of rows, 54 tall
+  and down to the address panel's 36 before a second column starts.
+  **(tested)** Only a window too small for them all shows a part at a time.
+  **(tested)** A chosen title isn't bold, so none moves.
 - **Page controls** (`page_controls.rs`, sizes in `tokens/page_controls.rs`):
   a button at the end of the toolbar's address field opens one glass panel,
   276 wide, just under the toolbar. From the top: Share, Find and the page's
@@ -376,6 +387,7 @@ so the desktop still shows faintly through the tinted shell.
 | Popover (with arrow) | glass panel | `bubble` 12 | `popover` | No |
 | Address panel | glass panel, no arrow | 24, its rows `panel` 16 | `menu` | No |
 | Echo's field and its list | glass panel (`Page`), no arrow | 24, its rows `panel` 16 | `menu` | No |
+| Tab switcher | glass panel, no arrow | 24, its cards `panel` 16, their pictures 8 | `menu` | No dimming; a press outside cancels |
 | Page controls | glass panel, no arrow | 20, its tiles 12 | `popover` | No |
 | Find bar | glass panel | pill | `popover` | No |
 | Command bar, new-tab and ⌘L pop-ups | glass panel | 18 | `dialog` | No dimming; a press outside cancels |
@@ -556,9 +568,12 @@ All timings live in `merlin-theme`'s `motion.rs`. **(tested)**
   the arrows off, ⌘R turns Reload and ⌘T spins the plus. ⌘[, ⌘] and ⌘R can
   belong to the page, so those wait until the tab has really set off.
 - One highlight slides between the rows of a menu, of the suggestions and of
-  Settings' sections, and one ring between the cards of the tab switcher, on
-  the `snappy` spring (`highlight.rs`). It jumps when the rows themselves
-  change. The choice is made at once; only the highlight travels.
+  Settings' sections, on the `snappy` spring (`highlight.rs`). It jumps when
+  the rows themselves change. The choice is made at once; only the highlight
+  travels. The tab switcher's never travels behind the keys: a press within
+  230 ms of the last, or one that changes row, puts it there in the same
+  frame. An unhurried press to the tab beside glides, in under 90 ms
+  (`keep_up`). **(tested)**
 - A Settings section comes in from the side its row is on: from below for one
   further down, from above for one further up.
 - The find bar drops in from the toolbar and goes back into it. Numbers roll

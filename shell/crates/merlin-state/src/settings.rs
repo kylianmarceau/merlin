@@ -227,6 +227,7 @@ pub const INDEX: &[Hit] = &[
     hit(G, "Windows and tabs", "restore session reopen quit"),
     hit(G, "Control-Tab order", "ctrl tab ctrl-tab recent first switches"),
     hit(G, "Control-Tab timing", "ctrl tab ctrl-tab switcher preview on release immediately press hold"),
+    hit(G, "Control-Tab layout", "ctrl tab ctrl-tab switcher preview grid cards vertical list rows"),
     hit(G, "Tidy inactive tabs", ""),
     hit(G, "Share normal tabs across windows", ""),
     hit(G, "Peek at a link with", ""),
@@ -398,6 +399,7 @@ mod tests {
             assert_eq!(hit.section, Section::General);
             assert_eq!(hit.title, "Control-Tab timing");
         }
+        assert_eq!(search("ctrl-tab vertical")[0].title, "Control-Tab layout");
         for query in ["new tab page", "Echo", "Keycap", "Merlin 98", "Signal"] {
             let hit = search(query)[0];
             assert_eq!(hit.section, Section::Appearance);

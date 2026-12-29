@@ -67,6 +67,10 @@ choice!(
     CtrlTabMode { Preview = "preview", OnTabRelease = "tabRelease", Immediate = "immediate" }
 );
 choice!(
+    /// Control-Tab's tabs: cards five to a row, or one under the other.
+    CtrlTabLayout { Grid = "grid", Vertical = "vertical" }
+);
+choice!(
     /// When the bookmarks bar shows.
     BookmarksBarWhen { Always = "always", NewTab = "newTab", Never = "never" }
 );
@@ -283,6 +287,7 @@ shell_prefs! {
     sidebar_width: f64 = SIDEBAR_WIDTH.2, "sidebarWidth", Amount(SIDEBAR_WIDTH.0, SIDEBAR_WIDTH.1);
     /// When to activate a tab. Chromium's separate ctrlTab preference chooses the order.
     ctrl_tab_mode: CtrlTabMode = CtrlTabMode::Preview, "ctrlTabMode", OneOf;
+    ctrl_tab_layout: CtrlTabLayout = CtrlTabLayout::Grid, "ctrlTabLayout", OneOf;
     /// Chromium reads `MerlinShell.newTabPosition` itself.
     new_tab_position: NewTabPosition = NewTabPosition::End, "newTabPosition", OneOf;
     tab_tidy_hours: TabTidyHours = TabTidyHours::Off, "tabTidyHours", OneOf;
@@ -482,6 +487,17 @@ mod tests {
         assert_eq!(prefs.ctrl_tab_mode, CtrlTabMode::Preview);
         prefs.save_simple(SimpleKey::ctrl_tab_mode, &store);
         assert!(store.read("ctrlTabMode").is_none());
+    }
+
+    #[test]
+    fn control_tab_shows_a_grid_unless_the_vertical_one_was_chosen() {
+        let store = Defaults::default();
+        let mut prefs = ShellPrefs::load(&store);
+        assert_eq!(prefs.ctrl_tab_layout, CtrlTabLayout::Grid);
+        prefs.ctrl_tab_layout = CtrlTabLayout::Vertical;
+        prefs.save_simple(SimpleKey::ctrl_tab_layout, &store);
+        assert_eq!(store.read("ctrlTabLayout").as_deref(), Some("vertical"));
+        assert_eq!(ShellPrefs::load(&store).ctrl_tab_layout, CtrlTabLayout::Vertical);
     }
 
     #[test]

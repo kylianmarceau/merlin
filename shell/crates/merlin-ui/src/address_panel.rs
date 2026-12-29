@@ -17,7 +17,7 @@ use merlin_theme::tokens::{geometry, opacity, radius, space};
 use merlin_theme::{Role, Theme};
 
 use crate::dismiss::{self, CloseReason, OnClose};
-use crate::highlight::{Highlight, Wash};
+use crate::highlight::Highlight;
 use crate::leaving::Ghost;
 use crate::popover::Frame;
 use crate::press::Interaction;
@@ -68,7 +68,7 @@ pub fn row_list(
         .w_full()
         .h(pt(height))
         .overflow_hidden()
-        .child(div().relative().child(highlight.wash(Wash::Fill, Role::SuggestionSelected, Radius::Panel, theme)).child(rows))
+        .child(div().relative().child(highlight.wash(Role::SuggestionSelected, Radius::Panel, theme)).child(rows))
 }
 
 /// Where the panel is, in the window.

@@ -1936,12 +1936,13 @@ impl BrowserWindow {
                 Some(Sheet::Updates | Sheet::Settings | Sheet::History | Sheet::Bookmarks | Sheet::Downloads)
             )
         };
+        let switching = self.model.read(cx).shown_switcher().is_some();
         let switcher = crate::tab_switcher::overlay(&self.model, window, cx);
         let shell_layer = div()
             .id("shell-layer")
             .relative()
             .size_full()
-            .aria_hidden(sheet_open || switcher.is_some())
+            .aria_hidden(sheet_open || switching)
             .children(backdrop)
             .when(shell, |layer| layer.child(merlin_ui::gesture::drag_region("shell-drag").absolute().inset_0()))
             .children(sidebar)

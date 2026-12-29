@@ -484,7 +484,7 @@ steps. Missing a selection fails the probe.
 | Module | Covers |
 |---|---|
 | `test_keys` | Typing in fields and rich editors is never a command; Esc; counts and sequences; unbound keys reach the page; Insert and Passthrough; inner scroll panels; `H`/`L`; `gu`; `]]`/`[[`; marks, and a mark whose page answers after a tab switch keeps that page's address; macros |
-| `test_shortcuts` | GPUI keyboard focus after Return on New Tab and in the pop-up, Command-S, Command-T, Command-K, repeated Control-Tab, Control-Shift-Tab, Control-T, preview selection by arrow keys, Return, Escape, clicking a card, rapid cycling and the three Control-Tab timing settings in General |
+| `test_shortcuts` | GPUI keyboard focus after Return on New Tab and in the pop-up, Command-S, Command-T, Command-K, repeated Control-Tab, Control-Shift-Tab, Control-T, preview selection by arrow keys, Return, Escape, clicking a card, rapid cycling, the vertical layout and the three Control-Tab timing settings in General |
 | `test_hints` | `f` follows, `F` opens in the background, a field hint enters Insert, `gi`, Esc cancels, hints in same-site and cross-site frames; an `F` answered after a tab switch opens nothing |
 | `test_tabs` | `t`, `d`/`u`, `J`/`K`, `gp`, `:vsplit` with both halves visible, `<C-w>w`, `<C-w>o`, background tabs hidden |
 | `test_config` | Bindings, `[unmap]`, `scroll_step`, a bad line keeps the rest, aliases, `passthrough_sites`, `modal_browsing = false` |

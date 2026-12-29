@@ -13,6 +13,7 @@ pub mod keycap;
 pub mod merlin98;
 pub mod new_tab;
 pub mod page_controls;
+pub mod tab_switcher;
 
 pub mod font {
     pub const FAMILY: &str = "System";
@@ -181,8 +182,6 @@ pub mod geometry {
     pub const PALETTE_ROW: f32 = 42.0;
     pub const POPUP_LIST: f32 = 336.0;
     pub const POPUP_HEIGHT: f32 = 440.0;
-    pub const SWITCHER_CARD: f32 = 176.0;
-    pub const SWITCHER_THUMB: f32 = 110.0;
     pub const ARROW_WIDTH: f32 = 20.0;
     pub const ARROW_HEIGHT: f32 = 9.0;
     /// Keep the tip clear of the active control's border and hover fill.

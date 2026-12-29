@@ -20,7 +20,7 @@ use merlin_ui::button::{Button, ButtonSize, ButtonVariant};
 use merlin_ui::controls::{Checkbox, PopUp, Segment, Segmented, Toggle};
 use merlin_ui::feedback::{NoticeTone, notice};
 use merlin_ui::field::{Field, FieldEvent, TextField};
-use merlin_ui::highlight::{Highlight, Wash, use_highlight};
+use merlin_ui::highlight::{Highlight, use_highlight};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::leaving::use_held;
 use merlin_ui::motion::use_travel;
@@ -409,7 +409,7 @@ impl SettingsView {
                     .flex_1()
                     .min_h_0()
                     .relative()
-                    .child(highlight.wash(Wash::Fill, Role::FillSelected, Radius::Control, &theme))
+                    .child(highlight.wash(Role::FillSelected, Radius::Control, &theme))
                     .child(
                         div()
                             .id("settings-tablist")

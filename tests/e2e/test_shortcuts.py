@@ -227,6 +227,24 @@ class RecentTabsTest(WindowKeysCase):
         self.assertEqual(self.browser.active_tab()["title"], "Alpha")
 
 
+class VerticalSwitcherTest(WindowKeysCase):
+    preferences = {"browser": {"ctrl_tab_mru": True}}
+    shell_preferences = {"ctrlTabLayout": "vertical"}
+
+    def test_tabs_are_one_under_the_other(self) -> None:
+        self.open_tabs()
+        self.shortcut("ctrl-down tab")
+        self.highlighted("Gamma")
+        places = [tuple(map(float, self.pointer(f"find {title}").split()))
+                  for title in ("Delta", "Gamma", "Beta", "Alpha")]
+        self.assertEqual(len({x for x, *_ in places}), 1, "one column")
+        self.assertEqual(places, sorted(places, key=lambda place: place[1]), "the most recent first")
+        self.shortcut("tab tab")
+        self.highlighted("Alpha")
+        self.shortcut("ctrl-up")
+        self.active("Alpha")
+
+
 class TimingTest(WindowKeysCase):
     def choose_timing(self, title: str, expected: str) -> None:
         self.pointer("key cmd-,")

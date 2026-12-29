@@ -7,7 +7,9 @@ use merlin_protocol::validate::Answer;
 use merlin_protocol::vocabulary::{BooleanOption, PreferenceKey};
 use merlin_state::app_icons::VARIANTS;
 use merlin_state::bookmarks::{ExportOutcome, export_status};
-use merlin_state::prefs::{Choice, CtrlTabMode, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours};
+use merlin_state::prefs::{
+    Choice, CtrlTabLayout, CtrlTabMode, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours,
+};
 use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::settings::tilde;
 use merlin_theme::Role;
@@ -172,6 +174,16 @@ pub fn general(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement
                 Segment::new(CtrlTabMode::Immediate, "Immediately"),
             ],
             shell(SimpleKey::ctrl_tab_mode, |p, mode| p.ctrl_tab_mode = mode),
+        ),
+        segmented_row(
+            pane,
+            "Control-Tab layout",
+            "Control-Tab layout",
+            Some("Every open tab as a card, five to a row, or one under the other.".into()),
+            false,
+            prefs.ctrl_tab_layout,
+            vec![Segment::new(CtrlTabLayout::Grid, "Grid"), Segment::new(CtrlTabLayout::Vertical, "Vertical")],
+            shell(SimpleKey::ctrl_tab_layout, |p, layout| p.ctrl_tab_layout = layout),
         ),
         popup_row(
             pane,

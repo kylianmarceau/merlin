@@ -159,7 +159,8 @@ cancels, and releasing Control opens the highlighted tab. In the Rust shell,
 Control-T also opens the switcher on a page in Normal mode. In **Settings
 → General → Tabs and links**, choose recent tabs or tab order. **Control-Tab
 timing** lets you switch on Control release (the default), on each Tab
-release, or immediately on each press.
+release, or immediately on each press. The preview shows every open tab, five
+to a row; **Control-Tab layout** puts them one under the other instead.
 
 **Spaces.** A window keeps its tabs in spaces, as Arc and Zen do: each
 has a name, an icon and its own colour, and the sidebar shows one at a time,

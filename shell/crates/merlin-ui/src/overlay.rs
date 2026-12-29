@@ -19,7 +19,7 @@ use crate::button::{IconButton, RoundButton};
 use crate::dismiss::{self, CloseReason};
 use crate::feedback::shake;
 use crate::field::TextField;
-use crate::highlight::{Highlight, Wash};
+use crate::highlight::Highlight;
 use crate::icon::{IconSize, IconWeight, icon};
 use crate::leaving::Ghost;
 use crate::motion::{use_deadline, use_eased, use_popup, use_presence, use_tween};
@@ -1022,7 +1022,7 @@ pub fn popup_list(
     let height =
         height.map(|to| use_tween((id.clone(), "height"), to, duration::GROW, curve::EXPO_OUT, reduce, window, cx) as f32);
     let (measured, laid_out, count) = (natural.clone(), scroll.clone(), rows.len());
-    let wash = highlight.wash(Wash::Fill, Role::PaletteSelected, Radius::Field, &theme(cx));
+    let wash = highlight.wash(Role::PaletteSelected, Radius::Field, &theme(cx));
     div()
         .relative()
         .child(wash)

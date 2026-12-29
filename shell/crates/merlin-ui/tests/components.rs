@@ -234,55 +234,83 @@ fn a_bookmark_accessory_does_not_activate_the_bookmark(cx: &mut TestAppContext) 
     assert_eq!(actions.borrow().as_slice(), &["edit"]);
 }
 
-#[gpui::test]
-fn tab_switcher_shows_the_highlight_and_clicks_use_absolute_indices(cx: &mut TestAppContext) {
+/// A window of 20 tabs with the switcher over it, the last one chosen.
+fn switcher(layout: merlin_state::prefs::CtrlTabLayout, leaving: bool, picked: Rc<RefCell<Option<usize>>>) -> gpui::AnyElement {
     use merlin_protocol::{Tab, TabSwitcher};
-    use merlin_ui::tab_switcher::{Grid, overlay};
+    use merlin_ui::tab_switcher::{Layout, overlay};
 
-    let (picked, cx) = harness(cx, None::<usize>, |_, picked| {
-        let mut state = merlin_state::BrowserState::default();
-        let tabs: Vec<_> = (0..20).map(|i| i.to_string()).collect();
-        // The switcher can reach tabs in another space, outside the visible sidebar.
-        for id in &tabs {
-            state.tabs_before_space_filter.push(Arc::new(Tab {
-                id: id.clone(),
-                title: format!("Page {id}"),
-                url: format!("https://{id}.test/"),
-                ..Tab::default()
-            }));
+    let mut state = merlin_state::BrowserState::default();
+    let tabs: Vec<_> = (0..20).map(|i| i.to_string()).collect();
+    // The switcher can reach tabs in another space, outside the visible sidebar.
+    for id in &tabs {
+        state.tabs_before_space_filter.push(Arc::new(Tab {
+            id: id.clone(),
+            title: format!("Page {id}"),
+            url: format!("https://{id}.test/"),
+            ..Tab::default()
+        }));
+    }
+    let layout = Layout::new(layout, (1200.0, 800.0), tabs.len(), 19);
+    overlay(
+        &state,
+        &TabSwitcher { tabs, selected: 19.0, recent: true },
+        &layout,
+        &Default::default(),
+        |tab| merlin_ui::favicon::Favicon::new(tab.clone(), None),
+        move |index, _| *picked.borrow_mut() = index,
+        &Default::default(),
+        (1.0, leaving),
+        &Theme::default(),
+    )
+}
+
+#[gpui::test]
+fn tab_switcher_shows_every_tab_and_clicks_choose_one(cx: &mut TestAppContext) {
+    use merlin_state::prefs::CtrlTabLayout::{Grid, Vertical};
+    for (layout, draw) in [
+        (Grid, (|_, picked| switcher(Grid, false, picked)) as fn(_, _) -> _),
+        (Vertical, |_, picked| switcher(Vertical, false, picked)),
+    ] {
+        let (picked, cx) = harness(cx, None::<usize>, draw);
+        let tree = spoken(cx);
+        assert_eq!(only(&tree, "Recent tabs").1.role(), AxRole::Dialog);
+        assert_eq!(only(&tree, "Page 19").1.is_selected(), Some(true));
+        let at = |index: usize| {
+            let (_, card) = only(&tree, &format!("Page {index}"));
+            assert_eq!(card.role(), AxRole::Tab);
+            card.bounds().expect("a card in the window")
+        };
+        // Five to a row and then the next row, or down a column first.
+        let (first, second, sixth) = (at(0), at(1), at(5));
+        match layout {
+            Grid => assert!(second.x0 > first.x1 && second.y0 == first.y0 && sixth.x0 == first.x0 && sixth.y0 > first.y1),
+            Vertical => assert!(second.y0 > first.y1 && second.x0 == first.x0 && sixth.x0 == first.x0),
         }
-        let grid = Grid::new(600.0, 400.0, tabs.len(), 19);
-        let switcher = TabSwitcher { tabs, selected: 19.0, recent: true };
-        overlay(
-            &state,
-            &switcher,
-            grid,
-            &Default::default(),
-            |tab| merlin_ui::favicon::Favicon::new(tab.clone(), None),
-            move |index, _| *picked.borrow_mut() = index,
-            &Default::default(),
-            &Theme::default(),
-        )
-    });
+        let (other, card) = only(&tree, "Page 16");
+        assert_ne!(card.is_selected(), Some(true));
+        act(cx, other, Action::Click);
+        assert_eq!(*picked.borrow(), Some(16));
+        // macOS reports a click while Control is held as a right click.
+        let bounds = at(17);
+        let scale = cx.update(|window, _| window.scale_factor());
+        let middle = |a: f64, b: f64| gpui::px((a + b) as f32 / (2.0 * scale));
+        let point = gpui::point(middle(bounds.x0, bounds.x1), middle(bounds.y0, bounds.y1));
+        cx.simulate_mouse_down(point, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(point, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(*picked.borrow(), Some(17));
+        act(cx, only(&tree, "Cancel tab switch").0, Action::Click);
+        assert_eq!(*picked.borrow(), None);
+    }
+}
+
+#[gpui::test]
+fn a_leaving_tab_switcher_is_silent_and_takes_no_clicks(cx: &mut TestAppContext) {
+    let (picked, cx) = harness(cx, None::<usize>, |_, picked| switcher(merlin_state::prefs::CtrlTabLayout::Grid, true, picked));
     let tree = spoken(cx);
-    assert_eq!(only(&tree, "Recent tabs").1.role(), AxRole::Dialog);
-    assert!(named(&tree, "Page 15").is_empty());
-    assert_eq!(only(&tree, "Page 19").1.is_selected(), Some(true));
-    let (other, card) = only(&tree, "Page 16");
-    assert_eq!(card.role(), AxRole::Tab);
-    assert_ne!(card.is_selected(), Some(true));
-    act(cx, other, Action::Click);
-    assert_eq!(*picked.borrow(), Some(16));
-    // macOS reports a click while Control is held as a right click.
-    let bounds = only(&tree, "Page 17").1.bounds().expect("visible card");
-    let scale = cx.update(|window, _| window.scale_factor());
-    let middle = |a: f64, b: f64| gpui::px((a + b) as f32 / (2.0 * scale));
-    let point = gpui::point(middle(bounds.x0, bounds.x1), middle(bounds.y0, bounds.y1));
-    cx.simulate_mouse_down(point, gpui::MouseButton::Right, gpui::Modifiers::default());
-    cx.simulate_mouse_up(point, gpui::MouseButton::Right, gpui::Modifiers::default());
-    cx.run_until_parked();
-    assert_eq!(*picked.borrow(), Some(17));
-    act(cx, only(&tree, "Cancel tab switch").0, Action::Click);
+    assert!(named(&tree, "Recent tabs").is_empty() && named(&tree, "Cancel tab switch").is_empty());
+    let middle = cx.update(|window, _| gpui::Bounds::new(Default::default(), window.viewport_size()).center());
+    cx.simulate_click(middle, gpui::Modifiers::default());
     assert_eq!(*picked.borrow(), None);
 }
 

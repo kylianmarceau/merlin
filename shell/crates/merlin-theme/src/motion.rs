@@ -146,6 +146,9 @@ pub mod duration {
     /// Control-Tab held this long brings up the cards; quicker, it only
     /// changes tab.
     pub const SWITCHER_HOLD: Duration = ms(140);
+    /// Presses closer together than this are a run: its highlight goes
+    /// straight to each tab, with no glide to catch up with.
+    pub const HURRIED: Duration = ms(230);
     /// How long "Link copied" and its tick stay.
     pub const COPIED: Duration = ms(2000);
     /// The tick drawing itself, and the moment before it starts.
@@ -468,6 +471,11 @@ pub mod spring {
 
     pub const SNAPPY: Spring = Spring { stiffness: 520.0, damping: 40.0, mass: 1.0 };
     pub const GENTLE: Spring = Spring { stiffness: 260.0, damping: 28.0, mass: 1.0 };
+    /// Control-Tab's highlight going to the tab beside: there within 90 ms,
+    /// before a hand can press again.
+    pub fn keep_up() -> Spring {
+        Spring::response(0.08, 1.0)
+    }
     /// The sidebar's edge returning within its limits: Dia's response 0.215 s, damping 0.79.
     pub const SIDEBAR: Spring = Spring { stiffness: 854.0, damping: 46.0, mass: 1.0 };
     /// The page making room for the sidebar, or taking it back: it stops
