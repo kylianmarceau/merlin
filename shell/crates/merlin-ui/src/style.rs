@@ -79,6 +79,8 @@ pub enum Radius {
     Control,
     Row,
     Field,
+    /// The toolbar's address field.
+    Address,
     Tile,
     Tab,
     Card,
@@ -100,6 +102,7 @@ impl Radius {
             Self::Control => radius::CONTROL,
             Self::Row => radius::ROW,
             Self::Field => radius::FIELD,
+            Self::Address => radius::ADDRESS,
             Self::Tile => radius::TILE,
             Self::Tab => radius::TAB,
             Self::Card => radius::CARD,

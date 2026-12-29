@@ -8,6 +8,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
+use merlin_protocol::types::{FindState, Zoom};
+use merlin_protocol::vocabulary::Security;
 use merlin_protocol::{Snapshot, Tab, TabEngine};
 
 use crate::ShellPrefs;
@@ -71,6 +73,15 @@ pub struct WebKitTab {
     pub crashed: bool,
     pub color: Option<String>,
     pub surface: Option<String>,
+    /// How large the page is, in per cent; 0 before it has said.
+    pub zoom: f64,
+    /// Everything on it came over HTTPS.
+    pub secure: bool,
+    pub muted: bool,
+    /// Something on it plays, or can.
+    pub media: bool,
+    /// Its find bar, while it is out.
+    pub find: Option<FindState>,
     /// The page's icon as a data URL, and the favicon key it is shown under.
     pub favicon: Option<String>,
     pub favicon_key: Option<String>,
@@ -285,7 +296,6 @@ pub fn overlay_tab(tab: &Tab, wk: &WebKitTab) -> Tab {
     let url = if wk.url.is_empty() { tab.url.clone() } else { wk.url.clone() };
     Tab {
         title: if wk.title.is_empty() { host_title(&url) } else { wk.title.clone() },
-        url,
         loading: wk.loading,
         crashed: Some(wk.crashed),
         can_go_back: wk.can_go_back || back_leaves_webkit(wk),
@@ -301,13 +311,31 @@ pub fn overlay_tab(tab: &Tab, wk: &WebKitTab) -> Tab {
         favicon: Some(wk.favicon_key.clone().unwrap_or_default()),
         engine: Some(TabEngine::Webkit),
         // Nor its address formatting or security, which describe that
-        // other page.
+        // other page. WebKit says its own.
         display_url: None,
         display_host: None,
-        security: None,
+        security: page_security(wk, &url),
+        zoom: (wk.zoom > 0.0).then(|| Zoom { percent: wk.zoom, default: (wk.zoom - 100.0).abs() < 0.5 }),
+        muted: Some(wk.muted),
         restore_in_web_kit: None,
         user_initiated: None,
+        url,
         ..tab.clone()
+    }
+}
+
+/// A page still opening, asleep or gone has no connection to speak of.
+fn page_security(wk: &WebKitTab, url: &str) -> Option<Security> {
+    if wk.loading || wk.asleep || wk.deferred || wk.crashed {
+        return Some(Security::Pending);
+    }
+    let scheme = url.split_once("://")?.0;
+    if scheme.eq_ignore_ascii_case("https") && wk.secure {
+        Some(Security::Secure)
+    } else if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") {
+        Some(Security::Insecure)
+    } else {
+        None
     }
 }
 
@@ -351,6 +379,12 @@ pub fn overlay_snapshot(
             shown
         };
         result.get_or_insert_with(|| snapshot.clone()).tabs[index] = shown;
+    }
+    // WebKit's find bar, in place of the one over Chromium's hidden page.
+    if let Some(wk) = snapshot.active_tab_id.as_ref().and_then(|id| pages.get(id))
+        && let Some(result) = &mut result
+    {
+        result.find.clone_from(&wk.find);
     }
     // A transferred tab can remain in the shared pages even after this
     // window no longer shows it.
@@ -571,13 +605,16 @@ mod tests {
             t.display_url = Some("google.com".into());
             t.display_host = Some("google.com".into());
             t.security = Some(Security::Secure);
+            t.zoom = Some(Zoom { percent: 150.0, default: false });
+            t.muted = Some(true);
         });
         let shown =
             overlay_tab(&behind, &WebKitTab { title: String::new(), color: None, favicon_key: Some("webkit:x".into()), ..wk() });
         // Chromium's formatting and lock describe its own page, not WebKit's.
         assert_eq!(shown.display_url, None);
         assert_eq!(shown.display_host, None);
-        assert_eq!(shown.security, None);
+        assert_eq!(shown.security, Some(Security::Insecure));
+        assert_eq!((shown.zoom.is_none(), shown.muted), (true, Some(false)));
         assert_eq!(shown.url, "https://www.netflix.com/");
         assert_eq!(shown.title, "netflix.com");
         assert_eq!(shown.engine, Some(TabEngine::Webkit));
@@ -585,6 +622,34 @@ mod tests {
         assert_eq!(shown.start, Some(false));
         assert_eq!(shown.color, None);
         assert_eq!(shown.favicon.as_deref(), Some("webkit:x"));
+    }
+
+    #[test]
+    fn a_webkit_tab_says_its_own_connection_and_size() {
+        let shown = |wk: WebKitTab| overlay_tab(&tab("https://www.google.com/"), &wk);
+        let settled = WebKitTab { secure: true, zoom: 110.0, muted: true, ..wk() };
+        assert_eq!(shown(settled.clone()).security, Some(Security::Secure));
+        assert_eq!(shown(settled.clone()).zoom, Some(Zoom { percent: 110.0, default: false }));
+        assert_eq!(shown(settled.clone()).muted, Some(true));
+        // Not yet known, and not secure without HTTPS however it answers.
+        assert_eq!(shown(WebKitTab { loading: true, ..settled.clone() }).security, Some(Security::Pending));
+        assert_eq!(shown(WebKitTab { url: "http://www.netflix.com/".into(), ..settled }).security, Some(Security::Insecure));
+    }
+
+    #[test]
+    fn the_find_bar_is_the_active_pages() {
+        let find = |text: &str| FindState { visible: true, text: text.into(), matches: 2.0, ordinal: 1.0, focus: 1.0 };
+        let tabs = ["a", "b"].map(|id| Arc::new(Tab { id: id.into(), ..tab("https://www.google.com/") }));
+        let snapshot = |active: &str| Snapshot {
+            tabs: tabs.to_vec(),
+            active_tab_id: Some(active.into()),
+            find: Some(find("behind")),
+            ..snapshot_value()
+        };
+        let pages = HashMap::from([("a".to_owned(), Arc::new(WebKitTab { find: Some(find("here")), ..wk() }))]);
+        let shown = |active: &str| overlay_snapshot(&snapshot(active), &pages, &mut OverlayCache::default()).unwrap().find;
+        assert_eq!(shown("a"), Some(find("here")));
+        assert_eq!(shown("b"), Some(find("behind")));
     }
 
     #[test]

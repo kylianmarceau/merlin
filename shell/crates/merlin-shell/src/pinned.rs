@@ -1,6 +1,6 @@
-//! Pinned extensions: their own buttons, left of the Extensions button in
-//! the toolbar, or beside it in the sidebar's bottom row when the address
-//! is in the sidebar. A click opens the extension, a drag puts them in
+//! Pinned extensions: their own buttons, in the toolbar's address field
+//! before its page controls, or beside the Extensions button in the
+//! sidebar's bottom row when the address is in the sidebar. A click opens the extension, a drag puts them in
 //! order.
 
 use std::cell::RefCell;
@@ -21,7 +21,7 @@ use merlin_ui::menu::{MenuItem, context_menu, show_menu};
 use merlin_ui::pins::{Shown, in_order};
 use merlin_ui::popover::Frame;
 use merlin_ui::reorder::{Along, moved, use_reorder};
-use merlin_ui::style::{Space, TextVariant, Tokens, color, pt, text, theme};
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
 use merlin_ui::tooltip::TooltipSpec;
 
 use crate::model::WindowModel;
@@ -62,10 +62,10 @@ pub(crate) fn list_is_open(model: &WindowModel) -> bool {
 }
 
 /// The pinned extensions that fit in `room` points, `gap` apart, or `None`
-/// without any.
+/// without any. `Radius::Pill` is for the toolbar's field, which is round.
 pub(crate) fn pinned_extensions(
     model: &Entity<WindowModel>,
-    size: IconButtonSize,
+    (size, radius): (IconButtonSize, Radius),
     room: f32,
     gap: f32,
     window: &mut Window,
@@ -140,8 +140,9 @@ pub(crate) fn pinned_extensions(
             .art(art)
             .tip((!lifted).then(|| TooltipSpec::new(SharedString::from(title))))
             .size(size)
+            .radius(radius)
             .selected(selected)
-            .selected_fill(Role::FillShellControl)
+            .selected_fill(if radius == Radius::Pill { Role::FillSelected } else { Role::FillShellControl })
             .on_frame(move |frame, _, _| {
                 report.borrow_mut().insert(reported.clone(), frame);
             })
@@ -269,7 +270,7 @@ impl WindowModel {
     }
 
     /// Sends a request whose answer shows in the next snapshot.
-    fn tell(&mut self, request: Request, cx: &mut Context<Self>) {
+    pub(crate) fn tell(&mut self, request: Request, cx: &mut Context<Self>) {
         let answer = self.engine().clone().request(&request, cx);
         cx.spawn(async move |this, cx| {
             if let Err(error) = answer.await {

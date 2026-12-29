@@ -1625,20 +1625,24 @@ impl BrowserWindow {
         let navigation_only = side && !address_in_toolbar;
         self.complete_address(cx);
         let sheet = crate::suggestions::use_address_sheet(&self.model, self.editing && !fullscreen, navigation_only, window, cx);
+        // Where the address isn't, it still shows as long as its place does:
+        // in the toolbar until the sidebar has docked, and in a sidebar
+        // that is only out for a moment. It's typed into in the toolbar.
+        let trailing = if top || address_in_toolbar { 1.0 } else { 1.0 - docked };
+        let in_toolbar = crate::address_field::InToolbar {
+            ground: crate::chrome::FieldGround { bar: chrome.bar, page: page_colours },
+            compact: prefs.compact_toolbar,
+            anchors: trailing >= 1.0,
+        };
         let address = crate::address_field::AddressField {
             id: "address",
-            shell: navigation_only,
-            compact: prefs.compact_toolbar,
+            toolbar: (!navigation_only).then_some(in_toolbar),
             editing: self.editing,
             sheet,
             anchors: true,
             on_edit: on_edit.clone(),
         }
         .render(&self.model, &self.address, &field_theme, window, cx);
-        // Where the address isn't, it still shows as long as its place does:
-        // in the toolbar until the sidebar has docked, and in a sidebar
-        // that is only out for a moment. It's typed into in the toolbar.
-        let trailing = if top || address_in_toolbar { 1.0 } else { 1.0 - docked };
         // Folded, the sidebar keeps its icons where they are, with no room
         // for the address over them.
         let beside = if folds { tabs.docked > 0.0 } else { tabs.shown() };
@@ -1647,8 +1651,7 @@ impl BrowserWindow {
             let look = if navigation_only { theme.with_roles(&chrome.roles) } else { theme.clone() };
             crate::address_field::AddressField {
                 id: "peek-address",
-                shell: !navigation_only,
-                compact: navigation_only && prefs.compact_toolbar,
+                toolbar: navigation_only.then_some(in_toolbar),
                 editing: false,
                 sheet: None,
                 anchors: false,
@@ -1899,7 +1902,7 @@ impl BrowserWindow {
                     .h(pt(geometry::STRIP))
                     .opacity(shows as f32)
                     .on_hover(hover)
-                    .child(crate::strip::tab_strip(&self.model, &chrome, viewport_width, meets, window, cx))
+                    .child(crate::strip::tab_strip(&self.model, &chrome, (viewport_width, frame), meets, window, cx))
                     .children(hush());
                 // As far down as the toolbar's own line, which the selected tab joins.
                 let clip = div().absolute().top_0().left_0().right_0();
@@ -1958,7 +1961,8 @@ impl BrowserWindow {
             .child(crate::favourites::folder_popover(&self.model, window, cx))
             .child(crate::downloads::downloads_popover(&self.model, window, cx))
             .child(crate::colour_panel::colour_panel(&self.colours, &self.model, window, cx))
-            .child(crate::extensions::extensions_popover(&self.model, window, cx))
+            .child(crate::extensions::extensions_popover(&self.model, !in_toolbar.anchors, window, cx))
+            .child(crate::page_controls::page_controls(&self.model, in_toolbar.anchors.then_some(toolbar_height), window, cx))
             .child(self.extension_popup(window, cx))
             .children(crate::suggestions::suggestions(
                 &self.model,

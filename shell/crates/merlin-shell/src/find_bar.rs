@@ -22,6 +22,7 @@ use merlin_ui::style::{Radius, Space, TextVariant, ThemeScope, Tokens, Weight, p
 use merlin_ui::surface::{Elevation, Panel};
 
 use crate::model::WindowModel;
+use crate::webkit::FindAsk;
 
 /// The bar's field, and which search it was last filled for.
 pub struct FindBar {
@@ -87,7 +88,7 @@ impl FindBar {
             let (model, tab_id, typed) = (model.clone(), tab_id.clone(), typed.clone());
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                 model.update(cx, |model, cx| {
-                    model.run(Call::FindQuery { tab_id: tab_id.clone(), text: typed.clone(), forward }, cx);
+                    model.find_run(Call::FindQuery { tab_id: tab_id.clone(), text: typed.clone(), forward }, cx);
                 });
             }
         };
@@ -156,7 +157,7 @@ impl FindBar {
                     )
                     .child(RoundButton::new("find-close", "Close find", "xmark").on_click(move |_, _, cx| {
                         closer.update(cx, |model, cx| {
-                            model.run(Call::FindClose {}, cx);
+                            model.find_run(Call::FindClose {}, cx);
                         });
                     })),
             ));
@@ -203,8 +204,28 @@ impl FindBar {
             FieldEvent::Key(_) => return,
         };
         model.update(cx, |model, cx| {
-            model.run(call, cx);
+            model.find_run(call, cx);
             cx.notify();
         });
+    }
+}
+
+impl WindowModel {
+    /// Asks the engine that has the page.
+    fn find_run(&mut self, call: Call, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab().map(|tab| tab.id.clone()) else { return };
+        let asked = match &call {
+            Call::FindQuery { text, forward, .. } => FindAsk::Look { text, forward: *forward },
+            Call::FindClose {} => FindAsk::Close,
+            // Chromium only follows the focus for its own page.
+            _ if crate::webkit::tab(&tab_id, cx).is_some() => return,
+            _ => {
+                self.run(call, cx);
+                return;
+            }
+        };
+        if !crate::webkit::find(&tab_id, asked, cx) {
+            self.run(call, cx);
+        }
     }
 }

@@ -348,6 +348,7 @@ pub struct IconButton {
     becoming: Option<Becoming>,
     variant: ButtonVariant,
     size: IconButtonSize,
+    radius: Radius,
     glass: bool,
     selected: bool,
     selected_fill: Role,
@@ -374,6 +375,7 @@ impl IconButton {
             becoming: None,
             variant: ButtonVariant::Ghost,
             size: IconButtonSize::default(),
+            radius: Radius::Control,
             glass: false,
             selected: false,
             selected_fill: Role::FillSelected,
@@ -409,6 +411,11 @@ impl IconButton {
     }
     pub fn size(mut self, size: IconButtonSize) -> Self {
         self.size = size;
+        self
+    }
+    /// Its corners, for one inside something round.
+    pub fn radius(mut self, radius: Radius) -> Self {
+        self.radius = radius;
         self
     }
     /// Draws the glyph `points` to the side of its place, as an arrow
@@ -501,14 +508,14 @@ impl RenderOnce for IconButton {
             .aria_selected(self.selected)
             .flex_none()
             .size(side)
-            .radius(Radius::Control)
+            .radius(self.radius)
             .flex()
             .items_center()
             .justify_center()
             .map(|b| {
                 if glass {
                     let state = row_state(over, pressed, self.selected);
-                    b.relative().child(control_plate(Radius::Control.value(), state, None, &theme))
+                    b.relative().child(control_plate(self.radius.value(), state, None, &theme))
                 } else if pressed || selected.is_some() {
                     b.fill(fill(look, selected, pressed), &theme)
                 } else {

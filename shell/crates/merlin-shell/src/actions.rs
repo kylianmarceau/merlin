@@ -56,6 +56,9 @@ impl WindowModel {
     }
 
     pub fn mute_tab(&mut self, tab_id: String, muted: bool, cx: &mut Context<Self>) -> bool {
+        if crate::webkit::run_tool(&tab_id, if muted { "mute" } else { "unmute" }, cx) {
+            return true;
+        }
         self.run(Call::TabsMute { tab_id, muted }, cx)
     }
 

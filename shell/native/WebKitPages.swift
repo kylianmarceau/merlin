@@ -595,6 +595,10 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   }
   private var crashed = false
   private var closed = false
+  /// What the page controls say and do (WebKitPageTools.swift).
+  var muted = false
+  var hasMedia = false
+  var sought: String?
   private var favicon: String?
   private var faviconPage: String?
   private var iconReadAt: TimeInterval = 0
@@ -644,6 +648,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       webView.observe(\.canGoForward) { view, _ in changed(view) },
       webView.observe(\.themeColor) { view, _ in changed(view) },
       webView.observe(\.underPageBackgroundColor) { view, _ in changed(view) },
+      webView.observe(\.hasOnlySecureContent) { view, _ in changed(view) },
     ]
   }
 
@@ -663,7 +668,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       if crashed, let url = webView.url { return load(url) }
       webView.reloadFromOrigin()
     case "stop": webView.stopLoading()
-    default: break
+    default: _ = runTool(command)
     }
   }
 
@@ -727,7 +732,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
   func popupClosed(_ popup: WebKitPopup) { popups.removeAll { $0 === popup } }
 
-  private func emit(_ name: String, _ body: [String: Any]) {
+  func emit(_ name: String, _ body: [String: Any]) {
     guard !closed else { return }
     var body = body
     body["tabId"] = tabId
@@ -735,7 +740,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   }
 
   /// KVO fires several times per navigation; the shell hears once per turn.
-  private func changed() {
+  func changed() {
     guard !queued, !closed else { return }
     queued = true
     DispatchQueue.main.async { [weak self] in
@@ -753,6 +758,10 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       "canGoBack": webView.canGoBack,
       "canGoForward": webView.canGoForward,
       "crashed": crashed,
+      "zoom": Double(webView.pageZoom * 100),
+      "secure": webView.hasOnlySecureContent,
+      "muted": muted,
+      "media": hasMedia,
     ]
     if let color = webView.themeColor.flatMap({ hex($0) }) { state["color"] = color }
     if let surface = hex(webView.underPageBackgroundColor) { state["surface"] = surface }
@@ -868,6 +877,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    lookForMedia()
     loadIcon()
     changed()
   }

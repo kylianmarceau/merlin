@@ -56,6 +56,36 @@ pub fn download_mark(ink: gpui::Hsla, active: bool, dip: f32) -> impl IntoElemen
     .flex_none()
 }
 
+/// An arrow onto a line, on an 18-unit grid: Downloads at the end of the tabs
+/// along the top, where a ring shows only while files arrive.
+pub fn download_arrow(ink: gpui::Hsla, dip: f32) -> impl IntoElement {
+    let side = geometry::ICON_MEDIUM;
+    canvas(
+        |_, _, _| (),
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            let unit = side / 18.0;
+            let at = |x, y| bounds.origin + point(pt(unit * x), pt(unit * y));
+            let mut path = PathBuilder::stroke(pt(unit * 1.7));
+            if let gpui::PathStyle::Stroke(style) = &mut path.style {
+                style.line_cap = gpui::LineCap::Round;
+                style.line_join = gpui::LineJoin::Round;
+            }
+            path.move_to(at(9.0, 2.7 + dip));
+            path.line_to(at(9.0, 11.3 + dip));
+            path.move_to(at(5.5, 8.0 + dip));
+            path.line_to(at(9.0, 11.5 + dip));
+            path.line_to(at(12.5, 8.0 + dip));
+            path.move_to(at(3.2, 14.8));
+            path.line_to(at(14.8, 14.8));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, ink);
+            }
+        },
+    )
+    .size(pt(side))
+    .flex_none()
+}
+
 /// Lift the point slightly, dip it towards the circle's edge and return to rest.
 pub fn hover_dip(over: bool, window: &mut Window, cx: &mut App) -> f32 {
     let Some(elapsed) = use_since("download-hover", over, true, window, cx).filter(|_| over) else { return 0.0 };

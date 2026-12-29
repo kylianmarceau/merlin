@@ -27,6 +27,7 @@ pub mod naming;
 pub mod note;
 pub mod omnibox;
 pub mod onboarding;
+pub mod page_controls;
 pub mod peek_motion;
 pub mod pinned;
 pub mod prefs;

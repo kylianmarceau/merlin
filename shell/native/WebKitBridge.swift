@@ -58,10 +58,17 @@ public func merlinWebKitClear(_ json: UnsafePointer<CChar>?, _ context: UnsafeMu
   }
 }
 
-/// back, forward, reload, reloadFromOrigin or stop.
+/// back, forward, reload, reloadFromOrigin or stop, or one of the page
+/// controls (WebKitPageTools.swift).
 @_cdecl("merlin_webkit_command")
 public func merlinWebKitCommand(_ tab: UnsafePointer<CChar>?, _ command: UnsafePointer<CChar>?) {
   WebKitPages.shared.page(string(tab))?.run(string(command))
+}
+
+/// Looks for `text` in the page; a "find" event says how many there are.
+@_cdecl("merlin_webkit_find")
+public func merlinWebKitFind(_ tab: UnsafePointer<CChar>?, _ text: UnsafePointer<CChar>?, _ forward: Bool) {
+  WebKitPages.shared.page(string(tab))?.find(string(text), forward: forward)
 }
 
 /// Keys go to the page again, after the address field or a panel.

@@ -61,6 +61,7 @@ pub mod style;
 pub mod surface;
 pub mod tab_switcher;
 pub mod tabs_motion;
+pub mod tiles;
 pub mod tooltip;
 pub mod tulip;
 pub mod worn;

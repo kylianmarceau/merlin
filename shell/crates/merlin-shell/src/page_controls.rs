@@ -1,0 +1,871 @@
+//! The page controls: the button at the end of the toolbar's address field,
+//! and its panel. What the page can do comes first (share, find, zoom, and
+//! float or mute while it plays), then the extensions, then how its site is
+//! set up. At its foot is whether the connection is private, and the rest.
+//!
+//! While the toolbar holds the address it stands in for the Extensions
+//! popover ([`crate::extensions`]) under the same name in the store, and
+//! questions from sites open from its button.
+
+use gpui::{AnyElement, App, Entity, SharedString, Window, div, prelude::*};
+use merlin_protocol::types::{Adblock, HiddenBlock};
+use merlin_protocol::vocabulary::{ClearDataType, PreferenceKey, Security};
+use merlin_protocol::{Answer, Call, ExtensionInfo, Request, Tab, TabEngine};
+use merlin_state::engines::PageEngine;
+use merlin_state::link_rules::{LinkPlace, MAX_RULES};
+use merlin_state::page_controls::{
+    Blocking, hidden_on, hidden_words, links_open_in, place_of_links, plain_host, site_settings_url, web_host,
+};
+use merlin_state::security::{on_this_mac, security_badge};
+use merlin_state::settings::Section;
+use merlin_state::store::{AnchorName, Panel, PopoverName};
+use merlin_state::surfaces::PopoverLayer;
+use merlin_theme::chrome::panel_theme;
+use merlin_theme::motion::presence;
+use merlin_theme::tokens::{geometry, opacity, page_controls as token, space};
+use merlin_theme::{Role, Theme};
+use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
+use merlin_ui::feedback::{NoticeTone, notice};
+use merlin_ui::fold::fold;
+use merlin_ui::leaving::use_held;
+use merlin_ui::menu::{MenuItem, context_menu, show_menu};
+use merlin_ui::motion::use_hover_fade;
+use merlin_ui::popover::{Frame, POPOVER_GAP, Placement, Popover, PopoverLook};
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, spoken, text, theme};
+use merlin_ui::tiles::{CornerButton, Fact, Tile, tile_plate};
+use merlin_ui::tooltip::TooltipSpec;
+
+use crate::extensions::{Listing, act, load};
+use crate::model::WindowModel;
+use crate::webkit::FindAsk;
+
+/// Where extensions come from.
+const STORE: &str = "https://chromewebstore.google.com/";
+/// Chromium's smallest and largest page.
+const ZOOM: (f64, f64) = (25.0, 500.0);
+
+/// What has opened at the panel's foot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Foot {
+    #[default]
+    Closed,
+    /// What the connection means.
+    Connection,
+    /// The rest of what it can do.
+    More,
+    /// Whether to forget the site.
+    Forget,
+}
+
+/// The panel's own state, and what it asked Chromium for.
+#[derive(Debug, Default)]
+struct Controls {
+    /// It was open last frame: opening it asks again.
+    open: bool,
+    foot: Foot,
+    blocking: Option<Adblock>,
+}
+
+/// The button, drawn as its neighbours in the field are. What opens from it
+/// opens there when `anchors`.
+pub fn button(model: &Entity<WindowModel>, (size, radius): (IconButtonSize, Radius), anchors: bool, cx: &App) -> AnyElement {
+    let (selected, there, connection) = {
+        let model = model.read(cx);
+        let tab = model.active_tab();
+        let web = tab.filter(|tab| tab.start != Some(true)).and_then(|tab| tab.security);
+        (crate::pinned::list_is_open(model), tab.is_some(), web.map(|security| security_badge(Some(security)).label))
+    };
+    let mut tip = TooltipSpec::new("Page controls");
+    if let Some(connection) = connection {
+        tip = tip.detail(connection);
+    }
+    let toggle = model.clone();
+    let button = IconButton::new("page-controls-button", "Page controls", "slider.horizontal.3")
+        .size(size)
+        .radius(radius)
+        .selected(selected)
+        .disabled(!there)
+        .tip((!selected).then_some(tip))
+        .on_click(move |_, _, cx| toggle.update(cx, |model, cx| model.toggle_popover(PopoverName::Extensions, cx)));
+    if !anchors {
+        return button.into_any_element();
+    }
+    let extensions = crate::footer::anchor(model, AnchorName::Extensions);
+    let site = crate::footer::anchor(model, AnchorName::Site);
+    button
+        .on_frame(move |frame, window, cx| {
+            extensions(frame, window, cx);
+            site(frame, window, cx);
+        })
+        .into_any_element()
+}
+
+fn anchor(model: &WindowModel, name: AnchorName) -> Option<Frame> {
+    let place = model.state().anchors.get(&name)?;
+    Some(Frame::new(place.x as f32, place.y as f32, place.width as f32, place.height as f32))
+}
+
+/// Under the toolbar, `toolbar` tall, and clear of it, in line with the
+/// field's end. The button is a little in from both.
+fn under_the_toolbar(model: &WindowModel, toolbar: f32) -> Option<Frame> {
+    let button = anchor(model, AnchorName::Extensions)?;
+    let Some(field) = anchor(model, AnchorName::Address) else { return Some(button) };
+    let under = field.y + (field.height + toolbar) / 2.0 + space::HAIR;
+    Some(Frame {
+        width: (field.x + field.width - button.x).max(button.width),
+        height: (under - POPOVER_GAP - button.y).max(button.height),
+        ..button
+    })
+}
+
+/// Asks how ad blocking is set, and what was hidden.
+fn ask_blocking(controls: &Entity<Controls>, model: &Entity<WindowModel>, request: Request, cx: &mut App) {
+    let answer = model.read(cx).engine().clone().request(&request, cx);
+    let (controls, model) = (controls.clone(), model.clone());
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(Answer::Preferences(prefs)) => controls.update(cx, |controls, cx| {
+                controls.blocking = Some(prefs.adblock);
+                cx.notify();
+            }),
+            Ok(_) => {}
+            Err(error) => model.update(cx, |model, cx| model.fail(error.0, cx)),
+        });
+    })
+    .detach();
+}
+
+/// Everything the panel's parts draw from.
+struct Panelled<'a> {
+    model: &'a Entity<WindowModel>,
+    controls: &'a Entity<Controls>,
+    listing: &'a Entity<Listing>,
+    tab: Option<Tab>,
+    /// The host of a web page.
+    host: Option<String>,
+    webkit: bool,
+    /// A page in WebKit has something that plays.
+    webkit_plays: bool,
+    theme: &'a Theme,
+}
+
+/// The panel. `toolbar` is how tall the toolbar is, when that holds the
+/// address and so the panel's button.
+pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = panel_theme(&theme(cx));
+    let open = toolbar.is_some() && model.read(cx).shown_popover() == Some(PopoverLayer::Shell(PopoverName::Extensions));
+    let controls = window.use_keyed_state("page-controls-state", cx, |_, _| Controls::default());
+    let listing = window.use_keyed_state("page-controls-extensions", cx, |_, _| Listing::default());
+    let tab = model.read(cx).active_tab().map(|tab| (**tab).clone());
+    let opened = open && !controls.read(cx).open;
+    controls.update(cx, |controls, _| {
+        controls.open = open;
+        if opened {
+            controls.foot = Foot::Closed;
+        }
+    });
+    if opened {
+        load(&listing, model, cx);
+        ask_blocking(&controls, model, Request::SettingsGet {}, cx);
+        if let Some(tab) = &tab {
+            crate::webkit::run_tool(&tab.id, "look", cx);
+        }
+    }
+    let (anchor, bounds) = {
+        let model = model.read(cx);
+        let size = model.state().window_size;
+        (toolbar.and_then(|height| under_the_toolbar(model, height)), (size.0 as f32, size.1 as f32))
+    };
+    let held = use_held(
+        "page-controls-held",
+        (open && anchor.is_some()).then_some(anchor),
+        presence::POPOVER.exit,
+        theme.reduce_motion,
+        window,
+        cx,
+    );
+    let Some(held) = held else {
+        return Popover::new("page-controls", "Page controls", false, None, bounds, |_, _, _| {}).into_any_element();
+    };
+    let start = tab.as_ref().is_none_or(|tab| tab.start == Some(true));
+    let panel = Panelled {
+        model,
+        controls: &controls,
+        listing: &listing,
+        host: tab.as_ref().filter(|_| !start).and_then(|tab| web_host(&tab.url)),
+        webkit: tab.as_ref().is_some_and(|tab| tab.engine == Some(TabEngine::Webkit)),
+        webkit_plays: tab.as_ref().and_then(|tab| crate::webkit::tab(&tab.id, cx)).is_some_and(|page| page.media),
+        tab: tab.filter(|_| !start),
+        theme: &theme,
+    };
+    let first = panel.tab.is_none();
+    let content = div()
+        .flex()
+        .flex_col()
+        .px(pt(token::INSET))
+        .py(pt(token::INSET - geometry::PANEL_ROW_INSET))
+        .children(panel.page(window, cx))
+        .child(panel.extensions(first, window, cx))
+        .children(panel.site(cx))
+        .children(panel.foot(window, cx));
+    let close = model.clone();
+    Popover::new("page-controls", "Page controls", open, held.value, bounds, move |_, _, cx| {
+        close.update(cx, |model, cx| model.close_popover(cx));
+    })
+    .toggled_by_anchor()
+    .look(PopoverLook::Plain)
+    .placement(Placement::BelowEnd)
+    .corner_radius(token::RADIUS)
+    .width(token::WIDTH)
+    .leaving(held.leaving)
+    .child(content)
+    .into_any_element()
+}
+
+/// Tiles side by side, wrapping.
+fn row() -> gpui::Div {
+    div().flex().flex_row().flex_wrap().gap(pt(token::GAP))
+}
+
+/// `tile` in its place in a [`row`], `width` wide.
+fn place(width: f32, tile: impl IntoElement) -> gpui::Div {
+    div().flex_none().w(pt(width)).child(tile)
+}
+
+/// Two to a row; the last has the row to itself if it is alone in it.
+fn pairs(tiles: Vec<AnyElement>) -> gpui::Div {
+    let last = tiles.len().checked_sub(1).filter(|last| last % 2 == 0);
+    row().children(
+        tiles
+            .into_iter()
+            .enumerate()
+            .map(|(index, tile)| place(if Some(index) == last { token::ROOM } else { token::HALF }, tile)),
+    )
+}
+
+fn heading(words: &'static str, first: bool, theme: &Theme) -> gpui::Div {
+    text(words, TextVariant::Label, Some(Role::TextPrimary), theme)
+        .weight(Weight::Semibold)
+        .px(pt(space::HAIR + geometry::HAIRLINE))
+        .mt(pt(if first { space::HAIR } else { token::SECTION }))
+        .mb(pt(token::GAP))
+}
+
+impl Panelled<'_> {
+    /// A press that tells the model something.
+    fn press(
+        &self,
+        work: impl Fn(&mut WindowModel, &mut gpui::Context<WindowModel>) + 'static,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        let model = self.model.clone();
+        move |_, _, cx| model.update(cx, &work)
+    }
+
+    /// The same, and the panel closes first.
+    fn leave(
+        &self,
+        work: impl Fn(&mut WindowModel, &mut gpui::Context<WindowModel>) + 'static,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        self.press(move |model, cx| {
+            model.close_popover(cx);
+            work(model, cx);
+        })
+    }
+
+    /// What the page itself can do.
+    fn page(&self, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+        let tab = self.tab.as_ref()?;
+        let url = tab.url.clone();
+        let share = Tile::new("page-share", "Share", "square.and.arrow.up")
+            .disabled(self.host.is_none())
+            .on_click(self.leave(move |model, _| model.share_page(url.clone())));
+        let find = Tile::new("page-find", "Find in page", "text.magnifyingglass")
+            .tip(Some(TooltipSpec::new("Find in page").keys(["⌘", "F"])))
+            .on_click(self.leave(|model, cx| model.find_in_page(cx)));
+        let percent = tab.zoom.as_ref().map_or(100.0, |zoom| zoom.percent.round());
+        let step = |id: &'static str, label: &'static str, symbol: &'static str, keys: &'static str, tool: &'static str| {
+            IconButton::new(id, label, symbol).keys(["⌘", keys]).on_click(self.press(move |model, cx| model.zoom_page(tool, cx)))
+        };
+        let zoom = tile_plate(self.theme)
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .px(pt(space::HAIR + geometry::HAIRLINE))
+            .child(step("page-zoom-out", "Zoom out", "minus", "−", "zoom-out").disabled(percent <= ZOOM.0))
+            .child(
+                Button::new("page-zoom-reset", format!("{percent}%"))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Small)
+                    .on_click(self.press(|model, cx| model.zoom_page("zoom-reset", cx))),
+            )
+            .child(step("page-zoom-in", "Zoom in", "plus", "+", "zoom-in").disabled(percent >= ZOOM.1));
+        let first = row().child(place(token::QUARTER, share)).child(place(token::QUARTER, find)).child(place(token::HALF, zoom));
+
+        let mut tools: Vec<AnyElement> = Vec::new();
+        let muted = tab.muted == Some(true);
+        let plays = tab.audible || tab.media.is_some() || self.webkit_plays;
+        if self.webkit_plays {
+            let float =
+                Tile::new("page-float", "Float video", "pip").named().on_click(self.leave(|model, cx| model.float_video(cx)));
+            tools.push(float.into_any_element());
+        }
+        if plays || muted {
+            let id = tab.id.clone();
+            let mute = Tile::new(
+                "page-mute",
+                if muted { "Unmute" } else { "Mute" },
+                if muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" },
+            )
+            .named()
+            .on(muted)
+            .on_click(self.press(move |model, cx| {
+                model.mute_tab(id.clone(), !muted, cx);
+            }));
+            tools.push(mute.into_any_element());
+        }
+        let tools = (!tools.is_empty()).then(|| pairs(tools));
+        Some(div().flex().flex_col().gap(pt(token::GAP)).child(first).children(tools).into_any_element())
+    }
+
+    /// The extensions, to run one or keep it in the address field.
+    fn extensions(&self, first: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+        let (data, error, busy) = {
+            let listing = self.listing.read(cx);
+            (listing.data.clone(), listing.error.clone().or_else(|| listing.action_error.clone()), listing.busy)
+        };
+        let tiles: Vec<AnyElement> = data.iter().flatten().map(|extension| self.extension(extension, busy, window, cx)).collect();
+        let more = Tile::new("extensions-get", "Get extensions", "plus").on_click(self.leave(|model, cx| {
+            model.new_tab(Some(STORE.to_owned()), cx);
+        }));
+        div()
+            .child(heading("Extensions", first, self.theme))
+            .children(error.map(|error| {
+                div().mb(pt(token::GAP)).child(notice("page-extensions-error", NoticeTone::Error, error, window, cx))
+            }))
+            .child(row().children(tiles).child(place(token::QUARTER, more)))
+            .into_any_element()
+    }
+
+    fn extension(&self, extension: &ExtensionInfo, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+        let id = |part: &str| gpui::ElementId::Name(format!("page-extension-{part}{}", extension.id).into());
+        let runs = extension.enabled && extension.has_action.unwrap_or(false);
+        let said = if !extension.enabled {
+            Some("Off".to_owned())
+        } else if runs {
+            extension.action_title.clone().filter(|title| !title.is_empty() && *title != extension.name)
+        } else {
+            Some("Runs on its own".to_owned())
+        };
+        let mut tip = TooltipSpec::new(SharedString::from(extension.name.clone()));
+        if let Some(said) = said {
+            tip = tip.detail(said);
+        }
+        let over = window.use_keyed_state(id("over-"), cx, |_, _| false);
+        let shows = use_hover_fade(id("pin-shows-"), *over.read(cx), self.theme.reduce_motion, window, cx) as f32;
+        let pin = (runs && shows > 0.0).then(|| self.pin(extension, shows));
+        let icon = crate::pinned::extension_icon(self.model, &extension.id, &extension.icon, cx);
+        let tile = Tile::new(id(""), extension.name.clone(), "puzzlepiece")
+            .art(div().when(!extension.enabled, |icon| icon.opacity(opacity::DISABLED)).child(icon))
+            .tip(Some(tip))
+            .on_click({
+                let (panel, extension) = (self.handles(), extension.clone());
+                move |_, _, cx| {
+                    if !runs {
+                        return extension_menu(&panel, &extension, cx);
+                    }
+                    let id = extension.id.clone();
+                    if !busy {
+                        panel.0.update(cx, |model, cx| model.run_extension(id, cx));
+                    }
+                }
+            });
+        let (panel, of) = (self.handles(), extension.clone());
+        let cell = div()
+            .id(id("cell-"))
+            .relative()
+            .flex_none()
+            .w(pt(token::QUARTER))
+            .on_hover(move |on, _, cx| {
+                over.update(cx, |over, cx| {
+                    *over = *on;
+                    cx.notify();
+                })
+            })
+            .child(tile)
+            .children(pin);
+        context_menu(cell, move |_, cx| extension_menu(&panel, &of, cx)).into_any_element()
+    }
+
+    /// Over an extension's corner while the pointer is on it: kept in the
+    /// address field, or not.
+    fn pin(&self, extension: &ExtensionInfo, shows: f32) -> AnyElement {
+        let (panel, id, kept) = (self.handles(), extension.id.clone(), extension.pinned);
+        CornerButton::new(
+            gpui::ElementId::Name(format!("page-extension-pin-{id}").into()),
+            format!("{} {}", if kept { "Unpin" } else { "Pin" }, extension.name),
+            if kept { "pin.fill" } else { "pin" },
+        )
+        .on(kept)
+        .shown(shows)
+        .on_click(move |_, _, cx| change(&panel, Request::ExtensionsPin { id: id.clone(), pinned: !kept }, cx))
+        .into_any_element()
+    }
+
+    fn handles(&self) -> Handles {
+        (self.model.clone(), self.listing.clone())
+    }
+
+    /// How the page's site is set up.
+    fn site(&self, cx: &mut App) -> Option<AnyElement> {
+        let (tab, host) = (self.tab.as_ref()?, self.host.as_ref()?);
+        let mut facts = vec![self.blocking(tab, host, cx)];
+        let (url, to) = (tab.url.clone(), if self.webkit { PageEngine::Chromium } else { PageEngine::Webkit });
+        facts.push(
+            Fact::new("page-engine", "safari", "Engine", if self.webkit { "WebKit" } else { "Chromium" })
+                .on(self.webkit)
+                .tip(if self.webkit {
+                    "Open this site in Chromium"
+                } else {
+                    "Open this site in WebKit, which plays protected video"
+                })
+                .on_click(self.press(move |model, cx| {
+                    crate::webkit::move_site(model, &url, to, cx);
+                }))
+                .into_any_element(),
+        );
+        // Chromium's own, which don't reach WebKit's pages.
+        if !self.webkit {
+            let settings = site_settings_url(&tab.url);
+            facts.push(
+                Fact::new("page-permissions", "hand.raised", "Permissions", "See them all")
+                    .tip("Camera, microphone, location and the rest")
+                    .on_click(self.leave(move |model, cx| {
+                        model.new_tab(settings.clone(), cx);
+                    }))
+                    .into_any_element(),
+            );
+            facts.push(self.hidden(tab, host, cx));
+        }
+        facts.extend(self.links(host, cx));
+        let (id, awake) = (tab.id.clone(), tab.keep_awake == Some(true));
+        facts.push(
+            Fact::new("page-awake", "cup.and.saucer", "Keep awake", if awake { "On" } else { "Off" })
+                .on(awake)
+                .tip("Never put this tab to sleep")
+                .on_click(self.press(move |model, cx| {
+                    model.run(Call::TabsKeepAwake { tab_id: id.clone(), awake: !awake }, cx);
+                }))
+                .into_any_element(),
+        );
+        Some(div().child(heading("This site", false, self.theme)).child(pairs(facts)).into_any_element())
+    }
+
+    fn blocking(&self, tab: &Tab, host: &str, cx: &App) -> AnyElement {
+        let known = self.controls.read(cx).blocking.as_ref().map(|adblock| Blocking::on(adblock, host));
+        let words = if self.webkit { "Not in WebKit" } else { known.map_or("…", Blocking::words) };
+        let fact = Fact::new("page-blocking", "shield.lefthalf.filled", "Ad blocking", words);
+        let (Some(known), false) = (known.filter(|known| *known != Blocking::Missing), self.webkit) else {
+            return fact.disabled(true).into_any_element();
+        };
+        let (controls, model, id, host) = (self.controls.clone(), self.model.clone(), tab.id.clone(), host.to_owned());
+        fact.on(known == Blocking::On)
+            .on_click(move |_, _, cx| {
+                let request = match known {
+                    // Off for every site: that is Settings' to change.
+                    Blocking::Off | Blocking::Missing => {
+                        return model.update(cx, |model, cx| {
+                            model.settings_at = Some((Section::Blocking, "Ad and tracker blocking"));
+                            model.open_panel(Panel::Settings, cx);
+                        });
+                    }
+                    Blocking::On => {
+                        if !model.update(cx, |model, cx| model.command("adblock site toggle", cx)) {
+                            return;
+                        }
+                        Request::SettingsGet {}
+                    }
+                    Blocking::OffHere => {
+                        Request::SettingsSet { key: PreferenceKey::AdblockException, value: serde_json::json!(host) }
+                    }
+                };
+                ask_blocking(&controls, &model, request, cx);
+                // The page is drawn again with it, as it would have loaded.
+                model.update(cx, |model, cx| model.reload_tab(id.clone(), cx));
+            })
+            .into_any_element()
+    }
+
+    fn hidden(&self, tab: &Tab, host: &str, cx: &App) -> AnyElement {
+        let count = tab.hidden.unwrap_or(0);
+        let blocks: Vec<HiddenBlock> = self
+            .controls
+            .read(cx)
+            .blocking
+            .as_ref()
+            .map(|adblock| hidden_on(&adblock.hidden, host).into_iter().cloned().collect())
+            .unwrap_or_default();
+        let fact = Fact::new("page-hide", "eye.slash", "Hide parts", hidden_words(count))
+            .on(count > 0)
+            .tip("Point at something on the page and hide it for good");
+        if blocks.is_empty() {
+            let hide = self.leave(|model, cx| {
+                model.command("hide", cx);
+            });
+            return fact.on_click(hide).into_any_element();
+        }
+        let (model, controls) = (self.model.clone(), self.controls.clone());
+        fact.on_click(move |_, _, cx| hidden_menu(&model, &controls, blocks.clone(), cx)).into_any_element()
+    }
+
+    /// The Space the site's links open in. A private window has none.
+    fn links(&self, host: &str, cx: &App) -> Option<AnyElement> {
+        self.model.read(cx).state().active_space.as_ref()?;
+        let prefs = crate::prefs::get(cx);
+        let set = place_of_links(&prefs.link_rules, host).map(|place| place.now(&prefs.spaces)).filter(|p| *p != LinkPlace::Tab);
+        let words = set.as_ref().map_or("Any Space".to_owned(), |place| place.name(&prefs.spaces));
+        let tip = if prefs.link_rules_inside {
+            "Where links to this site open"
+        } else {
+            "Where links to this site from other apps open"
+        };
+        let (model, host) = (self.model.clone(), host.to_owned());
+        let fact = Fact::new("page-links", "square.on.square", "Opens in", words)
+            .on(set.is_some())
+            .tip(tip)
+            .on_click(move |_, _, cx| links_menu(&model, &host, cx));
+        Some(fact.into_any_element())
+    }
+
+    /// Whether the connection is private, and everything else.
+    fn foot(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let tab = self.tab.as_ref()?;
+        let open = self.controls.read(cx).foot;
+        let turn = |to: Foot| {
+            let controls = self.controls.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                controls.update(cx, |controls, cx| {
+                    controls.foot = if open == to || (open == Foot::Forget && to == Foot::More) { Foot::Closed } else { to };
+                    cx.notify();
+                })
+            }
+        };
+        let (name, symbol, tone, means) = connection_said(tab);
+        let connection = Tile::new("page-connection", name, symbol)
+            .named()
+            .foot(false)
+            .when(tone != Role::TextPrimary, |tile| tile.tone(tone))
+            .on_click(turn(Foot::Connection));
+        let more = Tile::new("page-more", "More", "ellipsis").foot(true).on_click(turn(Foot::More));
+        let reduce = self.theme.reduce_motion;
+        let explained = fold("page-connection-words", open == Foot::Connection, reduce, window, cx, |_, _| {
+            let mut words = means.to_owned();
+            if self.webkit {
+                words.push_str(" WebKit keeps its own sign-ins.");
+            }
+            div()
+                .pt(pt(token::INSET))
+                .px(pt(space::HAIR + geometry::HAIRLINE))
+                .child(spoken(
+                    text(words.clone(), TextVariant::Label, Some(Role::TextSecondary), self.theme),
+                    "page-connection-means",
+                    words,
+                ))
+                .into_any_element()
+        });
+        let rest = fold("page-more-list", open == Foot::More, reduce, window, cx, |_, _| self.rest(tab));
+        let forget = self
+            .host
+            .as_deref()
+            .and_then(|host| fold("page-forget", open == Foot::Forget, reduce, window, cx, |_, _| self.forget(host)));
+        let rule = div().h(pt(geometry::HAIRLINE)).bg(color(self.theme.colors.get(Role::BorderDefault)));
+        Some(
+            div()
+                .mt(pt(token::SECTION))
+                .child(rule)
+                .child(
+                    div().mt(pt(token::INSET)).flex().flex_row().items_center().justify_between().child(connection).child(more),
+                )
+                .children(explained)
+                .children(rest)
+                .children(forget)
+                .into_any_element(),
+        )
+    }
+
+    fn rest(&self, tab: &Tab) -> AnyElement {
+        let tile = |id: &'static str, label: &'static str| Tile::new(id, label, "").words();
+        let mut tiles = vec![
+            tile("page-print", "Print…").on_click(self.leave(|model, cx| model.print_page(cx))),
+            tile("page-save", "Save page…").on_click(self.leave(|model, cx| model.save_page(cx))),
+            tile("page-passwords", "Passwords").on_click(self.leave(|model, cx| {
+                model.command("browser passwords", cx);
+            })),
+        ];
+        if self.host.is_some() {
+            if !self.webkit {
+                let settings = site_settings_url(&tab.url);
+                tiles.push(tile("page-settings", "Site settings").on_click(self.leave(move |model, cx| {
+                    model.new_tab(settings.clone(), cx);
+                })));
+            }
+            let controls = self.controls.clone();
+            tiles.push(tile("page-forget-site", "Forget this site").on_click(move |_, _, cx| {
+                controls.update(cx, |controls, cx| {
+                    controls.foot = Foot::Forget;
+                    cx.notify();
+                })
+            }));
+        }
+        tiles.push(tile("extensions-manage", "Extensions").on_click(self.leave(|model, cx| {
+            model.tell(Request::ExtensionsManage { id: None }, cx);
+        })));
+        div().pt(pt(token::INSET)).child(pairs(tiles.into_iter().map(IntoElement::into_any_element).collect())).into_any_element()
+    }
+
+    /// Asks first: it signs the person out.
+    fn forget(&self, host: &str) -> AnyElement {
+        let controls = self.controls.clone();
+        let (clear, asked) = (host.to_owned(), format!("Forget {}?", plain_host(host)));
+        let means = "Its cookies, site data and cached files are removed from Chromium and WebKit, and you are signed out of it. \
+                     Your history, bookmarks and downloads stay.";
+        let cancel = Button::new("page-forget-cancel", "Cancel").on_click(move |_, _, cx| {
+            controls.update(cx, |controls, cx| {
+                controls.foot = Foot::More;
+                cx.notify();
+            })
+        });
+        let forget = Button::new("page-forget-yes", "Forget")
+            .variant(ButtonVariant::Danger)
+            .on_click(self.leave(move |model, cx| model.forget_site(clear.clone(), cx)));
+        div()
+            .pt(pt(token::INSET))
+            .px(pt(space::HAIR + geometry::HAIRLINE))
+            .flex()
+            .flex_col()
+            .gap_t(Space::Xs)
+            .child(spoken(
+                text(asked.clone(), TextVariant::Body, Some(Role::TextPrimary), self.theme).weight(Weight::Semibold),
+                "page-forget-asks",
+                asked,
+            ))
+            .child(spoken(text(means, TextVariant::Label, Some(Role::TextSecondary), self.theme), "page-forget-means", means))
+            .child(div().pt(pt(space::XS)).flex().flex_row().justify_end().gap_t(Space::Sm).child(cancel).child(forget))
+            .into_any_element()
+    }
+}
+
+/// The window, and the list its extensions are in.
+type Handles = (Entity<WindowModel>, Entity<Listing>);
+
+/// Changes an extension, then asks for the list again.
+fn change(panel: &Handles, request: Request, cx: &mut App) {
+    let (model, listing) = panel.clone();
+    act(&panel.1, &panel.0, request, move |cx| load(&listing, &model, cx), cx);
+}
+
+fn extension_menu(panel: &Handles, extension: &ExtensionInfo, cx: &mut App) {
+    let runs = extension.enabled && extension.has_action.unwrap_or(false);
+    let mut items = Vec::new();
+    if runs {
+        let (words, symbol) = if extension.pinned { ("Unpin", "pin.slash") } else { ("Pin to the Address Bar", "pin") };
+        items.push(MenuItem::action("pin", words).symbol(symbol));
+    }
+    items.push(MenuItem::action("switch", if extension.enabled { "Turn Off" } else { "Turn On" }).enabled(extension.can_toggle));
+    items.push(MenuItem::Separator);
+    items.push(MenuItem::action("manage", "Manage Extension"));
+    let (panel, extension) = (panel.clone(), extension.clone());
+    show_menu(
+        items,
+        move |chosen, cx| {
+            let id = extension.id.clone();
+            match chosen.as_deref() {
+                Some("pin") => change(&panel, Request::ExtensionsPin { id, pinned: !extension.pinned }, cx),
+                Some("switch") => change(&panel, Request::ExtensionsSetEnabled { id, enabled: !extension.enabled }, cx),
+                Some("manage") => panel.0.update(cx, |model, cx| {
+                    model.close_popover(cx);
+                    model.tell(Request::ExtensionsManage { id: Some(id) }, cx);
+                }),
+                _ => {}
+            }
+        },
+        cx,
+    );
+}
+
+/// Something more to hide, or a way back for what is hidden here.
+fn hidden_menu(model: &Entity<WindowModel>, controls: &Entity<Controls>, blocks: Vec<HiddenBlock>, cx: &mut App) {
+    let mut items = vec![MenuItem::action("hide", "Hide Something…").symbol("eye.slash"), MenuItem::Separator];
+    items.extend(blocks.iter().enumerate().map(|(index, block)| {
+        let name = if block.label.is_empty() { &block.selector } else { &block.label };
+        MenuItem::action(index.to_string(), format!("Put Back {name}"))
+    }));
+    let (model, controls) = (model.clone(), controls.clone());
+    show_menu(
+        items,
+        move |chosen, cx| {
+            let Some(chosen) = chosen else { return };
+            if chosen == "hide" {
+                return model.update(cx, |model, cx| {
+                    model.close_popover(cx);
+                    model.command("hide", cx);
+                });
+            }
+            let Some(block) = chosen.parse::<usize>().ok().and_then(|index| blocks.get(index)).cloned() else { return };
+            let answer = model
+                .read(cx)
+                .engine()
+                .clone()
+                .request(&Request::AdblockPutBack { site: block.site, selector: block.selector }, cx);
+            cx.spawn(async move |cx| {
+                let answer = answer.await;
+                cx.update(|cx| match answer {
+                    Ok(_) => ask_blocking(&controls, &model, Request::SettingsGet {}, cx),
+                    Err(error) => model.update(cx, |model, cx| model.fail(error.0, cx)),
+                });
+            })
+            .detach();
+        },
+        cx,
+    );
+}
+
+fn links_menu(model: &Entity<WindowModel>, host: &str, cx: &mut App) {
+    let prefs = crate::prefs::get(cx);
+    let now = place_of_links(&prefs.link_rules, host).map(|place| place.now(&prefs.spaces)).unwrap_or_default();
+    let mut items = vec![MenuItem::action("any", "Any Space").checked(now == LinkPlace::Tab), MenuItem::Separator];
+    items.extend(prefs.spaces.iter().filter(|space| !space.deleting && !space.closed).map(|space| {
+        let place = LinkPlace::Space(space.id.clone());
+        MenuItem::action(place.encode(), space.name.clone()).checked(now == place)
+    }));
+    items.push(MenuItem::Separator);
+    items.push(MenuItem::action("rules", "Link Rules…"));
+    let (model, host) = (model.clone(), host.to_owned());
+    show_menu(
+        items,
+        move |chosen, cx| {
+            let Some(chosen) = chosen else { return };
+            if chosen == "rules" {
+                return model.update(cx, crate::link_rules::show_rules);
+            }
+            let space = match LinkPlace::parse(&chosen) {
+                Some(LinkPlace::Space(id)) => Some(id),
+                _ => None,
+            };
+            match links_open_in(&crate::prefs::get(cx).link_rules, &host, space.as_deref()) {
+                Some(rules) => crate::prefs::set_link_rules(cx, rules),
+                None => model.update(cx, |model, cx| {
+                    model.fail(format!("Merlin keeps {MAX_RULES} link rules. Delete one in Settings first."), cx)
+                }),
+            }
+            model.update(cx, |_, cx| cx.notify());
+        },
+        cx,
+    );
+}
+
+/// How the page reached this Mac: a name, its icon and colour, and what it
+/// means.
+fn connection_said(tab: &Tab) -> (&'static str, &'static str, Role, &'static str) {
+    let icon = security_badge(tab.security).icon;
+    match tab.security {
+        Some(Security::Secure) => (
+            "Secure",
+            icon,
+            Role::TextPrimary,
+            "Your connection to this site is private. What you send is encrypted on its way to the site.",
+        ),
+        Some(Security::Insecure) if on_this_mac(&tab.url) => (
+            "On this Mac",
+            "desktopcomputer",
+            Role::TextPrimary,
+            "This site is on this Mac. What you send to it never leaves the Mac.",
+        ),
+        Some(Security::Insecure) => (
+            "Not secure",
+            icon,
+            Role::TextWarning,
+            "Your connection to this site is not private. Do not enter passwords or payment details.",
+        ),
+        Some(Security::Dangerous) => (
+            "Dangerous",
+            icon,
+            Role::TextDanger,
+            "This site is flagged as dangerous, or its certificate is not valid. Do not enter passwords, payment details or \
+             other private information.",
+        ),
+        Some(Security::Internal) => ("Merlin page", icon, Role::TextPrimary, "This page is part of Merlin."),
+        Some(Security::Pending) | None => (
+            "Checking…",
+            icon,
+            Role::TextPrimary,
+            "This page is still opening. Merlin can say whether the connection is private once it has loaded.",
+        ),
+    }
+}
+
+// Each works in WebKit too, where Chromium's own can't reach the page.
+impl WindowModel {
+    /// Runs `tool` on a WebKit page, or `command` in Chromium.
+    fn page_tool(&mut self, tool: &'static str, command: &'static str, cx: &mut gpui::Context<Self>) {
+        let Some(tab_id) = self.active_tab().map(|tab| tab.id.clone()) else { return };
+        if !crate::webkit::run_tool(&tab_id, tool, cx) {
+            self.command(command, cx);
+        }
+    }
+
+    /// `zoom-in`, `zoom-out` or `zoom-reset`.
+    pub(crate) fn zoom_page(&mut self, tool: &'static str, cx: &mut gpui::Context<Self>) {
+        let command = match tool {
+            "zoom-in" => "browser zoom-in",
+            "zoom-out" => "browser zoom-out",
+            _ => "browser zoom-reset",
+        };
+        self.page_tool(tool, command, cx);
+    }
+
+    fn print_page(&mut self, cx: &mut gpui::Context<Self>) {
+        self.page_tool("print", "browser print", cx);
+    }
+
+    fn save_page(&mut self, cx: &mut gpui::Context<Self>) {
+        self.page_tool("save", "browser save-page", cx);
+    }
+
+    fn float_video(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(tab_id) = self.active_tab().map(|tab| tab.id.clone()) {
+            crate::webkit::run_tool(&tab_id, "float", cx);
+        }
+    }
+
+    fn find_in_page(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(tab_id) = self.active_tab().map(|tab| tab.id.clone()) else { return };
+        if !crate::webkit::find(&tab_id, FindAsk::Open, cx) {
+            self.command("find", cx);
+        }
+    }
+
+    /// The system's share menu, under the button.
+    fn share_page(&mut self, url: String) {
+        let (Some(host), Some(anchor)) = (self.host, anchor(self, AnchorName::Extensions)) else { return };
+        crate::gpui_app::later(move |_| {
+            merlin_macos::share::share(host, &url, (anchor.x, anchor.y, anchor.width, anchor.height));
+        });
+    }
+
+    /// Clears what both engines keep for the host's site, and signs out.
+    fn forget_site(&mut self, host: String, cx: &mut gpui::Context<Self>) {
+        let types = vec![ClearDataType::Cookies, ClearDataType::Cache];
+        let request = Request::PrivacyClearData { since: 0.0, types, site: Some(host.clone()) };
+        let answer = self.engine().clone().request(&request, cx);
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |model, cx| match answer {
+                Ok(_) => model.say("checkmark.circle", format!("Forgot {}", plain_host(&host)), cx),
+                Err(error) => model.fail(error.0, cx),
+            });
+        })
+        .detach();
+    }
+}

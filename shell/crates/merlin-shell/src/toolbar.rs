@@ -1,15 +1,13 @@
 //! The page card's navigation row (`window/Toolbar.tsx`), with the address
-//! and extensions when the address isn't in the sidebar. Empty space drags
-//! the window.
+//! to its end when that isn't in the sidebar. Empty space drags the window.
 
 use gpui::{
     AnyElement, App, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div,
 };
-use merlin_state::store::{AnchorName, PopoverName};
 use merlin_theme::chrome::SiteChrome;
 use merlin_theme::motion::{GLYPH_AWAY, GLYPH_TURN, NUDGE_REACH, duration, spring};
-use merlin_theme::tokens::space;
+use merlin_theme::tokens::{geometry, space};
 use merlin_ui::button::{Becoming, IconButton, IconButtonSize};
 use merlin_ui::gesture::drag_region;
 use merlin_ui::glyph::use_swap;
@@ -39,11 +37,11 @@ pub fn shortcut(model: &WindowModel, tip: &str, keys: &[&str], normal: Option<&s
 pub struct ToolbarLayout {
     pub height: f32,
     pub compact: bool,
-    /// How strongly the address and Extensions show, 0 to 1. With the
-    /// address in the sidebar they aren't here at all.
+    /// How strongly the address shows, 0 to 1. With the address in the
+    /// sidebar it isn't here at all.
     pub trailing: f32,
-    /// How much of the buttons beside the address is seen, 0 to 1: its
-    /// panel opens over them.
+    /// How much of the button before the address is seen, 0 to 1: its panel
+    /// opens over it.
     pub uncovered: f32,
 }
 
@@ -60,14 +58,12 @@ pub fn toolbar(
     let scoped = base.with_roles(&chrome.roles);
     let state = model.read(cx);
     let snapshot = state.snapshot().cloned();
-    let tab = state.active_tab().cloned();
     let hidden = snapshot.as_ref().is_some_and(|s| s.modal.sidebar_hidden == Some(true));
     let top = snapshot.as_ref().is_some_and(|s| s.modal.tab_layout == Some(merlin_protocol::TabLayout::Top));
     let size = if layout.compact { IconButtonSize::Compact } else { IconButtonSize::Regular };
     let what = if top { "tabs" } else { "sidebar" };
     let away = if crate::rail::folds(state, cx) { "Fold" } else { "Hide" };
     let toggle_tip = shortcut(state, &format!("{} {what}", if hidden { "Show" } else { away }), &["⌘", "S"], Some("gs"));
-    let extensions_selected = crate::pinned::list_is_open(state);
 
     let on = |model: &Entity<WindowModel>, act: fn(&mut WindowModel, &mut gpui::Context<WindowModel>)| {
         let model = model.clone();
@@ -96,25 +92,9 @@ pub fn toolbar(
         .child(toggle)
         .children(navigation_buttons(model, size, layout.uncovered, window, cx));
     if layout.trailing > 0.0 {
-        let field = div().flex_1().min_w_0().flex().flex_row().margin_x(Space::Sm).children(address);
-        // The toggle, three for the page, Extensions, and the address.
-        let width = model.read(cx).state().anchors.get(&AnchorName::Page).map_or(0.0, |page| page.width as f32);
-        let taken = 5.0 * (size.side() + space::HAIR) + 4.0 * space::SM + crate::pinned::ADDRESS_ROOM;
-        let pins = crate::pinned::pinned_extensions(model, size, width - taken, space::HAIR, window, cx);
-        row = row
-            .child(field.opacity(layout.trailing))
-            .children(pins.map(|pins| div().opacity(layout.trailing * layout.uncovered).child(pins)))
-            .child(
-                div().opacity(layout.trailing * layout.uncovered).child(
-                    IconButton::new("toolbar-extensions", "Extensions", "shippingbox")
-                        .tip(Some(TooltipSpec::new("Extensions")))
-                        .disabled(tab.is_none())
-                        .size(size)
-                        .selected(extensions_selected)
-                        .on_frame(crate::footer::anchor(model, AnchorName::Extensions))
-                        .on_click(on(model, |model, cx| model.toggle_popover(PopoverName::Extensions, cx))),
-                ),
-            );
+        // To the end, with the page controls in it.
+        let field = div().flex_1().min_w_0().flex().flex_row().ml(pt(space::XS + space::HAIR)).children(address);
+        row = row.pr(pt(geometry::TOOLBAR_END)).child(field.opacity(layout.trailing));
     }
     ThemeScope::new(scoped, row).into_any_element()
 }

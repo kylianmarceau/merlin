@@ -36,7 +36,7 @@ pub struct AddressSheet {
 }
 
 impl AddressSheet {
-    /// How much of the toolbar's buttons beside the field is still seen.
+    /// How much of the toolbar's buttons it opens over is still seen.
     pub fn uncovered(sheet: Option<&Self>) -> f32 {
         sheet.filter(|sheet| sheet.place.covers_buttons()).map_or(1.0, |sheet| 1.0 - sheet.shown)
     }
@@ -66,11 +66,7 @@ pub fn use_address_sheet(
             // It is measured inside its edge line.
             let line = geometry::HAIRLINE;
             let field = Frame::new(inside.x - line, inside.y - line, inside.width + 2.0 * line, inside.height + 2.0 * line);
-            if sidebar {
-                PanelPlace::sidebar(field, bounds)
-            } else {
-                PanelPlace::toolbar(field, anchor(AnchorName::Extensions).map(|last| last.x + last.width), bounds)
-            }
+            if sidebar { PanelPlace::sidebar(field, bounds) } else { PanelPlace::toolbar(field, bounds) }
         })
     };
     let reduce = theme(cx).reduce_motion;

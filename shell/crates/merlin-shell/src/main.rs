@@ -45,6 +45,7 @@ mod onboarding_choices;
 mod onboarding_import;
 mod own_blocking;
 mod page_area;
+mod page_controls;
 mod palette;
 mod pinned;
 mod platform;

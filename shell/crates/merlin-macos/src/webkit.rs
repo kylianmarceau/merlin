@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn merlin_webkit_remove_data(data: *const c_char, context: *mut c_void, done: Done);
     fn merlin_webkit_clear(json: *const c_char, context: *mut c_void, done: Done);
     fn merlin_webkit_command(tab: *const c_char, command: *const c_char);
+    fn merlin_webkit_find(tab: *const c_char, text: *const c_char, forward: bool);
     fn merlin_webkit_focus(tab: *const c_char);
     fn merlin_webkit_sleep(tab: *const c_char, url: *const c_char, context: *mut c_void, done: Done);
     fn merlin_webkit_close(tab: *const c_char);
@@ -64,11 +65,19 @@ pub fn load(tab: &str, url: &str, ephemeral: bool, data: &str) {
     unsafe { merlin_webkit_load(tab.as_ptr(), url.as_ptr(), ephemeral, data.as_ptr()) };
 }
 
-/// back, forward, reload, reloadFromOrigin or stop.
+/// back, forward, reload, reloadFromOrigin or stop, or one of the page
+/// controls (WebKitPageTools.swift).
 pub fn command(tab: &str, command: &str) {
     let (tab, command) = (c(tab), c(command));
     // SAFETY: Two strings that outlive the call.
     unsafe { merlin_webkit_command(tab.as_ptr(), command.as_ptr()) };
+}
+
+/// Looks for `text` in the page; a "find" event answers.
+pub fn find(tab: &str, text: &str, forward: bool) {
+    let (tab, text) = (c(tab), c(text));
+    // SAFETY: Two strings that outlive the call.
+    unsafe { merlin_webkit_find(tab.as_ptr(), text.as_ptr(), forward) };
 }
 
 pub fn focus(tab: &str) {

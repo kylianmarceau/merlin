@@ -44,10 +44,10 @@ pub struct PanelPlace {
 }
 
 impl PanelPlace {
-    /// Round the toolbar's field, over its buttons as far as `end`.
-    pub fn toolbar(field: Frame, end: Option<f32>, bounds: (f32, f32)) -> Self {
-        let right = field.x + field.width;
-        let end = end.unwrap_or(right + token::BEFORE).max(right).min(bounds.0 - space::HAIR);
+    /// Round the toolbar's field and over the button before it. They end
+    /// together, at the toolbar's own end.
+    pub fn toolbar(field: Frame, bounds: (f32, f32)) -> Self {
+        let end = (field.x + field.width).min(bounds.0 - space::HAIR);
         let left = (field.x - token::BEFORE).max(space::HAIR);
         // As far above as below, inside a window whose toolbar is at its top.
         let rise = token::RISE.min(field.y - space::HAIR).max(0.0);
@@ -70,6 +70,11 @@ impl PanelPlace {
     /// Whether it lies over the toolbar's buttons beside the field.
     pub const fn covers_buttons(&self) -> bool {
         self.icon
+    }
+
+    /// The corners of the field it opens from.
+    const fn field_radius(&self) -> f32 {
+        if self.icon { radius::ADDRESS } else { radius::FIELD }
     }
 
     /// How wide the field may be in it.
@@ -159,7 +164,8 @@ impl RenderOnce for AddressPanel {
         let frame = place.at(list, shown);
         let line = place.line;
         let round = token::RADIUS.min(frame.height / 2.0);
-        let round = radius::FIELD + (round - radius::FIELD) * shown;
+        let from = place.field_radius();
+        let round = from + (round - from) * shown;
         let surface = PopoverSurface::new().role(GlassRole::Command).elevation(Elevation::Menu).radius(round);
         let icon = self.icon.filter(|_| place.icon).map(|icon| {
             div()
@@ -370,13 +376,13 @@ mod tests {
     }
 
     #[test]
-    fn the_toolbars_panel_covers_the_buttons_beside_the_field_and_its_text_stays() {
-        let place = PanelPlace::toolbar(FIELD, Some(1148.0), WINDOW);
-        assert_eq!(place.line, Frame::new(94.0, 36.5, 1054.0, 57.0));
+    fn the_toolbars_panel_ends_where_the_field_does_and_its_text_stays() {
+        let place = PanelPlace::toolbar(FIELD, WINDOW);
+        assert_eq!(place.line, Frame::new(94.0, 36.5, 1016.0, 57.0));
         // The titles of its rows start under the text, their icons before it.
         let (icon, gap) = place.row();
         assert_eq!(place.line.x + icon + geometry::FAVICON + gap, FIELD.x + geometry::HAIRLINE + space::MD);
-        assert_eq!(FIELD.x + place.editor_width(), 1148.0 - token::END);
+        assert_eq!(FIELD.x + place.editor_width(), FIELD.x + FIELD.width - token::END);
         // It starts as the field and ends round it and its rows.
         assert_eq!(place.at(list_height(3), 0.0), FIELD);
         assert_eq!(place.at(list_height(3), 1.0), Frame { height: 57.0 + 126.0, ..place.line });
@@ -386,9 +392,9 @@ mod tests {
     #[test]
     fn it_stays_inside_the_window_with_the_text_in_the_middle() {
         // No frame round the page, so the toolbar is at the window's top.
-        let place = PanelPlace::toolbar(Frame::new(130.0, 6.0, 500.0, 34.0), None, (640.0, 300.0));
+        let place = PanelPlace::toolbar(Frame::new(130.0, 6.0, 500.0, 34.0), (640.0, 300.0));
         assert_eq!((place.line.y, place.line.height), (2.0, 42.0));
-        assert_eq!(place.line.x + place.line.width, 638.0);
+        assert_eq!(place.line.x + place.line.width, 630.0);
         assert!(place.line.y + place.line.height + place.room <= 300.0);
     }
 

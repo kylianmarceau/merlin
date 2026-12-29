@@ -12,6 +12,7 @@ pub mod colour_panel;
 pub mod keycap;
 pub mod merlin98;
 pub mod new_tab;
+pub mod page_controls;
 
 pub mod font {
     pub const FAMILY: &str = "System";
@@ -98,6 +99,11 @@ pub mod geometry {
     pub const SWIPE_REACH: f32 = 56.0;
     pub const CONTROL: f32 = 28.0;
     pub const CONTROL_LARGE: f32 = 34.0;
+    /// Where the toolbar's address field and the buttons over it at the end
+    /// of the tabs stop, from the page card's edge.
+    pub const TOOLBAR_END: f32 = 6.0;
+    /// A button in the pill at the end of the tabs along the top.
+    pub const PILL_BUTTON: f32 = 30.0;
     /// The Downloads arrow and the circle, or progress ring, around it.
     pub const DOWNLOAD_MARK: f32 = 17.0;
     /// The least the sidebar header leaves a Space's title beside its buttons.
@@ -288,6 +294,10 @@ pub mod opacity {
     pub const DISABLED: f32 = 0.4;
     pub const PRESSED: f32 = 0.75;
     pub const DIM: f32 = 0.6;
+    /// How much white the pointer brings to a chosen tile, and a tile that
+    /// says something it can't change.
+    pub const TILE_LIT: f32 = 0.08;
+    pub const TILE_QUIET: f32 = 0.62;
     pub const GROUP_WASH: f32 = 0.16;
     pub const SLEEPING: f32 = 0.5;
     /// The greys a sleeping tab's icon keeps to, from its darkest to its
@@ -305,6 +315,8 @@ pub mod radius {
     pub const CONTROL: f32 = 8.0;
     pub const ROW: f32 = 9.0;
     pub const FIELD: f32 = 10.0;
+    /// The toolbar's address field: round at its ends.
+    pub const ADDRESS: f32 = 17.0;
     pub const TILE: f32 = 10.0;
     pub const TAB: f32 = 10.0;
     pub const SIDEBAR_TAB: f32 = 13.0;

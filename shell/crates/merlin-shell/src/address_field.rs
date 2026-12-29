@@ -1,10 +1,13 @@
 //! The address and search field (`omnibox/AddressField.tsx`).
 //!
-//! In the sidebar ("shell") it is the pill showing just the site; in the
-//! toolbar, at rest it reads as Dia's breadcrumb, the site then the page's
-//! title, and with the pointer on it the whole address and the page's
-//! actions (bookmark, copy link) show. A filled bookmark says the page is
-//! already saved. With modal browsing, Insert mode rings it in the accent.
+//! In the sidebar ("shell") it is the pill showing just the site. In the
+//! toolbar it runs to the end and has no box: at rest it reads as Dia's
+//! breadcrumb, the site then the page's title, with the pinned extensions
+//! and the page controls ([`crate::page_controls`]) at its end. The pointer
+//! brings a tint of the toolbar's own colour, the whole address and the
+//! page's actions (bookmark, copy link, split view). A filled bookmark says
+//! the page is already saved. With modal browsing, Insert mode rings it in
+//! the accent.
 //! While it is typed in it opens into a panel ([`crate::suggestions`]), and
 //! only its text is drawn, over that panel and where it was.
 
@@ -15,19 +18,21 @@ use gpui::{AnyElement, App, Entity, Focusable, InteractiveElement, MouseButton, 
 use merlin_protocol::{Call, Tab, TabEngine};
 use merlin_state::format::{address_parts, is_start_url, left_to_right, page_title};
 use merlin_state::prompts::{prompt_chip_label, prompt_icon};
-use merlin_state::security::{BadgeTone, security_badge};
+use merlin_state::security::{BadgeTone, security_badge, security_warning};
 use merlin_state::store::AnchorName;
-use merlin_theme::chrome::{GlassState, address_theme};
+use merlin_theme::chrome::{GlassState, address_theme, warning_ink};
+use merlin_theme::motion::{curve, duration};
 use merlin_theme::tokens::{geometry, radius, space};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize, frame_probe};
 use merlin_ui::feedback::loading_bar;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
-use merlin_ui::motion::use_pop;
-use merlin_ui::style::{Space, TextVariant, Tokens, Weight, pt, text};
+use merlin_ui::motion::{use_pop, use_tween};
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, spoken, text};
 use merlin_ui::surface::control_plate;
 use merlin_ui::tooltip::TooltipSpec;
 
+use crate::chrome::FieldGround;
 use crate::model::WindowModel;
 use crate::suggestions::AddressSheet;
 
@@ -38,9 +43,8 @@ pub type OnEdit = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct AddressField {
     /// Keys its hover state; two fields can be on screen.
     pub id: &'static str,
-    /// The sidebar's pill, rather than the toolbar's field.
-    pub shell: bool,
-    pub compact: bool,
+    /// The toolbar's field; the sidebar's pill without it.
+    pub toolbar: Option<InToolbar>,
     /// Being typed in: the text field shows.
     pub editing: bool,
     /// The panel it has opened into.
@@ -49,6 +53,32 @@ pub struct AddressField {
     pub anchors: bool,
     /// Starts editing.
     pub on_edit: OnEdit,
+}
+
+/// The toolbar's field.
+#[derive(Clone, Copy, Debug)]
+pub struct InToolbar {
+    pub ground: FieldGround,
+    pub compact: bool,
+    /// What opens from the page controls opens there: the sidebar has no
+    /// field of its own out.
+    pub anchors: bool,
+}
+
+impl InToolbar {
+    /// The buttons in it.
+    fn button(self) -> IconButtonSize {
+        if self.compact { IconButtonSize::Small } else { IconButtonSize::Regular }
+    }
+
+    fn height(self) -> f32 {
+        if self.compact { geometry::CONTROL_COMPACT } else { geometry::CONTROL_LARGE }
+    }
+
+    /// The same all round its last button, inside its edge line.
+    fn inset(self) -> f32 {
+        (self.height() - self.button().side()) / 2.0 - geometry::HAIRLINE
+    }
 }
 
 pub fn site_tone(tone: BadgeTone) -> Role {
@@ -69,6 +99,7 @@ impl AddressField {
         cx: &mut App,
     ) -> AnyElement {
         let id = self.id;
+        let shell = self.toolbar.is_none();
         let key = move |part: &str| gpui::ElementId::Name(format!("{id}-{part}").into());
         let hovered_state = window.use_keyed_state(key("hovered"), cx, |_, _| false);
         let hovered = *hovered_state.read(cx);
@@ -100,29 +131,25 @@ impl AddressField {
         let reduce = theme.reduce_motion;
         let saved = use_pop(key("saved"), bookmarked, tab.as_ref().map(|t| t.id.clone()), reduce, window, cx);
 
-        let fill = if self.shell {
-            if self.editing || hovered { Role::FillShellControlActive } else { Role::FillShellControl }
-        } else if self.editing {
+        // The pointer brings the tint and the page's actions together.
+        let over = !shell && hovered && !self.editing;
+        let reveal = use_tween(key("reveal"), f64::from(u8::from(over)), duration::BASE, curve::ENTER, reduce, window, cx) as f32;
+        let fill = if !shell {
             Role::OmniboxActive
-        } else if hovered {
-            Role::OmniboxHover
+        } else if self.editing || hovered {
+            Role::FillShellControlActive
         } else {
-            Role::OmniboxIdle
+            Role::FillShellControl
         };
         let ring = if insert && !self.editing {
             Some(Role::ModeInsert)
-        } else if self.editing && !self.shell {
+        } else if self.editing && !shell {
             Some(Role::BorderDefault)
         } else {
             None
         };
-        let height = if self.shell {
-            geometry::ADDRESS
-        } else if self.compact {
-            geometry::CONTROL_COMPACT
-        } else {
-            geometry::CONTROL_LARGE
-        };
+        let height = self.toolbar.map_or(geometry::ADDRESS, InToolbar::height);
+        let radius = if shell { Radius::Field } else { Radius::Address };
 
         // While not editing, the site reads first and the rest of the address
         // stays quiet, as Chromium formats it.
@@ -135,7 +162,7 @@ impl AddressField {
                 .overflow_hidden()
                 .child(
                     text(
-                        if self.shell { "Search or type a URL" } else { "Search or enter an address" },
+                        if shell { "Search or type a URL" } else { "Search or enter an address" },
                         TextVariant::Body,
                         Some(Role::TextSecondary),
                         theme,
@@ -156,7 +183,7 @@ impl AddressField {
                 && title != label
                 && Some(title.as_str()) != tab.as_ref().and_then(|t| t.display_url.as_deref()))
             .then_some(title);
-            let crumb = !self.shell && !hovered && crumb_title.is_some();
+            let crumb = !shell && !hovered && crumb_title.is_some();
             let quiet = |content: String, tone: Role| {
                 text(content, TextVariant::Body, Some(tone), theme)
                     .flex_shrink(1.0)
@@ -185,7 +212,7 @@ impl AddressField {
                     row.child(text("  /  ", TextVariant::Body, Some(Role::TextTertiary), theme).flex_none().whitespace_nowrap())
                         .child(quiet(crumb_title.clone().unwrap_or_default(), Role::TextSecondary))
                 })
-                .when(!self.shell && !crumb && !parts.rest.is_empty(), |row| {
+                .when(!shell && !crumb && !parts.rest.is_empty(), |row| {
                     row.child(quiet(left_to_right(&parts.rest), Role::TextSecondary))
                 })
                 .into_any_element()
@@ -212,14 +239,6 @@ impl AddressField {
             });
 
         let mut trailing: Vec<AnyElement> = Vec::new();
-        if webkit && !self.editing && !self.shell {
-            trailing.push(
-                text("WebKit", TextVariant::Caption, Some(Role::TextTertiary), theme)
-                    .whitespace_nowrap()
-                    .flex_none()
-                    .into_any_element(),
-            );
-        }
         if let (false, Some(waiting)) = (self.editing, waiting.as_ref()) {
             let label = prompt_chip_label(waiting.into());
             let (model, id) = (model.clone(), waiting.id.clone());
@@ -261,14 +280,23 @@ impl AddressField {
             );
         }
         if let (false, true, Some(tab)) = (self.editing, page, tab.as_ref()) {
-            if bookmarks && (hovered || bookmarked) {
+            // In the toolbar each comes in from nothing, closing up behind.
+            let (size, round) = self.toolbar.map_or((IconButtonSize::Small, Radius::Control), |t| (t.button(), Radius::Pill));
+            let shown = if shell { f32::from(u8::from(hovered)) } else { reveal };
+            let slot = move |amount: f32| {
+                let slot = div().flex_none().h(pt(size.side())).opacity(amount);
+                slot.when(amount < 1.0, |slot| slot.w(pt(size.side() * amount)).overflow_hidden())
+            };
+            let shows = if bookmarked { 1.0 } else { shown };
+            if bookmarks && shows > 0.0 {
                 let (model, tab_id) = (model.clone(), tab.id.clone());
                 let button = IconButton::new(
                     key("bookmark"),
                     if bookmarked { "Remove bookmark" } else { "Add to Bookmarks bar" },
                     if bookmarked { "bookmark.fill" } else { "bookmark" },
                 )
-                .size(IconButtonSize::Small)
+                .size(size)
+                .radius(round)
                 .keys(["⌘", "D"])
                 .when(bookmarked, |b| b.tone(Role::TextAccent))
                 .on_click(move |_, _, cx| {
@@ -276,22 +304,39 @@ impl AddressField {
                         model.bookmark_tab(tab_id.clone(), cx);
                     });
                 });
-                trailing.push(div().when(saved != 1.0, |d| d.scale(saved as f32)).child(button).into_any_element());
+                trailing.push(slot(shows).when(saved != 1.0, |d| d.scale(saved as f32)).child(button).into_any_element());
             }
             let copied = crate::copied::copy_tick(model, self.id, reduce, window, cx);
-            if hovered || copied.is_some() {
+            let shows = if copied.is_some() { 1.0 } else { shown };
+            if shows > 0.0 {
                 let (model, from, url) = (model.clone(), self.id, tab.url.clone());
-                trailing.push(
-                    IconButton::new(key("copy"), "Copy link", "link")
-                        .becoming(copied)
-                        .size(IconButtonSize::Small)
-                        .keys(["⇧", "⌘", "C"])
-                        .on_click(move |_, _, cx| model.update(cx, |model, cx| model.copy_link(url.clone(), Some(from), cx)))
-                        .into_any_element(),
-                );
+                let button = IconButton::new(key("copy"), "Copy link", "link")
+                    .becoming(copied)
+                    .size(size)
+                    .radius(round)
+                    .keys(["⇧", "⌘", "C"])
+                    .on_click(move |_, _, cx| model.update(cx, |model, cx| model.copy_link(url.clone(), Some(from), cx)));
+                trailing.push(slot(shows).child(button).into_any_element());
+            }
+            if !shell && shown > 0.0 {
+                let split = tab.split.is_some();
+                let model = model.clone();
+                let button = IconButton::new(
+                    key("split"),
+                    if split { "Separate split view" } else { "Open split view" },
+                    if split { "rectangle" } else { "rectangle.split.2x1" },
+                )
+                .size(size)
+                .radius(round)
+                .on_click(move |_, _, cx| {
+                    model.update(cx, |model, cx| {
+                        model.command(if split { "unsplit" } else { "vsplit" }, cx);
+                    });
+                });
+                trailing.push(slot(shown).child(button).into_any_element());
             }
         }
-        if !self.editing && !start && webkit {
+        if shell && !self.editing && !start && webkit {
             let menu = model.clone();
             trailing.push(
                 IconButton::new(key("engine"), "Shown in WebKit. Show site controls and engine options", "safari")
@@ -302,7 +347,7 @@ impl AddressField {
                     .into_any_element(),
             );
         }
-        if !self.editing && !start && !webkit {
+        if shell && !self.editing && !start && !webkit {
             let badge = security_badge(tab.as_ref().and_then(|t| t.security));
             let site = model.clone();
             let hidden = tab.as_ref().and_then(|tab| tab.hidden).unwrap_or(0);
@@ -331,12 +376,70 @@ impl AddressField {
             trailing.push(div().relative().flex_none().child(button).children(count).into_any_element());
         }
 
+        // A secure page goes without saying. What isn't is said first.
+        // It makes way as the field opens, and the address goes with it to
+        // where the rows are.
+        let (length, along) = if self.editing { (duration::ADDRESS_OPEN, curve::ENTER) } else { (duration::FAST, curve::EXIT) };
+        let there = use_tween(key("warning-there"), f64::from(u8::from(!self.editing)), length, along, reduce, window, cx) as f32;
+        let warning = tab.as_ref().and_then(|t| t.security).filter(|_| !shell && !start && there > 0.0);
+        let warning = warning.and_then(|security| Some((security_badge(Some(security)), security_warning(security, url)?)));
+        let room = window.use_keyed_state(key("warning-room"), cx, |_, _| 0.0_f32);
+        let warning = warning.map(|(badge, words)| {
+            let tone = site_tone(badge.tone);
+            // The toolbar may be light in a dark window, and the other way.
+            let read = self.toolbar.map(|place| warning_ink(theme.colors.get(tone), place.ground.bar));
+            let theme = &read.map_or_else(|| theme.clone(), |ink| theme.with_roles(&[(tone, ink)]));
+            let words = text(words, TextVariant::Body, Some(tone), theme).weight(Weight::Medium).whitespace_nowrap();
+            let measured = room.clone();
+            let whole = div()
+                .flex_none()
+                .relative()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(pt(space::XS + geometry::HAIRLINE))
+                .pr(pt(space::SM))
+                .child(icon(badge.icon, tone, IconSize::Small, IconWeight::Medium, theme, window, cx))
+                .child(spoken(words, key("warning"), badge.label))
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, cx| measured.update(cx, |room, _| *room = f32::from(bounds.size.width)),
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            div()
+                .flex_none()
+                .flex()
+                .when(there < 1.0, |d| d.w(pt(*room.read(cx) * there)).overflow_hidden().opacity(there))
+                .child(whole)
+        });
+        // They stay as the panel opens over them, and are there once it has gone.
+        let ending = self.toolbar.map(|place| {
+            let page = model.read(cx).state().anchors.get(&AnchorName::Page).map_or(0.0, |page| page.width as f32);
+            // The toggle, three for the page, the field's own four, and the address.
+            let taken = 8.0 * (geometry::CONTROL + space::HAIR) + 2.0 * space::SM + crate::pinned::ADDRESS_ROOM;
+            let look = (place.button(), Radius::Pill);
+            let pins = crate::pinned::pinned_extensions(model, look, page - taken, 0.0, window, cx);
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .opacity(AddressSheet::uncovered(self.sheet.as_ref()))
+                .children(pins)
+                .child(crate::page_controls::button(model, look, place.anchors, cx))
+        });
+        let (ending, under) = if sheet.is_some() { (None, ending) } else { (ending, None) };
+
         let watch = hovered_state.clone();
         let probe = self.anchors.then(|| frame_probe(Rc::new(crate::footer::anchor(model, AnchorName::Address))));
         let bar = (!start && sheet.is_none()).then(|| {
             loading_bar(
                 key(&format!("loading-{}", tab.as_ref().map_or("", |t| t.id.as_str()))),
                 tab.as_ref().is_some_and(|t| t.loading),
+                radius,
                 window,
                 cx,
             )
@@ -355,14 +458,18 @@ impl AddressField {
             .relative()
             .flex_1()
             .min_w_0()
-            .when(self.shell, |f| f.w_full())
+            .when(shell, |f| f.w_full())
             .flex()
             .flex_row()
             .items_center()
-            .gap(pt(Space::Xs.value()))
+            .when(shell || self.editing, |f| f.gap(pt(Space::Xs.value())))
             .h(pt(height))
             .pl(pt(Space::Md.value() + given_up.unwrap_or_default()))
-            .pr(pt(if self.editing { Space::Md.value() } else { Space::Xs.value() }))
+            .pr(pt(match self.toolbar {
+                _ if self.editing => Space::Md.value(),
+                Some(place) => place.inset(),
+                None => Space::Xs.value(),
+            }))
             .when(self.editing, |f| {
                 f.on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     cx.stop_propagation();
@@ -370,27 +477,33 @@ impl AddressField {
                 })
             })
             .when(sheet.is_none(), |f| {
-                f.rounded(pt(radius::FIELD))
+                f.radius(radius)
                     .border(pt(geometry::HAIRLINE))
                     .border_color(merlin_ui::style::color(theme.colors.get(ring.unwrap_or(Role::FillTransparent))))
-                    .when(!(theme.glass.on && self.shell), |f| f.bg(merlin_ui::style::color(theme.colors.get(fill))))
+                    .when(if shell { !theme.glass.on } else { self.editing }, |f| f.fill(fill, theme))
             })
+            .children(self.toolbar.filter(|_| reveal > 0.0 && !self.editing).map(|place| {
+                // Out to the edge line, which is clear.
+                let edge = pt(-geometry::HAIRLINE);
+                place.ground.tint(reveal, radius).absolute().top(edge).left(edge).right(edge).bottom(edge)
+            }))
             .on_hover(move |over, _, cx| {
                 watch.update(cx, |hovered, cx| {
                     *hovered = *over;
                     cx.notify();
                 })
             })
-            // Only the sidebar's field is glass. The toolbar's is painted, as
-            // its buttons are, in colours that follow the site's own.
-            .children((theme.glass.on && self.shell && sheet.is_none()).then(|| {
+            // Only the sidebar's field is glass.
+            .children((theme.glass.on && shell && sheet.is_none()).then(|| {
                 let state = if self.editing || hovered { GlassState::Lit } else { GlassState::Rest };
                 control_plate(radius::FIELD, state, None, theme)
             }))
             .children(bar)
-            .children(search)
+            .children(search.map(|search| div().when(!shell && !self.editing, |s| s.mr(pt(space::SM))).child(search)))
+            .children(warning)
             .child(middle)
-            .children(trailing);
+            .children(trailing)
+            .children(ending);
         // Include the insets and search glyph. Child controls stop the
         // press there so copying or opening site controls never edits.
         let field = if self.editing { field } else { merlin_ui::gesture::press_or_move(field, self.id, edit, window, cx) };
@@ -403,11 +516,15 @@ impl AddressField {
                 .relative()
                 .flex_1()
                 .min_w_0()
-                .when(self.shell, |f| f.w_full())
+                .when(shell, |f| f.w_full())
                 .h(pt(height))
                 .border(pt(geometry::HAIRLINE))
                 .border_color(merlin_ui::style::color(theme.colors.get(Role::FillTransparent)))
                 .children(probe)
+                .children(under.map(|under| {
+                    let inset = self.toolbar.map_or(0.0, InToolbar::inset);
+                    div().absolute().top_0().bottom_0().right(pt(inset)).flex().items_center().child(under)
+                }))
                 .child(gpui::deferred(merlin_ui::style::ThemeScope::new(theme.clone(), editor)))
                 .into_any_element();
         }

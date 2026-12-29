@@ -26,19 +26,19 @@ use crate::model::WindowModel;
 
 /// The list as last asked for, and how asking went.
 #[derive(Debug, Default)]
-struct Listing {
+pub(crate) struct Listing {
     /// The popover was open last frame: opening it asks again.
     open: bool,
     loading: bool,
-    data: Option<Vec<ExtensionInfo>>,
-    error: Option<String>,
+    pub(crate) data: Option<Vec<ExtensionInfo>>,
+    pub(crate) error: Option<String>,
     /// A switch or Manage is on its way.
-    busy: bool,
-    action_error: Option<String>,
+    pub(crate) busy: bool,
+    pub(crate) action_error: Option<String>,
 }
 
 /// Asks for the list of extensions again.
-fn load(listing: &Entity<Listing>, model: &Entity<WindowModel>, cx: &mut App) {
+pub(crate) fn load(listing: &Entity<Listing>, model: &Entity<WindowModel>, cx: &mut App) {
     listing.update(cx, |l, cx| {
         l.loading = true;
         l.error = None;
@@ -62,7 +62,7 @@ fn load(listing: &Entity<Listing>, model: &Entity<WindowModel>, cx: &mut App) {
 }
 
 /// Sends `request` for the popover; `then` runs on success.
-fn act(
+pub(crate) fn act(
     listing: &Entity<Listing>,
     model: &Entity<WindowModel>,
     request: Request,
@@ -114,10 +114,11 @@ fn anchor_and_bounds(model: &WindowModel, extension: Option<&str>) -> (Option<Fr
     (anchor, bounds, auto_placement(anchor, bounds.1, anchor.is_some_and(|a| a.x >= bounds.0 / 2.0)))
 }
 
-/// Extensions for this page: run one, or switch it off.
-pub fn extensions_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Extensions for this page: run one, or switch it off. Only while `shown`:
+/// with the address in the toolbar its page controls list them.
+pub fn extensions_popover(model: &Entity<WindowModel>, shown: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = panel_theme(&theme(cx));
-    let open = model.read(cx).shown_popover() == Some(PopoverLayer::Shell(PopoverName::Extensions));
+    let open = shown && model.read(cx).shown_popover() == Some(PopoverLayer::Shell(PopoverName::Extensions));
     let (anchor, bounds, placement) = anchor_and_bounds(model.read(cx), None);
     let listing = window.use_keyed_state("extensions-listing", cx, |_, _| Listing::default());
     let opened = open && !listing.read(cx).open;

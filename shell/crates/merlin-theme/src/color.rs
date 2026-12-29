@@ -103,6 +103,17 @@ impl Rgba {
         0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
     }
 
+    /// How light it looks, 0 to 1: the L of OKLCH, ignoring alpha.
+    pub fn lightness(self) -> f64 {
+        oklab(self)[0]
+    }
+
+    /// The same hue and strength, `by` lighter (or darker) to the eye.
+    pub fn lifted(self, by: f64) -> Self {
+        let [l, a, b] = oklab(self);
+        from_oklab([(l + by).clamp(0.0, 1.0), a, b]).with_alpha(self.a)
+    }
+
     /// `#RRGGBB`.
     pub fn to_hex(self) -> String {
         format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
@@ -112,6 +123,40 @@ impl Rgba {
     pub fn unit(self) -> [f32; 4] {
         [self.r as f32 / 255.0, self.g as f32 / 255.0, self.b as f32 / 255.0, self.a]
     }
+}
+
+/// Björn Ottosson's OKLab, as CSS `oklch()` computes it.
+fn oklab(colour: Rgba) -> [f64; 3] {
+    let linear = |v: u8| {
+        let c = f64::from(v) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (linear(colour.r), linear(colour.g), linear(colour.b));
+    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_994_5 * b).cbrt();
+    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+    [
+        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
+    ]
+}
+
+fn from_oklab([light, a, b]: [f64; 3]) -> Rgba {
+    let l = (light + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+    let m = (light - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+    let s = (light - 0.089_484_177_5 * a - 1.291_485_548_0 * b).powi(3);
+    let channel = |c: f64| {
+        let c = c.clamp(0.0, 1.0);
+        let c = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+        (c * 255.0).round() as u8
+    };
+    Rgba::new(
+        channel(4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s),
+        channel(-1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s),
+        channel(-0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701_0 * s),
+        1.0,
+    )
 }
 
 impl fmt::Display for Rgba {
@@ -143,6 +188,19 @@ pub fn thousandths(v: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lift_changes_how_light_a_colour_is_and_not_its_hue() {
+        for colour in [Rgba::hex(0x03060D), Rgba::hex(0x0F3F49), Rgba::hex(0xFFFDF9), Rgba::hex(0x5A3238)] {
+            assert_eq!(colour.lifted(0.0), colour);
+            let by = if colour.lightness() > 0.5 { -0.04 } else { 0.04 };
+            let (from, to) = (oklab(colour), oklab(colour.lifted(by)));
+            assert!((to[0] - from[0] - by).abs() < 0.01, "{colour}");
+            assert!((to[1] - from[1]).abs() < 0.01 && (to[2] - from[2]).abs() < 0.01, "{colour}");
+        }
+        assert!((Rgba::WHITE.lightness() - 1.0).abs() < 1e-3);
+        assert_eq!(Rgba::BLACK.lightness(), 0.0);
+    }
 
     #[test]
     fn reads_every_spelling_the_tokens_use() {

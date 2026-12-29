@@ -95,17 +95,19 @@ class AccessibilityTest(MerlinTestCase):
         self.pointer("key escape")
 
     def test_extensions_follow_the_button_between_layouts(self) -> None:
-        for layout in ("sidebar", "top"):
+        # Beside the tabs they have a list of their own; with the address in
+        # the toolbar they are among the page's controls.
+        for layout, button, row in (("sidebar", "Extensions", "Manage extensions"), ("top", "Page controls", "Get extensions")):
             self.layout(layout)
             def button_position() -> bool:
-                frame = self.pointer("find Extensions")
+                frame = self.pointer(f"find {button}")
                 return frame != "none" and (float(frame.split()[0]) < 500) == (layout == "sidebar")
 
-            self.wait(button_position, "Extensions in the new layout")
-            _, button_y, _, _ = map(float, self.pointer("find Extensions").split())
-            self.press("Extensions")
-            self.wait(lambda: self.drawn("Manage extensions"), f"the extensions menu in {layout}")
-            x, y, _, _ = map(float, self.pointer("find Manage extensions").split())
+            self.wait(button_position, f"{button} in the new layout")
+            _, button_y, _, _ = map(float, self.pointer(f"find {button}").split())
+            self.press(button)
+            self.wait(lambda: self.drawn(row), f"the extensions in {layout}")
+            x, y, _, _ = map(float, self.pointer(f"find {row}").split())
             if layout == "top":
                 self.assertGreater(y, button_y)
                 self.assertGreater(x, 500)
@@ -113,7 +115,7 @@ class AccessibilityTest(MerlinTestCase):
                 self.assertLess(y, button_y)
                 self.assertLess(x, 500)
             self.pointer("key escape")
-            self.wait(lambda: not self.drawn("Manage extensions"), "the extensions menu to close")
+            self.wait(lambda: not self.drawn(row), "the extensions to close")
 
     def test_toolbar_hides_on_scroll_and_returns_for_address_focus(self) -> None:
         self.layout("top")

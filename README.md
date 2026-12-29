@@ -219,9 +219,14 @@ page, or click it, and the site stays without it. `↑` picks a larger part and
 `↓` a smaller one. Right-click also has **Hide This**. The site button in the
 address field counts what you hid, and puts it back.
 
-**Extensions within reach.** Pin the ones you use from the Extensions button:
-their icons stay beside it, open with one click, and can be dragged into
-order.
+**Page controls.** With tabs on top, the button at the end of the address
+field opens one panel for the page: share, find, zoom, mute, your extensions,
+ad blocking, the engine, permissions, hidden parts and the Space its links
+open in. "…" has printing, saving, passwords and forgetting the site.
+
+**Extensions within reach.** Pin the ones you use from the page controls, or
+from the sidebar's Extensions button: their icons stay beside it, open with one
+click, and can be dragged into order.
 
 **Video.** H.264 and AAC play in Chromium. Netflix, Disney+, Prime Video,
 Spotify's web player and other DRM services open in WebKit (Safari's engine)

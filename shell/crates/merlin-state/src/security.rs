@@ -4,6 +4,7 @@
 //! certificate error the person proceeded past is https: and still dangerous.
 
 use merlin_protocol::vocabulary::Security;
+use url::{Host, Url};
 
 /// The colour role a badge is drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,9 +38,43 @@ pub fn security_badge(state: Option<Security>) -> SecurityBadge {
     }
 }
 
+/// A site on this Mac itself, as one being worked on is: what is sent to it
+/// never leaves the Mac, encrypted or not.
+pub fn on_this_mac(url: &str) -> bool {
+    match Url::parse(url).ok().as_ref().and_then(Url::host) {
+        Some(Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
+}
+
+/// What the address says before the site when its connection is not
+/// private; nothing when it is, can't be told, or there is none to listen to.
+pub fn security_warning(state: Security, url: &str) -> Option<&'static str> {
+    match state {
+        Security::Insecure if on_this_mac(url) => None,
+        Security::Insecure => Some("Not secure"),
+        Security::Dangerous => Some("Dangerous"),
+        Security::Secure | Security::Internal | Security::Pending => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_address_warns_of_what_others_could_read() {
+        for url in ["http://example.com/", "http://localhost.example.com/", "http://192.168.1.20/", "http://notlocalhost/"] {
+            assert_eq!(security_warning(Security::Insecure, url), Some("Not secure"), "{url}");
+        }
+        for url in ["http://localhost:3000/", "http://app.localhost/", "http://127.0.0.1:8080/", "http://[::1]/"] {
+            assert_eq!(security_warning(Security::Insecure, url), None, "{url}");
+            assert_eq!(security_warning(Security::Dangerous, url), Some("Dangerous"), "{url}");
+        }
+        assert_eq!(security_warning(Security::Secure, "https://example.com/"), None);
+    }
 
     #[test]
     fn the_site_badge_follows_chromiums_security_state_not_the_scheme() {

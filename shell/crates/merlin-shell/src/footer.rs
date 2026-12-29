@@ -13,11 +13,11 @@ use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, frame_probe, warmed};
 use merlin_ui::feedback::{BadgeTone, ProgressRing, badge};
-use merlin_ui::motion::use_nudge;
+use merlin_ui::motion::{use_eased, use_nudge};
 use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
 use merlin_ui::rule::Divider;
-use merlin_ui::sidebar::{download_mark, hover_dip};
+use merlin_ui::sidebar::{download_arrow, download_mark, hover_dip};
 use merlin_ui::style::{Radius, Tokens, color, pt, theme};
 use merlin_ui::tooltip::{TooltipSpec, forget_tooltip, with_tooltip};
 
@@ -32,8 +32,18 @@ pub(crate) fn anchor(model: &Entity<WindowModel>, name: AnchorName) -> impl Fn(F
     }
 }
 
-/// In the sidebar's header, or at the end of the tabs along the top.
+/// In the sidebar's header or its bottom row, a ringed arrow.
 pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
+    downloads(model, false, window, cx)
+}
+
+/// In the pill at the end of the tabs along the top, an arrow alone; the
+/// ring is there only while files arrive.
+pub(crate) fn pill_downloads(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
+    downloads(model, true, window, cx)
+}
+
+fn downloads(model: &Entity<WindowModel>, pill: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
     let id = ElementId::from("downloads");
     let interaction = Interaction::of(&id, window, cx);
@@ -53,15 +63,29 @@ pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window,
     let ring = count > 0 || state.downloads_finishing;
     let tone = if paused { Role::IconSecondary } else { Role::IconPrimary };
     let dip = hover_dip((over || focused) && !ring && !theme.reduce_motion, window, cx);
+    let (width, height, radius) = if pill {
+        (geometry::PILL_BUTTON, geometry::CONTROL_COMPACT, Radius::Pill)
+    } else {
+        (geometry::CONTROL, geometry::CONTROL, Radius::Control)
+    };
+    let ink = color(theme.colors.get(tone));
+    // The plain arrow gives way to the ringed one.
+    let ringed = if pill { use_eased("downloads-ringed", ring, theme.reduce_motion, window, cx) as f32 } else { 1.0 };
+    let plain = (ringed < 1.0).then(|| {
+        let slot = div().absolute().inset_0().flex().items_center().justify_center();
+        slot.opacity(1.0 - ringed).child(download_arrow(ink, dip))
+    });
     let mark = div()
         .relative()
-        .size(pt(geometry::CONTROL))
+        .w(pt(width))
+        .h(pt(height))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .scale(nudge as f32 * scale)
-        .child(download_mark(color(theme.colors.get(tone)), ring, dip))
+        .children(plain)
+        .children((ringed > 0.0).then(|| div().opacity(ringed).child(download_mark(ink, ring || pill, dip))))
         .when(ring, |slot| {
             let value = if count > 0 { progress } else { Some(1.0) };
             slot.child(
@@ -102,8 +126,9 @@ pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window,
         })
         .relative()
         .flex_none()
-        .size(pt(geometry::CONTROL))
-        .radius(Radius::Control)
+        .w(pt(width))
+        .h(pt(height))
+        .radius(radius)
         .bg(fill)
         .child(mark)
         .when(focused, |button| {
@@ -111,7 +136,7 @@ pub(crate) fn downloads_button(model: &Entity<WindowModel>, window: &mut Window,
                 div()
                     .absolute()
                     .inset_0()
-                    .radius(Radius::Control)
+                    .radius(radius)
                     .border(pt(geometry::FOCUS_RING))
                     .border_color(color(theme.colors.get(Role::FocusRing))),
             )
@@ -180,7 +205,7 @@ pub fn sidebar_footer(
     let pins = show_extensions
         .then(|| {
             let room = if keep.is_some() { room - geometry::CONTROL - space::SM } else { room };
-            crate::pinned::pinned_extensions(model, IconButtonSize::Regular, room, space::HAIR, window, cx)
+            crate::pinned::pinned_extensions(model, (IconButtonSize::Regular, Radius::Control), room, space::HAIR, window, cx)
         })
         .flatten();
     let trailing = div()

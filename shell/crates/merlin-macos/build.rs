@@ -6,8 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SOURCES: [&str; 9] = [
+const SOURCES: [&str; 10] = [
     "../../native/WebKitPages.swift",
+    "../../native/WebKitPageTools.swift",
     "../../native/WebKitPictureInPicture.swift",
     "../../native/WebKitIconCache.swift",
     "../../native/WebKitBridge.swift",

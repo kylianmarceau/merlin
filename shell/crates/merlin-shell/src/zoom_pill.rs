@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use gpui::{AnyElement, App, Entity, Window, div, prelude::*};
+use merlin_state::store::PopoverName;
 use merlin_theme::Role;
 use merlin_theme::chrome::{GlassRole, panel_theme};
 use merlin_theme::motion::{curve, duration, presence};
@@ -27,7 +28,8 @@ pub fn zoom_pill(model: &Entity<WindowModel>, finding: bool, window: &mut Window
     let reduce = theme(cx).reduce_motion;
     let watched = window.use_keyed_state("zoom-watched", cx, |_, _| Watched::default());
     let read = model.read(cx);
-    let covered = read.state().panel.is_some();
+    // The page controls say it themselves.
+    let covered = read.state().panel.is_some() || read.state().popover == Some(PopoverName::Extensions);
     let zoom = read.active_tab().and_then(|tab| Some((tab.id.clone(), tab.url.clone(), tab.zoom?)));
     let usual = zoom.as_ref().is_none_or(|(_, _, zoom)| zoom.default);
     let (changes, shows, hovered) = watched.update(cx, |watched, _| {
@@ -51,9 +53,7 @@ pub fn zoom_pill(model: &Entity<WindowModel>, finding: bool, window: &mut Window
     let step = |command: &'static str| {
         let model = model.clone();
         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
-            model.update(cx, |model, cx| {
-                model.command(command, cx);
-            });
+            model.update(cx, |model, cx| model.zoom_page(command, cx));
         }
     };
     let said = format!("{percent}%");
@@ -73,18 +73,17 @@ pub fn zoom_pill(model: &Entity<WindowModel>, finding: bool, window: &mut Window
                 RoundButton::new("zoom-out", "Zoom out", "minus")
                     .soft(true)
                     .disabled(percent <= SMALLEST)
-                    .on_click(step("browser zoom-out")),
+                    .on_click(step("zoom-out")),
             )
             .child(spoken(size, "zoom-said", said))
             .child(
-                RoundButton::new("zoom-in", "Zoom in", "plus")
-                    .soft(true)
-                    .disabled(percent >= LARGEST)
-                    .on_click(step("browser zoom-in")),
+                RoundButton::new("zoom-in", "Zoom in", "plus").soft(true).disabled(percent >= LARGEST).on_click(step("zoom-in")),
             )
-            .child(div().pl(pt(Space::Xs.value())).child(
-                Button::new("zoom-reset", "Reset").size(ButtonSize::Small).disabled(usual).on_click(step("browser zoom-reset")),
-            )),
+            .child(
+                div().pl(pt(Space::Xs.value())).child(
+                    Button::new("zoom-reset", "Reset").size(ButtonSize::Small).disabled(usual).on_click(step("zoom-reset")),
+                ),
+            ),
     ));
     Some(
         div()

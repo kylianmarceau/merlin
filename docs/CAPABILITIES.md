@@ -38,7 +38,7 @@ Chromium.
 | Installing unpacked and `.crx` extensions; content scripts | Supported | By hand |
 | Chrome Web Store installs | Fallback: may need extra steps | By hand |
 | Toolbar action popups | Supported, shown in place and sized to their content | By hand |
-| Pinning extensions beside the Extensions button, in the order you drag them to | Supported | e2e `test_pinned_extensions`; ordering in unit tests |
+| Pinning extensions beside the Extensions button or the page controls, in the order you drag them to | Supported | e2e `test_pinned_extensions`, `test_page_controls`; ordering in unit tests |
 | Side panels (`chrome.sidePanel`) | Unavailable: Merlin has no side panel, and says so | By hand |
 | `chrome.action.openPopup()` | Unavailable | By hand |
 

@@ -51,9 +51,10 @@ const ROW_TOP: f32 = (geometry::STRIP - geometry::STRIP_TAB_HEIGHT) / 2.0;
 /// Room either side of a scrolled lane for the joined tab's ears.
 const EAR: f32 = geometry::JOINED_EAR;
 const LEFT: f32 = geometry::SIDEBAR_COLLAPSED_INSET + space::XS;
-// Keep Downloads on the toolbar's trailing centreline. Even at the
-// window edge its arrow needs a straight section of the popover rim.
-const RIGHT: f32 = space::LG + geometry::HAIRLINE;
+/// The pill at the end, before the window moves again.
+const PILL_GAP: f32 = space::SM;
+/// Its buttons, from its ends.
+const PILL_INSET: f32 = space::HAIR;
 
 /// The width a group's chip takes across the top (`chipWidth`).
 pub fn chip_width(group: &TabGroup) -> f32 {
@@ -131,11 +132,42 @@ pub enum Joined {
     Floating,
 }
 
-/// The strip, `width` wide, across the top of the window.
+/// The Space and Downloads, icons on one small piece of glass over the end of
+/// the toolbar. A private window has no Space.
+fn end_pill(model: &Entity<WindowModel>, theme: &Theme, window: &mut Window, cx: &mut App) -> AnyElement {
+    let radius = geometry::CONTROL / 2.0;
+    let space = crate::spaces::pill_space(model, window, cx);
+    div()
+        .relative()
+        .flex_none()
+        .h(pt(geometry::CONTROL))
+        .px(pt(PILL_INSET))
+        .rounded(pt(radius))
+        .flex()
+        .flex_row()
+        .items_center()
+        .map(|pill| {
+            if theme.glass.on {
+                pill.child(control_plate(radius, GlassState::Rest, None, theme))
+            } else {
+                pill.fill(Role::FillShellControl, theme)
+            }
+        })
+        .children(space)
+        .child(crate::footer::pill_downloads(model, window, cx))
+        .into_any_element()
+}
+
+fn pill_width(spaces: bool) -> f32 {
+    2.0 * PILL_INSET + geometry::PILL_BUTTON * if spaces { 2.0 } else { 1.0 }
+}
+
+/// The strip, `width` wide, across the top of the window. The page's card
+/// ends `frame` from the window's edge.
 pub fn tab_strip(
     model: &Entity<WindowModel>,
     chrome: &SiteChrome,
-    width: f32,
+    (width, frame): (f32, f32),
     meets: Joined,
     window: &mut Window,
     cx: &mut App,
@@ -152,12 +184,10 @@ pub fn tab_strip(
     let has_spaces = state.state().active_space.is_some();
     let memory = window.use_keyed_state("strip-memory", cx, |_, _| Memory::default());
     let remembered = memory.read(cx).clone();
-    // The space showing sits at the end, before downloads.
-    let chip = crate::spaces::space_chip_width(model, window, cx);
-    let chip_room = if chip > 0.0 { chip + space::XS * 2.0 } else { 0.0 };
-    let room =
-        (width - LEFT - RIGHT - geometry::CONTROL - chip_room - if private { geometry::ICON_SMALL + space::SM } else { 0.0 })
-            .max(0.0);
+    // The space showing and Downloads end where the toolbar's field does.
+    let right = frame + geometry::TOOLBAR_END;
+    let pill = PILL_GAP + pill_width(crate::spaces::shows_space(model, cx));
+    let room = (width - LEFT - right - pill - if private { geometry::ICON_SMALL + space::SM } else { 0.0 }).max(0.0);
     let previous = model.read(cx).strip_drags.frame.clone();
     let previous = previous.as_ref();
     let mut full = StripFrame::measure(previous, &snapshot, room, &METRICS, remembered.hold, None);
@@ -309,7 +339,7 @@ pub fn tab_strip(
                 .flex()
                 .flex_row()
                 .pl(pt(LEFT))
-                .pr(pt(RIGHT))
+                .pr(pt(right))
                 .when(private, |row| {
                     row.child(div().h(pt(geometry::STRIP)).flex().items_center().mr(pt(space::SM)).child(icon(
                         "eye.slash",
@@ -342,11 +372,7 @@ pub fn tab_strip(
                     window,
                     cx,
                 )))
-                .children(
-                    crate::spaces::space_chip(model, chip, window, cx)
-                        .map(|chip| div().h(pt(geometry::STRIP)).flex().items_center().mx(pt(space::XS)).child(chip)),
-                )
-                .child(div().flex().items_center().child(crate::footer::downloads_button(model, window, cx))),
+                .child(div().flex().items_center().pl(pt(PILL_GAP)).child(end_pill(model, &theme, window, cx))),
         )
         .into_any_element()
 }

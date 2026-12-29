@@ -15,13 +15,14 @@ use merlin_state::space_menu::{SpaceAction, delete_question, space_action, space
 use merlin_state::spaces::{SPACE_ICONS, Space, data_left_unused, data_of};
 use merlin_state::store::{GroupDialog, Panel};
 use merlin_state::workspace_theme::WorkspaceTheme;
+use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{geometry, space};
 use merlin_theme::{Role, Theme};
-use merlin_ui::button::IconButton;
+use merlin_ui::button::{IconButton, warmed};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::{MenuItem, context_menu, show_menu};
 use merlin_ui::press::Interaction;
-use merlin_ui::style::{Radius, TextVariant, Tokens, color, pt, spoken, text, text_width, theme};
+use merlin_ui::style::{Radius, TextVariant, Tokens, color, pt, text, text_width, theme};
 use merlin_ui::tooltip::{TooltipSpec, with_tooltip};
 
 use crate::model::WindowModel;
@@ -272,6 +273,11 @@ pub(crate) fn active_space(model: &Entity<WindowModel>, cx: &App) -> Option<Spac
     prefs::get(cx).spaces.iter().find(|space| space.id == active).cloned()
 }
 
+/// Whether the window has a space to show; a private one has none.
+pub fn shows_space(model: &Entity<WindowModel>, cx: &App) -> bool {
+    active_space(model, cx).is_some()
+}
+
 /// Only the title and chevron open the picker. Leave the rest of the
 /// header free to drag the window, including the whole row in private windows.
 pub fn space_header(model: &Entity<WindowModel>, room: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -333,54 +339,38 @@ pub fn more_button(model: &Entity<WindowModel>) -> AnyElement {
         .into_any_element()
 }
 
-/// The chip's width for the space showing, so the strip can leave it room.
-pub fn space_chip_width(model: &Entity<WindowModel>, window: &Window, cx: &App) -> f32 {
-    let Some(current) = active_space(model, cx) else { return 0.0 };
-    let words = text_width(&SharedString::from(current.name.clone()), TextVariant::Label, window);
-    let inner = geometry::ICON_SMALL + space::XS + space::HAIR + words;
-    (inner + space::SM * 2.0).ceil().min(geometry::STRIP_TAB_ACTIVE)
-}
-
-/// With tabs on top, the space showing at the end of the strip, as Zen
-/// shows it when its sidebar is collapsed: its icon and name; a click lists
-/// the spaces, a right-click opens its menu.
-pub fn space_chip(model: &Entity<WindowModel>, width: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// With tabs on top, the space showing, in the pill at the end of the strip:
+/// its icon. A click lists the spaces, a right-click opens its menu.
+pub fn pill_space(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let current = active_space(model, cx)?;
     let theme = theme(cx);
     let id = ElementId::from("space-chip");
     let interaction = Interaction::of(&id, window, cx);
-    let hovered = interaction.hovered(cx);
-    let name = spoken(
-        text(current.name.clone(), TextVariant::Label, Some(Role::TextSecondary), &theme)
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .text_ellipsis()
-            .whitespace_nowrap(),
-        "space-chip-name",
-        current.name.clone(),
-    );
-    let chip = div()
+    let pressed = interaction.pressed(cx);
+    let over = interaction.hovered(cx) && !pressed;
+    let warm = warmed(&id, Role::FillTransparent, Role::FillHover, over, &theme, window, cx);
+    let scale = interaction.scale(press_scale::ICON, window, cx);
+    let focused = window.last_input_was_keyboard() && interaction.focus.is_focused(window);
+    let button = div()
         .id(id.clone())
         .role(gpui::Role::Button)
         .aria_label(SharedString::from(format!("Space {}", current.name)))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(pt(space::XS + space::HAIR))
-        .h(pt(geometry::STRIP_TAB_HEIGHT))
-        .px(pt(space::SM))
         .flex_none()
-        .w(pt(width))
-        .radius(Radius::Tab)
-        .when(hovered, |chip| chip.fill(Role::TabHover, &theme))
-        .child(space_icon(&current.icon, Role::IconSecondary, IconSize::Small, &theme, window, cx))
-        .child(name);
-    let chip = interaction.wire(chip, true);
-    let tip = TooltipSpec::new("Spaces").detail("Swipe with two fingers to change space");
-    let chip = with_tooltip(chip, (id, "tip"), Some(tip), window, cx);
+        .w(pt(geometry::PILL_BUTTON))
+        .h(pt(geometry::CONTROL_COMPACT))
+        .radius(Radius::Pill)
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(if pressed { color(theme.colors.get(Role::FillPressed)) } else { warm })
+        .border(pt(geometry::FOCUS_RING))
+        .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
+        .child(div().scale(scale).child(space_icon(&current.icon, Role::IconPrimary, IconSize::Medium, &theme, window, cx)));
+    let button = interaction.wire(button, true);
+    let tip = TooltipSpec::new(SharedString::from(current.name.clone())).detail("Swipe with two fingers to change space");
+    let button = with_tooltip(button, (id, "tip"), Some(tip), window, cx);
     let list = model.clone();
-    let chip = chip.on_click(move |_, _, cx| list.update(cx, |model, cx| model.space_switch_menu(cx)));
+    let button = button.on_click(move |_, _, cx| list.update(cx, |model, cx| model.space_switch_menu(cx)));
     let (menu, of) = (model.clone(), current.id);
-    Some(context_menu(chip, move |_, cx| menu.update(cx, |model, cx| model.space_menu(of.clone(), cx))).into_any_element())
+    Some(context_menu(button, move |_, cx| menu.update(cx, |model, cx| model.space_menu(of.clone(), cx))).into_any_element())
 }

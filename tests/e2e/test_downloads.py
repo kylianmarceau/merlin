@@ -263,7 +263,8 @@ class DownloadDragTest(PointerCase):
 
             self.wait(moved, "the downloads button to follow the tabs")
             x, y, w, h = self.frame("Downloads")
-            self.assertEqual((w, h), (28, 28))
+            # On top it is one of the two in the corner's pill.
+            self.assertEqual((w, h), (28, 28) if side else (30, 24))
             if side:
                 # Beside the Space's title, in line with it.
                 title_x, title_y, title_w, title_h = self.frame("Space Home")

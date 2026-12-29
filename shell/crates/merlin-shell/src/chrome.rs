@@ -3,16 +3,16 @@
 //! on into it, or the site's brand colour (Settings). Over a new tab it is
 //! the page's own: `PageColours`, where that shows the window's.
 
-use gpui::{Background, Bounds, Pixels, Window, linear_color_stop, linear_gradient};
+use gpui::{Background, Bounds, IntoElement, Pixels, Styled, Window, canvas, fill, linear_color_stop, linear_gradient};
 use merlin_protocol::Tab;
 use merlin_state::ShellPrefs;
 use merlin_state::format::is_start_url;
 use merlin_state::prefs::ToolbarColor as Style;
 use merlin_theme::blend::Blend;
-use merlin_theme::chrome::{SiteChrome, ToolbarColor, site_chrome, workspace_chrome};
+use merlin_theme::chrome::{SiteChrome, ToolbarColor, field_tint, site_chrome, workspace_chrome};
 use merlin_theme::tokens::new_tab::veiled;
 use merlin_theme::{Mode, Rgba, Theme};
-use merlin_ui::style::color;
+use merlin_ui::style::{Radius, color, pt};
 use merlin_ui::worn::Dress;
 
 fn toolbar_color(style: Style) -> ToolbarColor {
@@ -39,10 +39,41 @@ impl PageColours {
     /// `bar`, the toolbar's own, under them from one end of `bounds` to the
     /// other, along its foot.
     pub fn along(&self, bar: Rgba, bounds: Bounds<Pixels>, window: &Window) -> Background {
+        self.between(bar, bounds, window, |colour| colour)
+    }
+
+    fn between(&self, bar: Rgba, bounds: Bounds<Pixels>, window: &Window, shade: fn(Rgba) -> Rgba) -> Background {
         let whole = window.viewport_size();
         let y = bounds.bottom() / whole.height;
-        let at = |x: Pixels| color(bar.towards(veiled(self.blend.at(x / whole.width, y), self.mode), self.shown));
+        let at = |x: Pixels| color(shade(bar.towards(veiled(self.blend.at(x / whole.width, y), self.mode), self.shown)));
         linear_gradient(90.0, linear_color_stop(at(bounds.left()), 0.0), linear_color_stop(at(bounds.right()), 1.0))
+    }
+}
+
+/// What the toolbar's address field is on, for its tint under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldGround {
+    /// The toolbar's own colour.
+    pub bar: Rgba,
+    /// The new tab page's, over it.
+    pub page: Option<PageColours>,
+}
+
+impl FieldGround {
+    /// The tint, `strength` of the way in, filling its parent.
+    pub fn tint(self, strength: f32, radius: Radius) -> impl IntoElement + Styled {
+        let Self { bar, page } = self;
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let tint = match page {
+                    Some(page) => page.between(bar, bounds, window, field_tint),
+                    None => color(field_tint(bar)).into(),
+                };
+                let corner = pt(radius.value()).min(bounds.size.height / 2.0);
+                window.paint_quad(fill(bounds, tint.opacity(strength)).corner_radii(corner));
+            },
+        )
     }
 }
 

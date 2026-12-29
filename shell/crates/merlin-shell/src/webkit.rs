@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use gpui::{App, Context, Entity, Global, WeakEntity};
 use merlin_macos::webkit as native;
 use merlin_protocol::calls::{Call, EngineOverlay};
+use merlin_protocol::types::FindState;
 use merlin_protocol::validate::Answer;
 use merlin_protocol::{Request, Snapshot};
 use merlin_state::engines::{PageEngine, site_of};
@@ -623,6 +624,13 @@ struct Event {
     command: String,
     message: String,
     critical: bool,
+    zoom: f64,
+    secure: bool,
+    muted: bool,
+    media: bool,
+    text: String,
+    matches: f64,
+    ordinal: f64,
 }
 
 impl Event {
@@ -631,6 +639,7 @@ impl Event {
         let text = |key: &str| body.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let maybe = |key: &str| body.get(key).and_then(|v| v.as_str()).map(str::to_owned);
         let flag = |key: &str| body.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
+        let number = |key: &str| body.get(key).and_then(|v| v.as_f64()).unwrap_or_default();
         Some(Self {
             tab_id: text("tabId"),
             url: text("url"),
@@ -650,6 +659,13 @@ impl Event {
             command: text("command"),
             message: text("message"),
             critical: flag("critical"),
+            zoom: number("zoom"),
+            secure: flag("secure"),
+            muted: flag("muted"),
+            media: flag("media"),
+            text: text("text"),
+            matches: number("matches"),
+            ordinal: number("ordinal"),
         })
     }
 }
@@ -682,6 +698,10 @@ fn on_page_event(name: &str, body: &str, cx: &mut App) {
                     if !event.url.is_empty() && event.url != r.url {
                         r.download_url = None;
                     }
+                    // Its matches went with the page.
+                    if event.loading && !r.loading {
+                        r.find = None;
+                    }
                     if !event.url.is_empty() {
                         r.url = event.url;
                     }
@@ -692,6 +712,10 @@ fn on_page_event(name: &str, body: &str, cx: &mut App) {
                     r.crashed = event.crashed;
                     r.color = event.color;
                     r.surface = event.surface;
+                    r.zoom = event.zoom;
+                    r.secure = event.secure;
+                    r.muted = event.muted;
+                    r.media = event.media;
                     r.favicon = event.favicon;
                     r.favicon_key = key;
                 },
@@ -719,6 +743,15 @@ fn on_page_event(name: &str, body: &str, cx: &mut App) {
                 let _ = with_window(&window_id, cx, |model, cx| model.new_tab(Some(event.url), cx));
             }
         }
+        "find" => patch(
+            &tab_id,
+            |r| {
+                if let Some(find) = &mut r.find {
+                    (find.text, find.matches, find.ordinal) = (event.text, event.matches, event.ordinal);
+                }
+            },
+            cx,
+        ),
         "linkHover" => {
             let address = merlin_state::format::display_address(&event.url);
             let _ = with_window(&window_id, cx, |model, cx| model.point_at_link(&tab_id, &address, cx));
@@ -757,6 +790,49 @@ pub fn run_page_command(tab_id: &str, command: &str, cx: &mut App) -> bool {
     }
     native::command(tab_id, command);
     true
+}
+
+/// One of the page controls on a WebKit tab, by its name in
+/// WebKitPageTools.swift. False when the tab isn't one.
+pub fn run_tool(tab_id: &str, tool: &str, cx: &App) -> bool {
+    let there = tab(tab_id, cx).is_some_and(|wk| !wk.asleep && !wk.deferred);
+    if there {
+        native::command(tab_id, tool);
+    }
+    there
+}
+
+/// Merlin's find bar over a WebKit tab. False when the tab isn't one.
+pub fn find(tab_id: &str, asked: FindAsk<'_>, cx: &mut App) -> bool {
+    let Some(wk) = tab(tab_id, cx) else { return false };
+    match asked {
+        FindAsk::Open => {
+            // Asked for again, it takes the keyboard with its words chosen.
+            let last = wk.find.clone().unwrap_or(FindState {
+                visible: true,
+                text: String::new(),
+                matches: 0.0,
+                ordinal: 0.0,
+                focus: 0.0,
+            });
+            patch(tab_id, |r| r.find = Some(FindState { focus: last.focus + 1.0, ..last }), cx);
+        }
+        FindAsk::Look { text, forward } => native::find(tab_id, text, forward),
+        FindAsk::Close => {
+            native::command(tab_id, "findClose");
+            patch(tab_id, |r| r.find = None, cx);
+            native::focus(tab_id);
+        }
+    }
+    true
+}
+
+/// What the find bar asks for.
+#[derive(Clone, Copy, Debug)]
+pub enum FindAsk<'a> {
+    Open,
+    Look { text: &'a str, forward: bool },
+    Close,
 }
 
 /// An address typed or chosen for a WebKit tab: a WebKit site loads in its

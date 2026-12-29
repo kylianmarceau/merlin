@@ -330,7 +330,7 @@ fn loading_front(width: f32, progress: f32) -> (f32, f32) {
 /// Paint continuous horizontal gradients, softened vertically with GPUI's
 /// device-pixel fade. Every layer shares the rounded outline of the field,
 /// including the bright line at the bottom.
-fn paint_loading(bounds: Bounds<Pixels>, bar: crate::motion::LoadingBar, window: &mut Window) {
+fn paint_loading(bounds: Bounds<Pixels>, radius: Radius, bar: crate::motion::LoadingBar, window: &mut Window) {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     if width <= 0.0 || height <= 0.0 || bar.opacity <= 0.0 {
         return;
@@ -344,7 +344,7 @@ fn paint_loading(bounds: Bounds<Pixels>, bar: crate::motion::LoadingBar, window:
     let scale = window.scale_factor();
     let split = px(((f32::from(left) + front) * scale).round() / scale).clamp(left, right);
     let ink = color(address_loading_tint(bar.opacity));
-    let radius = pt(Radius::Field.value() - geometry::HAIRLINE).min(bounds.size.height / 2.).min(bounds.size.width / 2.);
+    let radius = pt(radius.value() - geometry::HAIRLINE).min(bounds.size.height / 2.).min(bounds.size.width / 2.);
     let layer = |window: &mut Window, strength: f32, length: f32| {
         let color = ink.opacity(strength);
         let draw = |window: &mut Window, from, to| {
@@ -384,10 +384,17 @@ fn paint_loading(bounds: Bounds<Pixels>, bar: crate::motion::LoadingBar, window:
     window.with_content_mask(Some(gpui::ContentMask { bounds: line }), |window| layer(window, 1.0, tail * 0.3));
 }
 
-/// A wash in the address field with a bright underline and a tapered front.
-pub fn loading_bar(id: impl Into<ElementId>, loading: bool, window: &mut Window, cx: &mut App) -> impl IntoElement {
+/// A wash in the address field, whose corners are `radius`, with a bright
+/// underline and a tapered front.
+pub fn loading_bar(
+    id: impl Into<ElementId>,
+    loading: bool,
+    radius: Radius,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let bar = use_loading_bar(id, loading, theme(cx).reduce_motion, window, cx);
-    canvas(|_, _, _| {}, move |bounds, (), window, _| paint_loading(bounds, bar, window)).absolute().inset_0()
+    canvas(|_, _, _| {}, move |bounds, (), window, _| paint_loading(bounds, radius, bar, window)).absolute().inset_0()
 }
 
 /// Wraps input that can be refused (`Shake.tsx`): each time `count`

@@ -131,12 +131,14 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   cell at a time and never into a split, the joined shape following it
   (`merlin-state`'s `strip_layout.rs`); pulled down past the strip it leaves the tabs, fading
   while the others close up (see Tab drops).
-  The command menu, Library, Settings and Downloads stay visible on the
-  right. Downloads sits last so its panel hangs at the window's right edge.
+  At the right end the Space's icon and Downloads share one small pill of
+  clear glass (`end_pill`), icons alone. Downloads sits last so its panel
+  hangs at the window's right edge.
   A tab that plays sound shows a speaker that mutes it;
   WebKit tabs carry a Safari badge on their icon.
   The card gets one 46 pt toolbar (32 pt when compact), as calm as Dia's:
-  hide tabs, back, forward, reload, the address and extensions. Holding Back
+  hide tabs, back, forward, reload, and the address, which runs to the
+  toolbar's right end with the page controls' button in it. Holding Back
   or Forward (or right-clicking it) lists the pages that way.
 - **Site colour** (Settings > Appearance), in either layout as in Ardia:
   with tabs on top the joined tab and toolbar take the site's colour; in
@@ -192,8 +194,14 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   is chosen. A blank tab Chromium opens itself gives way to the pop-up.
 - **Address field**: at rest Dia's breadcrumb, the site in medium weight,
   then " / " and the page's title, quiet. With the pointer on it, the whole
-  address and the page's actions (bookmark, copy link) show; a saved page
-  keeps its filled bookmark in the accent, which pops as it is saved. The bookmark saves into the
+  address and the page's actions (bookmark, copy link, and in the toolbar
+  split view) show; a saved page
+  keeps its filled bookmark in the accent, which pops as it is saved. In the toolbar it has no
+  box at rest. Under the pointer a flat, faint tint of the toolbar's own
+  colour comes up behind it, fully round, with no edge and no shine
+  (`field_tint`). **(tested)** A secure page goes without saying; one that
+  isn't is said in words before the address, in a colour that reads on
+  whatever the toolbar wears (`warning_ink`). **(tested)** The bookmark saves into the
   Bookmarks Bar folder, so the page appears in the bar and the sidebar. With
   modal browsing on, Insert mode rings the field in `modeInsert`.
 - **Address panel** (`address_panel.rs`, its sizes in `tokens/address_panel.rs`):
@@ -207,6 +215,17 @@ saves them (`fern` goes with Green, `ocean` with Blue, `iris` with Orange).
   would open shows selected after what is typed. There are no buttons under
   the list. The sidebar's field opens the same panel out over the page, at
   least 520 wide, without the icon, for which it has no room.
+- **Page controls** (`page_controls.rs`, sizes in `tokens/page_controls.rs`):
+  a button at the end of the toolbar's address field opens one glass panel,
+  276 wide, just under the toolbar. From the top: Share, Find and the page's
+  size, with Float video and Mute while something plays; the extensions, each
+  with a pin on hover that keeps it in the address field; how the site is set
+  up (ad blocking, engine, permissions, hidden parts, the Space its links open
+  in, keep awake); then the connection in words and "…", which unfolds what is
+  used less. What is on wears the accent. Forgetting a site asks inside the
+  panel first. A page without a site to set up has only what applies to it,
+  and a new tab only the extensions. With the address in the sidebar the site
+  button and the Extensions popover stay as they were.
 - **Bookmarks bar** (Settings > Appearance > Bookmarks: Always, New Tab only
   (the default) or Never): under the toolbar, or at the top of the card when
   there is none. The Bookmarks Bar folder with each page's icon, then Other
@@ -293,7 +312,7 @@ plate holds (`GlassRole`, from Ardia's glass roles):
 
 | Role | Colour | Panels |
 | --- | --- | --- |
-| `Popover` | 65% | menus, site controls, Downloads, Extensions, hover cards, "Link copied" |
+| `Popover` | 65% | menus, page and site controls, Downloads, Extensions, hover cards, "Link copied" |
 | `Command` | 70% | the New Tab and ⌘L pop-ups, suggestions, the find bar, the tab switcher, Settings' search |
 | `Control` | 40% | the arrow of a swipe back or forward |
 | `Sheet` | none | dialogs, over the dimmed window |
@@ -308,8 +327,8 @@ still read on it over a bright photo (`address_theme`). **(tested)**
 
 Controls on the window's shell each have one clear plate, at half strength,
 that brightens as they are hovered, pressed and selected (`control_plate`):
-the pinned tiles, the sidebar's address field, the media player and the way
-back to a tab scrolled out of view. Tab preview actions have them too.
+the pinned tiles, the sidebar's address field, the pill at the end of the
+tab strip, the media player and the way back to a tab scrolled out of view. Tab preview actions have them too.
 Everything else stays painted: the page, Settings' content, the library,
 the toolbar with its address field and buttons, tab rows, tooltips, badges,
 and the rows and buttons inside a glass panel.
@@ -338,6 +357,7 @@ so the desktop still shows faintly through the tinted shell.
 | --- | --- | --- | --- | --- |
 | Popover (with arrow) | glass panel | `bubble` 12 | `popover` | No |
 | Address panel | glass panel, no arrow | 24, its rows `panel` 16 | `menu` | No |
+| Page controls | glass panel, no arrow | 20, its tiles 12 | `popover` | No |
 | Find bar | glass panel | pill | `popover` | No |
 | Command bar, new-tab and ⌘L pop-ups | glass panel | 18 | `dialog` | No dimming; a press outside cancels |
 | Dialog | glass, `surfaceDialog` | 18 | `dialog` | Yes, with `scrim` |
@@ -361,7 +381,8 @@ a file in Finder (`FileDragArea`), to the desktop, Mail or a page.
   bottom edge, inset by the field's corner radius (`LoadingBar`): to 28% in
   320 ms, then creeping towards 90% over 9 s, then to 100% and fading in
   260 ms once the page has loaded. No spinners in tabs.
-- **Downloads button** uses the same Ripple drawing in both layouts.
+- **Downloads button** uses the same Ripple drawing in both layouts; in the
+  strip's pill it is a bare arrow, with the ring only while files arrive.
   The arrow dips into an open oval on hover unless Reduce Motion is on.
   While files arrive a 2 pt `ProgressRing` around the smaller
   arrow fills with their combined progress (circling until every size is

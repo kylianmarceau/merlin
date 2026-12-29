@@ -21,6 +21,7 @@ pub mod onboarding_import;
 pub mod page;
 pub mod root;
 pub mod services;
+pub mod share;
 pub mod symbols;
 pub mod system;
 pub mod update;

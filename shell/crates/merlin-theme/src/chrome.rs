@@ -36,6 +36,32 @@ pub fn address_loading_tint(alpha: f64) -> Rgba {
     with_alpha(c("#80A8F7"), alpha)
 }
 
+/// How far the pointer lifts the toolbar's address field off a black bar,
+/// off a dark one in a colour, where less shows as much, and off a light one.
+const FIELD_LIFT: (f64, f64) = (0.05, 0.035);
+const FIELD_DROP: f64 = -0.022;
+/// How light those two dark bars are.
+const FIELD_DARKS: (f64, f64) = (0.22, 0.35);
+
+/// The toolbar's address field under the pointer: the toolbar's own colour,
+/// a touch lighter, or darker on a light one. At rest it has no box.
+pub fn field_tint(bar: Rgba) -> Rgba {
+    if !is_dark_surface(bar) {
+        return bar.lifted(FIELD_DROP);
+    }
+    let along = ((bar.lightness() - FIELD_DARKS.0) / (FIELD_DARKS.1 - FIELD_DARKS.0)).clamp(0.0, 1.0);
+    bar.lifted(FIELD_LIFT.0 + (FIELD_LIFT.1 - FIELD_LIFT.0) * along)
+}
+
+/// A warning's colour in the toolbar, which is any colour a site likes:
+/// `tone`, moved until its words read on `bar`. On a middling grey only
+/// white or black itself does.
+pub fn warning_ink(tone: Rgba, bar: Rgba) -> Rgba {
+    let toward = if contrast_ratio(white(), bar) >= contrast_ratio(black(), bar) { white() } else { black() };
+    let moved = readable(tone, bar, toward, 4.5);
+    if contrast_ratio(moved, bar) < 4.5 { toward } else { moved }
+}
+
 /// The selected pinned tile, tinted with its site's colour, as Dia does;
 /// `None` without one, for the plain white card.
 pub fn pinned_tile_tint(site: Option<&str>, dark: bool) -> Option<Rgba> {
@@ -404,6 +430,35 @@ pub fn panel_theme(theme: &Theme) -> Theme {
     ])
 }
 
+/// How a panel's tiles are drawn: on dark glass a darker plate, so white
+/// words read on it over a white page too; elsewhere as controls are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileLook {
+    pub rest: Rgba,
+    pub hover: Rgba,
+    pub pressed: Rgba,
+    pub line: Rgba,
+}
+
+pub fn panel_tile(theme: &Theme) -> TileLook {
+    let colors = &theme.colors;
+    if theme.glass.on && theme.mode == Mode::Dark {
+        return TileLook {
+            rest: Rgba::new(18, 18, 20, 0.27),
+            // White at 13 and 8 per cent over it.
+            hover: Rgba::new(102, 102, 104, 0.365),
+            pressed: Rgba::new(76, 76, 77, 0.328),
+            line: Rgba::new(255, 255, 255, 0.09),
+        };
+    }
+    TileLook {
+        rest: colors.fill_control,
+        hover: colors.fill_control_hover,
+        pressed: colors.fill_control_pressed,
+        line: Rgba::TRANSPARENT,
+    }
+}
+
 /// Dark panel glass over a bright photo, measured on macOS 27. Over a plain
 /// white page it is lighter still, and white words reach only about 3.7:1
 /// on it before anything is chosen.
@@ -595,6 +650,28 @@ mod tests {
     fn look(accent: Accent, dark: bool) -> Theme {
         let appearance = Appearance { mode: AppearanceMode::System, accent, reduce_motion: false };
         Theme::resolve(&appearance, dark, false, classic_look())
+    }
+
+    #[test]
+    fn the_field_under_the_pointer_is_the_toolbars_own_colour() {
+        for (bar, tint) in [("#03060D", "#0B1018"), ("#0F3F49", "#1A4853"), ("#FFFDF9", "#F8F6F2")] {
+            let (bar, tint) = (c(bar), c(tint));
+            let got = field_tint(bar);
+            let near = |a: u8, b: u8| a.abs_diff(b) <= 1;
+            assert!(near(got.r, tint.r) && near(got.g, tint.g) && near(got.b, tint.b), "{bar}: {got}, not {tint}");
+            assert!(contrast_ratio(bar, got) < 1.2, "{bar}: {got} stands out");
+        }
+    }
+
+    #[test]
+    fn a_warning_reads_on_any_toolbar() {
+        for tone in [c("#F2B84B"), c("#B97A00"), c("#E5484D")] {
+            for bar in ["#FFFFFF", "#03060D", "#0F3F49", "#E0A030", "#757575", "#777777", "#7A7A7A", "#C0392B"] {
+                let got = warning_ink(tone, c(bar));
+                assert!(contrast_ratio(got, c(bar)) >= 4.5, "{tone} on {bar}: {got}");
+            }
+        }
+        assert_eq!(warning_ink(c("#F2B84B"), c("#03060D")), c("#F2B84B"), "it stays itself where it reads");
     }
 
     #[test]

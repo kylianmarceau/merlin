@@ -537,7 +537,7 @@ fn the_address_panel_speaks_its_rows_and_opens_them(cx: &mut TestAppContext) {
     use merlin_ui::popover::Frame;
 
     let (opened, cx) = harness(cx, None::<usize>, |_, opened| {
-        let place = PanelPlace::toolbar(Frame::new(130.0, 48.0, 500.0, 34.0), Some(668.0), (800.0, 600.0));
+        let place = PanelPlace::toolbar(Frame::new(130.0, 48.0, 500.0, 34.0), (800.0, 600.0));
         let highlight = Highlight::default();
         let row = |index: usize, title: &'static str| {
             let opened = opened.clone();

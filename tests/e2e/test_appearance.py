@@ -260,9 +260,12 @@ class AppearanceTest(MerlinTestCase):
                           (float(self.pointer("find Address and search").split()[2]) < 400) == (side == "on"),
                           "the address field to reach its layout")
                 original = self.pointer("find Address and search")
-                for button, row in (("Downloads", "View all downloads"), ("Extensions", "Manage extensions")):
+                # With the address in the toolbar, the extensions are among the
+                # page's controls, on a panel without an arrow.
+                extensions = ("Extensions", "Manage extensions") if side == "on" else ("Page controls", "Get extensions")
+                for button, row in (("Downloads", "View all downloads"), extensions):
                     self.press(button)
-                    self.check_panel(row, 0.65 if style == "Glass" else None, arrow=True)
+                    self.check_panel(row, 0.65 if style == "Glass" else None, arrow=button != "Page controls")
                     self.pointer("key escape")
                     self.wait(lambda: not self.shown(row), f"{button} to close")
                 self.press("Address and search")
