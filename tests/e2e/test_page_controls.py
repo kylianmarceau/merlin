@@ -198,6 +198,9 @@ class WebKitToolsTest(PageControlsCase):
 
     def in_webkit(self, path: str) -> None:
         self.browser.open(path, self.host)
+        # Back in Chromium for the next test, by an address that isn't the
+        # page waiting behind WebKit's: reopening that one shows nothing new.
+        self.addCleanup(self.browser.open, "/page?after-webkit")
         self.open()
         self.click("Engine, Chromium")
         self.wait(lambda: self.server.webkit_requests(path, self.host), "WebKit to load the page")

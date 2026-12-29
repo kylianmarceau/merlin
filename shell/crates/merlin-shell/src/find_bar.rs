@@ -18,7 +18,7 @@ use merlin_ui::field::{FieldEvent, TextField};
 use merlin_ui::leaving::{Ghost, use_held};
 use merlin_ui::motion::{use_deadline, use_presence};
 use merlin_ui::roll::{Face, rolling};
-use merlin_ui::style::{Radius, Space, TextVariant, ThemeScope, Tokens, Weight, pt, theme};
+use merlin_ui::style::{Radius, Space, TextVariant, ThemeScope, Tokens, Weight, pt, spoken, theme};
 use merlin_ui::surface::{Elevation, Panel};
 
 use crate::model::WindowModel;
@@ -113,8 +113,8 @@ impl FindBar {
             };
             let tone = if none { Role::TextDanger } else { Role::TextSecondary };
             let face = Face { variant: TextVariant::Label, tone, weight: Weight::Regular, size: None };
-            let count = rolling("find-count", words, face, &theme, window, cx);
-            div().flex_none().max_w(gpui::relative(0.35)).overflow_x_hidden().child(count)
+            let count = rolling("find-count", words.clone(), face, &theme, window, cx);
+            spoken(div().flex_none().max_w(gpui::relative(0.35)).overflow_x_hidden().child(count), "find-said", words)
         });
         let focus = self.field.focus_handle(cx);
         let capsule =
