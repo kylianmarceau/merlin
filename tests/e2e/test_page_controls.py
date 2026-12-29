@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import time
 import unittest
 
@@ -186,12 +187,22 @@ class WebKitToolsTest(PageControlsCase):
         def serve(host: str, path: str):
             if path == "/clip.mp4":
                 return 200, "video/mp4", movie, {"Accept-Ranges": "bytes"}
-            if path == "/clip":
+            if path.split("?")[0] == "/clip":
                 # Silent, so that it may start by itself.
-                return 200, "text/html", b"<title>clip</title><video src=/clip.mp4 muted autoplay loop playsinline></video>", {}
+                return 200, "text/html", b"""<title>clip</title><video id=v src=/clip.mp4 muted autoplay loop playsinline></video><script>
+                  const report = what => fetch('/report?' + what);
+                  v.addEventListener('playing', () => {
+                    if (location.search.includes('paused')) v.pause();
+                    report('ready');
+                  }, { once: true });
+                  v.addEventListener('webkitpresentationmodechanged', () => report('mode=' + v.webkitPresentationMode));
+                </script>""", {}
             return respond(host, path)
 
         cls.server.respond = serve
+
+    def reported(self, what: str) -> bool:
+        return any(r.path == "/report?" + what for r in self.server.webkit_requests("/report", self.host))
 
     def said(self, words: str) -> bool:
         return words in self.pointer("texts").split("\n")
@@ -229,6 +240,21 @@ class WebKitToolsTest(PageControlsCase):
         self.click("Mute")
         self.click("Unmute")
         self.frame("Mute")
+
+    @unittest.skipUnless(os.environ.get("MERLIN_E2E_PIP") == "1", "shows a floating window; set MERLIN_E2E_PIP=1")
+    def test_a_video_floats_and_comes_back_though_it_is_silent_or_paused(self) -> None:
+        self.in_webkit("/page")
+        self.close()
+        for path in ("/clip?silent", "/clip?paused"):
+            with self.subTest(path):
+                self.server.clear()
+                self.browser.browserctl("open", url=self.server.url(path, self.host), where="current")
+                self.wait(lambda: self.reported("ready"), "the video to start")
+                for mode in ("picture-in-picture", "inline"):
+                    self.open()
+                    self.click("Float video")
+                    self.wait(lambda: self.reported("mode=" + mode), f"the video to be {mode}")
+                    self.close()
 
 
 class SiteTest(PageControlsCase):

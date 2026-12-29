@@ -64,8 +64,8 @@ extension WebKitPage {
     isFloating { [weak self] floating in
       guard let self else { return }
       if floating { return self.returnVideo { _ in } }
-      self.floatVideo { [weak self] floated in
-        if !floated { self?.emit("pageError", ["message": "Start the video first, then float it."]) }
+      self.floatFromButton { [weak self] done in
+        if !done { self?.emit("pageError", ["message": "Merlin couldn’t float a video on this page."]) }
       }
     }
   }

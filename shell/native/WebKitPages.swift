@@ -724,6 +724,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   }
 
   func floatVideo(_ done: @escaping (Bool) -> Void) { media(WebKitPictureInPicture.floatScript, done) }
+  func floatFromButton(_ done: @escaping (Bool) -> Void) { media(WebKitPictureInPicture.buttonScript, done) }
   func returnVideo(_ done: @escaping (Bool) -> Void) { media(WebKitPictureInPicture.returnScript, done) }
   func isFloating(_ done: @escaping (Bool) -> Void) { media(WebKitPictureInPicture.floatingScript, done) }
 

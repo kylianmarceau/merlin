@@ -144,6 +144,25 @@ final class WebKitPictureInPicture: NSObject, WKScriptMessageHandler {
     else if (canFloat(video)) await enter(video);
     """
 
+  /// The page controls' button. The person asked, so a video without sound
+  /// or one that is paused floats too, which `floatScript` leaves alone.
+  static let buttonScript = videoScript + """
+
+    const videos = [...document.querySelectorAll('video')];
+    const floating = videos.find(isFloating);
+    if (floating) {
+      await exit(floating);
+      return true;
+    }
+    const area = v => v.clientWidth * v.clientHeight;
+    const playing = v => !v.paused && !v.ended;
+    const video = videos.filter(v => v.videoWidth > 0 && canFloat(v))
+      .sort((a, b) => playing(b) - playing(a) || area(b) - area(a))[0];
+    if (!video) return false;
+    await enter(video);
+    return true;
+    """
+
   private struct Selection {
     let view: WKWebView
     let frame: WKFrameInfo
