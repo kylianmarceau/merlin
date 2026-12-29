@@ -1,3 +1,59 @@
+## Merlin 0.6.24
+
+**The new tab page matches the address bar, and the toolbar is calmer.** The
+search field on a new tab is now the same rounded glass panel, and one button
+holds everything you can do with a page.
+
+On a new tab, in **Echo**:
+
+* **Results open inside the field.** They have the address bar's rows, corners
+  and glass, and the tulip's colours glow through the top edge.
+* **The rest of an address fills in as you type.** Press Return to open it, or
+  Tab to keep it and go on typing.
+* **Open tabs say so.** They read **Switch to tab**. Hold ⌘ on the highlighted
+  one and it reads **Open again**.
+
+**Keycap**, **Merlin 98** and **Signal** look as they did.
+
+In the toolbar, with the address there:
+
+* **The address has the whole width.** Its box is gone until you point at it.
+* **One button for the page.** At the right end, it opens a panel with share,
+  find, zoom and mute, your extensions, ad blocking, the engine, permissions,
+  hidden parts, the Space the site's links open in, and keep awake. **…** has
+  printing, saving, passwords and forgetting the site.
+* **Extensions live in that panel.** Point at one and pin it to keep it in the
+  address bar.
+* **Pages that aren't secure say so** in words, before the address.
+* **With tabs on top, your Space and Downloads** share one small button at the
+  end of the tabs.
+
+On pages shown in WebKit, zoom, find, mute, print and save now work from
+Merlin's own controls, and **Float video** puts a video in its own window.
+VoiceOver reads how many matches Find has.
+
+With the address in the sidebar, the buttons are where they were.
+
+Still open:
+
+* If you open an address from a WebKit page, and that same page is already
+  waiting behind it in Chromium, nothing happens. Earlier versions do this too.
+* If your Mac has less than 2% of its disk free and a page can't save its data,
+  Chromium's low-storage warning closes Merlin. Until that is fixed, keep more
+  than that free.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.23, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.24/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.23
 
 **The address bar opens into one glass panel.** Click the address and the
