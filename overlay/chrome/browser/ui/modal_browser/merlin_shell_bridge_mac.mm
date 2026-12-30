@@ -2415,6 +2415,10 @@ void RunShellTest(BrowserWindowInterface* browser, const Dict& args, modal_brows
       return;
     }
     std::move(done).Run(true, "null");
+  } else if (*action == test::kOpenCompactField) {
+    // As its shortcut would from any app, without pressing keys for real.
+    GetRegistry().Emit(Dict().Set("type", "test.compactField").Set("windowId", std::string()));
+    std::move(done).Run(true, "null");
   } else {
     std::move(done).Run(false, "Unknown test.shell action");
   }

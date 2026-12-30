@@ -201,7 +201,7 @@ impl Restyle<'_> {
     }
 
     fn dark(&self, look: &SiteLook, window: &mut Window, cx: &mut App) -> AnyElement {
-        let dark = look.dark;
+        let dark = look.dark && !look.off;
         let turn = self.change(cx, move |look| look.dark = !dark);
         let moon = icon("moon", Role::TextPrimary, IconSize::Medium, IconWeight::Medium, self.theme, window, cx);
         tile_plate(self.theme)
@@ -220,7 +220,7 @@ impl Restyle<'_> {
                     .min_w_0()
                     .flex_1(),
             )
-            .child(Toggle::new("restyle-dark", "Dark page", dark && !look.off).on_change(move |_, _, cx| turn(cx)))
+            .child(Toggle::new("restyle-dark", "Dark page", dark).on_change(move |_, _, cx| turn(cx)))
             .into_any_element()
     }
 

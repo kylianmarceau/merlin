@@ -10,6 +10,7 @@ use std::fmt;
 
 use crate::engines::{SiteEngines, parse_site_engines};
 use crate::favourite_folders::{FavouriteFolder, parse_folders};
+use crate::hot_key::HotKey;
 use crate::link_rules::{LinkPlace, LinkRule, parse_rules};
 use crate::private_site_prefs::PrivateSitePrefs;
 use crate::spaces::{Space, read_space_catalog, write_space_catalog};
@@ -160,6 +161,17 @@ impl Codec<Option<WorkspaceTheme>> for ThemeJson {
     }
 }
 
+/// A shortcut, or none.
+struct Keys;
+impl Codec<Option<HotKey>> for Keys {
+    fn read(&self, raw: Option<&str>, _: &Option<HotKey>) -> Option<HotKey> {
+        raw.and_then(HotKey::parse)
+    }
+    fn write(&self, value: &Option<HotKey>, _: &Option<HotKey>) -> Option<String> {
+        value.as_ref().map(HotKey::encode)
+    }
+}
+
 /// Where links open.
 struct Place;
 impl Codec<LinkPlace> for Place {
@@ -306,6 +318,8 @@ shell_prefs! {
     hide_toolbar_on_scroll: bool = false, "hideToolbarOnScroll", Flag;
     /// Where links from other apps that no rule is for open.
     external_links: LinkPlace = LinkPlace::Tab, "externalLinks", Place;
+    /// Opens the field for a compact window over any app.
+    compact_key: Option<HotKey> = None, "compactShortcut", Keys;
     /// The link rules count for links on pages too. Chromium reads
     /// `MerlinShell.linkRulesInside` itself.
     link_rules_inside: bool = false, "linkRulesInside", Flag;

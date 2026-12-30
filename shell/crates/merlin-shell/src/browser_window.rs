@@ -401,6 +401,14 @@ impl BrowserWindow {
         }
         let model = self.model.read(cx);
         let Some(snapshot) = model.snapshot() else { return false };
+        if key == Shortcut::OpenInMerlin {
+            // Elsewhere ⌘O is Chromium's, for a file.
+            let compact = snapshot.kind == Some(merlin_protocol::WindowKind::Popup) && model.active_tab().is_some();
+            if compact {
+                self.model.update(cx, |model, cx| model.tell(merlin_protocol::Request::WindowsOpenAsTab {}, cx));
+            }
+            return compact;
+        }
         if self.onboarding.is_some() || self.failure.is_some() || snapshot.kind == Some(merlin_protocol::WindowKind::Popup) {
             return false;
         }
@@ -442,7 +450,7 @@ impl BrowserWindow {
                 model.nudge(Nudged::NewTab, cx);
                 model.open_new_tab(cx);
             }
-            Shortcut::Back | Shortcut::Forward | Shortcut::Reload => {}
+            Shortcut::Back | Shortcut::Forward | Shortcut::Reload | Shortcut::OpenInMerlin => {}
             Shortcut::ToggleTabs => {
                 model.command("sidebar", cx);
             }
@@ -1051,6 +1059,7 @@ impl BrowserWindow {
                         text(host, TextVariant::Label, None, &theme).overflow_hidden().text_ellipsis().whitespace_nowrap(),
                     ))
                     .when(loading, |bar| bar.child(text("Loading…", TextVariant::Caption, None, &theme)))
+                    .children(tab.as_ref().map(|_| crate::compact::open_in_merlin(&self.model, window)))
             });
         let pages = self.pages(CardFit::default(), window, cx);
         div()

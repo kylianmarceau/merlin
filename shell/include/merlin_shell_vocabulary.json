@@ -228,7 +228,8 @@
       "state",
       "throwInRender",
       "throwInTimer",
-      "reloadBridge"
+      "reloadBridge",
+      "openCompactField"
     ],
     "protection": [
       "enabled",

@@ -555,6 +555,23 @@ static NSWindow* ShellWindow(void) {
   return nil;
 }
 
+// The compact window's field, which floats over every app.
+static NSWindow* FieldWindow(void) {
+  for (NSWindow* window in NSApp.windows) {
+    if (window.level > NSNormalWindowLevel && window.visible && ShellRoot(window)) return window;
+  }
+  return nil;
+}
+
+// The compact window: the one with a way into a tab.
+static NSWindow* CompactWindow(void) {
+  for (NSWindow* window in NSApp.windows) {
+    NSView* root = window.level == NSNormalWindowLevel ? ShellRoot(window) : nil;
+    if (root && IsGpuiRoot(root) && AxFind(root, @"Open in Merlin", 0)) return window;
+  }
+  return nil;
+}
+
 static void CollectTexts(NSView* view, NSMutableArray<NSString*>* out) {
   if (view.hidden) return;
   // React Native macOS gives a text's words as its accessibility value.
@@ -715,9 +732,17 @@ static void WatchPointer(NSString* path) {
   [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer* timer) {
     NSString* action = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
     if (!action.length) return;
-    NSWindow* window = ShellWindow();
-    if (!window) return;
+    // "field <verb> …" acts in the field that opens a compact window, and
+    // "compact <verb> …" in such a window.
+    BOOL field = [action hasPrefix:@"field "], compact = [action hasPrefix:@"compact "];
+    if (field || compact) action = [action substringFromIndex:field ? 6 : 8];
+    NSWindow* window = field ? FieldWindow() : compact ? CompactWindow() : ShellWindow();
+    if (!window && !field && !compact) return;
     [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    if (!window) {
+      [@"none" writeToFile:[path stringByAppendingString:@".result"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      return;
+    }
     NSView* root = ShellRoot(window);
     NSView* content = window.contentView;
     NSArray<NSString*>* words = [action componentsSeparatedByString:@" "];

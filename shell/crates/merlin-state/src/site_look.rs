@@ -10,7 +10,7 @@ pub const COLOURS: [(&str, &str); 5] =
 /// How much of a colour the slider gives, in percent.
 const AMOUNT: (u32, u32) = (15, 100);
 /// The sizes of text, in percent, and how far one press goes.
-pub const SIZES: (u32, u32) = (70, 160);
+pub const SIZES: (u32, u32) = (80, 150);
 const SIZE_STEP: u32 = 10;
 
 /// A font to choose: its key, its name, and the family that shows it here.
@@ -126,7 +126,7 @@ mod tests {
         assert_eq!((amount_at(-1.0), amount_at(2.0)), (15, 100));
         assert_eq!(amount_place(0), 0.0);
         assert_eq!((stepped_size(100, true), stepped_size(100, false)), (110, 90));
-        assert_eq!((stepped_size(160, true), stepped_size(70, false)), (160, 70));
+        assert_eq!((stepped_size(150, true), stepped_size(80, false)), (150, 80));
     }
 
     #[test]

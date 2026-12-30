@@ -7,6 +7,7 @@
 //! - [`symbols`]: SF Symbols, drawn for GPUI.
 //! - [`menus`]: native pop-up menus.
 //! - [`apps`]: the Mac's other apps.
+//! - [`hot_key`] and [`floating`]: a shortcut in every app, and a window over them.
 //!
 //! Everything here runs on the main thread, Chromium's UI thread.
 
@@ -14,6 +15,8 @@ pub mod apps;
 pub mod dates;
 pub mod defaults;
 pub mod files;
+pub mod floating;
+pub mod hot_key;
 pub mod input;
 pub mod menus;
 pub mod onboarding;

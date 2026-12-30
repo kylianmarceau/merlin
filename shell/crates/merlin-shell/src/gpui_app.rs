@@ -67,6 +67,7 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         crate::app_icon::restore();
         crate::webkit::install(cx);
         crate::updates::install_global(cx);
+        crate::compact::install(cx);
         on_launch(cx);
         if let Some(path) = std::env::var_os("MERLIN_GPUI_STATE") {
             match std::env::var_os("MERLIN_GPUI_STATE_REQUEST") {
@@ -158,6 +159,11 @@ fn deliver(cx: &mut App) {
         std::mem::take(&mut queue.events)
     });
     for event in events {
+        // The compact window's field belongs to no browser window.
+        if event.window_id().is_empty() {
+            crate::compact::receive(event, cx);
+            continue;
+        }
         let Some((handle, view)) = cx.global::<Windows>().0.get(event.window_id()).cloned() else {
             continue;
         };

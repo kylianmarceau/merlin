@@ -84,6 +84,7 @@ pub struct SettingsData {
     pub mixing: bool,
     pub links: crate::link_rules::LinkRulesData,
     pub blocking: crate::own_blocking::BlockingData,
+    pub shortcut: crate::compact::Recording,
 }
 
 pub type Data = Entity<SettingsData>;
@@ -317,6 +318,7 @@ impl SettingsView {
         if self.open && !open {
             // A rule still being typed counts.
             crate::own_blocking::save_rules(&self.data, model, cx);
+            crate::compact::stop_recording(&self.data, None, cx);
         }
         self.open = open;
         if open && self.data.read(cx).reload_prefs {

@@ -227,12 +227,12 @@ pub(super) fn render(
             .child(div().scale(from + (1. - from) * shown).child(icon))
     };
     let prompt = (typing < 1.).then(|| lead(1. - typing, prompt(colors.page.caret).into_any_element()));
-    let icon = (typing > 0.).then(|| lead(typing, list.lead(model, (address_panel::LEAD, ink), window, cx)));
+    let icon = (typing > 0.).then(|| lead(typing, list.lead(Some(model), (address_panel::LEAD, ink), window, cx)));
     let opener = model.clone();
     let on_open = move |&(index, command): &(usize, bool), _: &mut Window, cx: &mut App| {
         opener.update(cx, |model, cx| model.open_suggestion(index, command, command, cx));
     };
-    let results = list.rows(model, rows(), (token::GLYPH, ink), on_open, window, cx);
+    let results = list.rows(Some(model), rows(), (token::GLYPH, ink), on_open, window, cx);
     let bar = div()
         .id("echo-search")
         .relative()

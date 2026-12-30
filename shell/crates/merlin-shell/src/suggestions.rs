@@ -140,7 +140,7 @@ impl PanelList {
     }
 
     /// What goes before the field's text: the icon of what Return opens.
-    pub fn lead(&self, model: &Entity<WindowModel>, glass: (f32, Rgba), window: &mut Window, cx: &mut App) -> AnyElement {
+    pub fn lead(&self, model: Option<&Entity<WindowModel>>, glass: (f32, Rgba), window: &mut Window, cx: &mut App) -> AnyElement {
         let chosen = self.listed.as_ref().and_then(|listed| listed.items.get(listed.selected?));
         match chosen {
             Some(item) => row_icon(model, item, glass, window, cx),
@@ -150,10 +150,11 @@ impl PanelList {
 
     /// Its rows. `glass` is the size and ink of a search's magnifying glass;
     /// `on_open` is given the row, and whether to open it in a new tab, once
-    /// more if it is open in one.
+    /// more if it is open in one. Without a `model` to load them, pages have a
+    /// globe for an icon.
     pub fn rows(
         &self,
-        model: &Entity<WindowModel>,
+        model: Option<&Entity<WindowModel>>,
         shape: RowShape,
         glass: (f32, Rgba),
         on_open: impl Fn(&(usize, bool), &mut Window, &mut App) + 'static,
@@ -194,15 +195,26 @@ impl PanelList {
 }
 
 /// A row's icon: the page's own, or a magnifying glass for a search.
-fn row_icon(model: &Entity<WindowModel>, item: &Suggestion, glass: (f32, Rgba), window: &mut Window, cx: &mut App) -> AnyElement {
-    if item.kind == SuggestionKind::Search {
-        return magnifier(glass, window, cx);
+fn row_icon(
+    model: Option<&Entity<WindowModel>>,
+    item: &Suggestion,
+    glass: (f32, Rgba),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    match model {
+        _ if item.kind == SuggestionKind::Search => magnifier(glass, window, cx),
+        Some(model) => page_icon_slot(model, &item.url, cx).blank_until_known().into_any_element(),
+        None => symbol("globe", glass, window, cx),
     }
-    page_icon_slot(model, &item.url, cx).blank_until_known().into_any_element()
 }
 
-fn magnifier((points, ink): (f32, Rgba), window: &mut Window, cx: &mut App) -> AnyElement {
-    let glass = icon_ink("magnifyingglass", ink, points, IconWeight::Medium, window, cx);
+fn magnifier(glass: (f32, Rgba), window: &mut Window, cx: &mut App) -> AnyElement {
+    symbol("magnifyingglass", glass, window, cx)
+}
+
+fn symbol(name: &'static str, (points, ink): (f32, Rgba), window: &mut Window, cx: &mut App) -> AnyElement {
+    let glass = icon_ink(name, ink, points, IconWeight::Medium, window, cx);
     gpui::div().flex_none().min_w(merlin_ui::style::pt(geometry::FAVICON)).flex().justify_center().child(glass).into_any_element()
 }
 
@@ -231,8 +243,8 @@ pub fn suggestions(
     let AddressSheet { place, shown, leaving } = *sheet?;
 
     let ink = address_theme(&theme(cx)).colors.get(Role::IconSecondary);
-    let lead = list.lead(model, (token::LEAD, ink), window, cx);
-    let rows = list.rows(model, place.rows(), (token::GLYPH, ink), on_open, window, cx);
+    let lead = list.lead(Some(model), (token::LEAD, ink), window, cx);
+    let rows = list.rows(Some(model), place.rows(), (token::GLYPH, ink), on_open, window, cx);
     let panel = AddressPanel::new(place, shown, (list.height, list.scroll, list.highlight), rows, move |reason, window, cx| {
         on_close(&reason, window, cx);
     })

@@ -945,15 +945,18 @@ pub enum TestShellAction {
     ThrowInTimer,
     #[serde(rename = "reloadBridge")]
     ReloadBridge,
+    #[serde(rename = "openCompactField")]
+    OpenCompactField,
 }
 
 impl TestShellAction {
     /// Every value, in the table's order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::State,
         Self::ThrowInRender,
         Self::ThrowInTimer,
         Self::ReloadBridge,
+        Self::OpenCompactField,
     ];
 
     /// The value as the bridge spells it.
@@ -963,6 +966,7 @@ impl TestShellAction {
             Self::ThrowInRender => "throwInRender",
             Self::ThrowInTimer => "throwInTimer",
             Self::ReloadBridge => "reloadBridge",
+            Self::OpenCompactField => "openCompactField",
         }
     }
 

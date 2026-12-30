@@ -47,6 +47,9 @@ pub enum EngineEvent {
     /// Tests only: fail while drawing, or from a timer.
     #[serde(rename = "test.throw", rename_all = "camelCase")]
     TestThrow { window_id: String, r#where: ThrowSite },
+    /// Tests only: open the compact window's field, as its shortcut does.
+    #[serde(rename = "test.compactField", rename_all = "camelCase")]
+    TestCompactField { window_id: String },
 }
 
 /// Which way a history swipe goes.
@@ -102,7 +105,8 @@ impl EngineEvent {
             | Self::PageLink { window_id, .. }
             | Self::SpaceCommand { window_id, .. }
             | Self::LinkRouted { window_id, .. }
-            | Self::TestThrow { window_id, .. } => window_id,
+            | Self::TestThrow { window_id, .. }
+            | Self::TestCompactField { window_id } => window_id,
         }
     }
 }

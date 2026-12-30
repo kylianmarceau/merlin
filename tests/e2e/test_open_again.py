@@ -57,5 +57,25 @@ class OpenAgainTest(WindowKeysCase):
         self.wait(lambda: self.titles().count("Alpha") == 2, "a second copy")
 
 
+class ReturnOpensTest(OpenAgainTest):
+    """With "When a page is already open" set to open it again: the two swap."""
+
+    shell_preferences = {**OpenAgainTest.shell_preferences, "openPageReturn": "open"}
+
+    def test_return_goes_to_the_open_tab(self) -> None:
+        self.choose_alpha()
+        self.pointer("key cmd-return")
+        self.active("Alpha")
+        self.assertEqual(self.titles().count("Alpha"), 1)
+
+    def test_command_return_opens_it_once_more(self) -> None:
+        self.choose_alpha()
+        self.pointer("key return")
+        self.wait(lambda: self.titles().count("Alpha") == 2, "a second copy")
+        self.active("Alpha")
+
+
+del WindowKeysCase
+
 if __name__ == "__main__":
     unittest.main()

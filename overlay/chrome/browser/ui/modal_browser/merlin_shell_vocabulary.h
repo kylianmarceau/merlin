@@ -378,7 +378,8 @@ inline constexpr char kState[] = "state";
 inline constexpr char kThrowInRender[] = "throwInRender";
 inline constexpr char kThrowInTimer[] = "throwInTimer";
 inline constexpr char kReloadBridge[] = "reloadBridge";
-inline constexpr std::array<std::string_view, 4> kAll = {kState, kThrowInRender, kThrowInTimer, kReloadBridge};
+inline constexpr char kOpenCompactField[] = "openCompactField";
+inline constexpr std::array<std::string_view, 5> kAll = {kState, kThrowInRender, kThrowInTimer, kReloadBridge, kOpenCompactField};
 }  // namespace test_shell_action
 
 namespace protection {

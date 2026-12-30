@@ -9,6 +9,7 @@ use crate::color::Rgba;
 
 pub mod address_panel;
 pub mod colour_panel;
+pub mod compact_field;
 pub mod keycap;
 pub mod merlin98;
 pub mod new_tab;

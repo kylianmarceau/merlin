@@ -117,6 +117,8 @@ pub enum Shortcut {
     NewTab,
     ToggleTabs,
     CommandMenu,
+    /// ⌘O, which a compact window takes for "Open in Merlin".
+    OpenInMerlin,
     /// ⌘[, ⌘] and ⌘R, which are the page's and Chromium's: only seen here.
     Back,
     Forward,
@@ -186,6 +188,7 @@ fn shortcut(code: u16, flags: Flags, letter: impl FnOnce() -> String) -> Option<
             "t" => Some(Shortcut::NewTab),
             "s" => Some(Shortcut::ToggleTabs),
             "k" => Some(Shortcut::CommandMenu),
+            "o" => Some(Shortcut::OpenInMerlin),
             "[" => Some(Shortcut::Back),
             "]" => Some(Shortcut::Forward),
             "r" => Some(Shortcut::Reload),
@@ -506,6 +509,7 @@ mod tests {
         assert_eq!(shortcut(2, Flags::Command, || "T".into()), Some(Shortcut::NewTab));
         assert_eq!(shortcut(1, Flags::Command, || "s".into()), Some(Shortcut::ToggleTabs));
         assert_eq!(shortcut(40, Flags::Command, || "k".into()), Some(Shortcut::CommandMenu));
+        assert_eq!(shortcut(31, Flags::Command, || "o".into()), Some(Shortcut::OpenInMerlin));
         assert_eq!(shortcut(33, Flags::Command, || "[".into()), Some(Shortcut::Back));
         assert_eq!(shortcut(33, Flags::Command | Flags::Shift, || "[".into()), None, "that one is the last tab");
         assert_eq!(shortcut(17, control, || "t".into()), Some(Shortcut::Cycle { forward: true, letter: true }));

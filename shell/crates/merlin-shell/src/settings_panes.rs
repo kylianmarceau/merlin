@@ -238,6 +238,7 @@ pub fn general(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement
     ];
     parts.push(pane.group("tabs", Some("Tabs and links"), None, tabs, window, cx));
     parts.extend(crate::link_rules::groups(pane, &prefs, window, cx));
+    parts.push(crate::compact::group(pane, &prefs, window, cx));
 
     let (data, model) = (pane.data.clone(), pane.model.clone());
     let engines: Vec<(String, String)> = p.engines.iter().map(|e| (e.id.clone(), e.name.clone())).collect();

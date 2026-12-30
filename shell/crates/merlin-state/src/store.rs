@@ -779,8 +779,9 @@ impl BrowserStore {
                     return vec![Effect::PanicInTimer];
                 }
             }
-            // The window model keeps the link under the pointer.
-            EngineEvent::Reply { .. } | EngineEvent::PageLink { .. } => {}
+            // The window model keeps the link under the pointer, and the
+            // compact window's field is no window's.
+            EngineEvent::Reply { .. } | EngineEvent::PageLink { .. } | EngineEvent::TestCompactField { .. } => {}
         }
         Vec::new()
     }
