@@ -13,6 +13,7 @@ it those tests are skipped, and the rest need no model.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import sys
@@ -20,9 +21,9 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
-from merlin_e2e import Merlin, PageServer
-from test_page_controls import PageControlsCase
+from merlin_e2e import PageServer
 from test_shortcuts import WindowKeysCase
 
 LIST = Path(__file__).parents[2] / "shell/resources/Translation/models.json"
@@ -34,6 +35,11 @@ ARTICLE = """<!doctype html><html lang="{lang}"><title>Die letzten Lampen</title
 <p id="first">Der Leuchtturm steht seit mehr als hundert Jahren auf dem Felsen, und jeden Abend brennt dort noch ein Licht.</p>
 <p id="second">Die Leiterin sagt: <a id="link" href="/german?next">Das Meer ist hier nie still</a>, auch nicht im Sommer.</p>
 <p id="far" style="margin-top: 500vh">Am Ende des Weges wartet ein kleines Haus.</p>"""
+
+# Shown in WebKit.
+WEBKIT = "apfel.localhost"
+# German is always translated, so nothing needs pressing.
+ALWAYS = {"translation": json.dumps({"to": "en", "always": ["de"]})}
 
 
 def german_files() -> list[dict]:
@@ -58,23 +64,86 @@ class GermanServer(PageServer):
 class TranslationCase(WindowKeysCase):
     @classmethod
     def setUpClass(cls) -> None:
-        # WindowKeysCase makes its own server: give it this one.
-        import test_shortcuts
-        test_shortcuts.PageServer, before = GermanServer, test_shortcuts.PageServer
-        try:
+        def german_server() -> GermanServer:
+            server = GermanServer()
+            engines = {f"http://{WEBKIT}:{server.port}": "webkit"}
+            cls.shell_preferences = {**cls.shell_preferences, "siteEngines": json.dumps(engines)}
+            return server
+
+        # WindowKeysCase makes its own server: have it make this one.
+        with mock.patch("test_shortcuts.PageServer", german_server):
             super().setUpClass()
-        finally:
-            test_shortcuts.PageServer = before
 
     def text(self, element: str) -> str:
         return self.browser.eval(f"document.getElementById({element!r}).textContent")
 
 
-@unittest.skipUnless(MODELS, "needs a model (see the top of this file)")
-class TranslatedTest(TranslationCase):
-    """German is always translated, so this needs nothing pressed."""
+class OfferTest(TranslationCase):
+    """What the pill does before anything is translated. No model is served
+    here, so asking for one fails as it would without a connection."""
 
-    shell_preferences = {"translation": json.dumps({"to": "en", "always": ["de"]})}
+    shell_preferences = {"translation": json.dumps({"to": "en"})}
+    OFFER = "This page is in German"
+    sites = (f"zeitung{number}.localhost" for number in itertools.count(1))
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.site = next(self.sites)
+        self.browser.open("/german", self.site)
+        self.wait(lambda: self.drawn(self.OFFER), "the offer")
+        time.sleep(0.4)
+
+    def pick(self, item: str) -> None:
+        self.pointer("menu")
+        self.pointer(f"pick {item}")
+        self.click("Translation options")
+        self.wait(lambda: not self.drawn(self.OFFER), "the offer to go")
+
+    def offered(self, path: str, site: str) -> bool:
+        self.browser.open(path, site)
+        time.sleep(2)
+        return self.drawn(self.OFFER)
+
+    def test_a_page_in_ones_own_language_is_left_alone(self) -> None:
+        self.browser.open("/page", self.site)
+        self.wait(lambda: not self.drawn(self.OFFER), "the offer to go")
+        self.assertFalse(self.offered("/page?again", self.site))
+        self.assertEqual(self.server.requests_to("/translation/"), [], "nothing is fetched unasked")
+
+    def test_closed_it_stays_closed_on_that_page(self) -> None:
+        self.click("Close")
+        self.wait(lambda: not self.drawn(self.OFFER), "the offer to go")
+        time.sleep(1.5)
+        self.assertFalse(self.drawn(self.OFFER))
+
+    def test_never_on_a_site(self) -> None:
+        self.pick(f"Never on {self.site}")
+        self.assertFalse(self.offered("/german?next", self.site))
+        self.assertTrue(self.offered("/german", next(self.sites)), "other sites still offer it")
+
+    def test_a_language_that_does_not_download_says_so(self) -> None:
+        if MODELS:
+            self.skipTest("a model is served")
+        self.click("Translate")
+        self.wait(lambda: self.drawn("German didn’t download"), "what went wrong", timeout=20)
+        self.assertTrue(self.drawn("Try again"))
+        self.assertIn("Leuchtturm", self.text("first"))
+
+
+class NeverOfferedTest(TranslationCase):
+    shell_preferences = {"translation": json.dumps({"to": "en", "never": ["de"]})}
+
+    def test_the_language_is_left_alone(self) -> None:
+        self.browser.open("/german", "nie.localhost")
+        time.sleep(2.5)
+        self.assertFalse(self.drawn(OfferTest.OFFER))
+
+
+@unittest.skipUnless(MODELS, "needs a model (see the top of this file)")
+class FirstTranslationTest(TranslationCase):
+    """In a Merlin of its own, which has no language yet."""
+
+    shell_preferences = ALWAYS
 
     def test_a_page_is_translated_from_the_download_on(self) -> None:
         started = time.monotonic()
@@ -99,7 +168,30 @@ class TranslatedTest(TranslationCase):
         self.assertEqual(len(self.server.requests_to("/translation/")), len(fetched), "a model comes once")
 
 
-del WindowKeysCase, PageControlsCase
+@unittest.skipUnless(MODELS, "needs a model (see the top of this file)")
+class TranslatedTest(TranslationCase):
+    shell_preferences = ALWAYS
+
+    def test_a_page_in_webkit(self) -> None:
+        # Only Chromium's pages answer DevTools, which `open` waits for.
+        self.browser.browserctl("open", url=self.server.url("/german", WEBKIT), where="tab")
+        self.wait(lambda: self.server.webkit_requests("/german", WEBKIT), "WebKit to load it")
+        self.wait(lambda: self.drawn("Translated from German"), "the pill to say it is done", timeout=60)
+        self.assertTrue(any("Last Lamps" in name for name in self.pointer("names").split("\n")), "the tab's title")
+        self.click("Show original")
+        self.wait(lambda: self.drawn("This page is in German"), "the German page")
+
+    def test_the_original_comes_back_and_goes_again(self) -> None:
+        self.browser.open("/german", "zurueck.localhost")
+        self.wait(lambda: "lighthouse" in self.text("first").lower(), "the page in English", timeout=60)
+        self.click("Show original")
+        self.wait(lambda: "Leuchtturm" in self.text("first"), "the German page")
+        self.assertEqual(self.browser.eval("document.title"), "Die letzten Lampen")
+        self.click("Translate")
+        self.wait(lambda: "lighthouse" in self.text("first").lower(), "the page in English again", timeout=30)
+
+
+del WindowKeysCase, TranslationCase
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["fetch"]:

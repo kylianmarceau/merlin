@@ -17,6 +17,8 @@ from merlin_e2e import E2E_BUNDLE_ID, PAGE_HTML, Merlin, MerlinTestCase, PageSer
 
 class WindowKeysCase(MerlinTestCase):
     preferences = {"browser": {"ctrl_tab_mru": False}}
+    # More for Merlin's environment, as a test class wants it.
+    extra_env: dict[str, str] = {}
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -25,7 +27,7 @@ class WindowKeysCase(MerlinTestCase):
         cls.pointer_file = Path(directory.name) / "keys"
         cls.server = PageServer()
         try:
-            cls.browser = Merlin(cls.server, cls.extra_args, extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file)},
+            cls.browser = Merlin(cls.server, cls.extra_args, extra_env={"MERLIN_E2E_POINTER": str(cls.pointer_file), **cls.extra_env},
                                  preferences=cls.preferences, shell_preferences=cls.shell_preferences)
         except BaseException:
             cls.server.close()

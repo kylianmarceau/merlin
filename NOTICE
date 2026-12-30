@@ -49,6 +49,14 @@ shell ported from React Native to Rust and GPUI. The React Native versions,
 with the fixes to React Native macOS and Expo Modules Core Merlin carried,
 are kept at the rn-shell-final tag.
 
+Translation uses Mozilla's build of Bergamot Translator
+(shell/resources/Translation/bergamot-translator.wasm and
+bergamot-translator.js, both unchanged), licensed under the Mozilla Public
+License, Version 2.0 (https://www.mozilla.org/MPL/2.0/). Its source code is at
+https://github.com/mozilla/translations, in inference/. The language models are
+Mozilla's too. They are not part of Merlin: it downloads one from Mozilla the
+first time its language is translated.
+
 Merlin 98 uses Pixelated MS Sans Serif (Regular and Bold), copyright lou
 2017, built with FontStruct. The webfonts used by 98.css are included
 unchanged under Creative Commons Attribution-ShareAlike 3.0

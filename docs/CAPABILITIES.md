@@ -82,6 +82,10 @@ the surfaces it can't see.
 | Profiles and sync | No profile UI or sync; a space can keep its own data (cookies, logins, passwords, history, bookmarks, extensions, favourites), as Arc's spaces have profiles | Unit tests (`spaces.test.ts`); end to end, `tests/e2e/test_space_data.py`: separate cookies, restore and deletion |
 | Ad blocking in Chromium tabs | Supported, on by default | e2e `test_adblock`, `test_site_panel`, `test_adblock_states` (off, no lists, a broken list, rules still loading); browser tests, with a development build |
 | Your own blocking rules and lists by address | Supported, in uBlock Origin's format as far as Brave's engine reads it | e2e `test_own_rules`; core and shell unit tests |
+| Translating pages, on this Mac: offered over a page in a language you don't read, among 58 languages, by way of English | Supported in Chromium and WebKit tabs. A language's model (14 to 48 MB) comes from Mozilla the first time. Text in pictures, fields and other sites' frames stays as it is | e2e `test_translation` (a real translation needs `MERLIN_E2E_MODELS`), `test_translation_page`; unit tests (`translation.rs`) |
+| Restyling a site: colour, font, text size and a dark page, remembered for the site | Supported in Chromium tabs. Not in WebKit tabs | e2e `test_restyle`; unit tests (`site_look.rs`) |
+| A compact window from any app, by a shortcut you choose (Settings › General) | Supported. Off until you choose one | e2e `test_compact_field`; macOS delivering the shortcut itself by hand |
+| Links to other sites from a pinned tab open in a new tab | Supported in Chromium tabs | e2e `test_pinned_links` |
 | Hiding parts of a page (`gz`, Hide This), remembered for the site | Supported in Chromium tabs. Not in WebKit tabs | e2e `test_hide_on_page` |
 | Rules for where links from other apps open | Supported: by app or by site, into a tab, a compact window or a space | e2e `test_link_rules`; unit tests (`link_rules.rs`) |
 | Bringing spaces from Arc | Supported from Arc's sidebar file. Folders inside folders join the outer one | e2e `test_arc_spaces` and `tests/import`, both with made-up data |

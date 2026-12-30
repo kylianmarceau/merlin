@@ -159,10 +159,13 @@ struct Panelled<'a> {
 }
 
 /// The panel. `toolbar` is how tall the toolbar is, when that holds the
-/// address and so the panel's button.
+/// address and so the panel's button. With the address elsewhere it opens at
+/// Restyle, from what the address says about its site.
 pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = panel_theme(&theme(cx));
-    let open = toolbar.is_some() && model.read(cx).shown_popover() == Some(PopoverLayer::Shell(PopoverName::Extensions));
+    let shown = model.read(cx).shown_popover();
+    let at_restyle = shown == Some(PopoverLayer::Shell(PopoverName::Restyle));
+    let open = at_restyle || toolbar.is_some() && shown == Some(PopoverLayer::Shell(PopoverName::Extensions));
     let controls = window.use_keyed_state("page-controls-state", cx, |_, _| Controls::default());
     let listing = window.use_keyed_state("page-controls-extensions", cx, |_, _| Listing::default());
     let styling = window.use_keyed_state("page-controls-restyle", cx, |_, _| Styling::default());
@@ -172,7 +175,7 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
         controls.open = open;
         if opened {
             controls.foot = Foot::Closed;
-            controls.restyling = false;
+            controls.restyling = at_restyle;
         }
     });
     let look = tab.as_ref().and_then(|tab| tab.look.clone()).unwrap_or_default();
@@ -197,7 +200,11 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
     let (anchor, bounds) = {
         let model = model.read(cx);
         let size = model.state().window_size;
-        (toolbar.and_then(|height| under_the_toolbar(model, height)), (size.0 as f32, size.1 as f32))
+        let place = match toolbar {
+            Some(height) => under_the_toolbar(model, height),
+            None => anchor(model, AnchorName::Site).or_else(|| anchor(model, AnchorName::Address)),
+        };
+        (place, (size.0 as f32, size.1 as f32))
     };
     let held = use_held(
         "page-controls-held",

@@ -24,7 +24,7 @@ use merlin_protocol::types::HiddenBlock;
 use merlin_protocol::vocabulary::Security;
 use merlin_protocol::{Call, Emphasis, Prompt, PromptAnchor, PromptKind, Request};
 use merlin_state::prompts::{light_dismiss_action, prompt_icon};
-use merlin_state::store::AnchorName;
+use merlin_state::store::{AnchorName, PopoverName};
 use merlin_state::surfaces::{PromptAs, overlays};
 use merlin_theme::Role;
 use merlin_theme::chrome::panel_theme;
@@ -122,6 +122,7 @@ fn current(model: &WindowModel) -> Option<Shown> {
 
 /// Answers the question, unless it is too soon or an answer is on its way.
 /// The browser's next snapshot removes it; a refusal shows under it.
+/// Says whether the answer was taken.
 fn answer(
     answering: &Rc<RefCell<Answering>>,
     model: &Entity<WindowModel>,
@@ -130,11 +131,11 @@ fn answer(
     text: Option<String>,
     secret: Option<String>,
     cx: &mut App,
-) {
+) -> bool {
     let suppress = {
         let mut state = answering.borrow_mut();
         if state.id != prompt.id || !state.armed() || state.pending {
-            return;
+            return false;
         }
         state.pending = true;
         state.error = None;
@@ -153,6 +154,7 @@ fn answer(
         answering.borrow_mut().granted = Some((action.to_owned(), Instant::now()));
     }
     let result = model.read(cx).engine().call(&call);
+    let taken = result.is_ok();
     if let Err(error) = result {
         let mut state = answering.borrow_mut();
         state.pending = false;
@@ -160,6 +162,7 @@ fn answer(
         state.error = Some(error.0);
     }
     model.update(cx, |_, cx| cx.notify());
+    taken
 }
 
 /// Puts back something hidden; its row goes once it is.
@@ -422,6 +425,19 @@ impl PromptView {
                 .child(text("Hidden by you", TextVariant::Label, Some(Role::TextSecondary), &theme).pb(pt(space::HAIR)))
                 .child(div().id("prompt-hidden").max_h(pt(geometry::POPOVER / 2.0)).overflow_y_scroll().children(rows))
         });
+        // The parts hidden are the last of what Restyle has, on the same pages.
+        let restyle = hide.map(|_| {
+            let (answering, press, prompt) = (self.answering.clone(), model.clone(), prompt.clone());
+            let brush = icon("paintbrush", Role::IconSecondary, IconSize::Small, IconWeight::Medium, &theme, window, cx);
+            div().mx(pt(-POPOVER_INSET)).child(PopoverRow::new("prompt-restyle", "Restyle…").leading(brush).on_click(
+                move |_, _, cx| {
+                    let quiet = light_dismiss_action(prompt.actions.iter().map(|a| a.id.as_str()));
+                    if quiet.is_some_and(|quiet| answer(&answering, &press, &prompt, quiet, None, None, cx)) {
+                        press.update(cx, |model, cx| model.toggle_popover(PopoverName::Restyle, cx));
+                    }
+                },
+            ))
+        });
         let more = hide.map(|action| {
             let (answering, press, prompt, id) = (self.answering.clone(), model.clone(), prompt.clone(), action.id.clone());
             let modal = model.read(cx).snapshot().is_none_or(|s| s.modal.modal_browsing != Some(false));
@@ -431,7 +447,9 @@ impl PromptView {
                 PopoverRow::new("prompt-hide", action.label.clone())
                     .leading(eye)
                     .when(modal, |row| row.trailing(KeyCap("gz".into())))
-                    .on_click(move |_, _, cx| answer(&answering, &press, &prompt, &id, None, None, cx)),
+                    .on_click(move |_, _, cx| {
+                        answer(&answering, &press, &prompt, &id, None, None, cx);
+                    }),
             )
         });
         Some(
@@ -441,7 +459,7 @@ impl PromptView {
                 .gap(pt(space::XS))
                 .child(div().mx(pt(-POPOVER_INSET)).child(menu_separator(&theme)))
                 .children(list)
-                .children(more)
+                .child(div().flex().flex_col().children(restyle).children(more))
                 .into_any_element(),
         )
     }

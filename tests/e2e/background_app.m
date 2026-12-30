@@ -558,7 +558,7 @@ static NSWindow* ShellWindow(void) {
 // The compact window's field, which floats over every app.
 static NSWindow* FieldWindow(void) {
   for (NSWindow* window in NSApp.windows) {
-    if (window.level > NSNormalWindowLevel && window.visible && ShellRoot(window)) return window;
+    if ((window.styleMask & NSWindowStyleMaskNonactivatingPanel) && window.visible && ShellRoot(window)) return window;
   }
   return nil;
 }
@@ -727,6 +727,24 @@ static void DriveOnboarding(NSString* command, NSString* answer) {
   [@"absent" writeToFile:answer atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
+// The window as the window server draws it, as a PNG at `path`.
+static BOOL Photograph(NSWindow* window, NSString* path) {
+  CGImageRef (*capture)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+  CGImageRef image = capture ? capture(CGRectNull, 1 << 3, (uint32_t)window.windowNumber, 1 << 0) : NULL;
+  NSData* png = image ? [[[NSBitmapImageRep alloc] initWithCGImage:image] representationUsingType:NSBitmapImageFileTypePNG
+                                                                                       properties:@{}] : nil;
+  if (image) CFRelease(image);
+  return [png writeToFile:path atomically:YES];
+}
+
+static void AxNames(id element, NSMutableArray<NSString*>* names, int depth) {
+  if (depth > 60) return;
+  for (id child in AxChildren(element)) {
+    if (AxName(child)) [names addObject:AxName(child)];
+    AxNames(child, names, depth + 1);
+  }
+}
+
 static void WatchPointer(NSString* path) {
   InstallTestPointer();
   [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer* timer) {
@@ -755,6 +773,25 @@ static void WatchPointer(NSString* path) {
     NSString* rest = words.count > 1 ? [action substringFromIndex:verb.length + 1] : @"";
     NSString* result = @"ok";
     BOOL gpui = IsGpuiRoot(root);
+    if ([verb isEqualToString:@"windows"]) {
+      // windows [FOLDER]: every window with an interface of Merlin's and the
+      // names in it, for working out a test; with a picture of each in FOLDER.
+      NSMutableArray<NSString*>* lines = [NSMutableArray array];
+      for (NSWindow* each in NSApp.windows) {
+        NSView* its = ShellRoot(each);
+        if (!its) continue;
+        if (rest.length) Photograph(each, [rest stringByAppendingFormat:@"/window-%lu.png", (unsigned long)lines.count]);
+        NSMutableArray<NSString*>* names = [NSMutableArray array];
+        AxNames(its, names, 0);
+        [lines addObject:[NSString stringWithFormat:@"level %ld %@ %@: %@", (long)each.level,
+                          !each.visible ? @"out" : each.occlusionState & NSWindowOcclusionStateVisible ? @"in sight" : @"covered",
+                          NSStringFromRect(each.frame),
+                          [names componentsJoinedByString:@" | "]]];
+      }
+      [[lines componentsJoinedByString:@"\n"] writeToFile:[path stringByAppendingString:@".result"] atomically:YES
+                                                 encoding:NSUTF8StringEncoding error:nil];
+      return;
+    }
     if ([verb isEqualToString:@"onboarding"]) {
       DriveOnboarding(rest, [path stringByAppendingString:@".result"]);
       return;
@@ -951,6 +988,11 @@ static void WatchPointer(NSString* path) {
       method_setImplementation(class_getInstanceMethod(NSProcessInfo.class, @selector(isLowPowerModeEnabled)), no);
       [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidChangeOcclusionStateNotification object:window];
       [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification object:window];
+    } else if ([verb isEqualToString:@"away"]) {
+      // After `front`: another app, or a panel over this one, takes the keyboard.
+      IMP no = imp_implementationWithBlock(^BOOL(id self) { return NO; });
+      method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(isKeyWindow)), no);
+      [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:window];
     } else if ([verb isEqualToString:@"clipboard"]) {
       result = [TestClipboard() stringForType:NSPasteboardTypeString] ?: @"none";
     } else if ([verb isEqualToString:@"windowdrags"]) {
@@ -1010,6 +1052,10 @@ static void WatchPointer(NSString* path) {
       NSMutableArray<NSString*>* found = [NSMutableArray array];
       AxUnlabelled(root, window, found, 0);
       result = found.count ? [found componentsJoinedByString:@"\n"] : @"none";
+    } else if (gpui && [verb isEqualToString:@"names"]) {
+      NSMutableArray<NSString*>* names = [NSMutableArray array];
+      AxNames(root, names, 0);
+      result = [names componentsJoinedByString:@"\n"];
     } else if (gpui && [verb isEqualToString:@"texts"]) {
       NSMutableArray<NSString*>* texts = [NSMutableArray array];
       AxTexts(root, texts, 0);
@@ -1072,13 +1118,7 @@ static void WatchPointer(NSString* path) {
       [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:out atomically:YES];
     } else if ([verb isEqualToString:@"shot"]) {
       // shot PATH: the window as the window server draws it, page and all.
-      CGImageRef (*capture)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
-      CGImageRef image = capture ? capture(CGRectNull, 1 << 3, (uint32_t)window.windowNumber,
-                                           1 << 0) : NULL;
-      NSData* png = image ? [[[NSBitmapImageRep alloc] initWithCGImage:image] representationUsingType:NSBitmapImageFileTypePNG
-                                                                                           properties:@{}] : nil;
-      if (image) CFRelease(image);
-      result = [png writeToFile:rest atomically:YES] ? @"ok" : @"none";
+      result = Photograph(window, rest) ? @"ok" : @"none";
     } else if ([verb isEqualToString:@"menu"]) {
       result = ShownMenu.count ? [ShownMenu componentsJoinedByString:@"\n"] : @"none";
       ShownMenu = nil;
@@ -1133,6 +1173,31 @@ static void MockLocationPermission(NSString *responseFile) {
       }));
 }
 
+// A panel can take the keyboard without its app coming forward, as the field
+// for a compact window does over any app. In a test it is never seen and never
+// has the keyboard, which belongs to whoever is using the Mac.
+static BOOL FloatsOverApps(NSWindow* window) {
+  if ((window.styleMask & NSWindowStyleMaskNonactivatingPanel) == 0) return NO;
+  // Behind the desktop's picture, where it is still drawn.
+  window.level = CGWindowLevelForKey(kCGDesktopWindowLevelKey) - 1;
+  window.ignoresMouseEvents = YES;
+  return YES;
+}
+
+static void KeepPanelsAside(void) {
+  Method order = class_getInstanceMethod(NSWindow.class, @selector(makeKeyAndOrderFront:));
+  void (*originalOrder)(id, SEL, id) = (void (*)(id, SEL, id))method_getImplementation(order);
+  method_setImplementation(order, imp_implementationWithBlock(^(NSWindow* window, id sender) {
+    if (FloatsOverApps(window)) [window orderFrontRegardless];
+    else originalOrder(window, @selector(makeKeyAndOrderFront:), sender);
+  }));
+  Method key = class_getInstanceMethod(NSWindow.class, @selector(makeKeyWindow));
+  void (*originalKey)(id, SEL) = (void (*)(id, SEL))method_getImplementation(key);
+  method_setImplementation(key, imp_implementationWithBlock(^(NSWindow* window) {
+    if (!FloatsOverApps(window)) originalKey(window, @selector(makeKeyWindow));
+  }));
+}
+
 __attribute__((constructor)) static void MerlinTestInBackground(void) {
   // Helpers (renderers, GPU, utilities) never see this library: the browser
   // removes the variable before it launches any of them.
@@ -1141,6 +1206,7 @@ __attribute__((constructor)) static void MerlinTestInBackground(void) {
   for (int i = 1; i < *_NSGetArgc(); ++i) {
     if (strncmp(argv[i], "--type=", 7) == 0) return;
   }
+  KeepPanelsAside();
   // Before anything else can ask for it: GPUI and Chromium keep what they get.
   method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)),
       imp_implementationWithBlock(^NSPasteboard*(id self) { return TestClipboard(); }));

@@ -256,7 +256,8 @@ impl BrowserWindow {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.model.update(cx, |model, cx| model.tab_cycle_cancel(cx));
-                    merlin_ui::dismiss::blur(window, cx);
+                    // Closing one can come back to this window, which is busy until this returns.
+                    window.defer(cx, merlin_ui::dismiss::blur);
                 }
                 cx.notify();
             }),
@@ -349,6 +350,7 @@ impl BrowserWindow {
     /// Rebuilds the interface from Chromium's latest snapshot (the ABI's
     /// `reload`, and "Reload Interface"). The pages carry on.
     pub fn rebuild(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::trace::mark("rebuilt");
         self.failure = None;
         self.reported_ready = false;
         self.model.update(cx, |model, cx| {
@@ -1014,7 +1016,7 @@ impl BrowserWindow {
         let theme = theme(cx);
         let (tab, fullscreen) = {
             let model = self.model.read(cx);
-            (model.active_tab().cloned(), model.snapshot().is_some_and(|s| s.fullscreen.is_some()))
+            (model.active_tab().cloned(), model.snapshot().is_some_and(|s| s.fullscreen == Some(true)))
         };
         // Chromium's security state and formatting, as the address field shows them.
         let badge = merlin_state::security::security_badge(tab.as_ref().and_then(|t| t.security));

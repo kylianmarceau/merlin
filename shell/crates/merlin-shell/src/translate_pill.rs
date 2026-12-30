@@ -14,7 +14,7 @@ use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::motion::{use_shown, use_tween};
 use merlin_ui::style::{Radius, Space, TextVariant, ThemeScope, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::{Elevation, Level, Panel, layer};
-use merlin_ui::tooltip::TooltipSpec;
+use merlin_ui::tooltip::{TooltipSpec, forget_tooltip};
 
 use crate::model::WindowModel;
 
@@ -26,6 +26,17 @@ pub fn translate_pill(model: &Entity<WindowModel>, window: &mut Window, cx: &mut
         (model.state().anchors.get(&AnchorName::Page).copied()?, model.translation().filter(|page| !page.closed).cloned())
     };
     let coming = shown.is_some();
+    // A button leaves from under a pointer that rests on it, with its tip.
+    let working = shown.as_ref().map(Translation::working);
+    for (button, here) in [
+        ("translate-stop", working == Some(true)),
+        ("translate-more", working == Some(false)),
+        ("translate-close", working == Some(false)),
+    ] {
+        if !here {
+            forget_tooltip(button, window, cx);
+        }
+    }
     let lengths = (duration::DROP_IN, duration::FAST);
     let (shown, there) = use_shown("translate-pill", shown, lengths, curve::GLIDE, theme.reduce_motion, window, cx)?;
     // It comes down into place, but only fades as it goes.

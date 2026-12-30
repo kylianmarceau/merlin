@@ -12,6 +12,7 @@ scripts/run_e2e_tests.sh test_hints         # one module
 scripts/run_e2e_tests.sh test_shortcuts     # GPUI window shortcuts and Control-Tab
 MERLIN_APP=/path/to/Merlin.app scripts/run_e2e_tests.sh
 MERLIN_E2E_PIP=1 scripts/run_e2e_tests.sh test_auto_pip   # shows a floating window
+MERLIN_E2E_MODELS=<folder> scripts/run_e2e_tests.sh test_translation  # a real translation; see the test's top
 MERLIN_E2E_DESKTOP=1 scripts/run_e2e_tests.sh test_downloads  # opens a file and Finder
 scripts/run_e2e_tests.sh --allow-other-build                # test a build of other sources
 ```
@@ -494,6 +495,12 @@ steps. Missing a selection fails the probe.
 | `test_groups` | `:group` starts a named group and joins one by name, `:ungroup`, pinned tabs stay out (browserctl `tabs` reports each tab's group) |
 | `test_peek` | `:peek` and `gf` open a floating page without a tab; Esc closes it, Cmd-Return keeps it as the next tab, a tab switch closes it |
 | `test_auto_pip` | Opt-in (`MERLIN_E2E_PIP=1`). A video playing with sound floats when its tab or browser window goes out of sight and returns with it, in Chromium and WebKit. The tests also cover the WebKit source position during the handoff, visible split panes, paused or muted video, manual PiP and the setting |
+| `test_translation` | When a page is offered a translation and when it isn't (its language, closed, never on a site, never a language), and a language that doesn't download. With `MERLIN_E2E_MODELS`, a real one: the download, the page, what is scrolled to, the next page of the site, a reload, and the original back, in Chromium and WebKit |
+| `test_translation_page` | The script in the page, with a stand-in for the translator: words change and nodes don't, links and bold go where the translation has them, answers can't add markup, what the page adds later, and the original back exactly |
+| `test_restyle` | Restyle from the page controls and from the sidebar's site panel: colour, dark, font and size, kept after a reload and on that site alone, off and on, Start over and Undo |
+| `test_compact_field` | The field for a compact window: suggestions, what Return opens, Escape and the shortcut again, Open in Merlin; the bar of a window a page opens; the interface carries on when something takes the keyboard while suggestions are open |
+| `test_pinned_links` | Links from a pinned tab: to its own site stay, to others open a tab |
+| `test_open_again` | An address that is open already: Return and Command-Return, either way round |
 | `test_shell_api` | The shell's bridge through `shell-call`: calls and their errors, requests answered by their reply (bookmark folder and export, an export that fails), downloads listed; a suggestion opens only while Chromium's list still has that row's address at its index, and only for the latest query; three options set at once all land in `config.toml`, and a whole-file save from an older revision is refused; Settings' browserctl switch closes the socket; refused without the test switch |
 | `test_address` | The address and security the snapshot gives the address field, from Chromium's formatter and security state: user names dropped (`accounts.google.com@evil.test`), ports kept, lookalike hosts left in punycode, international and right-to-left hosts, IPv6, long hosts; `insecure` for http, `internal` for Merlin's pages, and `dangerous` for an expired certificate before and after proceeding past its warning, in the site panel too (`fixtures/expired.test.*`, a throwaway certificate that expired in 2024) |
 | `test_chromium_windows` | What Chromium would answer from a window anchored to its own browser window, which Merlin's isn't: an address sent in a form leaves the browser running, and pages find no USB, HID, serial or Bluetooth device to ask for, with features named on the command line too |

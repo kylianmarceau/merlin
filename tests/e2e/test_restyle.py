@@ -8,6 +8,7 @@ import time
 import unittest
 
 from test_page_controls import PageControlsCase
+from test_shortcuts import WindowKeysCase
 
 
 class RestyleTest(PageControlsCase):
@@ -71,7 +72,26 @@ class RestyleTest(PageControlsCase):
         self.wait(self.bright, "one press to bring it back dark")
 
 
-del PageControlsCase
+class SidebarRestyleTest(WindowKeysCase):
+    """With the address in the sidebar, as a new Merlin has it."""
+
+    def test_the_sites_panel_leads_to_restyle(self) -> None:
+        self.browser.open("/page", "sidebar.localhost")
+        self.click("Connection is not secure. Show site controls")
+        self.wait(lambda: self.drawn("Restyle…"), "the way to Restyle")
+        # Such a panel takes no press in its first half second.
+        time.sleep(0.7)
+        self.click("Restyle…")
+        self.wait(lambda: self.drawn("Start over"), "Restyle")
+        self.assertFalse(self.browser.snapshot().get("prompt"), "what the address said is gone")
+        time.sleep(0.4)
+        self.click("Dark page")
+        self.wait(lambda: self.browser.eval("getComputedStyle(document.body).color") != "rgb(0, 0, 0)", "the page to go dark")
+        self.pointer("key escape")
+        self.wait(lambda: not self.drawn("Start over"), "Escape to close it")
+
+
+del PageControlsCase, WindowKeysCase
 
 if __name__ == "__main__":
     unittest.main()

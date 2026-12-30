@@ -12,6 +12,8 @@ from test_shortcuts import WindowKeysCase
 
 class OpenAgainTest(WindowKeysCase):
     shell_preferences = {"newTabDesign": "keycap"}
+    # What the highlighted row's button says, which does what Command-Return does.
+    button = "Open again in a new tab"
 
     def setUp(self) -> None:
         super().setUp()
@@ -33,7 +35,7 @@ class OpenAgainTest(WindowKeysCase):
         self.pointer("type a")
         for _ in range(6):
             time.sleep(0.2)
-            if self.drawn("Open again in a new tab"):
+            if self.drawn(self.button):
                 return
             self.pointer("key down")
         self.fail("the open tab wasn't offered, with both ways to go")
@@ -53,7 +55,7 @@ class OpenAgainTest(WindowKeysCase):
 
     def test_the_button_does_the_same(self) -> None:
         self.choose_alpha()
-        self.click("Open again in a new tab")
+        self.click(self.button)
         self.wait(lambda: self.titles().count("Alpha") == 2, "a second copy")
 
 
@@ -61,6 +63,7 @@ class ReturnOpensTest(OpenAgainTest):
     """With "When a page is already open" set to open it again: the two swap."""
 
     shell_preferences = {**OpenAgainTest.shell_preferences, "openPageReturn": "open"}
+    button = "Switch to its tab"
 
     def test_return_goes_to_the_open_tab(self) -> None:
         self.choose_alpha()
@@ -73,6 +76,12 @@ class ReturnOpensTest(OpenAgainTest):
         self.pointer("key return")
         self.wait(lambda: self.titles().count("Alpha") == 2, "a second copy")
         self.active("Alpha")
+
+    def test_the_button_does_the_same(self) -> None:
+        self.choose_alpha()
+        self.click(self.button)
+        self.active("Alpha")
+        self.assertEqual(self.titles().count("Alpha"), 1)
 
 
 del WindowKeysCase

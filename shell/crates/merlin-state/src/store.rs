@@ -44,7 +44,10 @@ pub enum Panel {
 /// The shell's own popovers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PopoverName {
+    /// The extensions; with the address in the toolbar, the page controls.
     Extensions,
+    /// The page controls, turned to Restyle, from an address elsewhere.
+    Restyle,
     Downloads,
     /// The Space's colours, over the page's corner.
     Colours,

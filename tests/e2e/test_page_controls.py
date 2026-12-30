@@ -56,9 +56,11 @@ class PageControlsCase(WindowKeysCase):
             self.wait(self.is_open, "the panel to open")
 
     def close(self) -> None:
-        if self.is_open():
+        """Closes the panel, turned to Restyle or not."""
+        there = lambda: self.is_open() or self.drawn("Start over")
+        if there():
             self.pointer("key escape")
-            self.wait(lambda: not self.is_open(), "the panel to close")
+            self.wait(lambda: not there(), "the panel to close")
 
     def tab(self) -> dict:
         shown = self.browser.snapshot()
@@ -300,7 +302,8 @@ class SiteTest(PageControlsCase):
     def test_hide_parts_and_put_one_back(self) -> None:
         self.browser.open("/blocks", self.host)
         self.open()
-        self.click("Hide parts, None hidden")
+        self.click("Restyle")
+        self.click("Hide parts, Point at something to hide it")
         self.wait(lambda: (self.browser.snapshot()["modal"].get("hide") or {}).get("on"), "the letters")
         time.sleep(0.3)
         self.press("s")
@@ -309,9 +312,10 @@ class SiteTest(PageControlsCase):
         self.press("<Esc>")
         self.wait(lambda: not (self.browser.snapshot()["modal"].get("hide") or {}).get("on"), "Escape to finish")
         self.open()
+        self.click("Restyle")
         self.pointer("menu")
         self.pointer("pick Put Back Header")
-        self.click("Hide parts, 1 hidden")
+        self.click("Hide parts, 1 hidden: Header")
         self.wait(shows, "the header to come back")
 
     def test_its_links_open_in_a_space(self) -> None:
