@@ -213,15 +213,14 @@ class LinkRule final : public content::NavigationThrottle {
     auto question = base::DictValue()
                         .Set("url", url.spec())
                         .Set("inside", true)
-                        .Set("redirected", redirected)
                         .Set("space", GetTabSpace(contents));
-    // The rules leave private windows alone. A pinned tab is one there too.
-    if (contents->GetBrowserContext()->IsOffTheRecord()) {
-      question.Set("redirected", true);
-    }
+    // The rules leave private windows alone, but a pinned tab keeps its page
+    // there too.
+    question.Set("redirected",
+                 redirected || contents->GetBrowserContext()->IsOffTheRecord());
     if (KeepsPage(contents)) {
-      question.Set("tab", base::NumberToString(tab->GetHandle().raw_value()))
-          .Set("page", contents->GetLastCommittedURL().spec());
+      question.Set("tab", base::NumberToString(tab->GetHandle().raw_value()));
+      question.Set("page", contents->GetLastCommittedURL().spec());
     }
     base::DictValue answer = RouteShellLink(question);
     const std::string* place = answer.FindString("place");
