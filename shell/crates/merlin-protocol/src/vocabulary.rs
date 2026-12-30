@@ -190,6 +190,14 @@ pub mod method {
     pub const ADBLOCK_ADD_LIST: &str = "adblock.addList";
     /// `adblock.removeList` (request).
     pub const ADBLOCK_REMOVE_LIST: &str = "adblock.removeList";
+    /// `sites.setLook` (request).
+    pub const SITES_SET_LOOK: &str = "sites.setLook";
+    /// `sites.compare` (request).
+    pub const SITES_COMPARE: &str = "sites.compare";
+    /// `pages.run` (request).
+    pub const PAGES_RUN: &str = "pages.run";
+    /// `windows.openAsTab` (request).
+    pub const WINDOWS_OPEN_AS_TAB: &str = "windows.openAsTab";
     /// `downloads.list` (request).
     pub const DOWNLOADS_LIST: &str = "downloads.list";
     /// `privacy.clearData` (request).
@@ -208,6 +216,10 @@ pub mod method {
     pub const SETUP_IMPORT_BATCH: &str = "setup.importBatch";
     /// `test.shell` (nativeOnly).
     pub const TEST_SHELL: &str = "test.shell";
+    /// `windows.openCompact` (nativeOnly).
+    pub const WINDOWS_OPEN_COMPACT: &str = "windows.openCompact";
+    /// `windows.suggestCompact` (nativeOnly).
+    pub const WINDOWS_SUGGEST_COMPACT: &str = "windows.suggestCompact";
     /// Every call method, in the table's order.
     pub const CALLS: [&str; 61] = [
         WINDOW_SNAPSHOT,
@@ -273,7 +285,7 @@ pub mod method {
         SHELL_RELOAD_WINDOW,
     ];
     /// Every request method, in the table's order.
-    pub const REQUESTS: [&str; 37] = [
+    pub const REQUESTS: [&str; 41] = [
         SETTINGS_GET,
         SETTINGS_SET,
         SETTINGS_CHOOSE_DOWNLOAD_DIR,
@@ -305,6 +317,10 @@ pub mod method {
         ADBLOCK_PUT_BACK,
         ADBLOCK_ADD_LIST,
         ADBLOCK_REMOVE_LIST,
+        SITES_SET_LOOK,
+        SITES_COMPARE,
+        PAGES_RUN,
+        WINDOWS_OPEN_AS_TAB,
         DOWNLOADS_LIST,
         PRIVACY_CLEAR_DATA,
         SPACES_NEW_DATA,
@@ -313,7 +329,13 @@ pub mod method {
         SPACES_DELETE_DATA,
     ];
     /// Every nativeOnly method, in the table's order.
-    pub const NATIVE_ONLY: [&str; 3] = [APPLICATION_WINDOWS, SETUP_IMPORT_BATCH, TEST_SHELL];
+    pub const NATIVE_ONLY: [&str; 5] = [
+        APPLICATION_WINDOWS,
+        SETUP_IMPORT_BATCH,
+        TEST_SHELL,
+        WINDOWS_OPEN_COMPACT,
+        WINDOWS_SUGGEST_COMPACT,
+    ];
 }
 
 /// `downloadAction` values.

@@ -45,6 +45,7 @@ class Agent : public content::RenderFrameObserver,
                PrepareCallback done) override;
   void QueueForCommit(mojom::DocumentConfigPtr configuration) override;
   void SetHidden(const std::vector<std::string>& selectors) override;
+  void SetLook(const std::string& look, float text_zoom) override;
   void DidCreateNewDocument() override;
   void DidCreateScriptContext(v8::Local<v8::Context> context,
                               int world) override;
@@ -81,6 +82,8 @@ class Agent : public content::RenderFrameObserver,
   size_t css_bytes_ = 0;
   // What the person hid on this page, while any is.
   std::optional<blink::WebStyleSheetKey> hidden_sheet_;
+  // How they made its site look, while they did.
+  std::optional<blink::WebStyleSheetKey> look_sheet_;
   const blink::LocalFrameToken token_;
   std::deque<std::string> queued_classes_;
   std::deque<std::string> queued_ids_;

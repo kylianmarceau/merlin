@@ -241,6 +241,18 @@ bool AddHidden(PrefService* prefs, std::string_view site, HiddenBlock block) {
   return true;
 }
 
+bool SetHidden(PrefService* prefs,
+               std::string_view site,
+               std::vector<HiddenBlock> blocks) {
+  {
+    ScopedDictPrefUpdate update(prefs, kHiddenPref);
+    update->Remove(site);
+  }
+  return std::ranges::all_of(blocks, [&](HiddenBlock& block) {
+    return AddHidden(prefs, site, std::move(block));
+  });
+}
+
 bool RemoveHidden(PrefService* prefs,
                   std::string_view site,
                   std::string_view selector) {

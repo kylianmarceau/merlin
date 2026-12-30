@@ -174,7 +174,10 @@ impl Layout {
             .when(self.design == Keycap, |title| title.weight(Weight::Medium))
             .when(self.design != Keycap, |title| title.flex_1());
         if active && item.kind == SuggestionKind::Tab {
-            let look = ChoiceLook::new(secondary).narrow(self.compact).square(self.design == Merlin98).opens(on_return == OpenPageReturn::Open);
+            let look = ChoiceLook::new(secondary)
+                .narrow(self.compact)
+                .square(self.design == Merlin98)
+                .opens(on_return == OpenPageReturn::Open);
             let choice = enter_choice(format!("start-{index}-enter"), look, other, &theme(cx), window, cx);
             return row.child(title.flex_1()).child(choice);
         }

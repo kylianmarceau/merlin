@@ -55,6 +55,7 @@ mod prompt;
 mod rail;
 mod recovery;
 mod resize_edge;
+mod restyle;
 mod row_drag;
 mod search_field;
 mod settings;

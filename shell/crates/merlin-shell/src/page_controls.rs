@@ -1,7 +1,8 @@
 //! The page controls: the button at the end of the toolbar's address field,
 //! and its panel. What the page can do comes first (share, find, zoom, and
-//! float or mute while it plays), then the extensions, then how its site is
-//! set up. At its foot is whether the connection is private, and the rest.
+//! float or mute while it plays) and how it looks, which has a face of its own
+//! ([`crate::restyle`]), then the extensions, then how its site is set up. At
+//! its foot is whether the connection is private, and the rest.
 //!
 //! While the toolbar holds the address it stands in for the Extensions
 //! popover ([`crate::extensions`]) under the same name in the store, and
@@ -13,11 +14,10 @@ use merlin_protocol::vocabulary::{ClearDataType, PreferenceKey, Security};
 use merlin_protocol::{Answer, Call, ExtensionInfo, Request, Tab, TabEngine};
 use merlin_state::engines::PageEngine;
 use merlin_state::link_rules::{LinkPlace, MAX_RULES};
-use merlin_state::page_controls::{
-    Blocking, hidden_on, hidden_words, links_open_in, place_of_links, plain_host, site_settings_url, web_host,
-};
+use merlin_state::page_controls::{Blocking, hidden_on, links_open_in, place_of_links, plain_host, site_settings_url, web_host};
 use merlin_state::security::{on_this_mac, security_badge};
 use merlin_state::settings::Section;
+use merlin_state::site_look::styled;
 use merlin_state::store::{AnchorName, Panel, PopoverName};
 use merlin_state::surfaces::PopoverLayer;
 use merlin_theme::chrome::panel_theme;
@@ -26,7 +26,7 @@ use merlin_theme::tokens::{geometry, opacity, page_controls as token, space};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
 use merlin_ui::feedback::{NoticeTone, notice};
-use merlin_ui::fold::fold;
+use merlin_ui::fold::{fold, turned};
 use merlin_ui::leaving::use_held;
 use merlin_ui::menu::{MenuItem, context_menu, show_menu};
 use merlin_ui::motion::use_hover_fade;
@@ -37,6 +37,7 @@ use merlin_ui::tooltip::TooltipSpec;
 
 use crate::extensions::{Listing, act, load};
 use crate::model::WindowModel;
+use crate::restyle::{Restyle, Styling};
 use crate::webkit::FindAsk;
 
 /// Where extensions come from.
@@ -63,7 +64,11 @@ struct Controls {
     /// It was open last frame: opening it asks again.
     open: bool,
     foot: Foot,
+    /// It shows how to restyle the site.
+    restyling: bool,
     blocking: Option<Adblock>,
+    /// How many parts were hidden when `blocking` was asked for.
+    counted: u32,
 }
 
 /// The button, drawn as its neighbours in the field are. What opens from it
@@ -141,12 +146,15 @@ struct Panelled<'a> {
     model: &'a Entity<WindowModel>,
     controls: &'a Entity<Controls>,
     listing: &'a Entity<Listing>,
+    styling: &'a Entity<Styling>,
     tab: Option<Tab>,
     /// The host of a web page.
     host: Option<String>,
     webkit: bool,
     /// A page in WebKit has something that plays.
     webkit_plays: bool,
+    /// What the person hid on its site.
+    hidden: Vec<HiddenBlock>,
     theme: &'a Theme,
 }
 
@@ -157,14 +165,28 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
     let open = toolbar.is_some() && model.read(cx).shown_popover() == Some(PopoverLayer::Shell(PopoverName::Extensions));
     let controls = window.use_keyed_state("page-controls-state", cx, |_, _| Controls::default());
     let listing = window.use_keyed_state("page-controls-extensions", cx, |_, _| Listing::default());
+    let styling = window.use_keyed_state("page-controls-restyle", cx, |_, _| Styling::default());
     let tab = model.read(cx).active_tab().map(|tab| (**tab).clone());
     let opened = open && !controls.read(cx).open;
     controls.update(cx, |controls, _| {
         controls.open = open;
         if opened {
             controls.foot = Foot::Closed;
+            controls.restyling = false;
         }
     });
+    let look = tab.as_ref().and_then(|tab| tab.look.clone()).unwrap_or_default();
+    let host = tab.as_ref().filter(|tab| tab.start != Some(true)).and_then(|tab| web_host(&tab.url));
+    styling.update(cx, |styling, _| styling.settle(host.as_deref(), &look, opened));
+    if !open {
+        crate::restyle::stop_comparing(&styling, model, cx);
+    }
+    // Something was hidden or put back while it is open: the list follows.
+    let hidden = tab.as_ref().and_then(|tab| tab.hidden).unwrap_or(0);
+    if open && !opened && controls.read(cx).counted != hidden {
+        ask_blocking(&controls, model, Request::SettingsGet {}, cx);
+    }
+    controls.update(cx, |controls, _| controls.counted = hidden);
     if opened {
         load(&listing, model, cx);
         ask_blocking(&controls, model, Request::SettingsGet {}, cx);
@@ -189,26 +211,47 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
         return Popover::new("page-controls", "Page controls", false, None, bounds, |_, _, _| {}).into_any_element();
     };
     let start = tab.as_ref().is_none_or(|tab| tab.start == Some(true));
+    let hidden = {
+        let known = controls.read(cx).blocking.as_ref().zip(host.as_deref());
+        known.map(|(adblock, host)| hidden_on(&adblock.hidden, host).into_iter().cloned().collect()).unwrap_or_default()
+    };
     let panel = Panelled {
         model,
         controls: &controls,
         listing: &listing,
-        host: tab.as_ref().filter(|_| !start).and_then(|tab| web_host(&tab.url)),
+        styling: &styling,
+        host,
         webkit: tab.as_ref().is_some_and(|tab| tab.engine == Some(TabEngine::Webkit)),
         webkit_plays: tab.as_ref().and_then(|tab| crate::webkit::tab(&tab.id, cx)).is_some_and(|page| page.media),
+        hidden,
         tab: tab.filter(|_| !start),
         theme: &theme,
     };
     let first = panel.tab.is_none();
-    let content = div()
-        .flex()
-        .flex_col()
-        .px(pt(token::INSET))
-        .py(pt(token::INSET - geometry::PANEL_ROW_INSET))
-        .children(panel.page(window, cx))
-        .child(panel.extensions(first, window, cx))
-        .children(panel.site(cx))
-        .children(panel.foot(window, cx));
+    let restyling = panel.restyle().filter(|_| controls.read(cx).restyling);
+    let turned_to = usize::from(restyling.is_some());
+    let face = match restyling {
+        Some(restyle) => {
+            let (back, hide) = (panel.turn(false), panel.hide(cx));
+            restyle.face(back, hide, window, cx)
+        }
+        None => div()
+            .flex()
+            .flex_col()
+            .children(panel.page(window, cx))
+            .child(panel.extensions(first, window, cx))
+            .children(panel.site(cx))
+            .children(panel.foot(window, cx))
+            .into_any_element(),
+    };
+    let content = div().px(pt(token::INSET)).py(pt(token::INSET - geometry::PANEL_ROW_INSET)).child(turned(
+        "page-controls-face",
+        turned_to,
+        theme.reduce_motion,
+        window,
+        cx,
+        face,
+    ));
     let close = model.clone();
     Popover::new("page-controls", "Page controls", open, held.value, bounds, move |_, _, cx| {
         close.update(cx, |model, cx| model.close_popover(cx));
@@ -234,7 +277,7 @@ fn place(width: f32, tile: impl IntoElement) -> gpui::Div {
 }
 
 /// Two to a row; the last has the row to itself if it is alone in it.
-fn pairs(tiles: Vec<AnyElement>) -> gpui::Div {
+pub(crate) fn pairs(tiles: Vec<AnyElement>) -> gpui::Div {
     let last = tiles.len().checked_sub(1).filter(|last| last % 2 == 0);
     row().children(
         tiles
@@ -244,7 +287,7 @@ fn pairs(tiles: Vec<AnyElement>) -> gpui::Div {
     )
 }
 
-fn heading(words: &'static str, first: bool, theme: &Theme) -> gpui::Div {
+pub(crate) fn heading(words: &'static str, first: bool, theme: &Theme) -> gpui::Div {
     text(words, TextVariant::Label, Some(Role::TextPrimary), theme)
         .weight(Weight::Semibold)
         .px(pt(space::HAIR + geometry::HAIRLINE))
@@ -273,8 +316,62 @@ impl Panelled<'_> {
         })
     }
 
+    /// Restyling the site, on Chromium's web pages.
+    fn restyle(&self) -> Option<Restyle<'_>> {
+        let (tab, host) = (self.tab.as_ref().filter(|_| !self.webkit)?, self.host.as_deref()?);
+        Some(Restyle {
+            model: self.model,
+            styling: self.styling,
+            host,
+            look: tab.look.clone().unwrap_or_default(),
+            hidden: self.hidden.clone(),
+            theme: self.theme,
+        })
+    }
+
+    /// Turns the panel to restyling, or back.
+    fn turn(&self, restyling: bool) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        let controls = self.controls.clone();
+        move |_, _, cx| {
+            controls.update(cx, |controls, cx| {
+                controls.restyling = restyling;
+                cx.notify();
+            })
+        }
+    }
+
+    /// Starts hiding parts of the page, or lists what is hidden first.
+    fn hide(&self, _: &App) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        let (model, controls, blocks) = (self.model.clone(), self.controls.clone(), self.hidden.clone());
+        move |_, _, cx| {
+            if !blocks.is_empty() {
+                return hidden_menu(&model, &controls, blocks.clone(), cx);
+            }
+            model.update(cx, |model, cx| {
+                model.close_popover(cx);
+                model.command("hide", cx);
+            });
+        }
+    }
+
+    /// "Dark page" and "Restyle", where they work.
+    fn looks(&self, cx: &App) -> Vec<AnyElement> {
+        let Some(restyle) = self.restyle() else { return Vec::new() };
+        let look = restyle.now(cx);
+        let dark = look.dark && !look.off;
+        let turn = restyle.change(cx, move |look| look.dark = !dark);
+        vec![
+            Tile::new("page-dark", "Dark page", "moon").named().on(dark).on_click(move |_, _, cx| turn(cx)).into_any_element(),
+            Tile::new("page-restyle", "Restyle", "paintbrush")
+                .named()
+                .on(styled(&look, self.hidden.len() as u32))
+                .on_click(self.turn(true))
+                .into_any_element(),
+        ]
+    }
+
     /// What the page itself can do.
-    fn page(&self, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+    fn page(&self, _: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let tab = self.tab.as_ref()?;
         let url = tab.url.clone();
         let share = Tile::new("page-share", "Share", "square.and.arrow.up")
@@ -303,7 +400,7 @@ impl Panelled<'_> {
             .child(step("page-zoom-in", "Zoom in", "plus", "+", "zoom-in").disabled(percent >= ZOOM.1));
         let first = row().child(place(token::QUARTER, share)).child(place(token::QUARTER, find)).child(place(token::HALF, zoom));
 
-        let mut tools: Vec<AnyElement> = Vec::new();
+        let mut tools = self.looks(cx);
         let muted = tab.muted == Some(true);
         let plays = tab.audible || tab.media.is_some() || self.webkit_plays;
         if self.webkit_plays {
@@ -446,7 +543,6 @@ impl Panelled<'_> {
                     }))
                     .into_any_element(),
             );
-            facts.push(self.hidden(tab, host, cx));
         }
         facts.extend(self.links(host, cx));
         let (id, awake) = (tab.id.clone(), tab.keep_awake == Some(true));
@@ -495,28 +591,6 @@ impl Panelled<'_> {
                 model.update(cx, |model, cx| model.reload_tab(id.clone(), cx));
             })
             .into_any_element()
-    }
-
-    fn hidden(&self, tab: &Tab, host: &str, cx: &App) -> AnyElement {
-        let count = tab.hidden.unwrap_or(0);
-        let blocks: Vec<HiddenBlock> = self
-            .controls
-            .read(cx)
-            .blocking
-            .as_ref()
-            .map(|adblock| hidden_on(&adblock.hidden, host).into_iter().cloned().collect())
-            .unwrap_or_default();
-        let fact = Fact::new("page-hide", "eye.slash", "Hide parts", hidden_words(count))
-            .on(count > 0)
-            .tip("Point at something on the page and hide it for good");
-        if blocks.is_empty() {
-            let hide = self.leave(|model, cx| {
-                model.command("hide", cx);
-            });
-            return fact.on_click(hide).into_any_element();
-        }
-        let (model, controls) = (self.model.clone(), self.controls.clone());
-        fact.on_click(move |_, _, cx| hidden_menu(&model, &controls, blocks.clone(), cx)).into_any_element()
     }
 
     /// The Space the site's links open in. A private window has none.

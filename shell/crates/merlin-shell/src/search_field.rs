@@ -254,7 +254,8 @@ impl SearchField {
                 }
                 if lit && item.kind == SuggestionKind::Tab {
                     let other = on_open.clone();
-                    let look = ChoiceLook::new(theme.colors.get(Role::PaletteSelectedText)).opens(on_return == OpenPageReturn::Open);
+                    let look =
+                        ChoiceLook::new(theme.colors.get(Role::PaletteSelectedText)).opens(on_return == OpenPageReturn::Open);
                     let act = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                         if !pending {
                             other(index, true, window, cx);

@@ -9,6 +9,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/merlin_adblock/own_rules.h"
+#include "chrome/browser/merlin_adblock/site_look.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/modal_browser/merlin_hide_script.h"
@@ -241,6 +242,8 @@ void HideMode::Answered(int choice, base::Value answer) {
     say_.Run("That part can’t be hidden", true);
     return;
   }
+  // Hiding something is a change to how the site looks, so it shows.
+  merlin_adblock::TurnOnLook(browser_->GetProfile()->GetPrefs(), hidden.site);
   hidden_.push_back(std::move(hidden));
   if (hidden_.size() > kMostUndone) {
     hidden_.erase(hidden_.begin());

@@ -2,6 +2,7 @@
 #ifndef CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_LINK_RULES_H_
 #define CHROME_BROWSER_UI_MODAL_BROWSER_MERLIN_LINK_RULES_H_
 
+class BrowserWindowInterface;
 class GURL;
 class Profile;
 namespace content {
@@ -27,6 +28,18 @@ bool RouteExternalLink(const GURL& url, Profile* profile);
 // Merlin too" it opens where the rules say, and out of a pinned tab it opens
 // in a new one, so the pinned tab keeps its page.
 void AddLinkRuleThrottle(content::NavigationThrottleRegistry& registry);
+
+// Opens `url` in a compact window of the person's own, in front of the app
+// they are in. `beside` is the window whose sign-ins it uses; null for the
+// one used last.
+void OpenCompactWindow(BrowserWindowInterface* beside, const GURL& url);
+// The profile that would use.
+Profile* CompactProfile(BrowserWindowInterface* beside);
+
+// Moves a compact window's page into a tab of the last window with the same
+// sign-ins, as it is, and brings that window forward. False when `compact`
+// isn't one.
+bool OpenCompactAsTab(BrowserWindowInterface* compact);
 
 }  // namespace modal_browser
 

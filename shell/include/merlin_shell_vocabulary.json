@@ -102,6 +102,10 @@
       "adblock.putBack",
       "adblock.addList",
       "adblock.removeList",
+      "sites.setLook",
+      "sites.compare",
+      "pages.run",
+      "windows.openAsTab",
       "downloads.list",
       "privacy.clearData",
       "spaces.newData",
@@ -112,7 +116,9 @@
     "nativeOnly": [
       "application.windows",
       "setup.importBatch",
-      "test.shell"
+      "test.shell",
+      "windows.openCompact",
+      "windows.suggestCompact"
     ]
   },
   "enums": {

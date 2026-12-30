@@ -2,6 +2,7 @@
 //! or changed from there. It goes by itself.
 
 use merlin_protocol::HideMode;
+use merlin_protocol::types::{HiddenBlock, SiteLook};
 
 /// What a note's button does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10,6 +11,16 @@ pub enum NoteAct {
     PutBack,
     /// Shows the link rules in Settings.
     EditRules,
+    /// Gives a site the look it had, with what was hidden there.
+    Restyle(Box<SiteAsItWas>),
+}
+
+/// A site as the person had made it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteAsItWas {
+    pub site: String,
+    pub look: SiteLook,
+    pub hidden: Vec<HiddenBlock>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

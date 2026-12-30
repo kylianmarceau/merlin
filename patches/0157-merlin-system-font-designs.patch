@@ -1,0 +1,57 @@
+diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+--- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
++++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+@@ -447,6 +447,43 @@
+   // enough to avoid a crash at least.
+   return GetFontData(font_description, font_family_names::kLucidaGrande,
+                      AlternateFontName::kAllowAlternate);
++}
++
++// Merlin: the system's rounded, monospaced and serif designs have no names a
++// page can ask for. A person's own style for a site asks by these.
++static ScopedCFTypeRef<CTFontRef> MatchMerlinSystemDesign(
++    const AtomicString& family,
++    const FontDescription& font_description,
++    float size) {
++  NSFontDescriptorSystemDesign design = nil;
++  if (family == "-merlin-rounded") {
++    design = NSFontDescriptorSystemDesignRounded;
++  } else if (family == "-merlin-mono") {
++    design = NSFontDescriptorSystemDesignMonospaced;
++  } else if (family == "-merlin-serif") {
++    design = NSFontDescriptorSystemDesignSerif;
++  } else {
++    return ScopedCFTypeRef<CTFontRef>();
++  }
++  ScopedCFTypeRef<CTFontRef> plain =
++      MatchSystemUIFont(FontSelectionValue(400), font_description.Style(),
++                        FontSelectionValue(100), size);
++  NSFontDescriptor* descriptor = [CFToNSPtrCast(plain.get()).fontDescriptor
++      fontDescriptorWithDesign:design];
++  if (!descriptor) {
++    return ScopedCFTypeRef<CTFontRef>();
++  }
++  const int kWeightAxis = 'wght';
++  NSDictionary* weight = @{
++    CFToNSPtrCast(kCTFontVariationAttribute) :
++        @{@(kWeightAxis) : @(static_cast<float>(font_description.Weight()))},
++  };
++  ScopedCFTypeRef<CTFontRef> designed(CTFontCreateWithFontDescriptor(
++      (__bridge CTFontDescriptorRef)descriptor, size, nullptr));
++  ScopedCFTypeRef<CTFontDescriptorRef> weighted(
++      CTFontDescriptorCreateWithAttributes(NSToCFPtrCast(weight)));
++  return ScopedCFTypeRef<CTFontRef>(CTFontCreateCopyWithAttributes(
++      designed.get(), size, nullptr, weighted.get()));
+ }
+ 
+ const FontPlatformData* FontCache::CreateFontPlatformData(
+@@ -467,6 +504,9 @@
+     matched_font =
+         MatchSystemUIFont(font_description.Weight(), font_description.Style(),
+                           font_description.Stretch(), size);
++  } else if (creation_params.Family().GetString().starts_with("-merlin-")) {
++    matched_font = MatchMerlinSystemDesign(creation_params.Family(),
++                                           font_description, size);
+   } else {
+     matched_font = MatchFontFamily(
+         creation_params.Family(), font_description.Weight(),

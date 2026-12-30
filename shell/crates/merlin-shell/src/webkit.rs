@@ -897,7 +897,15 @@ pub fn move_site(model: &WindowModel, url: &str, engine: PageEngine, cx: &mut Ap
     // A page away signing in goes where the person now says, too.
     let here: Vec<String> = cx
         .try_global::<WebKit>()
-        .map(|state| state.pages.borrow().iter().filter(|(_, wk)| wk.detour && site_of(&wk.url).as_ref() == Some(&site)).map(|(id, _)| id.clone()).collect())
+        .map(|state| {
+            state
+                .pages
+                .borrow()
+                .iter()
+                .filter(|(_, wk)| wk.detour && site_of(&wk.url).as_ref() == Some(&site))
+                .map(|(id, _)| id.clone())
+                .collect()
+        })
         .unwrap_or_default();
     for tab_id in here {
         patch(&tab_id, |r| r.detour = false, cx);

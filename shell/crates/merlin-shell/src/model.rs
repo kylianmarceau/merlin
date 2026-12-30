@@ -461,7 +461,18 @@ impl WindowModel {
 
     /// Something done that shows elsewhere: a note over the page's foot.
     pub(crate) fn say(&mut self, symbol: &'static str, text: String, cx: &mut Context<Self>) {
-        self.store.show_note(symbol, text, None);
+        self.say_with(symbol, text, None, cx);
+    }
+
+    /// The same, with a button that undoes or changes it.
+    pub(crate) fn say_with(
+        &mut self,
+        symbol: &'static str,
+        text: String,
+        act: Option<(&'static str, merlin_state::note::NoteAct)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.store.show_note(symbol, text, act);
         self.heed_note(cx);
         cx.notify();
     }

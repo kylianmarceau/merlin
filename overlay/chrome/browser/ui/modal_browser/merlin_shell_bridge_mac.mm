@@ -38,6 +38,7 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/browser/history/history_service_factory.h"
@@ -79,11 +80,13 @@
 #include "chrome/browser/ui/modal_browser/merlin_shell_extension_popup.h"
 #include "chrome/browser/ui/modal_browser/merlin_auto_pip.h"
 #include "chrome/browser/merlin_adblock/own_rules.h"
+#include "chrome/browser/merlin_adblock/site_look.h"
 #include "chrome/browser/ui/modal_browser/merlin_extension_pins.h"
 #include "chrome/browser/ui/modal_browser/merlin_peek.h"
 #include "chrome/browser/ui/modal_browser/merlin_tab_groups.h"
 #include "chrome/browser/ui/modal_browser/merlin_suggestions.h"
 #include "chrome/browser/ui/modal_browser/merlin_tab_switcher.h"
+#include "chrome/browser/ui/modal_browser/merlin_link_rules.h"
 #include "chrome/browser/ui/modal_browser/merlin_page_color.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
@@ -317,6 +320,11 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
                             base::Unretained(&auto_pip)));
     prefs_.Add(merlin_adblock::kHiddenPref,
                base::BindRepeating(&WindowState::Changed, base::Unretained(this)));
+    // The toolbar follows a page whose colours changed, once it has drawn.
+    prefs_.Add(merlin_adblock::kLooksPref, base::BindRepeating([](WindowState* window) {
+      window->Changed();
+      window->SampleEdgeSoon();
+    }, base::Unretained(this)));
     pins_ = std::make_unique<modal_browser::ExtensionPins>(browser_->GetProfile(),
         base::BindRepeating(&WindowState::ScheduleSnapshot, base::Unretained(this)));
     prefs_.Add("merlin.shell.appearance", base::BindRepeating([](WindowState* window) {
@@ -1093,6 +1101,9 @@ Dict WindowState::DescribeTab(tabs::TabInterface* tab) {
   if (const auto hidden = merlin_adblock::HiddenOn(browser_->GetProfile()->GetPrefs(),
           merlin_adblock::HiddenSite(contents->GetLastCommittedURL())); !hidden.empty())
     entry.Set("hidden", static_cast<int>(hidden.size()));
+  if (const auto look = merlin_adblock::LookOf(browser_->GetProfile()->GetPrefs(),
+          merlin_adblock::HiddenSite(contents->GetLastCommittedURL())); !look.plain())
+    entry.Set("look", merlin_adblock::LookValue(look));
   if (auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents))
     entry.Set("keepAwake", !unit->IsAutoDiscardable());
   if (auto media = Media(contents); !media.is_none()) entry.Set("media", std::move(media));
@@ -1260,7 +1271,10 @@ void WindowState::Suggest(const std::string& query, const std::string& text, boo
   suggest_query = query;
   suggestions->Query(base::UTF8ToUTF16(text), prevent_inline);
 }
-void WindowState::OnSuggestions(const std::vector<modal_browser::MerlinSuggestions::Suggestion>& results) {
+// Sends `results` to the field that asked, in `window` or, when that is empty,
+// the one for the compact window, which belongs to none.
+void SendSuggestions(const std::string& window, const std::string& query,
+                     const std::vector<modal_browser::MerlinSuggestions::Suggestion>& results) {
   using Kind = modal_browser::MerlinSuggestions::Kind;
   List items;
   for (const auto& s : results) {
@@ -1272,9 +1286,46 @@ void WindowState::OnSuggestions(const std::vector<modal_browser::MerlinSuggestio
   // Results can arrive inside Query(); never re-enter the shell during its call.
   content::GetUIThreadTaskRunner({})->PostTask(FROM_HERE, base::BindOnce(
       [](Dict event) { GetRegistry().Emit(std::move(event)); },
-      Dict().Set("type", "omnibox.results").Set("windowId", WindowId(browser_))
-          .Set("queryId", suggest_query).Set("items", std::move(items))));
+      Dict().Set("type", "omnibox.results").Set("windowId", window)
+          .Set("queryId", query).Set("items", std::move(items))));
 }
+void WindowState::OnSuggestions(const std::vector<modal_browser::MerlinSuggestions::Suggestion>& results) {
+  SendSuggestions(WindowId(browser_), suggest_query, results);
+}
+// Suggests for the compact window's field, over whatever app is in front. It
+// lasts while there is something typed there, and no longer than its profile.
+class CompactSuggestions : public ProfileObserver {
+ public:
+  static void Suggest(Profile* profile, const std::string& query, const std::string& text, bool prevent_inline) {
+    static base::NoDestructor<std::unique_ptr<CompactSuggestions>> current;
+    if (text.empty() || !profile) return current->reset();
+    if (!*current || (*current)->profile_ != profile) {
+      current->reset();
+      *current = std::make_unique<CompactSuggestions>(profile, base::BindRepeating([] { current->reset(); }));
+    }
+    (*current)->query_ = query;
+    (*current)->suggestions_->Query(base::UTF8ToUTF16(text), prevent_inline);
+  }
+  CompactSuggestions(Profile* profile, base::RepeatingClosure end) : profile_(profile), end_(std::move(end)) {
+    // Owned here, so the callback never outlives this.
+    suggestions_ = std::make_unique<modal_browser::MerlinSuggestions>(profile, base::BindRepeating(
+        [](CompactSuggestions* self, const std::vector<modal_browser::MerlinSuggestions::Suggestion>& results) {
+          SendSuggestions(std::string(), self->query_, results);
+        }, base::Unretained(this)));
+    observation_.Observe(profile);
+  }
+  ~CompactSuggestions() override = default;
+
+ private:
+  // ProfileObserver:
+  void OnProfileWillBeDestroyed(Profile*) override { base::RepeatingClosure(end_).Run(); }
+
+  const raw_ptr<Profile> profile_;
+  base::RepeatingClosure end_;
+  std::string query_;
+  std::unique_ptr<modal_browser::MerlinSuggestions> suggestions_;
+  base::ScopedObservation<Profile, ProfileObserver> observation_{this};
+};
 bool WindowState::OpenSuggestion(const std::string& query, size_t index, const std::string* url, bool new_tab,
                                  bool again) {
   if (!suggestions || query != suggest_query || index >= suggestions->results().size()) return false;
@@ -1371,6 +1422,26 @@ char* Call(const char* window, const char* method, const char* json) {
     return Ok(base::Value(std::move(ids)));
   }
   auto* state = FindWindow(window);
+  if (name == shell::method::kWindowsOpenCompact) {
+    // From any app, with or without a window of Merlin's open.
+    auto* beside = state ? state->browser() : nullptr;
+    const auto* text = args->FindString("text");
+    auto* profile = modal_browser::CompactProfile(beside);
+    const GURL url = text && profile ? ResolveAddress(profile, *text) : GURL();
+    if (!url.is_valid()) return Error("Enter an address or something to search for");
+    CompactSuggestions::Suggest(nullptr, std::string(), std::string(), false);
+    modal_browser::OpenCompactWindow(beside, url);
+    return Ok();
+  }
+  if (name == shell::method::kWindowsSuggestCompact) {
+    // The same, as it is typed: answered by `omnibox.results` for no window.
+    const auto* query = args->FindString("queryId");
+    const auto* text = args->FindString("text");
+    const auto prevent = args->FindBool("preventInline");
+    if (!ValidToken(query) || !text || text->size() > 4096 || !prevent) return Error("Invalid suggestion request");
+    CompactSuggestions::Suggest(modal_browser::CompactProfile(state ? state->browser() : nullptr), *query, *text, *prevent);
+    return Ok();
+  }
   if (!state) return Error("Browser window has closed");
   auto* browser = state->browser();
   auto* strip = browser->GetTabStripModel();

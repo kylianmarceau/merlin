@@ -16,6 +16,7 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
@@ -60,13 +61,15 @@ Sender& LastSender() {
   return *sender;
 }
 
-// The person's own regular window used last, for a space to open in.
-BrowserWindowInterface* LastWindow() {
+// The person's own regular window used last, for a space to open in; with
+// `profile`, the last one with its sign-ins, private ones too.
+BrowserWindowInterface* LastWindow(Profile* profile = nullptr) {
   BrowserWindowInterface* found = nullptr;
   GlobalBrowserCollection::GetInstance()->ForEach(
-      [&found](BrowserWindowInterface* browser) {
+      [&found, profile](BrowserWindowInterface* browser) {
         if (browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
-            !browser->GetProfile()->IsOffTheRecord() &&
+            (profile ? browser->GetProfile() == profile
+                     : !browser->GetProfile()->IsOffTheRecord()) &&
             !IsHiddenSpaceWindow(browser)) {
           found = browser;
           return false;
@@ -268,6 +271,45 @@ class LinkRule final : public content::NavigationThrottle {
 };
 
 }  // namespace
+
+Profile* CompactProfile(BrowserWindowInterface* beside) {
+  if (!beside || beside->GetProfile()->IsOffTheRecord()) {
+    beside = LastWindow();
+  }
+  return beside ? beside->GetProfile()
+                : ProfileManager::GetLastUsedProfileAllowedByPolicy();
+}
+
+void OpenCompactWindow(BrowserWindowInterface* beside, const GURL& url) {
+  if (Profile* profile = CompactProfile(beside)) {
+    OpenCompact(profile, url);
+    [NSApp activateIgnoringOtherApps:YES];
+  }
+}
+
+bool OpenCompactAsTab(BrowserWindowInterface* compact) {
+  TabStripModel* from = compact->GetTabStripModel();
+  if (compact->GetType() != BrowserWindowInterface::TYPE_POPUP ||
+      from->empty()) {
+    return false;
+  }
+  BrowserWindowInterface* to = LastWindow(compact->GetProfile());
+  if (!to) {
+    // Made before the page leaves its window, which may be the last one.
+    to = CreateBrowserWindow(BrowserWindowCreateParams(
+        BrowserWindowInterface::TYPE_NORMAL, compact->GetProfile(),
+        /*from_user_gesture=*/true));
+  }
+  if (!to) {
+    return false;
+  }
+  to->GetTabStripModel()->AppendWebContents(
+      from->DetachWebContentsAtForInsertion(from->active_index()),
+      /*foreground=*/true);
+  to->GetWindow()->Show();
+  to->GetWindow()->Activate();
+  return true;
+}
 
 void NoteExternalLinkSender() {
   Sender sender;

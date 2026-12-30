@@ -224,6 +224,8 @@ pub enum Answer {
     RuleProblem(String),
     /// A new space data ID.
     SpaceData(String),
+    /// What a script in a page returned.
+    Page(Value),
 }
 
 fn typed<T: DeserializeOwned>(value: Value, what: &str) -> Result<T, ProtocolError> {
@@ -295,6 +297,7 @@ pub fn decode_request_value(method: &str, value: Value) -> Result<Answer, Protoc
             check(icon.as_ref().is_none_or(|i| i.url.starts_with("data:image/png;base64,")), "icon")?;
             Answer::Favicon(icon)
         }
+        PAGES_RUN => Answer::Page(value),
         ADBLOCK_CHECK_RULE => {
             #[derive(serde::Deserialize)]
             struct Checked {

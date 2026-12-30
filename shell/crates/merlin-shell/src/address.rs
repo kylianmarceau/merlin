@@ -5,7 +5,10 @@
 
 use gpui::Context;
 use merlin_protocol::{Call, SuggestionKind};
-use merlin_state::omnibox::{AddressEnter, SearchOwner, address_enter, address_url, current_suggestions, move_selection, opens_again, start_query, suggestion_choice};
+use merlin_state::omnibox::{
+    AddressEnter, SearchOwner, address_enter, address_url, current_suggestions, move_selection, opens_again, start_query,
+    suggestion_choice,
+};
 use merlin_state::prefs::SearchPreference;
 
 use crate::model::WindowModel;
@@ -56,7 +59,8 @@ impl WindowModel {
     /// that is open in a tab (`opens_again`).
     pub fn open_suggestion(&mut self, index: usize, new_tab: bool, command: bool, cx: &mut Context<Self>) -> bool {
         let again = opens_again(crate::prefs::get(cx).open_page_return, command);
-        let open_in_tab = current_suggestions(self.state().omnibox.as_ref()).get(index).is_some_and(|row| row.kind == SuggestionKind::Tab);
+        let open_in_tab =
+            current_suggestions(self.state().omnibox.as_ref()).get(index).is_some_and(|row| row.kind == SuggestionKind::Tab);
         let Some(choice) = suggestion_choice(self.state().omnibox.as_ref(), index) else {
             return false;
         };

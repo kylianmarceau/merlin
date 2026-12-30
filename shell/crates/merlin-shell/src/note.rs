@@ -61,6 +61,7 @@ impl WindowModel {
                 self.command("hide undo", cx);
             }
             NoteAct::EditRules => crate::link_rules::show_rules(self, cx),
+            NoteAct::Restyle(was) => self.restyle(was, cx),
         }
     }
 }

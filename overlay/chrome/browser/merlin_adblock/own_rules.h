@@ -59,6 +59,11 @@ std::vector<HiddenBlock> HiddenOn(const PrefService* prefs,
 std::vector<std::string> HiddenSelectors(const PrefService* prefs,
                                          const GURL& page);
 bool AddHidden(PrefService* prefs, std::string_view site, HiddenBlock block);
+// Replaces everything hidden on `site`, to start over or to undo that. False
+// when one of them can't be used; the ones before it are kept.
+bool SetHidden(PrefService* prefs,
+               std::string_view site,
+               std::vector<HiddenBlock> blocks);
 bool RemoveHidden(PrefService* prefs,
                   std::string_view site,
                   std::string_view selector);

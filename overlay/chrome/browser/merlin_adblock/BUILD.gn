@@ -25,6 +25,8 @@ source_set("merlin_adblock") {
     "response_throttle.h",
     "service.cc",
     "service.h",
+    "site_look.cc",
+    "site_look.h",
     "updater.cc",
     "updater.h",
     "worker_host.cc",

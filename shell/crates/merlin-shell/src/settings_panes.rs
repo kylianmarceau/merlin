@@ -8,7 +8,7 @@ use merlin_protocol::vocabulary::{BooleanOption, PreferenceKey};
 use merlin_state::app_icons::VARIANTS;
 use merlin_state::bookmarks::{ExportOutcome, export_status};
 use merlin_state::prefs::{
-    Choice, CtrlTabLayout, CtrlTabMode, PeekModifier, OpenPageReturn, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours,
+    Choice, CtrlTabLayout, CtrlTabMode, OpenPageReturn, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours,
 };
 use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::settings::tilde;

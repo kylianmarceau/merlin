@@ -102,6 +102,7 @@ pub struct Tile {
     disabled: bool,
     round: bool,
     height: f32,
+    face: bool,
     tone: Option<Role>,
     tip: Option<TooltipSpec>,
     on_click: Option<OnClick>,
@@ -124,6 +125,7 @@ impl Tile {
             disabled: false,
             round: false,
             height: token::TILE,
+            face: false,
             tone: None,
             on_click: None,
         }
@@ -162,6 +164,12 @@ impl Tile {
         self.round = round;
         self
     }
+    /// A font to choose: taller, its letters and then its name from the left.
+    pub fn face(mut self) -> Self {
+        self.face = true;
+        self.height = token::FACE;
+        self.named()
+    }
     pub fn tone(mut self, tone: Role) -> Self {
         self.tone = Some(tone);
         self
@@ -190,6 +198,10 @@ impl RenderOnce for Tile {
         let name = self
             .named
             .then(|| text(self.label.clone(), TextVariant::Body, Some(tone), &theme).weight(Weight::Medium).min_w_0().truncate());
+        let glyph = glyph.map(|glyph| {
+            let room = div().flex_none().when(self.face, |room| room.w(pt(token::FACE_ROOM)));
+            room.child(glyph)
+        });
         let content = div()
             .min_w_0()
             .flex()
@@ -204,10 +216,14 @@ impl RenderOnce for Tile {
             .h(pt(self.height))
             .flex()
             .items_center()
-            .justify_center()
-            .radius(if self.round { Radius::Pill } else { Radius::Tile })
+            .map(|face| if self.face { face.justify_start() } else { face.justify_center() })
+            .radius(match (self.round, self.face) {
+                (true, _) => Radius::Pill,
+                (_, true) => Radius::Card,
+                _ => Radius::Tile,
+            })
             .when(self.round, |face| face.w(pt(self.height)).flex_none())
-            .when(self.named, |face| face.px(pt(space::SM)));
+            .when(self.named, |face| face.px(pt(if self.face { token::INSET } else { space::SM })));
         let ground =
             Ground { id: self.id.clone(), label: self.label, on: self.on, disabled: self.disabled, on_click: self.on_click };
         let tile = ground.render(face, content, &interaction, &theme, window, cx);

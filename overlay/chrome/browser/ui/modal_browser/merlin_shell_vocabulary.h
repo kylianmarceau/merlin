@@ -107,6 +107,10 @@ inline constexpr char kAdblockSetRules[] = "adblock.setRules";
 inline constexpr char kAdblockPutBack[] = "adblock.putBack";
 inline constexpr char kAdblockAddList[] = "adblock.addList";
 inline constexpr char kAdblockRemoveList[] = "adblock.removeList";
+inline constexpr char kSitesSetLook[] = "sites.setLook";
+inline constexpr char kSitesCompare[] = "sites.compare";
+inline constexpr char kPagesRun[] = "pages.run";
+inline constexpr char kWindowsOpenAsTab[] = "windows.openAsTab";
 inline constexpr char kDownloadsList[] = "downloads.list";
 inline constexpr char kPrivacyClearData[] = "privacy.clearData";
 inline constexpr char kSpacesNewData[] = "spaces.newData";
@@ -117,6 +121,8 @@ inline constexpr char kSpacesDeleteData[] = "spaces.deleteData";
 inline constexpr char kApplicationWindows[] = "application.windows";
 inline constexpr char kSetupImportBatch[] = "setup.importBatch";
 inline constexpr char kTestShell[] = "test.shell";
+inline constexpr char kWindowsOpenCompact[] = "windows.openCompact";
+inline constexpr char kWindowsSuggestCompact[] = "windows.suggestCompact";
 inline constexpr std::array<std::string_view, 61> kCalls = {
     kWindowSnapshot,
     kFindQuery,
@@ -180,7 +186,7 @@ inline constexpr std::array<std::string_view, 61> kCalls = {
     kShellReport,
     kShellReloadWindow,
 };
-inline constexpr std::array<std::string_view, 37> kRequests = {
+inline constexpr std::array<std::string_view, 41> kRequests = {
     kSettingsGet,
     kSettingsSet,
     kSettingsChooseDownloadDir,
@@ -212,6 +218,10 @@ inline constexpr std::array<std::string_view, 37> kRequests = {
     kAdblockPutBack,
     kAdblockAddList,
     kAdblockRemoveList,
+    kSitesSetLook,
+    kSitesCompare,
+    kPagesRun,
+    kWindowsOpenAsTab,
     kDownloadsList,
     kPrivacyClearData,
     kSpacesNewData,
@@ -219,10 +229,12 @@ inline constexpr std::array<std::string_view, 37> kRequests = {
     kSpacesMoveTabToData,
     kSpacesDeleteData,
 };
-inline constexpr std::array<std::string_view, 3> kNativeOnly = {
+inline constexpr std::array<std::string_view, 5> kNativeOnly = {
     kApplicationWindows,
     kSetupImportBatch,
     kTestShell,
+    kWindowsOpenCompact,
+    kWindowsSuggestCompact,
 };
 }  // namespace method
 

@@ -37,9 +37,11 @@
 #include "chrome/browser/ui/modal_browser/config_file.h"
 #include "chrome/browser/merlin_adblock/own_rules.h"
 #include "chrome/browser/merlin_adblock/service.h"
+#include "chrome/browser/merlin_adblock/site_look.h"
 #include "chrome/browser/ui/modal_browser/merlin_downloads.h"
 #include "chrome/browser/ui/modal_browser/merlin_extension_pins.h"
 #include "chrome/browser/ui/modal_browser/merlin_hide_mode.h"
+#include "chrome/browser/ui/modal_browser/merlin_link_rules.h"
 #include "chrome/browser/ui/modal_browser/merlin_page_identity.h"
 #include "chrome/browser/ui/modal_browser/merlin_preferences.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_extension_popup.h"
@@ -77,7 +79,9 @@
 #include "extensions/browser/extension_action.h"
 #include "extensions/browser/extension_action_manager.h"
 #include "extensions/browser/extension_registry.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "extensions/common/extension.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "ui/base/models/tree_node_iterator.h"
 #include "ui/base/base_window.h"
@@ -832,6 +836,108 @@ bool RunAdblock(BrowserWindowInterface* browser,
   return true;
 }
 
+// -- How a site looks, and scripts the shell runs in a page -------------------
+
+bool RunSites(BrowserWindowInterface* browser,
+              const std::string& method,
+              const Dict& args,
+              ShellServiceReply& reply) {
+  const bool compare = method == shell::method::kSitesCompare;
+  if (!compare && method != shell::method::kSitesSetLook) {
+    return false;
+  }
+  Profile* profile = browser->GetProfile();
+  const std::string* site = args.FindString("site");
+  if (compare) {
+    // Without a site, whatever was compared is over.
+    merlin_adblock::Service::Get(profile)->Compare(site ? *site : "");
+    Reply(std::move(reply), base::Value());
+    return true;
+  }
+  const Dict* look = args.FindDict("look");
+  if (!site || site->empty() || !look ||
+      !merlin_adblock::SetLook(profile->GetPrefs(), *site, *look)) {
+    Fail(std::move(reply), "This site can’t be given that look");
+    return true;
+  }
+  if (const List* hidden = args.FindList("hidden")) {
+    std::vector<merlin_adblock::HiddenBlock> blocks;
+    for (const auto& item : *hidden) {
+      const Dict* block = item.GetIfDict();
+      const std::string* selector =
+          block ? block->FindString("selector") : nullptr;
+      const std::string* label = block ? block->FindString("label") : nullptr;
+      if (selector) {
+        blocks.push_back({*selector, label ? *label : std::string()});
+      }
+    }
+    merlin_adblock::SetHidden(profile->GetPrefs(), *site, std::move(blocks));
+  }
+  Reply(std::move(reply), base::Value());
+  return true;
+}
+
+// Runs a script of the shell's own beside the page's, where the page can't
+// see it, and answers with what it returned: null when the page went away.
+bool RunPages(BrowserWindowInterface* browser,
+              const std::string& method,
+              const Dict& args,
+              ShellServiceReply& reply) {
+  if (method != shell::method::kPagesRun) {
+    return false;
+  }
+  const std::string* id = args.FindString("tabId");
+  const std::string* script = args.FindString("script");
+  int raw = 0;
+  tabs::TabInterface* tab = id && base::StringToInt(*id, &raw)
+                                ? tabs::TabHandle(raw).Get()
+                                : nullptr;
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!script || !contents ||
+      contents->GetBrowserContext() != browser->GetProfile()) {
+    Fail(std::move(reply), "Tab has closed or belongs to another window");
+    return true;
+  }
+  content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
+  if (!frame->IsRenderFrameLive() ||
+      !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) {
+    Reply(std::move(reply), base::Value());
+    return true;
+  }
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(*script),
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(
+              [](ShellServiceReply reply, base::Value value) {
+                Reply(std::move(reply), std::move(value));
+              },
+              std::move(reply)),
+          base::Value()),
+      ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  return true;
+}
+
+// -- Compact windows ----------------------------------------------------------
+
+bool RunWindows(BrowserWindowInterface* browser,
+                const std::string& method,
+                ShellServiceReply& reply) {
+  if (method != shell::method::kWindowsOpenAsTab) {
+    return false;
+  }
+  // Its window closes with the move, so not while it is still asking.
+  content::GetUIThreadTaskRunner({})->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<BrowserWindowInterface> browser) {
+                       if (browser) {
+                         OpenCompactAsTab(browser.get());
+                       }
+                     },
+                     browser->GetWeakPtr()));
+  Reply(std::move(reply), base::Value());
+  return true;
+}
+
 // -- Downloads ----------------------------------------------------------------
 
 bool RunDownloads(BrowserWindowInterface* browser,
@@ -1116,6 +1222,9 @@ bool RunShellService(BrowserWindowInterface* browser,
          RunBookmarks(browser, method, args, reply) ||
          RunExtensions(browser, method, args, reply) ||
          RunAdblock(browser, method, args, reply) ||
+         RunSites(browser, method, args, reply) ||
+         RunPages(browser, method, args, reply) ||
+         RunWindows(browser, method, reply) ||
          RunDownloads(browser, method, args, reply) ||
          RunBrowsingData(browser, method, args, reply) ||
          RunSpaces(browser, method, args, reply);

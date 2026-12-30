@@ -93,6 +93,60 @@ pub struct Tab {
     /// How many parts of the page's site the person hid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<u32>,
+    /// How they made its site look, when they did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<SiteLook>,
+}
+
+/// `Tab.look`: how a person made a site look. Only what differs from the
+/// site's own is sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteLook {
+    /// Shown as the site is, with the rest kept for later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dark: bool,
+    /// "#RRGGBB" over the page, or empty for its own colours.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub colour: String,
+    /// How much of the colour, in percent.
+    #[serde(default = "SiteLook::usual_amount", skip_serializing_if = "SiteLook::is_usual_amount")]
+    pub amount: u32,
+    /// "system", "rounded", "serif", "mono" or a font's name; empty for its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub font: String,
+    /// The size of its text, in percent of its own.
+    #[serde(default = "SiteLook::usual_size", skip_serializing_if = "SiteLook::is_usual_size")]
+    pub size: u32,
+}
+
+impl SiteLook {
+    fn usual_amount() -> u32 {
+        60
+    }
+    fn is_usual_amount(amount: &u32) -> bool {
+        *amount == Self::usual_amount()
+    }
+    fn usual_size() -> u32 {
+        100
+    }
+    fn is_usual_size(size: &u32) -> bool {
+        *size == Self::usual_size()
+    }
+}
+
+impl Default for SiteLook {
+    fn default() -> Self {
+        Self {
+            off: false,
+            dark: false,
+            colour: String::new(),
+            amount: Self::usual_amount(),
+            font: String::new(),
+            size: Self::usual_size(),
+        }
+    }
 }
 
 /// `Tab.engine`: only WebKit is named.

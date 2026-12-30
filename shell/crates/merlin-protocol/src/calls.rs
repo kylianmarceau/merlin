@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::Appearance;
+use crate::types::{Appearance, HiddenBlock, SiteLook};
 use crate::vocabulary::{
     BooleanOption, ClearDataType, DownloadAction, GroupColor, MediaAction, PaletteKey, PreferenceKey, ShellReport, SplitSide,
     StringOption,
@@ -326,6 +326,27 @@ pub enum Request {
     AdblockAddList { url: String },
     #[serde(rename = "adblock.removeList")]
     AdblockRemoveList { url: String },
+    /// Gives a site a look. `hidden` also replaces what is hidden there.
+    #[serde(rename = "sites.setLook")]
+    SitesSetLook {
+        site: String,
+        look: SiteLook,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hidden: Option<Vec<HiddenBlock>>,
+    },
+    /// Shows a site as it is until sent without one.
+    #[serde(rename = "sites.compare")]
+    SitesCompare {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+    },
+    /// Runs a script of Merlin's own beside a page's, and answers with what
+    /// it returned.
+    #[serde(rename = "pages.run")]
+    PagesRun { tab_id: String, script: String },
+    /// Moves a compact window's page into a tab.
+    #[serde(rename = "windows.openAsTab")]
+    WindowsOpenAsTab {},
     #[serde(rename = "downloads.list")]
     DownloadsList {},
     /// The Library pages by stable ID. Clear still requests all IDs.

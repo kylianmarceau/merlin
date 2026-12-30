@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "base/containers/flat_set.h"
 #include "base/files/file_path.h"
@@ -15,6 +16,7 @@
 #include "base/thread_annotations.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/merlin_adblock/evaluator.h"
+#include "chrome/browser/merlin_adblock/site_look.h"
 #include "chrome/browser/profiles/profile_keyed_service_factory.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -139,6 +141,12 @@ class Service : public KeyedService {
   unsigned Blocked(content::RenderFrameHost* frame) const;
   std::string Status() const;
   void Shutdown() override;
+  // How the person made `page`'s site look. Plain while it is off or compared.
+  SiteLook LookFor(const GURL& page) const;
+  // The selectors they hid there; none while its look is off or compared.
+  std::vector<std::string> HiddenFor(const GURL& page) const;
+  // Shows `site` as it is until called with an empty one.
+  void Compare(std::string site);
 
  private:
   void Initialize();
@@ -156,8 +164,9 @@ class Service : public KeyedService {
                  uint64_t request,
                  base::OnceCallback<void(bool)> done,
                  bool ok);
-  // What is hidden on a site changed: its open pages follow at once.
-  void HiddenChanged();
+  // What is hidden on a site or how it looks changed: its open pages follow
+  // at once.
+  void PagesChanged();
   void WhenReady(base::OnceClosure callback);
   void ReleaseWaiters();
   void PublishGate();
@@ -184,6 +193,7 @@ class Service : public KeyedService {
     bool finished = false;
   };
   std::map<int64_t, NavigationCount> navigation_counts_;
+  std::string compared_site_;
   std::unique_ptr<Bundle> fixture_for_testing_;
   bool testing_rules_ = false;
   // --merlin-test-adblock-hold (end-to-end tests only): rules never load, so

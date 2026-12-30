@@ -7,13 +7,35 @@ use url::Url;
 
 /// Words that name such a page, as a part of its host's first names or its path.
 const WORDS: &[&str] = &[
-    "signin", "login", "logon", "signon", "signup", "register", "oauth", "oauth2", "oidc", "openid", "authorize", "authorise",
-    "authenticate", "authentication", "auth", "sso", "saml", "saml2", "idp", "passport", "checkpoint", "challenge", "mfa",
+    "signin",
+    "login",
+    "logon",
+    "signon",
+    "signup",
+    "register",
+    "oauth",
+    "oauth2",
+    "oidc",
+    "openid",
+    "authorize",
+    "authorise",
+    "authenticate",
+    "authentication",
+    "auth",
+    "sso",
+    "saml",
+    "saml2",
+    "idp",
+    "passport",
+    "checkpoint",
+    "challenge",
+    "mfa",
 ];
 /// Words that do only as a host's first name: "accounts.example.com".
 const HOSTS: &[&str] = &["account", "accounts", "id", "identity", "appleid", "myaccount"];
 /// Where to send the person afterwards, as a part of a parameter's name.
-const WAYS_BACK: &[&str] = &["return", "redirect", "continue", "callback", "goto", "next", "relaystate", "samlrequest", "backurl"];
+const WAYS_BACK: &[&str] =
+    &["return", "redirect", "continue", "callback", "goto", "next", "relaystate", "samlrequest", "backurl"];
 
 /// The page looks like part of signing in: by its host, its path, or
 /// because it was told where to send the person back to.

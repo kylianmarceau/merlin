@@ -38,6 +38,7 @@ pub mod security;
 pub mod settings;
 pub mod sidebar_edge;
 pub mod sign_in;
+pub mod site_look;
 pub mod space_colour;
 pub mod space_manager;
 pub mod space_menu;

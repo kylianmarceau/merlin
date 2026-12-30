@@ -21,6 +21,9 @@ struct DocumentConfig {
   array<string> exceptions;
   // What the person hid on this page themselves. Hidden with `enabled` off too.
   array<string> hidden;
+  // How they made its site look: a style, and its text by this much.
+  string look;
+  float text_zoom = 1.0;
   string main_script;
   string isolated_script;
 };
@@ -33,6 +36,8 @@ interface AdblockAgent {
   QueueForCommit(DocumentConfig configuration);
   // Replaces what the page showing hides for the person.
   SetHidden(array<string> selectors);
+  // Replaces how the page showing looks.
+  SetLook(string look, float text_zoom);
 };
 
 // Browser derives the source origin and top-level exception from the bound RFH.

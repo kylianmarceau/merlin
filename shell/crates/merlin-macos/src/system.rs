@@ -36,6 +36,17 @@ pub fn display_options() -> DisplayOptions {
     }
 }
 
+/// The names of the fonts on this Mac, in the system's order.
+pub fn font_families() -> Vec<String> {
+    // SAFETY: The shared font manager lives as long as the process, and its
+    // families are an array of strings, read here on the main thread.
+    unsafe {
+        let manager: *mut AnyObject = msg_send![class!(NSFontManager), sharedFontManager];
+        let families: objc2::rc::Retained<objc2_foundation::NSArray<NSString>> = msg_send![manager, availableFontFamilies];
+        families.iter().map(|name| name.to_string()).filter(|name| !name.starts_with('.')).collect()
+    }
+}
+
 type Listener = Box<dyn Fn(DisplayOptions)>;
 
 thread_local! {

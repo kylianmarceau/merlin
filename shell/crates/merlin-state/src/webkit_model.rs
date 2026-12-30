@@ -802,10 +802,7 @@ mod tests {
         assert!(!stays_in_webkit(&away, "https://twitter.com/primevideo", true));
         assert!(!stays_in_webkit(&prime, "https://twitter.com/primevideo", true));
         let left = WebKitTab { url: "https://twitter.com/primevideo".into(), ..wk() };
-        assert_eq!(
-            decide(&behind, Some(&left), engine_of, 0.0),
-            Step::Migrate("https://twitter.com/primevideo".into())
-        );
+        assert_eq!(decide(&behind, Some(&left), engine_of, 0.0), Step::Migrate("https://twitter.com/primevideo".into()));
         // What the person goes to by hand still leaves WebKit.
         let typed = with("https://example.com/", |t| t.user_initiated = Some(true));
         assert_eq!(decide(&typed, Some(&away), engine_of, 0.0), Step::Migrate("https://example.com/".into()));

@@ -31,6 +31,7 @@
 #include "third_party/blink/public/web/web_content_identifiers.h"
 #include "third_party/blink/public/web/web_content_style_sheet.h"
 #include "third_party/blink/public/web/web_document.h"
+#include "third_party/blink/public/web/web_frame_widget.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_local_frame_client.h"
 #include "third_party/blink/public/web/web_resource_cache_policy.h"
@@ -267,6 +268,23 @@ void Agent::SetHidden(const std::vector<std::string>& selectors) {
         blink::WebString::FromUtf8(css), nullptr, blink::WebCssOrigin::kUser);
   }
 }
+void Agent::SetLook(const std::string& look, float text_zoom) {
+  auto* frame = render_frame()->GetWebFrame();
+  auto document = frame->GetDocument();
+  if (look_sheet_) {
+    document.RemoveInsertedStyleSheet(*look_sheet_, blink::WebCssOrigin::kUser);
+    look_sheet_.reset();
+  }
+  if (!look.empty()) {
+    look_sheet_ = document.InsertStyleSheet(blink::WebString::FromUtf8(look),
+                                            nullptr, blink::WebCssOrigin::kUser);
+  }
+  // Only the text grows, unlike zoom. The frame keeps it from page to page.
+  auto* widget = render_frame()->IsMainFrame() ? frame->FrameWidget() : nullptr;
+  if (widget && widget->TextZoomFactor() != text_zoom) {
+    widget->SetTextZoomFactor(text_zoom);
+  }
+}
 void Agent::UpdateRequestPolicy(bool controlled) {
   mojo::PendingRemote<mojom::AdblockHost> host;
   if (controlled)
@@ -296,6 +314,7 @@ void Agent::DidCreateNewDocument() {
   injected_ = false;
   helper_installed_ = false;
   hidden_sheet_.reset();
+  look_sheet_.reset();
   SetCachePartition();
 }
 void Agent::ReuseParentRulesIfIdentical() {
@@ -471,6 +490,13 @@ void Agent::EnsureCosmeticHelper(bool generic_only) {
 }
 void Agent::DidCreateDocumentElement() {
   InheritInitialConfiguration();
+  if (render_frame()->IsMainFrame() && !look_sheet_) {
+    const bool this_page =
+        current_ && GURL(render_frame()->GetWebFrame()->GetDocument().Url()) ==
+                        current_->url;
+    SetLook(this_page ? current_->look : std::string(),
+            this_page ? current_->text_zoom : 1.0f);
+  }
   if (!current_ || GURL(render_frame()->GetWebFrame()->GetDocument().Url()) !=
                        current_->url)
     return;
@@ -504,6 +530,8 @@ void Agent::InheritInitialConfiguration() {
   current_ = parent_agent->current_->Clone();
   current_->url = url;
   current_->hidden.clear();
+  current_->look.clear();
+  current_->text_zoom = 1.0f;
   current_->token = base::UnguessableToken::Create().ToString();
   current_->scripts_allowed &= blink::IsScriptExecutionAllowed(*frame);
   SetCachePartition();

@@ -1970,7 +1970,9 @@ impl BrowserWindow {
             .children(crate::suggestions::suggestions(
                 &self.model,
                 sheet.as_ref(),
-                cx.listener(|this, (index, command): &(usize, bool), window, cx| this.open_suggestion(*index, *command, window, cx)),
+                cx.listener(|this, (index, command): &(usize, bool), window, cx| {
+                    this.open_suggestion(*index, *command, window, cx)
+                }),
                 cx.listener(|this, reason, window, cx| this.close_address(*reason, window, cx)),
                 window,
                 cx,

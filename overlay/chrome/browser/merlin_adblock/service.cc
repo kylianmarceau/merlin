@@ -29,10 +29,12 @@
 #include "content/public/browser/popup_creation_policy.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/web_contents.h"
 #include "crypto/hash.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+#include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "url/origin.h"
 
 namespace merlin_adblock {
@@ -177,8 +179,9 @@ Service::Service(Profile* profile)
   for (const char* pref : {kEnabledPref, kListsPref, kRulesPref, kOwnListsPref})
     pref_changes_.Add(pref, base::BindRepeating(&Service::Initialize,
                                                 weak_factory_.GetWeakPtr()));
-  pref_changes_.Add(kHiddenPref, base::BindRepeating(&Service::HiddenChanged,
-                                                     weak_factory_.GetWeakPtr()));
+  for (const char* pref : {kHiddenPref, kLooksPref})
+    pref_changes_.Add(pref, base::BindRepeating(&Service::PagesChanged,
+                                                weak_factory_.GetWeakPtr()));
   if (!profile_->IsOffTheRecord())
     own_lists_ = std::make_unique<OwnLists>(profile_);
   if (base::FeatureList::IsEnabled(kMerlinAdblock)) {
@@ -447,7 +450,27 @@ void Service::Refresh() {
   if (own_lists_)
     own_lists_->Refresh();
 }
-void Service::HiddenChanged() {
+SiteLook Service::LookFor(const GURL& page) const {
+  const std::string site = HiddenSite(page);
+  if (site.empty() || site == compared_site_)
+    return {};
+  SiteLook look = LookOf(profile_->GetPrefs(), site);
+  return look.on ? look : SiteLook();
+}
+std::vector<std::string> Service::HiddenFor(const GURL& page) const {
+  const std::string site = HiddenSite(page);
+  if (site.empty() || site == compared_site_ ||
+      !LookOf(profile_->GetPrefs(), site).on)
+    return {};
+  return HiddenSelectors(profile_->GetPrefs(), page);
+}
+void Service::Compare(std::string site) {
+  if (compared_site_ == site)
+    return;
+  compared_site_ = std::move(site);
+  PagesChanged();
+}
+void Service::PagesChanged() {
   if (!base::FeatureList::IsEnabled(kMerlinAdblock))
     return;
   for (auto it = content::RenderProcessHost::AllHostsIterator(); !it.IsAtEnd();
@@ -462,8 +485,16 @@ void Service::HiddenChanged() {
         return;
       mojo::AssociatedRemote<mojom::AdblockAgent> agent;
       frame->GetRemoteAssociatedInterfaces()->GetInterface(&agent);
-      agent->SetHidden(
-          HiddenSelectors(profile_->GetPrefs(), frame->GetLastCommittedURL()));
+      const GURL& url = frame->GetLastCommittedURL();
+      const SiteLook look = LookFor(url);
+      agent->SetHidden(HiddenFor(url));
+      agent->SetLook(LookCss(look), look.size / 100.0f);
+      // A dark page is the browser's own setting for the tab.
+      auto* contents = content::WebContents::FromRenderFrameHost(frame);
+      if (contents &&
+          contents->GetOrCreateWebPreferences().force_dark_mode_enabled !=
+              look.dark)
+        contents->NotifyPreferencesChanged();
     });
   }
 }
@@ -539,17 +570,20 @@ void Service::Configure(
     const GURL& url,
     const GURL& top,
     base::OnceCallback<void(mojom::DocumentConfigPtr)> done) {
-  // What the person hid stays hidden with blocking off, here or everywhere.
+  // What the person hid stays hidden with blocking off, here or everywhere,
+  // and the site keeps the look they gave it.
   // It is only ever a part of the page itself, not of a frame in it.
   if (url == top) {
     done = base::BindOnce(
-        [](std::vector<std::string> hidden,
+        [](std::vector<std::string> hidden, SiteLook look,
            base::OnceCallback<void(mojom::DocumentConfigPtr)> done,
            mojom::DocumentConfigPtr config) {
           config->hidden = std::move(hidden);
+          config->look = LookCss(look);
+          config->text_zoom = look.size / 100.0f;
           std::move(done).Run(std::move(config));
         },
-        HiddenSelectors(profile_->GetPrefs(), url), std::move(done));
+        HiddenFor(url), LookFor(url), std::move(done));
   }
   if (!EnabledFor(top)) {
     auto config = mojom::DocumentConfig::New();
@@ -778,6 +812,7 @@ void ServiceFactory::RegisterProfilePrefs(
   registry->RegisterTimePref(kIncompatibleRetryPref, base::Time());
   registry->RegisterDictionaryPref(kExceptionsPref);
   RegisterOwnRulePrefs(registry);
+  RegisterSiteLookPrefs(registry);
   base::ListValue groups;
   for (const char* group : {"easylist", "easyprivacy", "ublock", "brave"})
     groups.Append(group);

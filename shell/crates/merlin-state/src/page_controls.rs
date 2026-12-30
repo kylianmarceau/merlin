@@ -57,11 +57,6 @@ pub fn hidden_on<'a>(hidden: &'a [HiddenBlock], host: &str) -> Vec<&'a HiddenBlo
     hidden.iter().filter(|block| block.site == plain_host(host)).collect()
 }
 
-/// How many parts are hidden, in words.
-pub fn hidden_words(count: u32) -> String {
-    if count == 0 { "None hidden".to_owned() } else { format!("{count} hidden") }
-}
-
 /// The host's own rule for where its links open.
 fn is_for(rule: &LinkRule, host: &str) -> bool {
     matches!(&rule.from, LinkSource::Site(site) if plain_host(site.trim().trim_end_matches('/')).eq_ignore_ascii_case(plain_host(host)))
@@ -147,7 +142,6 @@ mod tests {
         let hidden = [block("example.com"), block("other.com")];
         assert_eq!(hidden_on(&hidden, "www.example.com"), [&hidden[0]]);
         assert!(hidden_on(&hidden, "news.example.com").is_empty());
-        assert_eq!((hidden_words(0).as_str(), hidden_words(3).as_str()), ("None hidden", "3 hidden"));
     }
 
     #[test]
