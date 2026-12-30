@@ -1,3 +1,65 @@
+## Merlin 0.6.25
+
+**Read pages in your own language, make sites look the way you like, and see
+every tab with Control-Tab.**
+
+New:
+
+* **Translation, on your Mac.** Open a page in a language you don't read and
+  Merlin offers to translate it. The page is translated on your Mac, so what
+  you read isn't sent anywhere. The first time you need a language, Merlin
+  downloads it from Mozilla (14 to 48 MB). **Show original** brings the page
+  back. The arrow beside it can always translate a language, or stop offering.
+  Once you translate a site, its next pages are translated too, until you ask
+  for the original.
+* **Restyle a site.** Give it a colour, another font, bigger text or a dark
+  page, and it stays that way when you return. **Hold to compare** shows the
+  site's own look, and **Start over** goes back to it. Open **Page controls** at
+  the end of the address, then **Restyle**. With the address in the sidebar,
+  press the icon at the end of it. Hiding parts of a page is in there too.
+* **Every tab in Control-Tab.** The switcher shows all your open tabs in a
+  small panel, and the highlight keeps up however fast you press. Prefer a
+  list? Choose the vertical layout in **Settings › General**.
+* **A small window from any app.** Choose a shortcut in **Settings › General ›
+  Open a compact window from any app**, then press it anywhere to search or
+  open an address. ⌘O moves the page into a tab.
+
+Changed:
+
+* **Pinned tabs stay put.** A link to another site opens in a new tab.
+* **You choose what Return does** when a page is already open: go to its tab,
+  or open it again. It's in **Settings › General**.
+
+Fixed:
+
+* Signing in to Prime Video, and other sites that sign you in on a second
+  address, no longer jumps to another engine halfway.
+* Opening an address that was already waiting behind a WebKit page works.
+* Windows that sites open, such as sign-in windows, show whose they are again.
+* Switching to another app while the address bar's results are open no longer
+  restarts Merlin's interface.
+* Merlin no longer closes when your disk is nearly full and a page can't save
+  its data.
+
+Good to know:
+
+* Restyle and the dark page work on Chromium pages, not on those shown in
+  WebKit.
+* Translation goes by way of English, so a page from German to French is
+  translated twice and reads a little less well.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.24, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.25/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.24
 
 **The new tab page matches the address bar, and the toolbar is calmer.** The
