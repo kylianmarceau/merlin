@@ -119,6 +119,7 @@ impl ShellHost for Shell {
         if let Some(window_id) = window_id.filter(|_| gpui_app::booted()) {
             gpui_app::later(move |cx| {
                 crate::webkit::detach(&window_id, cx);
+                crate::pinned_links::forget(&window_id);
                 let Some((handle, _)) = cx.global_mut::<Windows>().0.remove(&window_id) else {
                     return;
                 };
@@ -144,14 +145,17 @@ impl ShellHost for Shell {
     /// Links can come before the first window, so this reads what is saved
     /// rather than what the windows share.
     fn route_link(&self, json: &str) -> String {
+        let question: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+        let word = |key: &str| question.get(key).and_then(serde_json::Value::as_str).unwrap_or_default();
         let prefs = merlin_state::ShellPrefs::load(&crate::platform::UserDefaults);
         let routing = merlin_state::link_rules::Routing {
             rules: &prefs.link_rules,
             rest: prefs.external_links,
             inside: prefs.link_rules_inside,
             spaces: &prefs.spaces,
+            leaves_pin: crate::pinned_links::leaves(word("tab"), word("page"), word("url")),
         };
-        merlin_state::link_rules::route(json, &routing).to_string()
+        merlin_state::link_rules::route(&question, &routing).to_string()
     }
 
     fn reload(&self, reason: &str) {

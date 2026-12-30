@@ -1103,8 +1103,10 @@ Dict WindowState::DescribeTab(tabs::TabInterface* tab) {
   if (const auto split = tab->GetSplit()) entry.Set("split", split->ToString());
   if (auto color = SiteColor(contents, favicon_key, icon_colors_); !color.empty()) entry.Set("color", std::move(color));
   if (const auto edge = modal_browser::PageEdgeColor::Get(contents)) entry.Set("surface", HexColor(*edge));
-  if (const auto* identity = modal_browser::PageIdentity::FromWebContents(contents); identity && identity->user_initiated())
-    entry.Set("userInitiated", true);
+  if (const auto* identity = modal_browser::PageIdentity::FromWebContents(contents)) {
+    if (identity->user_initiated()) entry.Set("userInitiated", true);
+    if (identity->opened()) entry.Set("opened", identity->opened());
+  }
   if (auto space = modal_browser::GetTabSpace(contents); !space.empty()) entry.Set("space", std::move(space));
   if (const auto restored = modal_browser::RestoredWebKitPage(contents))
     entry.Set("restoreInWebKit", Dict().Set("url", restored->url.spec()).Set("title", base::UTF16ToUTF8(restored->title)));
@@ -1284,7 +1286,7 @@ bool WindowState::OpenSuggestion(const std::string& query, size_t index, const s
   auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
   const auto disposition = choice.kind == modal_browser::MerlinSuggestions::Kind::kTab && !again
       ? WindowOpenDisposition::kSwitchToTab
-      : new_tab || again || !contents ? WindowOpenDisposition::kNewForegroundTab : WindowOpenDisposition::kCurrentTab;
+      : new_tab || !contents ? WindowOpenDisposition::kNewForegroundTab : WindowOpenDisposition::kCurrentTab;
   content::OpenURLParams params(choice.destination, content::Referrer(), disposition, choice.transition,
                                 /*is_renderer_initiated=*/false);
   // Opening can switch or close tabs; nothing touches `choice` afterwards.

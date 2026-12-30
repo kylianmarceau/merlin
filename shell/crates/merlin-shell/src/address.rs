@@ -4,10 +4,8 @@
 //! types, and opens what they choose.
 
 use gpui::Context;
-use merlin_protocol::Call;
-use merlin_state::omnibox::{
-    AddressEnter, SearchOwner, address_enter, address_url, current_suggestions, move_selection, start_query, suggestion_choice,
-};
+use merlin_protocol::{Call, SuggestionKind};
+use merlin_state::omnibox::{AddressEnter, SearchOwner, address_enter, address_url, current_suggestions, move_selection, opens_again, start_query, suggestion_choice};
 use merlin_state::prefs::SearchPreference;
 
 use crate::model::WindowModel;
@@ -54,21 +52,26 @@ impl WindowModel {
     /// older query, opens nothing. Chromium is sent the row's query, index
     /// and address, and opens it only if its list still has that match there.
     ///
-    /// A page open in a tab is switched to, unless `again` opens it once more.
-    pub fn open_suggestion(&mut self, index: usize, new_tab: bool, again: bool, cx: &mut Context<Self>) -> bool {
+    /// `command`: with Command held, which does the other thing with a page
+    /// that is open in a tab (`opens_again`).
+    pub fn open_suggestion(&mut self, index: usize, new_tab: bool, command: bool, cx: &mut Context<Self>) -> bool {
+        let again = opens_again(crate::prefs::get(cx).open_page_return, command);
+        let open_in_tab = current_suggestions(self.state().omnibox.as_ref()).get(index).is_some_and(|row| row.kind == SuggestionKind::Tab);
         let Some(choice) = suggestion_choice(self.state().omnibox.as_ref(), index) else {
             return false;
         };
         self.update_state(cx, |state| state.omnibox = None);
-        if self.webkit_takes(Some(&choice.url), new_tab || again, cx) {
+        let switches = open_in_tab && !again;
+        if !switches && self.webkit_takes(Some(&choice.url), new_tab, cx) {
             return true;
         }
         self.run(Call::OmniboxOpen { query_id: choice.query_id, index: choice.index as i64, url: choice.url, new_tab, again }, cx)
     }
 
-    /// Return in the address field, with the completion it showed. `again`:
-    /// with Command, which opens an open page once more.
-    pub fn submit_address(&mut self, text: String, new_tab: bool, again: bool, cx: &mut Context<Self>) -> bool {
+    /// Return in the address field, with the completion it showed. `command`
+    /// as for `open_suggestion`.
+    pub fn submit_address(&mut self, text: String, new_tab: bool, command: bool, cx: &mut Context<Self>) -> bool {
+        let again = opens_again(crate::prefs::get(cx).open_page_return, command);
         let omnibox = self.state().omnibox.clone();
         self.update_state(cx, |state| state.omnibox = None);
         let prefer_search = crate::prefs::get(cx).search_preference == SearchPreference::Search;
@@ -80,9 +83,10 @@ impl WindowModel {
             AddressEnter::Enter { query_id } => {
                 // Enter takes the default suggestion, as Chromium does;
                 // without one only Chromium knows.
-                let top = current_suggestions(omnibox.as_ref()).first().filter(|top| top.default).map(|top| top.url.clone());
-                let url = top.or_else(|| address_url(&text).map(str::to_owned));
-                if self.webkit_takes(url.as_deref(), new_tab, cx) {
+                let top = current_suggestions(omnibox.as_ref()).first().filter(|top| top.default);
+                let switches = !again && top.is_some_and(|top| top.kind == SuggestionKind::Tab);
+                let url = top.map(|top| top.url.clone()).or_else(|| address_url(&text).map(str::to_owned));
+                if !switches && self.webkit_takes(url.as_deref(), new_tab, cx) {
                     return true;
                 }
                 self.run(Call::OmniboxEnter { query_id, text, new_tab, again }, cx)

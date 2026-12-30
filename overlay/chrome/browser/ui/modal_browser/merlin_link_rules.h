@@ -23,8 +23,9 @@ void NoteExternalLinkSender();
 // of the last window. `profile` is the one Chromium would use.
 bool RouteExternalLink(const GURL& url, Profile* profile);
 
-// With "Use these rules inside Merlin too", a link clicked on a page to
-// another site opens where the rules say.
+// A link clicked on a page to another site: with "Use these rules inside
+// Merlin too" it opens where the rules say, and out of a pinned tab it opens
+// in a new one, so the pinned tab keeps its page.
 void AddLinkRuleThrottle(content::NavigationThrottleRegistry& registry);
 
 }  // namespace modal_browser

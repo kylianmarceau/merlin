@@ -10,6 +10,7 @@
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
@@ -32,6 +33,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
+#include "content/public/browser/page_navigator.h"
 #include "content/public/browser/web_contents.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "ui/base/base_window.h"
@@ -162,30 +164,87 @@ void CloseIfEmpty(content::WebContents* contents) {
   }
 }
 
+// The person's setting, "on" or "off"; empty while it is the default.
+bool SettingIs(NSString* key, NSString* value) {
+  return [[NSUserDefaults.standardUserDefaults stringForKey:key]
+      isEqualToString:value];
+}
+
+bool LeavesSite(content::NavigationHandle& handle) {
+  const auto& initiator = handle.GetInitiatorOrigin();
+  return initiator && !net::registry_controlled_domains::SameDomainOrHost(
+                          handle.GetURL(), *initiator,
+                          net::registry_controlled_domains::
+                              INCLUDE_PRIVATE_REGISTRIES);
+}
+
+// Links out of a pinned tab open beside it, unless the person turned that off.
+bool KeepsPage(content::WebContents* contents) {
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+  return tab && tab->IsPinned() &&
+         !SettingIs(@"MerlinShell.pinnedTabsStay", @"off");
+}
+
 class LinkRule final : public content::NavigationThrottle {
  public:
   explicit LinkRule(content::NavigationThrottleRegistry& registry)
       : NavigationThrottle(registry) {}
   const char* GetNameForLogging() override { return "MerlinLinkRule"; }
-  ThrottleCheckResult WillStartRequest() override {
+  ThrottleCheckResult WillStartRequest() override { return Route(false); }
+  // A site may send its links through a page of its own first. The rules are
+  // for the link itself; a pinned tab keeps its page all the same.
+  ThrottleCheckResult WillRedirectRequest() override {
+    return KeepsPage(navigation_handle()->GetWebContents()) ? Route(true)
+                                                            : PROCEED;
+  }
+
+ private:
+  ThrottleCheckResult Route(bool redirected) {
     content::NavigationHandle* handle = navigation_handle();
     content::WebContents* contents = handle->GetWebContents();
     auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
     auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
     if (!browser ||
-        browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+        browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+        !LeavesSite(*handle)) {
       return PROCEED;
     }
     const GURL url = handle->GetURL();
-    base::DictValue answer = RouteShellLink(
-        base::DictValue()
-            .Set("url", url.spec())
-            .Set("inside", true)
-            .Set("space", GetTabSpace(contents)));
+    auto question = base::DictValue()
+                        .Set("url", url.spec())
+                        .Set("inside", true)
+                        .Set("redirected", redirected)
+                        .Set("space", GetTabSpace(contents));
+    // The rules leave private windows alone. A pinned tab is one there too.
+    if (contents->GetBrowserContext()->IsOffTheRecord()) {
+      question.Set("redirected", true);
+    }
+    if (KeepsPage(contents)) {
+      question.Set("tab", base::NumberToString(tab->GetHandle().raw_value()))
+          .Set("page", contents->GetLastCommittedURL().spec());
+    }
+    base::DictValue answer = RouteShellLink(question);
     const std::string* place = answer.FindString("place");
     if (!place || (*place == "tab" &&
                    contents->GetController().IsInitialNavigation())) {
       return PROCEED;
+    }
+    if (*place == "beside") {
+      // The same request, from the same page, in a tab of its own.
+      auto params = content::OpenURLParams::FromNavigationHandle(handle);
+      params.disposition = WindowOpenDisposition::kNewForegroundTab;
+      params.frame_tree_node_id = content::FrameTreeNodeId();
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](base::WeakPtr<content::WebContents> contents,
+                 content::OpenURLParams params) {
+                if (contents) {
+                  contents->OpenURL(params, /*navigation_handle_callback=*/{});
+                }
+              },
+              contents->GetWeakPtr(), std::move(params)));
+      return CANCEL_AND_IGNORE;
     }
     // Not while the navigation is starting: opening changes the tab list.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
@@ -250,24 +309,19 @@ void AddLinkRuleThrottle(content::NavigationThrottleRegistry& registry) {
   content::NavigationHandle& handle = registry.GetNavigationHandle();
   if (!handle.IsInPrimaryMainFrame() || handle.IsSameDocument() ||
       !handle.IsRendererInitiated() || !handle.HasUserGesture() ||
-      handle.IsFormSubmission() || handle.IsPost() ||
+      handle.IsFormSubmission() || handle.IsPost() || handle.IsHistory() ||
       !handle.GetURL().SchemeIsHTTPOrHTTPS() ||
       !ui::PageTransitionCoreTypeIs(handle.GetPageTransition(),
-                                    ui::PAGE_TRANSITION_LINK) ||
-      handle.GetWebContents()->GetBrowserContext()->IsOffTheRecord() ||
-      ![[NSUserDefaults.standardUserDefaults
-          stringForKey:@"MerlinShell.linkRulesInside"]
-          isEqualToString:@"on"]) {
+                                    ui::PAGE_TRANSITION_LINK)) {
     return;
   }
-  const auto& initiator = handle.GetInitiatorOrigin();
-  if (!initiator || net::registry_controlled_domains::SameDomainOrHost(
-                        handle.GetURL(), *initiator,
-                        net::registry_controlled_domains::
-                            INCLUDE_PRIVATE_REGISTRIES)) {
-    return;
+  const bool by_rule =
+      LeavesSite(handle) &&
+      !handle.GetWebContents()->GetBrowserContext()->IsOffTheRecord() &&
+      SettingIs(@"MerlinShell.linkRulesInside", @"on");
+  if (by_rule || KeepsPage(handle.GetWebContents())) {
+    registry.AddThrottle(std::make_unique<LinkRule>(registry));
   }
-  registry.AddThrottle(std::make_unique<LinkRule>(registry));
 }
 
 }  // namespace modal_browser

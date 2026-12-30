@@ -61,6 +61,10 @@ choice!(
 choice!(TabGlow { Full = "full", Soft = "soft", Off = "off" });
 choice!(ScrollBars { System = "system", Thin = "thin" });
 choice!(BarSize { Default = "default", Large = "large" });
+choice!(
+    /// What Return does with a page that is already open in a tab.
+    OpenPageReturn { Switch = "switch", Open = "open" }
+);
 choice!(SearchPreference { Website = "website", Search = "search" });
 choice!(
     /// Activate a selection on Control release, on each Tab release or on each press.
@@ -293,6 +297,9 @@ shell_prefs! {
     tab_tidy_hours: TabTidyHours = TabTidyHours::Off, "tabTidyHours", OneOf;
     shared_tabs: bool = false, "sharedTabs", Flag;
     adaptive_favorites: bool = true, "adaptiveFavorites", Flag;
+    /// Links to other sites from a pinned tab open in a new one. Chromium
+    /// reads `MerlinShell.pinnedTabsStay` itself.
+    pinned_tabs_stay: bool = true, "pinnedTabsStay", Flag;
     peek_modifier: PeekModifier = PeekModifier::Off, "peekModifier", OneOf;
     undo_reopens_tab: bool = false, "undoReopensTab", Flag;
     group_link_tabs: bool = false, "groupLinkTabs", Flag;
@@ -315,6 +322,7 @@ shell_prefs! {
     warn_before_quitting: bool = false, "warnBeforeQuitting", Flag;
     warn_before_closing_window: bool = true, "warnBeforeClosingWindow", Flag;
     search_preference: SearchPreference = SearchPreference::Website, "searchPreference", OneOf;
+    open_page_return: OpenPageReturn = OpenPageReturn::Switch, "openPageReturn", OneOf;
     update_checks: bool = false, "updateChecks", Flag;
     update_channel: UpdateChannel = UpdateChannel::Auto, "updateChannel", OneOf;
 }

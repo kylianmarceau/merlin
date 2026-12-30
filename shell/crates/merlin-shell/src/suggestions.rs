@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, Entity, ScrollHandle, Window, prelude::*};
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
-use merlin_state::omnibox::{SearchOwner, current_suggestions, row_highlighted};
+use merlin_state::omnibox::{SearchOwner, current_suggestions, open_page_action, open_page_mark, row_highlighted};
 use merlin_state::store::{AnchorName, Panel};
 use merlin_theme::chrome::address_theme;
 use merlin_theme::motion::{curve, duration};
@@ -163,6 +163,7 @@ impl PanelList {
         let Some(listed) = &self.listed else { return Vec::new() };
         let on_open = Rc::new(on_open);
         let command = window.modifiers().platform;
+        let on_return = crate::prefs::get(cx).open_page_return;
         let dead = self.dead;
         let row = |(index, item): (usize, &Suggestion)| {
             let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
@@ -183,9 +184,8 @@ impl PanelList {
             .disabled(listed.stale);
             let row = match (tab, lit) {
                 (false, _) => row,
-                (true, false) => row.hint("Switch to tab", None),
-                (true, true) if command => row.hint("Open again", Some("⌘↩")),
-                (true, true) => row.hint("Switch to tab", Some("↩")),
+                (true, false) => row.hint(open_page_mark(on_return), None),
+                (true, true) => row.hint(open_page_action(on_return, command), Some(if command { "⌘↩" } else { "↩" })),
             };
             row.into_any_element()
         };

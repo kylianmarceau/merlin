@@ -34,9 +34,11 @@ typedef struct MerlinShellAPI {
   // Added within ABI 1. Where a link opens, by the person's rules (Settings,
   // General). `json` is {"url", "inside": clicked on a page in Merlin rather
   // than sent by another app, "app": that app's bundle ID and "appName", empty
-  // when unknown, "space": the clicking tab's space}. `done` runs once, before
-  // this returns, with {} to carry on as usual, or {"place": "tab",
-  // "compact" or "space", "space" and "data": which space and whose data it
+  // when unknown, "space": the clicking tab's space, "redirected": the link led
+  // here by way of its own site, and, when it was clicked in a pinned tab,
+  // "tab" and the "page" it shows}. `done` runs once, before this returns, with
+  // {} to carry on as usual, or {"place": "beside": a new tab next to the
+  // pinned one, "tab", "compact" or "space", "space" and "data": which space and whose data it
   // uses, "note": what to send back as the "link.routed" event of the window
   // it opens in, when a rule chose}. The text is valid only during the call.
   void (*route_link)(const char* json, void (*done)(const char* json, void* context), void* context);

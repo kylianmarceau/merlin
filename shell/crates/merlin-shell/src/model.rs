@@ -209,6 +209,7 @@ impl WindowModel {
                 self.finish_joining(cx);
                 self.finish_link_drop(cx);
                 if accepted {
+                    crate::pinned_links::remember(&self.store.window_id, &self.store.state.pinned_homes);
                     crate::webkit::reconcile(self, cx);
                     self.follow_downloads(cx);
                     self.drop_lost_card(cx);
@@ -283,6 +284,7 @@ impl WindowModel {
         }
         let after = &self.store.state.engine_snapshot;
         if !matches!((&before, after), (Some(b), Some(a)) if Arc::ptr_eq(b, a)) && after.is_some() {
+            crate::pinned_links::remember(&self.store.window_id, &self.store.state.pinned_homes);
             crate::webkit::reconcile(self, cx);
         }
         for effect in effects {

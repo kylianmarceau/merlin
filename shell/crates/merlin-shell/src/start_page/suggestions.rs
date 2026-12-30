@@ -9,7 +9,7 @@ use gpui::{
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
 use merlin_state::omnibox::{current_suggestions, suggestion_detail};
-use merlin_state::prefs::NewTabDesign;
+use merlin_state::prefs::{NewTabDesign, OpenPageReturn};
 use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{
     font, geometry, merlin98 as retro,
@@ -116,12 +116,13 @@ impl Layout {
         index: usize,
         active: bool,
         still: bool,
-        again: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+        other: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> gpui::Stateful<Div> {
         let title = if item.title.is_empty() { &item.url } else { &item.title };
-        let detail = suggestion_detail(item, &display_host(&item.url));
+        let on_return = crate::prefs::get(cx).open_page_return;
+        let detail = suggestion_detail(item, &display_host(&item.url), on_return);
         let label = detail.as_ref().map_or_else(|| title.clone(), |detail| format!("{title}, {detail}"));
         let mut row = div()
             .id(("start-row", index))
@@ -173,8 +174,8 @@ impl Layout {
             .when(self.design == Keycap, |title| title.weight(Weight::Medium))
             .when(self.design != Keycap, |title| title.flex_1());
         if active && item.kind == SuggestionKind::Tab {
-            let look = ChoiceLook::new(secondary).narrow(self.compact).square(self.design == Merlin98);
-            let choice = enter_choice(format!("start-{index}-enter"), look, again, &theme(cx), window, cx);
+            let look = ChoiceLook::new(secondary).narrow(self.compact).square(self.design == Merlin98).opens(on_return == OpenPageReturn::Open);
+            let choice = enter_choice(format!("start-{index}-enter"), look, other, &theme(cx), window, cx);
             return row.child(title.flex_1()).child(choice);
         }
         let detail = detail.filter(|_| item.kind != SuggestionKind::Search || self.design != Merlin98);
@@ -342,7 +343,7 @@ pub(super) fn render(
     }
     for (index, item) in rows.items.iter().enumerate() {
         let active = rows.selected == index as isize;
-        let again = {
+        let other = {
             let (model, query, pending) = (model.clone(), omnibox.query_id.clone(), rows.pending);
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                 model.update(cx, |model, cx| {
@@ -352,7 +353,7 @@ pub(super) fn render(
                 });
             }
         };
-        let row = layout.row(item, index, active, still, again, window, cx).aria_disabled(rows.pending);
+        let row = layout.row(item, index, active, still, other, window, cx).aria_disabled(rows.pending);
         list = list.child(row.when(!rows.pending, |row| {
             let hover = model.clone();
             let open = model.clone();

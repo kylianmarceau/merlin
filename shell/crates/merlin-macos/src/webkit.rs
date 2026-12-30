@@ -8,9 +8,11 @@ use std::ptr::NonNull;
 
 type Listener = extern "C" fn(*const c_char, *const c_char);
 type Done = extern "C" fn(*mut c_void, *const c_char);
+type LinkLeaves = extern "C" fn(*const c_char, *const c_char, *const c_char) -> bool;
 
 unsafe extern "C" {
     fn merlin_webkit_listen(listener: Option<Listener>);
+    fn merlin_webkit_link_leaves(leaves: Option<LinkLeaves>);
     fn merlin_webkit_load(tab: *const c_char, url: *const c_char, ephemeral: bool, data: *const c_char);
     fn merlin_webkit_remove_data(data: *const c_char, context: *mut c_void, done: Done);
     fn merlin_webkit_clear(json: *const c_char, context: *mut c_void, done: Done);
@@ -55,6 +57,28 @@ pub fn listen(on_event: impl Fn(&str, &str) + 'static) {
     ON_EVENT.with(|on| *on.borrow_mut() = Some(Box::new(on_event)));
     // SAFETY: `heard` matches the listener type and lives for the process.
     unsafe { merlin_webkit_listen(Some(heard)) };
+}
+
+/// Decides a link: the tab, the page it was clicked on and its address.
+type Leaves = fn(&str, &str, &str) -> bool;
+
+thread_local! {
+    static LEAVES: std::cell::Cell<Option<Leaves>> = const { std::cell::Cell::new(None) };
+}
+
+extern "C" fn link_leaves(tab: *const c_char, page: *const c_char, url: *const c_char) -> bool {
+    // SAFETY: WebKitBridge.swift passes three NUL-terminated strings that
+    // live for the call.
+    let [tab, page, url] = unsafe { [tab, page, url].map(|text| CStr::from_ptr(text).to_string_lossy()) };
+    std::panic::catch_unwind(|| LEAVES.get().is_some_and(|leaves| leaves(&tab, &page, &url))).unwrap_or(false)
+}
+
+/// Asked as a link is clicked, on the main thread: true opens it in a new tab
+/// instead of the one it is in.
+pub fn ask_where_links_open(leaves: Leaves) {
+    LEAVES.set(Some(leaves));
+    // SAFETY: `link_leaves` matches the type and lives for the process.
+    unsafe { merlin_webkit_link_leaves(Some(link_leaves)) };
 }
 
 /// Loads `url` in tab `tab`'s page, making one if needed; `data` is the

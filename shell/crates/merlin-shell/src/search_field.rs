@@ -6,6 +6,7 @@ use gpui::{AnyElement, App, AppContext as _, Entity, IntoElement, Window};
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
 use merlin_state::omnibox::{Omnibox, SearchOwner, answered, inline_completion, search_rows, suggestion_detail};
+use merlin_state::prefs::OpenPageReturn;
 use merlin_theme::Role;
 use merlin_theme::motion::duration;
 use merlin_ui::enter_choice::{ChoiceLook, enter_choice};
@@ -138,8 +139,8 @@ impl SearchField {
     /// instead of opening youtube.com. Before the rows are there it is the
     /// text, with the completion it shows.
     ///
-    /// `again`: with Command, which opens an open page once more.
-    pub fn submit(&mut self, model: &Entity<WindowModel>, new_tab: bool, again: bool, cx: &mut App) -> bool {
+    /// `command`: with Command, which does the other thing with an open page.
+    pub fn submit(&mut self, model: &Entity<WindowModel>, new_tab: bool, command: bool, cx: &mut App) -> bool {
         if !self.typing() {
             return false;
         }
@@ -147,9 +148,9 @@ impl SearchField {
         let typed = format!("{}{}", self.typed, self.field.read(cx).completion());
         model.update(cx, |model, cx| {
             if chosen >= 0 {
-                model.open_suggestion(chosen as usize, new_tab, again, cx);
+                model.open_suggestion(chosen as usize, new_tab, command, cx);
             } else {
-                model.submit_address(typed, new_tab, again, cx);
+                model.submit_address(typed, new_tab, command, cx);
             }
         });
         true
@@ -209,7 +210,7 @@ impl SearchField {
     }
 
     /// The standalone new-tab pop-up keeps the window's normal menu style.
-    /// `on_open` is given the row, and whether to open an open page again.
+    /// `on_open` is given the row, and whether it was chosen as with Command.
     pub fn rows(
         &self,
         id: &'static str,
@@ -222,6 +223,7 @@ impl SearchField {
         let Results { items, selected, pending, stale } = self.results(id, omnibox, window, cx);
         let on_open = std::rc::Rc::new(on_open);
         let theme = theme(cx);
+        let on_return = crate::prefs::get(cx).open_page_return;
         let rows = items
             .iter()
             .enumerate()
@@ -247,15 +249,15 @@ impl SearchField {
                     .leading(leading)
                     .highlight(highlight)
                     .disabled(stale);
-                if let Some(detail) = suggestion_detail(item, &display_host(&item.url)) {
+                if let Some(detail) = suggestion_detail(item, &display_host(&item.url), on_return) {
                     row = row.detail(detail);
                 }
                 if lit && item.kind == SuggestionKind::Tab {
-                    let again = on_open.clone();
-                    let look = ChoiceLook::new(theme.colors.get(Role::PaletteSelectedText));
+                    let other = on_open.clone();
+                    let look = ChoiceLook::new(theme.colors.get(Role::PaletteSelectedText)).opens(on_return == OpenPageReturn::Open);
                     let act = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                         if !pending {
-                            again(index, true, window, cx);
+                            other(index, true, window, cx);
                         }
                     };
                     row = row.trailing(enter_choice(format!("{id}-{index}-enter"), look, act, &theme, window, cx));

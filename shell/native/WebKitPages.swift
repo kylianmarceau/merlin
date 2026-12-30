@@ -17,6 +17,8 @@ final class WebKitPages {
   static let shared = WebKitPages()
 
   var emit: ((String, [String: Any]) -> Void)?
+  /// Whether a link opens in a new tab: the tab, its page and the link.
+  var linkLeaves: ((String, String, String) -> Bool)?
   /// Views that may be waiting for a page that doesn't exist yet: the shell
   /// asks for a page and lays out its view in the same update.
   let hosts = NSHashTable<NSView>.weakObjects()
@@ -584,6 +586,10 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   private var observations: [NSKeyValueObservation] = []
   private var queued = false
   private var lastMainMethod = "GET"
+  /// The page's address came from a link the person chose. A redirect of one
+  /// is still that link; a form, a script and Back are not.
+  private var clicked = false
+  private var starting = false
   private var hadEdits = false
   // Back/forward entries can alias one document (pushState, fragments,
   // frames). Never clear protection on a URL change or a failed navigation.
@@ -763,6 +769,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       "secure": webView.hasOnlySecureContent,
       "muted": muted,
       "media": hasMedia,
+      "clicked": clicked,
     ]
     if let color = webView.themeColor.flatMap({ hex($0) }) { state["color"] = color }
     if let surface = hex(webView.underPageBackgroundColor) { state["surface"] = surface }
@@ -828,7 +835,10 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
                decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
     guard let url = action.request.url else { return decisionHandler(.allow) }
     let scheme = url.scheme?.lowercased() ?? ""
-    if action.targetFrame?.isMainFrame == true { lastMainMethod = action.request.httpMethod ?? "GET" }
+    if action.targetFrame?.isMainFrame == true {
+      lastMainMethod = action.request.httpMethod ?? "GET"
+      if action.navigationType == .linkActivated { clicked = true } else if !starting { clicked = false }
+    }
     if action.shouldPerformDownload {
       decisionHandler(.cancel)
       emit("openTab", ["url": url.absoluteString, "download": true, "retry": action.request.httpMethod == "GET"])
@@ -847,6 +857,14 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         decisionHandler(.cancel)
         return emit("openTab", ["url": url.absoluteString, "groupLink": flags == .command])
       }
+      // A pinned tab keeps its page. A redirect comes here too, so a link
+      // that only leaves the site on the way opens in a new tab as well.
+      if action.targetFrame?.isMainFrame == true, action.request.httpMethod == "GET",
+         let page = webView.backForwardList.currentItem?.url,
+         WebKitPages.shared.linkLeaves?(tabId, page.absoluteString, url.absoluteString) == true {
+        decisionHandler(.cancel)
+        return emit("openTab", ["url": url.absoluteString])
+      }
     }
     decisionHandler(.allow)
   }
@@ -864,7 +882,10 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     decisionHandler(.allow)
   }
 
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { starting = true }
+
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    starting = false
     self.webView.pageIsEditing = true
     // A replacement main document with no other history cannot navigate
     // back to the edited entry. In ambiguous cases keep the page awake.
@@ -892,6 +913,7 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
   }
 
   private func report(_ error: Error) {
+    starting = false
     let error = error as NSError
     changed()
     // A newer navigation, or a page the policy above turned away.

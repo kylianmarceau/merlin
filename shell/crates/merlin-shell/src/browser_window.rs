@@ -1176,11 +1176,11 @@ impl BrowserWindow {
     }
 
     /// A suggestion was pressed: it opens, and the keyboard goes back to
-    /// the page. `again`: once more, though it is open in a tab.
-    fn open_suggestion(&mut self, index: usize, again: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// the page. `command`: pressed with Command.
+    fn open_suggestion(&mut self, index: usize, command: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.blur_task = None;
         self.editing = false;
-        self.model.update(cx, |model, cx| model.open_suggestion(index, again, again, cx));
+        self.model.update(cx, |model, cx| model.open_suggestion(index, command, command, cx));
         self.focus_page(window, cx);
         cx.notify();
     }
@@ -1970,7 +1970,7 @@ impl BrowserWindow {
             .children(crate::suggestions::suggestions(
                 &self.model,
                 sheet.as_ref(),
-                cx.listener(|this, (index, again): &(usize, bool), window, cx| this.open_suggestion(*index, *again, window, cx)),
+                cx.listener(|this, (index, command): &(usize, bool), window, cx| this.open_suggestion(*index, *command, window, cx)),
                 cx.listener(|this, reason, window, cx| this.close_address(*reason, window, cx)),
                 window,
                 cx,

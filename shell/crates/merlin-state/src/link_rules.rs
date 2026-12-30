@@ -188,14 +188,23 @@ pub struct Routing<'a> {
     /// The rules count for links on pages too.
     pub inside: bool,
     pub spaces: &'a [Space],
+    /// The link was clicked in a pinned tab that keeps its page
+    /// (`pinned::link_leaves`).
+    pub leaves_pin: bool,
 }
 
 /// Answers `MerlinShellAPI.route_link`: `{}` to carry on as usual.
-pub fn route(question: &str, routing: &Routing<'_>) -> Value {
-    let question: Value = serde_json::from_str(question).unwrap_or_default();
+pub fn route(question: &Value, routing: &Routing<'_>) -> Value {
+    let answer = by_rule(question, routing);
+    // No rule moves it, so it opens beside the pinned tab.
+    if routing.leaves_pin && answer.get("place").is_none() { json!({ "place": "beside" }) } else { answer }
+}
+
+fn by_rule(question: &Value, routing: &Routing<'_>) -> Value {
     let word = |key| question.get(key).and_then(Value::as_str).unwrap_or_default();
     let inside = question.get("inside").and_then(Value::as_bool).unwrap_or(false);
-    if inside && !routing.inside {
+    let redirected = question.get("redirected").and_then(Value::as_bool).unwrap_or(false);
+    if inside && (!routing.inside || redirected) {
         return json!({});
     }
     let app = (!inside).then(|| word("app")).filter(|app| !app.is_empty());
@@ -280,7 +289,23 @@ mod tests {
     }
 
     fn ask(question: Value, rules: &[LinkRule], rest: LinkPlace, inside: bool) -> Value {
-        route(&question.to_string(), &Routing { rules, rest, inside, spaces: &spaces() })
+        route(&question, &Routing { rules, rest, inside, spaces: &spaces(), leaves_pin: false })
+    }
+
+    #[test]
+    fn a_link_leaving_a_pinned_tab_opens_beside_it_unless_a_rule_moves_it() {
+        let rules = [to_site("docs.example", space("work"))];
+        let spaces = spaces();
+        let ask = |url: &str, space: &str, redirected: bool| {
+            let question = json!({ "url": url, "inside": true, "space": space, "tab": "1", "redirected": redirected });
+            let routing = Routing { rules: &rules, inside: true, spaces: &spaces, leaves_pin: true, ..Routing::default() };
+            route(&question, &routing)["place"].clone()
+        };
+        assert_eq!(ask("https://x.example/", "home", false), "beside");
+        assert_eq!(ask("https://docs.example/", "home", false), "space");
+        // Already in that space, or only found on the way: beside it still.
+        assert_eq!(ask("https://docs.example/", "work", false), "beside");
+        assert_eq!(ask("https://docs.example/", "home", true), "beside");
     }
 
     #[test]

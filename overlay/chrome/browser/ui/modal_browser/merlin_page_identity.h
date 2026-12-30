@@ -56,6 +56,10 @@ class PageIdentity : public content::WebContentsUserData<PageIdentity>,
   // engine that address opens in, instead of treating it as the page behind
   // updating itself.
   bool user_initiated() const { return user_initiated_; }
+  // How many addresses the browser opened in the tab while it shows WebKit,
+  // not counting Back, reloads and a page restored. The shell sees the person
+  // ask for the page that waits behind WebKit's by it: nothing else changes.
+  int opened() const { return opened_; }
 
   // content::WebContentsObserver:
   void DidStartNavigation(content::NavigationHandle* navigation) override;
@@ -73,6 +77,7 @@ class PageIdentity : public content::WebContentsUserData<PageIdentity>,
   std::u16string title_;
   int recorded_entry_ = 0;
   bool user_initiated_ = false;
+  int opened_ = 0;
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };

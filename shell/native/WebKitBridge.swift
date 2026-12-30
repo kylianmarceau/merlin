@@ -31,6 +31,22 @@ public func merlinWebKitListen(_ listener: MerlinWebKitListener?) {
   }
 }
 
+/// The tab, the page a link was clicked on and the link: whether it opens in
+/// a new tab instead of there.
+public typealias MerlinWebKitLinkLeaves =
+  @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Bool
+
+@_cdecl("merlin_webkit_link_leaves")
+public func merlinWebKitLinkLeaves(_ leaves: MerlinWebKitLinkLeaves?) {
+  guard let leaves else {
+    WebKitPages.shared.linkLeaves = nil
+    return
+  }
+  WebKitPages.shared.linkLeaves = { tab, page, url in
+    tab.withCString { tab in page.withCString { page in url.withCString { url in leaves(tab, page, url) } } }
+  }
+}
+
 /// Loads `url` in the tab's page, making the page if it has none. `data` is
 /// the tab's space data; "" keeps the page's own.
 @_cdecl("merlin_webkit_load")

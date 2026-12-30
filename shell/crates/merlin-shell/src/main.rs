@@ -48,6 +48,7 @@ mod page_area;
 mod page_controls;
 mod palette;
 mod pinned;
+mod pinned_links;
 mod platform;
 mod prefs;
 mod prompt;

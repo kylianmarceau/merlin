@@ -1,6 +1,7 @@
 //! What Return does to a row that is already open as a tab, and what
 //! Command-Return does: each with its key, the one the keys held now would do
-//! lit. The second is a button of its own.
+//! lit. The second is a button of its own. Which does which is the person's
+//! choice.
 
 use gpui::{AnyElement, App, ClickEvent, FontWeight, SharedString, Window, accesskit::Role as AxRole, div, prelude::*};
 use merlin_theme::tokens::{font, space};
@@ -24,11 +25,13 @@ pub struct ChoiceLook {
     pub narrow: bool,
     /// With square corners.
     pub square: bool,
+    /// Return opens the page again, and Command-Return goes to its tab.
+    pub opens: bool,
 }
 
 impl ChoiceLook {
     pub const fn new(ink: Rgba) -> Self {
-        Self { ink, narrow: false, square: false }
+        Self { ink, narrow: false, square: false, opens: false }
     }
     pub const fn narrow(self, narrow: bool) -> Self {
         Self { narrow, ..self }
@@ -36,19 +39,24 @@ impl ChoiceLook {
     pub const fn square(self, square: bool) -> Self {
         Self { square, ..self }
     }
+    pub const fn opens(self, opens: bool) -> Self {
+        Self { opens, ..self }
+    }
 }
 
 /// The two choices of a highlighted row.
 pub fn enter_choice(
     id: impl Into<SharedString>,
     look: ChoiceLook,
-    again: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    other: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let id: SharedString = id.into();
-    let ChoiceLook { ink, narrow, square } = look;
+    let ChoiceLook { ink, narrow, square, opens } = look;
+    let (switch, again) = (("Switch to tab", "Switch to its tab"), ("Open again", "Open again in a new tab"));
+    let ((first, _), (second, spoken)) = if opens { (again, switch) } else { (switch, again) };
     let command = window.modifiers().platform;
     let lit = use_eased(gpui::ElementId::Name(format!("{id}-command").into()), command, theme.reduce_motion, window, cx) as f32;
     let choice = |label: &'static str, keys: &'static str, lit: f32| {
@@ -83,17 +91,17 @@ pub fn enter_choice(
         .flex_row()
         .items_center()
         .gap(pt(space::HAIR))
-        .when(!narrow || !command, |row| row.child(choice("Switch to tab", "↩", if narrow { 1.0 } else { 1.0 - lit })))
+        .when(!narrow || !command, |row| row.child(choice(first, "↩", if narrow { 1.0 } else { 1.0 - lit })))
         .when(!narrow || command, |row| {
             row.child(
-                choice("Open again", "⌘↩", if narrow { 1.0 } else { lit })
+                choice(second, "⌘↩", if narrow { 1.0 } else { lit })
                     .id(gpui::ElementId::Name(format!("{id}-again").into()))
                     .role(AxRole::Button)
-                    .aria_label("Open again in a new tab")
+                    .aria_label(spoken)
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |event, window, cx| {
                         cx.stop_propagation();
-                        again(event, window, cx);
+                        other(event, window, cx);
                     }),
             )
         })

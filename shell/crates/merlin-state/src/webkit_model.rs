@@ -16,6 +16,7 @@ use crate::ShellPrefs;
 use crate::engines::{PageEngine, engine_for_sites, site_of};
 use crate::format::is_start_url;
 use crate::private_site_prefs::{private_session, site_engines};
+use crate::sign_in::{looks_like_sign_in, same_site};
 
 /// Which engine shows a URL in this window.
 pub fn routing<'a>(snapshot: &Snapshot, prefs: &'a ShellPrefs) -> impl Fn(&str) -> PageEngine + use<'a> {
@@ -95,6 +96,13 @@ pub struct WebKitTab {
     /// What Chromium's own tab shows behind the WebKit page once it has left
     /// the site: the page before it, or the start page. `None` until it has.
     pub base: Option<String>,
+    /// `Tab::opened` when it settled there: more since means the person asked
+    /// for a page, maybe the very one behind.
+    pub base_opened: u32,
+    /// The page itself went to a site that isn't WebKit's, to sign in there or
+    /// pay, and is expected back. Both halves need the same cookies, so the
+    /// tab stays in WebKit meanwhile.
+    pub detour: bool,
     /// When the shell last asked Chromium to leave the site, in ms.
     pub leaving_since: f64,
     /// How many times it has asked Chromium to go back or to a blank page since.
@@ -253,9 +261,19 @@ pub fn decide(tab: &Tab, wk: Option<&WebKitTab>, engine_of: impl Fn(&str) -> Pag
         return Step::Leave(if tab.loading && wk.leave_tries < BLANK_AFTER_TRIES { Leave::Stop } else { Leave::Blank });
     };
     if tab.url == *base {
+        // Chromium's page was made again and counts from the start.
+        let opened = tab.opened.unwrap_or(0);
+        if opened < wk.base_opened {
+            return Step::Settle(tab.url.clone());
+        }
+        // The person asked for the page that waits behind WebKit's. A blank
+        // one is only where the shell sent Chromium.
+        if opened > wk.base_opened && !is_start_url(Some(base)) {
+            return Step::Migrate(tab.url.clone());
+        }
         // The preferences changed and WebKit's page now opens in Chromium:
         // it moves now.
-        return if !wk.url.is_empty() && engine_of(&wk.url) != PageEngine::Webkit {
+        return if !wk.url.is_empty() && !wk.detour && engine_of(&wk.url) != PageEngine::Webkit {
             Step::Migrate(wk.url.clone())
         } else {
             Step::None
@@ -273,6 +291,13 @@ pub fn decide(tab: &Tab, wk: Option<&WebKitTab>, engine_of: impl Fn(&str) -> Pag
     // can tell.
     let same = if is_start_url(Some(&tab.url)) { is_start_url(Some(base)) } else { site_of(&tab.url) == site_of(base) };
     if same { Step::Settle(tab.url.clone()) } else { Step::Close }
+}
+
+/// Whether a WebKit page that now shows `url`, which opens in Chromium, stays
+/// in WebKit. `clicked`: the person chose a link, rather than the page going
+/// there by itself, with a form, a redirect or a script.
+pub fn stays_in_webkit(wk: &WebKitTab, url: &str, clicked: bool) -> bool {
+    !clicked || looks_like_sign_in(url) || (wk.detour && same_site(&wk.url, url))
 }
 
 /// Whether Back on a WebKit page with no history of its own goes to a page
@@ -759,6 +784,45 @@ mod tests {
             decide(&person("https://www.netflix.com/title/9"), Some(&shown), engine_of, 0.0),
             Step::Follow("https://www.netflix.com/title/9".into())
         );
+    }
+
+    #[test]
+    fn signing_in_on_another_site_stays_in_webkit_and_comes_back() {
+        let behind = tab("https://www.google.com/search?q=netflix");
+        let amazon = "https://www.amazon.co.za/ap/signin?openid.return_to=https%3A%2F%2Fwww.primevideo.com%2Fauth%2Freturn";
+        let prime = WebKitTab { url: "https://www.primevideo.com/".into(), ..wk() };
+        // "Sign in" is a link, and so is what it redirects to.
+        assert!(stays_in_webkit(&prime, amazon, true));
+        let away = WebKitTab { url: amazon.into(), detour: true, ..wk() };
+        assert_eq!(decide(&behind, Some(&away), engine_of, 0.0), Step::None);
+        // Its form, a code to type in, and help on the same site.
+        assert!(stays_in_webkit(&away, "https://www.amazon.co.za/ap/cvf/approval", false));
+        assert!(stays_in_webkit(&away, "https://www.amazon.co.za/gp/help/customer", true));
+        // A link to somewhere else entirely goes where it always did.
+        assert!(!stays_in_webkit(&away, "https://twitter.com/primevideo", true));
+        assert!(!stays_in_webkit(&prime, "https://twitter.com/primevideo", true));
+        let left = WebKitTab { url: "https://twitter.com/primevideo".into(), ..wk() };
+        assert_eq!(
+            decide(&behind, Some(&left), engine_of, 0.0),
+            Step::Migrate("https://twitter.com/primevideo".into())
+        );
+        // What the person goes to by hand still leaves WebKit.
+        let typed = with("https://example.com/", |t| t.user_initiated = Some(true));
+        assert_eq!(decide(&typed, Some(&away), engine_of, 0.0), Step::Migrate("https://example.com/".into()));
+    }
+
+    #[test]
+    fn asking_for_the_page_behind_webkit_shows_it() {
+        let shown = WebKitTab { base_opened: 1, ..wk() };
+        let url = shown.base.clone().unwrap();
+        let opened = |url: &str, count: u32| with(url, |t| t.opened = Some(count));
+        assert_eq!(decide(&opened(&url, 1), Some(&shown), engine_of, 0.0), Step::None);
+        assert_eq!(decide(&opened(&url, 2), Some(&shown), engine_of, 0.0), Step::Migrate(url.clone()));
+        // Its page was put to sleep and made again: nobody asked for it.
+        assert_eq!(decide(&tab(&url), Some(&shown), engine_of, 0.0), Step::Settle(url));
+        // The shell itself sends Chromium to a blank page.
+        let blank = WebKitTab { base: Some("about:blank".into()), ..wk() };
+        assert_eq!(decide(&opened("about:blank", 1), Some(&blank), engine_of, 0.0), Step::None);
     }
 
     #[test]

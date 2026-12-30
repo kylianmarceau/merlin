@@ -3,6 +3,8 @@
 
 use merlin_protocol::{Suggestion, SuggestionKind};
 
+use crate::prefs::OpenPageReturn;
+
 /// The field that asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchOwner {
@@ -212,10 +214,30 @@ impl SearchRows<'_> {
     }
 }
 
+/// Whether an open page's row opens the page once more, rather than going to
+/// its tab: Return does one of them, by the person's choice, and Command-Return
+/// the other.
+pub fn opens_again(on_return: OpenPageReturn, command: bool) -> bool {
+    command != (on_return == OpenPageReturn::Open)
+}
+
+/// That, in words.
+pub fn open_page_action(on_return: OpenPageReturn, command: bool) -> &'static str {
+    if opens_again(on_return, command) { "Open again" } else { "Switch to tab" }
+}
+
+/// What marks an open page's row while it isn't the highlighted one.
+pub fn open_page_mark(on_return: OpenPageReturn) -> &'static str {
+    match on_return {
+        OpenPageReturn::Switch => "Switch to tab",
+        OpenPageReturn::Open => "Open in a tab",
+    }
+}
+
 /// What choosing a suggestion does, under its title.
-pub fn suggestion_detail(item: &Suggestion, host: &str) -> Option<String> {
+pub fn suggestion_detail(item: &Suggestion, host: &str, on_return: OpenPageReturn) -> Option<String> {
     match item.kind {
-        SuggestionKind::Tab => Some("Switch to tab".into()),
+        SuggestionKind::Tab => Some(open_page_mark(on_return).into()),
         SuggestionKind::Search => Some("Search".into()),
         SuggestionKind::Url => [item.detail.as_str(), host].into_iter().find(|s| !s.is_empty()).map(str::to_owned),
     }
@@ -421,10 +443,19 @@ mod tests {
 
     #[test]
     fn a_rows_detail_says_what_choosing_it_does() {
-        assert_eq!(suggestion_detail(&search(), "search.test").as_deref(), Some("Search"));
-        assert_eq!(suggestion_detail(&youtube(), "youtube.com").as_deref(), Some("youtube.com"));
+        let switch = OpenPageReturn::Switch;
+        assert_eq!(suggestion_detail(&search(), "search.test", switch).as_deref(), Some("Search"));
+        assert_eq!(suggestion_detail(&youtube(), "youtube.com", switch).as_deref(), Some("youtube.com"));
         let tab = Suggestion { kind: SuggestionKind::Tab, ..youtube() };
-        assert_eq!(suggestion_detail(&tab, "").as_deref(), Some("Switch to tab"));
-        assert_eq!(suggestion_detail(&row(""), ""), None);
+        assert_eq!(suggestion_detail(&tab, "", switch).as_deref(), Some("Switch to tab"));
+        assert_eq!(suggestion_detail(&tab, "", OpenPageReturn::Open).as_deref(), Some("Open in a tab"));
+        assert_eq!(suggestion_detail(&row(""), "", switch), None);
+    }
+
+    #[test]
+    fn return_and_command_return_do_the_two_things_an_open_page_offers() {
+        use OpenPageReturn::{Open, Switch};
+        assert_eq!([open_page_action(Switch, false), open_page_action(Switch, true)], ["Switch to tab", "Open again"]);
+        assert_eq!([open_page_action(Open, false), open_page_action(Open, true)], ["Open again", "Switch to tab"]);
     }
 }

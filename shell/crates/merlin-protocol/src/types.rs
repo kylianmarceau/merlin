@@ -83,6 +83,10 @@ pub struct Tab {
     pub restore_in_web_kit: Option<RestoreInWebKit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_initiated: Option<bool>,
+    /// How many addresses the person has opened in a tab while WebKit shows in
+    /// it: one more each time, even for the page Chromium is already on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<u32>,
     /// A link is open in Peek over the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peek: Option<bool>,

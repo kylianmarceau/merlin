@@ -20,7 +20,7 @@ use merlin_state::engines::{PageEngine, site_of};
 use merlin_state::private_site_prefs::private_session;
 use merlin_state::webkit_model::{
     BackgroundAge, LEAVE_TIMEOUT_MS, Leave, OverlayCache, Step, WebKitTab, back_leaves_webkit, can_sleep_page, decide_visible,
-    engine_overlay, icon_key, overlay_snapshot, routing,
+    engine_overlay, icon_key, overlay_snapshot, routing, stays_in_webkit,
 };
 
 use merlin_ui::menu::{MenuItem, show_menu};
@@ -69,6 +69,7 @@ pub fn install(cx: &mut App) {
         let (name, body) = (name.to_owned(), body.to_owned());
         crate::gpui_app::later(move |cx| on_page_event(&name, &body, cx));
     });
+    native::ask_where_links_open(crate::pinned_links::leaves);
 }
 
 /// Connects a window: its snapshot shows its WebKit tabs, and its tabs
@@ -338,7 +339,10 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
                 native::load(&tab.id, &url, snapshot.private, &data);
                 leave(&tab.id, cx);
             }
-            Step::Settle(base) => patch(&tab.id, |r| r.base = Some(base), cx),
+            Step::Settle(base) => {
+                let opened = tab.opened.unwrap_or(0);
+                patch(&tab.id, |r| (r.base, r.base_opened) = (Some(base), opened), cx);
+            }
             Step::Leave(how) => {
                 let tries = wk.as_ref().map_or(0, |w| w.leave_tries) + 1;
                 patch(
@@ -364,6 +368,7 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
                     |r| {
                         r.url = url;
                         r.deferred = false;
+                        r.detour = false;
                         r.base = None;
                         r.leaving_since = now;
                         r.leave_tries = 0;
@@ -391,6 +396,7 @@ pub fn reconcile(model: &mut WindowModel, cx: &mut Context<WindowModel>) {
                         loading: visible,
                         window_id: window_id.clone(),
                         base: Some(tab.url.clone()),
+                        base_opened: tab.opened.unwrap_or(0),
                         leaving_since: now,
                         ..Default::default()
                     },
@@ -620,6 +626,7 @@ struct Event {
     retry: bool,
     peek: bool,
     group_link: bool,
+    clicked: bool,
     down: bool,
     command: String,
     message: String,
@@ -655,6 +662,7 @@ impl Event {
             retry: flag("retry"),
             peek: flag("peek"),
             group_link: flag("groupLink"),
+            clicked: flag("clicked"),
             down: flag("down"),
             command: text("command"),
             message: text("message"),
@@ -692,12 +700,15 @@ fn on_page_event(name: &str, body: &str, cx: &mut App) {
                     icon_key(icon)
                 }
             });
+            let moved = !event.url.is_empty() && event.url != wk.url;
+            let detour = if moved { on_detour(&wk, &event, cx) } else { wk.detour };
             patch(
                 &tab_id,
                 |r| {
-                    if !event.url.is_empty() && event.url != r.url {
+                    if moved {
                         r.download_url = None;
                     }
+                    r.detour = detour;
                     // Its matches went with the page.
                     if event.loading && !r.loading {
                         r.find = None;
@@ -772,6 +783,13 @@ fn on_page_event(name: &str, body: &str, cx: &mut App) {
         }
         _ => {}
     }
+}
+
+/// Whether the page went to a site of Chromium's that it is expected back from.
+fn on_detour(wk: &WebKitTab, event: &Event, cx: &App) -> bool {
+    let Some(model) = cx.global::<WebKit>().windows.get(&wk.window_id).and_then(WeakEntity::upgrade) else { return wk.detour };
+    let Some(snapshot) = model.read(cx).state().engine_snapshot.clone() else { return wk.detour };
+    routing(&snapshot, &prefs::get(cx))(&event.url) != PageEngine::Webkit && stays_in_webkit(wk, &event.url, event.clicked)
 }
 
 /// Back, Forward, Reload and Stop on a WebKit tab. False when the tab
@@ -849,7 +867,7 @@ pub fn navigate(model: &WindowModel, tab_id: &str, url: Option<&str>, cx: &mut A
         native::load(tab_id, url, snapshot.private, &webkit_data(&snapshot));
         native::focus(tab_id);
         let url = url.to_owned();
-        patch(tab_id, |r| r.url = url, cx);
+        patch(tab_id, |r| (r.url, r.detour) = (url, false), cx);
         return true;
     }
     remove(tab_id, cx);
@@ -876,6 +894,14 @@ pub fn remove_data(data: &str, done: impl FnOnce(Option<String>) + 'static) {
 pub fn move_site(model: &WindowModel, url: &str, engine: PageEngine, cx: &mut App) -> bool {
     let Some(site) = site_of(url) else { return false };
     let session = private_session(model.state().engine_snapshot.as_deref());
+    // A page away signing in goes where the person now says, too.
+    let here: Vec<String> = cx
+        .try_global::<WebKit>()
+        .map(|state| state.pages.borrow().iter().filter(|(_, wk)| wk.detour && site_of(&wk.url).as_ref() == Some(&site)).map(|(id, _)| id.clone()).collect())
+        .unwrap_or_default();
+    for tab_id in here {
+        patch(&tab_id, |r| r.detour = false, cx);
+    }
     prefs::set_site_engine(cx, &site, Some(engine), session.as_deref());
     true
 }

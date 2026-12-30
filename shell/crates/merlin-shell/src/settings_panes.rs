@@ -8,7 +8,7 @@ use merlin_protocol::vocabulary::{BooleanOption, PreferenceKey};
 use merlin_state::app_icons::VARIANTS;
 use merlin_state::bookmarks::{ExportOutcome, export_status};
 use merlin_state::prefs::{
-    Choice, CtrlTabLayout, CtrlTabMode, PeekModifier, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours,
+    Choice, CtrlTabLayout, CtrlTabMode, PeekModifier, OpenPageReturn, SearchPreference, ShellPrefs, SimpleKey, TabTidyHours,
 };
 use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::settings::tilde;
@@ -202,6 +202,14 @@ pub fn general(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement
             false,
             shell(SimpleKey::shared_tabs, |p, on| p.shared_tabs = on),
         ),
+        toggle_row(
+            pane,
+            "Keep pinned tabs on their site",
+            Some("Links to other sites open in a new tab. Signing in stays in the pinned one.".into()),
+            prefs.pinned_tabs_stay,
+            false,
+            shell(SimpleKey::pinned_tabs_stay, |p, on| p.pinned_tabs_stay = on),
+        ),
         popup_row(
             pane,
             "Peek at a link with",
@@ -243,6 +251,16 @@ pub fn general(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement
             &options::<SearchPreference>(&["Use Website First", "Prefer Search Engine"]),
             false,
             shell_choice(SimpleKey::search_preference, |p, v| p.search_preference = v),
+        ),
+        segmented_row(
+            pane,
+            "When a page is already open",
+            "When a page is already open",
+            Some("What Return does with it in the address field and on a new tab. ⌘Return does the other.".into()),
+            false,
+            prefs.open_page_return,
+            vec![Segment::new(OpenPageReturn::Switch, "Switch to its tab"), Segment::new(OpenPageReturn::Open, "Open it again")],
+            shell(SimpleKey::open_page_return, |p, v| p.open_page_return = v),
         ),
         popup_row(
             pane,

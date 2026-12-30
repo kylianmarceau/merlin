@@ -20,6 +20,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/base/page_transition_types.h"
 
 namespace modal_browser {
 
@@ -205,6 +206,14 @@ void PageIdentity::Record() {
 void PageIdentity::DidStartNavigation(content::NavigationHandle* navigation) {
   if (navigation->IsInPrimaryMainFrame()) {
     user_initiated_ = !navigation->IsRendererInitiated();
+    const ui::PageTransition transition = navigation->GetPageTransition();
+    if (user_initiated_ && !navigation->IsSameDocument() &&
+        !navigation->IsHistory() &&
+        !(transition & ui::PAGE_TRANSITION_FORWARD_BACK) &&
+        !ui::PageTransitionCoreTypeIs(transition,
+                                      ui::PAGE_TRANSITION_RELOAD)) {
+      ++opened_;
+    }
   }
 }
 
