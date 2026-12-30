@@ -47,6 +47,16 @@ pub fn font_families() -> Vec<String> {
     }
 }
 
+/// The languages the person reads, their first one first, as System Settings
+/// has them ("en-ZA").
+pub fn preferred_languages() -> Vec<String> {
+    // SAFETY: A class method that returns an array of strings, read here.
+    unsafe {
+        let languages: objc2::rc::Retained<objc2_foundation::NSArray<NSString>> = msg_send![class!(NSLocale), preferredLanguages];
+        languages.iter().map(|language| language.to_string()).collect()
+    }
+}
+
 type Listener = Box<dyn Fn(DisplayOptions)>;
 
 thread_local! {

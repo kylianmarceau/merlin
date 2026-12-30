@@ -423,7 +423,13 @@ impl Panelled<'_> {
             tools.push(mute.into_any_element());
         }
         let tools = (!tools.is_empty()).then(|| pairs(tools));
-        Some(div().flex().flex_col().gap(pt(token::GAP)).child(first).children(tools).into_any_element())
+        let translate = self.model.read(cx).translation().map(|page| {
+            let ((words, on), working) = (page.tile(), page.working());
+            Tile::new("page-translate", words, "translate").named().on(on).on_click(
+                self.leave(move |model, cx| if on || working { model.show_original(cx) } else { model.translate_page(None, cx) }),
+            )
+        });
+        Some(div().flex().flex_col().gap(pt(token::GAP)).child(first).children(tools).children(translate).into_any_element())
     }
 
     /// The extensions, to run one or keep it in the address field.

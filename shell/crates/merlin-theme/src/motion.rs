@@ -52,6 +52,17 @@ pub mod duration {
     pub const STATUS_MESSAGE: Duration = ms(5000);
     /// How long a note with something to press shows once the pointer isn't on it.
     pub const NOTE: Duration = ms(6000);
+    /// How long a page has settled before its language is looked at.
+    pub const PAGE_SETTLES: Duration = ms(500);
+    /// The same for a page that is still loading.
+    pub const PAGE_LOADS: Duration = ms(2000);
+    /// How often a translated page is asked for new words: while more of it is
+    /// below, once it is all done, and while the window is out of sight.
+    pub const TRANSLATION_NEXT: Duration = ms(400);
+    pub const TRANSLATION_WATCH: Duration = ms(1200);
+    pub const TRANSLATION_ASIDE: Duration = ms(4000);
+    /// How long the translator waits for more before its memory is given back.
+    pub const TRANSLATOR_REST: Duration = ms(45_000);
     /// How long a settings row a search led to glows.
     pub const HIGHLIGHT: Duration = ms(1600);
     /// The joined tab sliding to the newly active tab.

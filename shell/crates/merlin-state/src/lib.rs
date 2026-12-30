@@ -56,6 +56,7 @@ pub mod tab_drag;
 pub mod tab_groups;
 pub mod tab_looks;
 pub mod tab_menu;
+pub mod translation;
 pub mod unread;
 pub mod updates;
 pub mod visible_rows;

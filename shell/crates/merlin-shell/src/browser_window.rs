@@ -1992,6 +1992,7 @@ impl BrowserWindow {
             .children(self.new_tab.render(&self.model.clone(), window, cx))
             .children(crate::copied::copied_message(&self.model, window, cx))
             .children(crate::note::note(&self.model, window, cx))
+            .children(crate::translate_pill::translate_pill(&self.model, window, cx))
             .children(switcher.map(|cards| layer(Level::Activity, cards)))
             .children(self.prompt.render(&self.model.clone(), window, cx))
             .children(crate::downloads::download_flights(&self.model, window, cx));

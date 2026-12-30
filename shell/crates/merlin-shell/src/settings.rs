@@ -85,6 +85,7 @@ pub struct SettingsData {
     pub links: crate::link_rules::LinkRulesData,
     pub blocking: crate::own_blocking::BlockingData,
     pub shortcut: crate::compact::Recording,
+    pub translations: crate::translate_settings::Kept,
 }
 
 pub type Data = Entity<SettingsData>;

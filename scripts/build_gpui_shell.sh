@@ -56,6 +56,8 @@ for resource in shell/resources/AppIcons/*.png shell/resources/PrivacyInfo.xcpri
 done
 # The offline first-run film, page, and the native UI captures it animates.
 ditto shell/resources/Onboarding "$APP/Contents/Resources/Onboarding"
+# The page translator (shell/native/Translation.swift) and its list of models.
+ditto shell/resources/Translation "$APP/Contents/Resources/Translation"
 # Packaging needs the shell's symbols for crash reports (scripts/match_dsyms.py).
 xcrun dsymutil "$APP/Contents/MacOS/Merlin" -o "$APP.dSYM"
 # The Dock tile plug-in that keeps the chosen app icon after Merlin quits.

@@ -33,6 +33,8 @@ pub fn frame_probe(report: OnFrame) -> impl IntoElement {
 pub enum ButtonVariant {
     /// A dark ink pill.
     Primary,
+    /// The one thing a small panel is for, in the accent colour.
+    Accent,
     /// A soft wash of the same ink.
     #[default]
     Secondary,
@@ -59,6 +61,7 @@ impl ButtonVariant {
         let look = |fill, hover, pressed, text, icon| Look { fill, hover, pressed, text, icon };
         match self {
             Self::Primary => look(ButtonPrimary, ButtonPrimaryHover, ButtonPrimaryPressed, TextOnPrimary, TextOnPrimary),
+            Self::Accent => look(Accent, AccentHover, AccentPressed, TextOnAccent, TextOnAccent),
             Self::Secondary => look(FillControl, FillControlHover, FillControlPressed, TextPrimary, IconPrimary),
             Self::Outline => look(FillTransparent, FillHover, FillPressed, TextSecondary, IconSecondary),
             Self::Ghost => look(FillTransparent, FillHover, FillPressed, TextPrimary, IconPrimary),

@@ -14,6 +14,7 @@ use crate::hot_key::HotKey;
 use crate::link_rules::{LinkPlace, LinkRule, parse_rules};
 use crate::private_site_prefs::PrivateSitePrefs;
 use crate::spaces::{Space, read_space_catalog, write_space_catalog};
+use crate::translation::TranslationRules;
 use crate::workspace_theme::{WorkspaceTheme, parse_workspace_theme};
 
 /// Where preferences are kept: `MerlinShell.<key>` in user defaults.
@@ -172,6 +173,17 @@ impl Codec<Option<HotKey>> for Keys {
     }
 }
 
+/// What was chosen about translating.
+struct Translating;
+impl Codec<TranslationRules> for Translating {
+    fn read(&self, raw: Option<&str>, _: &TranslationRules) -> TranslationRules {
+        raw.and_then(TranslationRules::parse).unwrap_or_default()
+    }
+    fn write(&self, value: &TranslationRules, _: &TranslationRules) -> Option<String> {
+        value.encode()
+    }
+}
+
 /// Where links open.
 struct Place;
 impl Codec<LinkPlace> for Place {
@@ -320,6 +332,9 @@ shell_prefs! {
     external_links: LinkPlace = LinkPlace::Tab, "externalLinks", Place;
     /// Opens the field for a compact window over any app.
     compact_key: Option<HotKey> = None, "compactShortcut", Keys;
+    /// Pages in a language the person doesn't read are offered a translation.
+    offer_translation: bool = true, "offerTranslation", Flag;
+    translation: TranslationRules = TranslationRules::default(), "translation", Translating;
     /// The link rules count for links on pages too. Chromium reads
     /// `MerlinShell.linkRulesInside` itself.
     link_rules_inside: bool = false, "linkRulesInside", Flag;

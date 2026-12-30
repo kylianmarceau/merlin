@@ -54,7 +54,7 @@ echo "==> first-run import fixtures"
 tests/import/run.sh
 
 echo "==> page scripts parse"
-for script in shell/resources/Onboarding/*.js; do node --check "$script"; done
+for script in shell/resources/{Onboarding,Translation}/*.js; do node --check "$script"; done
 scripts/check_page_scripts.py
 node --check scripts/benchmark_adblock.mjs
 node --check scripts/benchmark_adblock_realistic.mjs

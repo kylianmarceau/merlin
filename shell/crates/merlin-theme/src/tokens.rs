@@ -15,6 +15,7 @@ pub mod merlin98;
 pub mod new_tab;
 pub mod page_controls;
 pub mod tab_switcher;
+pub mod translate_pill;
 
 pub mod font {
     pub const FAMILY: &str = "System";

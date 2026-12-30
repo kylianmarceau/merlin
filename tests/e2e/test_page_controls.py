@@ -337,7 +337,7 @@ class SiteTest(PageControlsCase):
         self.wait(lambda: self.browser.eval("document.cookie") == "", "the site's cookies to go")
 
 
-del WindowKeysCase, PageControlsCase
+del WindowKeysCase
 
 if __name__ == "__main__":
     unittest.main()

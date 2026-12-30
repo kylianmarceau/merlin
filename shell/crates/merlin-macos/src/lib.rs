@@ -27,6 +27,7 @@ pub mod services;
 pub mod share;
 pub mod symbols;
 pub mod system;
+pub mod translation;
 pub mod update;
 pub mod webkit;
 pub mod window_state;

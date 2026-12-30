@@ -1,0 +1,12 @@
+<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'">
+<title>Translation</title>
+<script>
+// The hidden page of Translation.swift: it passes what the shell asks to the
+// worker, and what the worker says back.
+const say = (message) => webkit.messageHandlers.translation.postMessage(JSON.stringify(message));
+const worker = new Worker('worker.js');
+worker.onmessage = ({data}) => say(data);
+worker.onerror = (event) => say({error: event.message || 'The worker stopped'});
+const ask = (message) => worker.postMessage(message);
+</script>

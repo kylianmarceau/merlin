@@ -31,3 +31,6 @@ log.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 futures.workspace = true
+serde.workspace = true
+sha2.workspace = true
+ruzstd.workspace = true

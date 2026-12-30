@@ -916,6 +916,9 @@ class Merlin:
                # WebKit's cookies, site data and icon cache for normal pages
                # go in a folder of this run's own, never the person's.
                "MERLIN_WEBKIT_TEST_FOLDER": str(self.webkit_folder),
+               # Translation's models, from the test's server and never Mozilla's.
+               "MERLIN_TRANSLATION_FOLDER": str(self.dir / "Translation"),
+               "MERLIN_TRANSLATION_SOURCE": self.server.url("/translation/"),
                # What an import reads: other browsers' data of the test's own.
                "MERLIN_IMPORT_TEST_LIBRARY": str(self.dir / "Library"),
                # A probe's own, such as MERLIN_STARTUP_TRACE (scripts/probe_large_libraries.py).

@@ -19,6 +19,7 @@ unsafe extern "C" {
     fn merlin_webkit_command(tab: *const c_char, command: *const c_char);
     fn merlin_webkit_find(tab: *const c_char, text: *const c_char, forward: bool);
     fn merlin_webkit_focus(tab: *const c_char);
+    fn merlin_webkit_run(tab: *const c_char, script: *const c_char, context: *mut c_void, done: Done);
     fn merlin_webkit_sleep(tab: *const c_char, url: *const c_char, context: *mut c_void, done: Done);
     fn merlin_webkit_close(tab: *const c_char);
     fn merlin_webkit_private_window(window: *const c_char, open: bool, data: *const c_char);
@@ -152,6 +153,14 @@ pub fn sleep(tab: &str, url: &str, done: impl FnOnce(bool) + 'static) {
         |context, callback| unsafe { merlin_webkit_sleep(tab.as_ptr(), url.as_ptr(), context, callback) },
         move |a| done(a == "1"),
     );
+}
+
+/// Runs Merlin's own `script` in the page, in a world its scripts can't see.
+/// `done` hears the text it came to, "" for anything else.
+pub fn run(tab: &str, script: &str, done: impl FnOnce(String) + 'static) {
+    let (tab, script) = (c(tab), c(script));
+    // SAFETY: As in `sleep`.
+    ask(|context, callback| unsafe { merlin_webkit_run(tab.as_ptr(), script.as_ptr(), context, callback) }, done);
 }
 
 /// A space's data was deleted: its pages close and its store goes. `done`

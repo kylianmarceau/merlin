@@ -93,6 +93,18 @@ public func merlinWebKitFocus(_ tab: UnsafePointer<CChar>?) {
   WebKitPages.shared.page(string(tab))?.focus()
 }
 
+/// Runs Merlin's own script in the page, in a world its scripts can't see, and
+/// answers the text it came to, or "" for anything else.
+@_cdecl("merlin_webkit_run")
+public func merlinWebKitRun(_ tab: UnsafePointer<CChar>?, _ script: UnsafePointer<CChar>?,
+                            _ context: UnsafeMutableRawPointer?, _ done: MerlinWebKitDone?) {
+  guard let page = WebKitPages.shared.page(string(tab)) else { return "".withCString { done?(context, $0) } }
+  page.webView.evaluateJavaScript(string(script), in: nil, in: .defaultClient) { result in
+    let text = (try? result.get()) as? String
+    (text ?? "").withCString { done?(context, $0) }
+  }
+}
+
 /// Puts the page to sleep when nothing plays in it; answers "1" or "0".
 @_cdecl("merlin_webkit_sleep")
 public func merlinWebKitSleep(_ tab: UnsafePointer<CChar>?, _ url: UnsafePointer<CChar>?,

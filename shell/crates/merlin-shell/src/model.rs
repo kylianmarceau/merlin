@@ -70,6 +70,8 @@ pub struct WindowModel {
     pub(crate) switcher_hold: Option<gpui::Task<()>>,
     pub(crate) copied: crate::copied::Copied,
     pub(crate) pins: crate::pinned::Pins,
+    /// What the tabs' pages are written in, and the one being translated.
+    pub(crate) translations: crate::translate::Translations,
     /// Takes the note away, and which one it is for.
     pub(crate) note_timer: Option<(u64, gpui::Task<()>)>,
     _subscriptions: Vec<Subscription>,
@@ -84,14 +86,17 @@ impl std::fmt::Debug for WindowModel {
 impl WindowModel {
     pub fn new(window_id: String, cx: &mut gpui::App) -> Entity<Self> {
         cx.new(|cx| {
-            let subscriptions = vec![cx.observe_global::<Prefs>(|this: &mut Self, cx| {
-                // The spaces or the tabs' looks may have changed what shows;
-                // so may the sites chosen for WebKit.
-                this.store.refresh_overlay(&prefs::get(cx));
-                cx.notify();
-                this.sync_spaces(cx);
-                crate::webkit::reconcile(this, cx);
-            })];
+            let subscriptions = vec![
+                cx.observe_global::<Prefs>(|this: &mut Self, cx| {
+                    // The spaces or the tabs' looks may have changed what shows;
+                    // so may the sites chosen for WebKit.
+                    this.store.refresh_overlay(&prefs::get(cx));
+                    cx.notify();
+                    this.sync_spaces(cx);
+                    crate::webkit::reconcile(this, cx);
+                }),
+                cx.observe_self(Self::heed_translation),
+            ];
             let engine = Engine::new(window_id.clone());
             prefs::load_browser_prefs(&engine, cx);
             Self {
@@ -128,6 +133,7 @@ impl WindowModel {
                 switcher_hold: None,
                 copied: crate::copied::Copied::default(),
                 pins: crate::pinned::Pins::default(),
+                translations: Default::default(),
                 note_timer: None,
                 _subscriptions: subscriptions,
             }
