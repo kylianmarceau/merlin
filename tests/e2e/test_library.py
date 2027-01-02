@@ -107,6 +107,23 @@ class HistoryTest(LibraryCase):
         self.click("Alpha, localhost")
         self.wait(lambda: self.browser.active_tab()["title"] == "Alpha", "the page")
 
+    def test_a_day_is_counted_and_read_in_one_go(self) -> None:
+        days = self.answer("history.days")
+        self.assertEqual(len(days), 1, "everything here was today")
+        self.assertGreaterEqual(days[0]["visits"], 3)
+        back = self.answer("history.search", text="", until=days[0]["start"], maxResults=1)
+        self.assertGreaterEqual(len(back["items"]), 3, "all of the day, however few are asked for at a time")
+
+    def test_closing_the_window_settles_a_removal(self) -> None:
+        self.click("Pick Alpha")
+        self.click("Remove")
+        self.wait(lambda: self.drawn(DONE), "the way back")
+        self.browser.command("browser close-window")
+        self.wait(lambda: not self.browser.cdp.targets(), "the window to close")
+        self.browser.cdp.call("Target.createTarget", {"url": "about:blank", "newWindow": True})
+        self.wait(lambda: "Alpha" not in self.visited(), "the visit to be forgotten")
+        self.assertGreaterEqual(self.visited(), {"Beta", "Gamma"})
+
 
 class DownloadSearchTest(LibraryCase):
     row = DownloadsTest.row

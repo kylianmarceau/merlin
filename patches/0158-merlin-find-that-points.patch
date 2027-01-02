@@ -163,6 +163,50 @@ diff --git a/third_party/blink/renderer/core/editing/finder/text_finder.h b/thir
  };
  
  }  // namespace blink
+diff --git a/third_party/blink/renderer/core/frame/root_frame_viewport.cc b/third_party/blink/renderer/core/frame/root_frame_viewport.cc
+--- a/third_party/blink/renderer/core/frame/root_frame_viewport.cc
++++ b/third_party/blink/renderer/core/frame/root_frame_viewport.cc
+@@ -396,7 +396,22 @@
+     new_scroll_offset = ScrollPositionToOffset(end_point);
+   }
+ 
+-  if (new_scroll_offset != GetScrollOffset()) {
++  // Merlin: how far the layout viewport is about to go, which is what the
++  // visual viewport, scrolled first, leaves of the way.
++  const ScrollOffset distance = new_scroll_offset - GetScrollOffset();
++  const ScrollOffset visual_offset = GetVisualViewport().GetScrollOffset();
++  const ScrollOffset layout_distance =
++      distance -
++      (GetVisualViewport().ClampScrollOffset(visual_offset + distance) -
++       visual_offset);
++
++  if (new_scroll_offset == GetScrollOffset()) {
++    // Merlin: what is found next may be in view while the page still glides to
++    // what was found before. It stays in view.
++    if (params->type == mojom::blink::ScrollType::kUser) {
++      CancelProgrammaticScrollAnimation();
++    }
++  } else {
+     mojom::blink::ScrollBehavior behavior =
+         mojom::blink::ScrollBehavior::kInstant;
+     if (params->is_for_scroll_sequence) {
+@@ -411,11 +426,11 @@
+   // Return the newly moved rect to absolute coordinates.
+   // TODO(szager): PaintLayerScrollableArea::ScrollIntoView clips the return
+   // value to the visible content rect, but this does not.
+-  // TODO(bokan): This returns an unchanged rect for scroll sequences (the PLSA
+-  // version correctly computes what the rect will be when the sequence is
+-  // executed) and we can't just adjust by `new_scroll_offset` since, to get to
+-  // absolute coordinates, we must offset by only the layout viewport's scroll.
+-  return rect_in_absolute;
++  // Merlin: where the rect will be once the scroll is over, as the PLSA version
++  // returns it. Absolute coordinates move with the layout viewport only.
++  PhysicalRect rect_at_rest = rect_in_absolute;
++  rect_at_rest.Move(-PhysicalOffset::FromVector2dFRound(layout_distance));
++  return rect_at_rest;
+ }
+ 
+ void RootFrameViewport::UpdateScrollOffset(const ScrollOffset& offset,
 diff --git a/third_party/blink/renderer/core/scroll/scroll_into_view_util.cc b/third_party/blink/renderer/core/scroll/scroll_into_view_util.cc
 --- a/third_party/blink/renderer/core/scroll/scroll_into_view_util.cc
 +++ b/third_party/blink/renderer/core/scroll/scroll_into_view_util.cc

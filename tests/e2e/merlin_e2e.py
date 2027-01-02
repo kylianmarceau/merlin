@@ -634,6 +634,15 @@ class PageServer:
 # The DevTools protocol, over a minimal WebSocket client (no dependencies).
 
 
+def main_thread(pid: int) -> str:
+    """What a process's main thread is doing, for a failure's message, and where every thread's sample is kept."""
+    path = Path(tempfile.gettempdir()) / f"merlin-slow-quit-{pid}.txt"
+    subprocess.run(["sample", str(pid), "1", "-mayDie", "-file", str(path)], capture_output=True)
+    lines = path.read_text(errors="replace").split("\n") if path.exists() else []
+    start = next((n for n, line in enumerate(lines) if "Thread_" in line), 0)
+    return "\n".join([str(path), *lines[start:start + 70]])
+
+
 def later(seconds: float, action: Callable[[], Any]) -> threading.Thread:
     """Runs `action` on another thread after `seconds`, while this one waits on a page.
 
@@ -975,11 +984,16 @@ class Merlin:
             with contextlib.suppress(Exception):
                 self.cdp.call("Browser.close", timeout=10)
             self.cdp.close()
-            events = queue.control(None, 1, 30)
+            events, held = queue.control(None, 1, 5), ""
             if not events:
-                raise AssertionError("Merlin did not quit within 30 seconds")
+                # Chromium's watchdog ends it with code 2 after ten seconds:
+                # by then what held it up can't be seen.
+                held = "\n" + main_thread(pid)
+                events = queue.control(None, 1, 25)
+            if not events:
+                raise AssertionError("Merlin did not quit within 30 seconds" + held)
             if events[0].data:
-                raise AssertionError(f"Merlin quit with exit code {os.waitstatus_to_exitcode(events[0].data)}")
+                raise AssertionError(f"Merlin quit with exit code {os.waitstatus_to_exitcode(events[0].data)}{held}")
         marker = f"--user-data-dir={self.profile}"
         wait_until(lambda: subprocess.run(["pgrep", "-f", "--", marker], capture_output=True).returncode != 0,
                    timeout=30, message="Merlin to quit")

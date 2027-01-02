@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import time
 import unittest
 
@@ -42,6 +44,17 @@ class DetailsCase(WindowKeysCase):
     def middle(self, label: str) -> tuple[float, float]:
         x, y, width, height = self.frame(label)
         return x + width / 2, y + height / 2
+
+    def rest(self, place) -> None:
+        """Waits until `place` is there and has stopped moving."""
+        seen: list = []
+
+        def still() -> bool:
+            seen.append(place())
+            time.sleep(0.1)
+            return len(seen) > 4 and seen[-1] != "none" and all(one == seen[-1] for one in seen[-5:])
+
+        self.wait(still, "it to come to rest")
 
     def titles(self) -> list[str]:
         return [tab["title"] for tab in self.browser.tabs()]
@@ -134,6 +147,8 @@ class SplitTest(DetailsCase):
         # A step is a twentieth, for VoiceOver as for the arrow keys.
         self.pointer("increment Divider")
         self.wait(lambda: abs(width(left) - whole * (1 / 3 + 0.05)) <= whole * 0.03, "the left page to grow by a step")
+        places = [0.0, 1.0]
+        self.wait(lambda: places.append(self.middle("Divider")[0]) or places[-1] == places[-2], "the divider to rest")
         # Let go close to the edge, the other page has the window.
         x, y = self.middle("Divider")
         self.pointer(f"dragwait {x} {y} {x - width(left) + 40} {y}")
@@ -165,6 +180,100 @@ class PlayerTest(DetailsCase):
         self.click("Pause")
         self.wait(lambda: self.browser.eval("did.join()", session) == "nexttrack,pause", "the page to pause")
 
+    def test_a_track_is_wound_to_a_place_in_it(self) -> None:
+        self.browser.open("/page")
+        self.assertEqual(self.browser.eval(TRACK), "ok")
+        shown = self.browser.snapshot()
+        media = lambda: next(t.get("media") or {} for t in self.browser.snapshot()["tabs"] if t["id"] == shown["activeTabId"])
+        self.wait(lambda: media().get("position"), "the page to say where the track is")
+        self.assertEqual(round(media()["position"]["length"]), 60)
+        self.assertTrue(self.browser.shell_call("tabs.seek", {"tabId": shown["activeTabId"], "seconds": 30})["ok"])
+        self.wait(lambda: 30 <= self.browser.eval("document.querySelector('audio').currentTime") < 35, "the track to be there")
+        self.wait(lambda: 30 <= media()["position"]["at"] < 35, "the player to hear of it")
+
+
+class FindTest(DetailsCase):
+    """The ring drawn round a match stands where the page comes to rest."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.browser.command("vertical-tabs off")
+        words = "".join(f"<p style='margin:0 0 300px'>word {n} tulip</p>" for n in range(12))
+        box = f"<div style='height:300px;overflow:auto;background:#eee'>{words}</div>"
+        self.browser.open("/page")
+        self.browser.eval(f"document.body.innerHTML = {json.dumps(words + box)}; document.activeElement.blur()")
+        self.click("Page controls")
+        self.rest(lambda: self.pointer("find Find in page"))
+        self.click("Find in page")
+        self.wait(lambda: self.found().get("visible"), "the find bar")
+        self.pointer("type tulip")
+        self.wait(lambda: self.found()["matches"] == 24 and self.found().get("place"), "the matches")
+
+    def found(self) -> dict:
+        return self.browser.snapshot().get("find") or {}
+
+    def drawn_at(self, match: int) -> list[int]:
+        """Where the page draws that match now."""
+        return json.loads(self.browser.eval(f"""(() => {{
+          const word = document.querySelectorAll('p')[{match - 1}].firstChild, range = document.createRange();
+          range.setStart(word, word.length - 5); range.setEnd(word, word.length);
+          const box = range.getBoundingClientRect();
+          return JSON.stringify([Math.round(box.x), Math.round(box.y)]);
+        }})()"""))
+
+    def rests(self, match: int) -> None:
+        self.wait(lambda: self.found()["ordinal"] == match and self.found().get("place"), f"match {match}")
+        self.rest(lambda: self.drawn_at(match))
+        told, drawn = self.found()["place"], self.drawn_at(match)
+        self.assertLessEqual(max(abs(told["x"] - drawn[0]), abs(told["y"] - drawn[1])), 2, f"{match}: {told} {drawn}")
+
+    def test_it_is_told_where_a_match_will_be(self) -> None:
+        self.rests(1)
+        for match in range(2, 7):
+            self.pointer("key return")
+            self.rests(match)
+        # Quicker than the page glides, with matches in view on the way.
+        for _ in range(4):
+            self.pointer("key return")
+            time.sleep(0.12)
+        self.rests(10)
+        for _ in range(5):
+            self.pointer("key return")
+        self.rests(15)  # In a pane that scrolls by itself.
+        self.pointer("key return")
+        self.rests(16)
+
+
+class LandingTest(DetailsCase):
+    def test_a_link_opened_behind_brings_its_words(self) -> None:
+        self.browser.open("/page")
+        self.browser.eval("document.body.innerHTML = '<a id=l href=\"/icon-page?name=Bulbs\" style=\"font-size:60px\">Spring tulips</a>'")
+        here = self.browser.snapshot()["activeTabId"]
+        self.browser.click_link("#l", modifiers=4)
+        behind = self.wait(lambda: next((t for t in self.browser.snapshot()["tabs"] if t["id"] != here), None), "the tab")
+        self.assertEqual(behind["linkText"], "Spring tulips")
+        self.assertEqual(self.browser.snapshot()["activeTabId"], here)
+
+
+@unittest.skipUnless(os.environ.get("MERLIN_E2E_FULLSCREEN") == "1", "takes the screen; set MERLIN_E2E_FULLSCREEN=1")
+class FullScreenTest(DetailsCase):
+    def test_a_page_with_the_screen_is_named_and_left(self) -> None:
+        self.browser.open("/page")
+        self.pointer("front")
+        self.browser.eval("""document.documentElement.style.height = document.body.style.height = '100%';
+          document.onclick = () => document.documentElement.requestFullscreen().catch(() => {}); 1""")
+        full = lambda: self.browser.eval("!!document.fullscreenElement")
+        self.pointer("pageclick 700 400")
+        time.sleep(0.5)
+        if not full():  # The first click may only have given the page the keyboard.
+            self.pointer("pageclick 700 400")
+        self.wait(full, "the page to have the screen")
+        access = self.wait(lambda: self.browser.snapshot().get("access"), "what it says")
+        self.assertEqual(access["kind"], "fullscreen")
+        self.assertIn("localhost", access["site"])
+        self.click("Leave full screen")
+        self.wait(lambda: not full() and not self.browser.snapshot().get("access"), "the page to give it back")
+
 
 class SettingsTest(DetailsCase):
     def reveal(self, setting: str, control: str) -> None:
@@ -172,6 +281,7 @@ class SettingsTest(DetailsCase):
         if not self.drawn("Close Settings"):
             self.pointer("key cmd-,")
         self.click("Search Settings")
+        self.pointer("shortcut cmd-a")  # what a test before this one looked for
         self.pointer(f"type {setting.lower()}")
         self.wait(lambda: self.drawn(f"{setting}, in General"), "the setting to be found")
         self.pointer("key return")
@@ -195,7 +305,7 @@ class SettingsTest(DetailsCase):
         self.click(f"{setting}: Shift-click")
         self.wait(lambda: self.drawn("Option-click"), "the list")
         self.pointer("key down")
-        self.pointer("key return")
+        self.pointer("press none 36")  # Return takes the row as it is let go
         self.wait(lambda: self.drawn(f"{setting}: Option-click"), "the choice below it")
         # Escape leaves the choice, and Settings, as they were.
         self.click(f"{setting}: Option-click")
@@ -210,7 +320,7 @@ class SettingsTest(DetailsCase):
         self.click("Record Shortcut")
         self.wait(lambda: self.drawn("Type a shortcut"), "it to listen")
         self.pointer("press shift 0")
-        self.wait(lambda: "Hold two of" in self.pointer("texts"), "what a shortcut needs")
+        self.wait(lambda: self.drawn("Hold two of ⌃ ⌥ ⇧ ⌘, with ⌃ or ⌘ among them."), "what a shortcut needs")
         self.assertTrue(self.drawn("Type a shortcut"), "it goes on listening")
         # F20 with everything held: no app on this Mac loses a key of its own.
         self.pointer("press ctrl-alt-shift-cmd 90")

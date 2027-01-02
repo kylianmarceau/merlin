@@ -285,6 +285,7 @@ class PasswordTest(WindowKeysCase):
         self.pointer(f"type {password}")
 
     def test_a_typed_password_can_be_looked_at_and_a_wrong_one_says_so(self) -> None:
+        self.pointer("front")  # a window behind another app's hides the word again
         self.browser.browserctl("open", url=self.server.url("/members"), where="tab")
         self.wait(lambda: self.drawn("Password"), "the site's question")
         time.sleep(0.6)  # it takes no answer in its first half second
@@ -295,13 +296,13 @@ class PasswordTest(WindowKeysCase):
         self.click("Sign In")
         # The site asks again: why, and with the password hidden and empty.
         refused = "That user name and password weren't accepted."
-        self.wait(lambda: refused in self.pointer("texts"), "what was wrong")
+        self.wait(lambda: self.drawn(refused), "what was wrong")
         self.assertTrue(self.drawn("Show what you typed"))
         time.sleep(0.6)
         self.click("User name")
-        self.pointer("key cmd-a")
+        self.pointer("shortcut cmd-a")
         self.sign_in("ada", "tulip")
-        self.wait(lambda: refused not in self.pointer("texts"), "it to go once something else is typed")
+        self.wait(lambda: not self.drawn(refused), "it to go once something else is typed")
         self.click("Sign In")
         self.active("Members")
         self.wait(lambda: not self.drawn("Password"), "the question to close")

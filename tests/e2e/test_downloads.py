@@ -206,7 +206,14 @@ class DownloadDragTest(PointerCase):
 
     def drag_out(self, label: str) -> str:
         """Drags the row labelled `label` up past the window's top edge; returns what macOS was handed."""
-        x, y, w, h = self.frame(label)
+        places = [self.frame(label)]
+
+        def rests() -> bool:
+            places.append(self.frame(label))
+            return len(places) > 3 and len(set(places[-4:])) == 1
+
+        self.wait(rests, "the panel to have opened")
+        x, y, w, h = places[-1]
         answer = self.pointer(f"drag {x + w / 2} {y + h / 2} {x + w / 2} -40")
         if answer == "unknown":
             self.skipTest("the harness drags only in the GPUI shell")

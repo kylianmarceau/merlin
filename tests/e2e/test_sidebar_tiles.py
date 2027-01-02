@@ -122,13 +122,19 @@ class FavouriteFolderTest(WindowKeysCase):
         browser.command("vertical-tabs on")
         browser.open("/icon-page?name=Draft")
         for name in self.FAVOURITES:
-            url = self.server.url(f"/icon-page?name={name}")
+            # A folder keeps its members by site and path, past the test that made it:
+            # each has a site of its own, in each test.
+            site = f"{name}-{self._testMethodName.split('_')[1]}.localhost".lower()
+            url = self.server.url(f"/icon-page?name={name}", host=site)
             self.assertTrue(browser.browserctl("open", url=url, where="background")["ok"])
         self.wait(lambda: {t["title"] for t in browser.tabs()} == {"Draft", *self.FAVOURITES}, "all four tabs")
         ids = {tab["title"]: tab["id"] for tab in browser.snapshot()["tabs"]}
         for name in self.FAVOURITES:
             self.assertTrue(browser.shell_call("tabs.pin", {"tabId": ids[name], "pinned": True})["ok"])
         self.wait(lambda: sum(tab["pinned"] for tab in browser.tabs()) == 3, "the three favourites")
+        places = [[], [""]]
+        self.wait(lambda: places.append([self.pointer(f"find {name}") for name in self.FAVOURITES])
+                  or "none" not in places[-1] and places[-1] == places[-2], "their tiles to rest")
 
     def middle(self, label: str) -> tuple[float, float]:
         frame = self.wait(lambda: (f := self.pointer(f"find {label}")) != "none" and f, f"{label} to appear")

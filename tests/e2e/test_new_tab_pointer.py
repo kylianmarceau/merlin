@@ -38,8 +38,14 @@ class NewTabPointerTest(WindowKeysCase):
     def cross(self, design: str, value: Optional[str]) -> None:
         self.pointer("key cmd-,")
         self.wait(lambda: self.drawn("Search Settings"), "Settings to open")
-        self.click("Appearance")
-        self.wait(lambda: self.drawn(design), f"the {design} design")
+        # Found by searching, which brings its row into view.
+        self.click("Search Settings")
+        self.pointer("type new tab design")
+        self.wait(lambda: self.drawn("New Tab design, in Appearance"), "the setting to be found")
+        self.pointer("key return")
+        places = ["", "none"]
+        self.wait(lambda: places.append(self.pointer(f"find {design}")) or places[-1] == places[-2] != "none",
+                  f"the {design} design to rest in view")
         self.click(design)
         self.wait(lambda: saved_design() == value, f"{design} to become the saved New Tab design")
         self.pointer("key escape")

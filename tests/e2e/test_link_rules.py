@@ -22,6 +22,9 @@ class LinkRulesTest(WindowKeysCase):
     def setUp(self) -> None:
         super().setUp()
         self.browser.open("/page")
+        if self.drawn("Space Work"):  # where the test before this one ended
+            self.browser.command("space go Home")
+            self.wait(lambda: self.drawn("Space Home"), "Home to show")
 
     def send(self, url: str) -> None:
         """Another app opens a link in Merlin."""

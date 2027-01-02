@@ -183,6 +183,8 @@ static void AnswerVisiblePrompt(void) {
 //                  "cmd-" before it for ⌘
 //   hold LETTER MS (GPUI) ⌘ and that letter held for MS ms, then the letter let
 //                  go as the app gets it from macOS
+//   press MODS CODE (GPUI) a whole key, down and let go, by its code, through
+//                  the app: "press none 36", "press ctrl-alt-shift-cmd 90"
 //   shortcut KEYS  (GPUI) one or more strokes through the host NSWindow,
 //                  e.g. "ctrl-down tab shift-tab ctrl-up". "cmd-down" and
 //                  "cmd-up" hold Command alone. "tab-down" and
@@ -1018,16 +1020,17 @@ static void WatchPointer(NSString* path) {
       NSEventModifierFlags held = 0;
       for (NSString* name in [words[1] componentsSeparatedByString:@"-"]) held |= flags[name].unsignedIntegerValue;
       const unsigned short code = (unsigned short)words[2].intValue;
+      NSString* typed = @{@36: @"\r", @53: [NSString stringWithFormat:@"%C", (unichar)27]}[@(code)] ?: @" ";
       void (^send)(NSEventType, NSEventModifierFlags, NSString*, unsigned short) =
-          ^(NSEventType type, NSEventModifierFlags with, NSString* typed, unsigned short key) {
+          ^(NSEventType type, NSEventModifierFlags with, NSString* letters, unsigned short key) {
             [NSApp sendEvent:[NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:with
                                              timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
-                                               context:nil characters:typed charactersIgnoringModifiers:typed isARepeat:NO
+                                               context:nil characters:letters charactersIgnoringModifiers:letters isARepeat:NO
                                                keyCode:key]];
           };
       send(NSEventTypeFlagsChanged, held, @"", 59);
-      send(NSEventTypeKeyDown, held, @" ", code);
-      send(NSEventTypeKeyUp, held, @" ", code);
+      send(NSEventTypeKeyDown, held, typed, code);
+      send(NSEventTypeKeyUp, held, typed, code);
       send(NSEventTypeFlagsChanged, 0, @"", 59);
     } else if (gpui && [verb isEqualToString:@"hold"] && words.count == 3) {
       NSEvent* down = KeyEvent(window, words[1], 0, NSEventModifierFlagCommand, NO);

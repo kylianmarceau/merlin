@@ -103,6 +103,9 @@ pub struct SpaceManager {
     /// Spaces a saved space is opening into, until the window shows them
     /// (by when to give up).
     incoming: HashMap<String, u64>,
+    /// A new tab that joined the space showing though Chromium had put it in
+    /// this other one, and until when that one may still be asked for.
+    filed: Option<(String, String, u64)>,
     /// Spaces another browser's tabs are arriving in: they stay there.
     filling: HashSet<String>,
     /// What Chromium was last told.
@@ -266,6 +269,7 @@ impl SpaceManager {
                 {
                     continue;
                 }
+                self.filed = Some((tab.id.clone(), space.clone(), now + INCOMING_MS));
                 self.place(&tab.id, &target, &mut out);
             }
         }
@@ -548,7 +552,23 @@ impl SpaceManager {
             "new" => self.create(facts, Some(arg), None, None),
             "rename" => facts.active.map(|active| self.rename(facts, active, arg)).unwrap_or_default(),
             "close" => facts.active.map(|active| self.close(facts, active)).unwrap_or_default(),
-            "switch" => self.switch_to(facts, space_id, None),
+            "switch" => match self.filed.take() {
+                // A link opened in this space by a rule: its tab came first and
+                // joined the space that showed. It goes where it was put.
+                Some((tab, space, until))
+                    if space == space_id
+                        && facts.now <= until
+                        && facts.active != Some(space_id)
+                        && facts.mine().iter().any(|s| s.id == space)
+                        && facts.snapshot.is_some_and(|s| s.active_tab_id.as_deref() == Some(tab.as_str())) =>
+                {
+                    self.arriving = Some((space.clone(), facts.now + ARRIVAL_MS));
+                    let mut out = vec![SpaceEffect::Show { id: space.clone(), direction: None }];
+                    self.place(&tab, &space, &mut out);
+                    out
+                }
+                _ => self.switch_to(facts, space_id, None),
+            },
             "opened" => {
                 // A saved space opened here: the space kept under that name
                 // takes its tabs (they join the space showing), else it
@@ -693,6 +713,27 @@ mod tests {
         pinned.pinned = true;
         let next = snapshot(vec![tab("1", Some("work")), tab("2", Some("home")), Arc::new(pinned)], "1");
         assert_eq!(calls(&manager.sync(&facts(&next, &all, Some("work"), &last))), ["place 2 work"]);
+    }
+
+    #[test]
+    fn a_link_opened_in_a_space_by_a_rule_stays_there() {
+        let (all, last) = (spaces(), BTreeMap::new());
+        let mut manager = SpaceManager::default();
+        let first = snapshot(vec![tab("1", Some("home"))], "1");
+        manager.sync(&facts(&first, &all, Some("home"), &last));
+        // Chromium opens it in Work, and says so once the window has drawn.
+        let opened = snapshot(vec![tab("1", Some("home")), tab("2", Some("work"))], "2");
+        assert_eq!(calls(&manager.sync(&facts(&opened, &all, Some("home"), &last))), ["place 2 home"]);
+        let joined = snapshot(vec![tab("1", Some("home")), tab("2", Some("home"))], "2");
+        manager.sync(&facts(&joined, &all, Some("home"), &last));
+        let shown = manager.command(&facts(&joined, &all, Some("home"), &last), "switch", "", "work");
+        assert!(shown.contains(&SpaceEffect::Show { id: "work".into(), direction: None }));
+        assert_eq!(calls(&shown), ["place 2 work"]);
+        // Until Chromium has it there, nothing takes the window back to Home.
+        assert!(manager.sync(&facts(&joined, &all, Some("work"), &last)).iter().all(|e| !matches!(e, SpaceEffect::Show { .. })));
+        // Asked for once more, the space simply shows.
+        let back = manager.command(&facts(&joined, &all, Some("home"), &last), "switch", "", "work");
+        assert!(!calls(&back).iter().any(|call| call.starts_with("place")));
     }
 
     #[test]

@@ -730,6 +730,9 @@ pub fn group(pane: &Pane, prefs: &ShellPrefs, window: &mut Window, cx: &mut App)
     // Before the button, which then stays where the signs fly to.
     let control = div().flex().flex_row().items_center().gap(pt(space::XS)).children(remove).child(button);
     let line = sentence("settings-compact-says", detail, USUAL, &theme, window, cx);
+    // Why the keys can't be it is read aloud, as the other reasons are.
+    let line = div().id("settings-compact-said").child(line);
+    let line = if said.is_some() { line.role(gpui::Role::Status).aria_label(detail) } else { line };
     let row = FormRow::new(row_id(title), title).lit(pane.lit(title)).says(line).control(control);
     let row = div().relative().child(row).children(caps.row(&theme)).children(caps.flight(&signs, size, &theme));
     pane.group("compact", Some("Compact window"), None, vec![row.into_any_element()], window, cx)
