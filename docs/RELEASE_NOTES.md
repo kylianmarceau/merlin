@@ -1,3 +1,69 @@
+## Merlin 0.6.26
+
+**Every part of Merlin moves and answers the same way, with a new Library and a
+new look for Appearance.** Forty-three small things, from the tabs to Settings.
+
+New:
+
+* **See Appearance before you choose it.** **Settings › Appearance** shows
+  Merlin itself in the colours, the glass and the tab layout you pick, so
+  Classic and Glass, and Sidebar and Top tabs, are easy to tell apart.
+* **A Library you can work in.** Pick several rows at once, or swipe one away
+  with two fingers. **Undo** brings back what you removed for five seconds. Drag
+  bookmarks where you want them, walk into their folders, and use the ruler
+  beside History to go to a day.
+* **Find points at the match.** The page glides to what you searched for and a
+  ring shows where it is.
+* **Links land in your tabs.** Open a link in the background and you see where
+  it goes.
+* **Move the line in split view.** Drag it to give a page more room, or all the
+  way to end the split.
+* **See how far a song or video is**, and drag to another place in it, in the
+  sidebar's player and the floating video.
+* **The Space and Downloads pill tells you more**: a download on its way, and a
+  tab that is using your camera or microphone, with a way to stop it.
+* **Full screen says whose page it is** and how to leave, in Merlin's own words.
+* **See the password you typed** when a site asks for one in Merlin's own sheet.
+
+Changed:
+
+* Buttons, switches, sliders, menus and panels share the same motion. With
+  **Reduce Motion** on, they stay still.
+* One small spinner, three sliding tiles, everywhere but in tabs.
+* Buttons that take a while show how far they are. What can't be undone, such as
+  **Clear data**, is held down for a moment.
+* A name, an address or a password that won't do says why.
+* After an update, a note says so, with a link to what's new.
+
+Fixed:
+
+* **Warn before quitting** in **Settings › General** works again. It had done
+  nothing since 0.6.0. If you left it on, Merlin now asks you to hold ⌘Q.
+* A link from another app that one of your rules sends to a Space stays in that
+  Space.
+* Typing in **Search downloads** no longer restarts Merlin's interface.
+
+Good to know:
+
+* The ring in Find shows on Chromium pages, not on those shown in WebKit or in
+  PDFs.
+* The line in the player shows for pages that say how long their song or video
+  is.
+* The arrows beside your bookmarks are gone, now that you can drag them. Their
+  keyboard shortcuts still work.
+
+### Install or update
+
+Merlin requires an Apple Silicon Mac with macOS 14 Sonoma or later.
+From 0.6.1 through 0.6.25, open **Settings › General › Check Now** and
+choose **Update and Restart**. This build uses the same release certificate.
+From 0.6.0, 0.6.0-beta.1 or 0.5.31 and earlier, quit Merlin and
+[replace the app manually](https://github.com/kylianmarceau/merlin/blob/v0.6.26/docs/RELEASE.md#direct-download)
+once.
+
+[Track the Chromium update](https://github.com/kylianmarceau/merlin/issues/10)
+or [report a problem](https://github.com/kylianmarceau/merlin/issues).
+
 ## Merlin 0.6.25
 
 **Read pages in your own language, make sites look the way you like, and see
