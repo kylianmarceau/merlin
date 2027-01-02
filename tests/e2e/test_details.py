@@ -117,6 +117,30 @@ class SplitTest(DetailsCase):
             self.pointer(f"pageclick {x} 600")
             self.wait(lambda: self.browser.tabs()[side]["active"], f"side {side} to be active")
 
+    def test_the_divider_moves_and_ends_the_split(self) -> None:
+        self.browser.open("/page")
+        self.browser.command(f"vsplit {self.server.url('/doc')}")
+        self.wait(lambda: len(self.browser.tabs()) == 2 and self.drawn("Divider"), "the split")
+        left, right = (self.page_session(self.server.url(path)) for path in ("/page", "/doc"))
+        width = lambda session: self.browser.eval("innerWidth", session)
+        time.sleep(0.6)  # the sides slide into place
+        self.wait(lambda: abs(width(left) - width(right)) <= 2, "two halves")
+        whole = width(left) + width(right)
+        x, y = self.middle("Divider")
+        # A third is one of the places that hold it.
+        self.pointer(f"dragwait {x} {y} {x - whole / 6 + 5} {y}")
+        self.wait(lambda: abs(width(left) - whole / 3) <= 2, "the left page to have a third")
+        self.assertAlmostEqual(width(left) + width(right), whole, delta=2)
+        # A step is a twentieth, for VoiceOver as for the arrow keys.
+        self.pointer("increment Divider")
+        self.wait(lambda: abs(width(left) - whole * (1 / 3 + 0.05)) <= whole * 0.03, "the left page to grow by a step")
+        # Let go close to the edge, the other page has the window.
+        x, y = self.middle("Divider")
+        self.pointer(f"dragwait {x} {y} {x - width(left) + 40} {y}")
+        self.wait(lambda: not self.drawn("Divider"), "the split to end")
+        self.wait(lambda: abs(width(right) - whole) <= 20, "the page that stays to take the room")
+        self.assertEqual(len(self.browser.tabs()), 2, "its tab stays")
+
 
 class PlayerTest(DetailsCase):
     extra_args = ["--autoplay-policy=no-user-gesture-required", "--mute-audio"]
@@ -140,6 +164,65 @@ class PlayerTest(DetailsCase):
         self.wait(lambda: not tab()["muted"], "the tab to be heard again")
         self.click("Pause")
         self.wait(lambda: self.browser.eval("did.join()", session) == "nexttrack,pause", "the page to pause")
+
+
+class SettingsTest(DetailsCase):
+    def reveal(self, setting: str, control: str) -> None:
+        """Opens Settings at `setting`, in General, and waits for its row to rest in view."""
+        if not self.drawn("Close Settings"):
+            self.pointer("key cmd-,")
+        self.click("Search Settings")
+        self.pointer(f"type {setting.lower()}")
+        self.wait(lambda: self.drawn(f"{setting}, in General"), "the setting to be found")
+        self.pointer("key return")
+        top = self.frame("Close Settings")[1]
+        places = [0.0, 1.0]
+
+        def rests() -> bool:
+            places.append(self.frame(control)[1])
+            return places[-1] == places[-2] and top + 40 < places[-1] < top + 420
+
+        self.wait(rests, f"{setting} to rest in view")
+
+    def test_a_pop_up_takes_a_choice_by_click_and_by_keys(self) -> None:
+        setting = "Peek at a link with"
+        self.reveal(setting, f"{setting}: Off")
+        self.click(f"{setting}: Off")
+        self.click("Shift-click")
+        self.wait(lambda: self.drawn(f"{setting}: Shift-click"), "the choice that was clicked")
+        self.wait(lambda: not self.drawn("Option-click"), "its list to fold back")
+        # The list opens at the choice there is.
+        self.click(f"{setting}: Shift-click")
+        self.wait(lambda: self.drawn("Option-click"), "the list")
+        self.pointer("key down")
+        self.pointer("key return")
+        self.wait(lambda: self.drawn(f"{setting}: Option-click"), "the choice below it")
+        # Escape leaves the choice, and Settings, as they were.
+        self.click(f"{setting}: Option-click")
+        self.wait(lambda: self.drawn("Shift-click"), "the list")
+        self.pointer("key up")
+        self.pointer("key escape")
+        self.wait(lambda: not self.drawn("Shift-click"), "the list to close")
+        self.assertTrue(self.drawn(f"{setting}: Option-click"))
+
+    def test_a_shortcut_is_recorded_as_it_is_pressed(self) -> None:
+        self.reveal("Open a compact window from any app", "Record Shortcut")
+        self.click("Record Shortcut")
+        self.wait(lambda: self.drawn("Type a shortcut"), "it to listen")
+        self.pointer("press shift 0")
+        self.wait(lambda: "Hold two of" in self.pointer("texts"), "what a shortcut needs")
+        self.assertTrue(self.drawn("Type a shortcut"), "it goes on listening")
+        # F20 with everything held: no app on this Mac loses a key of its own.
+        self.pointer("press ctrl-alt-shift-cmd 90")
+        self.wait(lambda: self.drawn("⌃⌥⇧⌘F20"), "the shortcut")
+        self.click("Remove the Shortcut")
+        self.wait(lambda: self.drawn("Record Shortcut"), "it to be forgotten")
+        # Escape ends it without one.
+        self.click("Record Shortcut")
+        self.wait(lambda: self.drawn("Type a shortcut"), "it to listen again")
+        self.pointer("press none 53")
+        self.wait(lambda: self.drawn("Record Shortcut"), "it to stop")
+        self.assertTrue(self.drawn("Close Settings"), "Settings stay open")
 
 
 if __name__ == "__main__":

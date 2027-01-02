@@ -6,6 +6,7 @@ snapshot carries the current one; the shell's buttons call
 goes first through `prompts.update`. These tests make the same calls through
 shell-call, then check what the page got, and that keys reach the page as
 before: the field that had focus keeps it, and Normal-mode keys act again.
+A site's own question for a name and a password is answered in the window.
 
 Hardware-dependent cases use a simulated macOS location decision and fake
 media devices. Every site still asks through the browser permission prompt.
@@ -13,9 +14,11 @@ media devices. Every site still asks through the browser permission prompt.
 
 from __future__ import annotations
 
+import time
 import unittest
 
 from merlin_e2e import MerlinTestCase
+from test_shortcuts import WindowKeysCase
 
 ASK = """window.asked = 'pending';
 getScreenDetails().then(() => { window.asked = 'granted'; }, e => { window.asked = e.name; });"""
@@ -273,6 +276,38 @@ class PageDialogTest(MerlinTestCase):
         self.press("jk")
         self.wait(lambda: self.browser.eval("document.getElementById('t').value") == "jk", "typing in the field")
 
+
+class PasswordTest(WindowKeysCase):
+    def sign_in(self, name: str, password: str) -> None:
+        self.click("User name")
+        self.pointer(f"type {name}")
+        self.pointer("key return")  # on to the password
+        self.pointer(f"type {password}")
+
+    def test_a_typed_password_can_be_looked_at_and_a_wrong_one_says_so(self) -> None:
+        self.browser.browserctl("open", url=self.server.url("/members"), where="tab")
+        self.wait(lambda: self.drawn("Password"), "the site's question")
+        time.sleep(0.6)  # it takes no answer in its first half second
+        self.assertEqual(self.pointer("find Hide what you typed"), "none")
+        self.sign_in("ada", "rose")
+        self.click("Show what you typed")
+        self.wait(lambda: self.drawn("Hide what you typed"), "the password to be readable")
+        self.click("Sign In")
+        # The site asks again: why, and with the password hidden and empty.
+        refused = "That user name and password weren't accepted."
+        self.wait(lambda: refused in self.pointer("texts"), "what was wrong")
+        self.assertTrue(self.drawn("Show what you typed"))
+        time.sleep(0.6)
+        self.click("User name")
+        self.pointer("key cmd-a")
+        self.sign_in("ada", "tulip")
+        self.wait(lambda: refused not in self.pointer("texts"), "it to go once something else is typed")
+        self.click("Sign In")
+        self.active("Members")
+        self.wait(lambda: not self.drawn("Password"), "the question to close")
+
+
+del WindowKeysCase
 
 if __name__ == "__main__":
     unittest.main()

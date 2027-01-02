@@ -65,6 +65,18 @@ class CompactFieldTest(WindowKeysCase):
         self.field(f"click {x + w / 2} {y + h / 2}")
         self.wait(lambda: (page := self.compact()) and page["url"] == url, "that page in a compact window")
 
+    def test_escape_folds_the_opening_window_back_into_the_field(self) -> None:
+        self.show()
+        url = self.server.url("/doc", "folded.localhost")
+        self.field(f"type {url}")
+        self.field("key return")
+        self.field("key escape")
+        self.wait(lambda: url in self.field("names"), "what was typed to be there again")
+        self.wait(lambda: self.pointer("compact names") == "none", "its window to go")
+        self.assertIsNone(self.compact())
+        self.field("key escape")
+        self.wait(lambda: not self.is_open(), "Escape to close the field")
+
     def test_escape_and_the_shortcut_again_close_it(self) -> None:
         self.show()
         self.field("key escape")

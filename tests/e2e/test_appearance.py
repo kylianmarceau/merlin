@@ -91,6 +91,23 @@ class AppearanceTest(MerlinTestCase):
             self.skipTest("the harness types keys only in the GPUI shell")
         self.press("Appearance")
 
+    def reveal(self, title: str, button: str) -> None:
+        """Scrolls to `button` in the row `title` by searching for it: the
+        accessibility tree includes controls outside the viewport."""
+        self.press("Search Settings")
+        self.pointer(f"type {title.lower()}")
+        self.wait(lambda: self.shown(f"{title}, in Appearance"), "the matching Settings result")
+        self.pointer("key return")
+
+        def visible() -> bool:
+            frame = self.pointer(f"find {button}")
+            if frame == "none":
+                return False
+            header = float(self.pointer("find Close Settings").split()[1])
+            return header + 40 < float(frame.split()[1]) < header + 420
+
+        self.wait(visible, f"{title} to scroll into view")
+
     def test_space_colour_survives_switching_layouts_with_appearance_open(self) -> None:
         original = self.browser.snapshot()
         self.addCleanup(self.browser.shell_call, "appearance.set", original["appearance"])
@@ -101,29 +118,15 @@ class AppearanceTest(MerlinTestCase):
         self.press("Dark")
         self.wait(lambda: self.browser.snapshot()["appearance"]["mode"] == "dark", "Dark mode")
 
-        # The accessibility tree includes controls outside the viewport.
-        def reveal(title: str, button: str) -> None:
-            self.press("Search Settings")
-            self.pointer(f"type {title.lower()}")
-            self.wait(lambda: self.shown(f"{title}, in Appearance"), "the matching Settings result")
-            self.pointer("key return")
-
-            def visible() -> bool:
-                frame = self.pointer(f"find {button}")
-                if frame == "none":
-                    return False
-                header = float(self.pointer("find Close Settings").split()[1])
-                return header + 40 < float(frame.split()[1]) < header + 420
-
-            self.wait(visible, f"{title} to scroll into view")
-
-        reveal("Space colour", "Red")
+        self.reveal("Space colour", "Red")
         self.press("Red")
         self.wait(lambda: self.browser.snapshot()["appearance"]["accent"] == "ruby", "the red accent")
-        reveal("Tab position", "Top")
         self.assertTrue(self.shown("Address bar"))
+        self.reveal("Site colour", "Space")
         self.press("Space")
         self.wait(lambda: saved("toolbarColor") == "workspace", "Space to colour the toolbar")
+        # The two places for tabs are pictures, next to the interface style.
+        self.reveal("Tab position", "Top")
         self.press("Top")
         self.wait(lambda: self.browser.snapshot()["modal"]["tabLayout"] == "top", "tabs on top")
         self.wait(lambda: not self.shown("Address bar"), "top tabs to use the toolbar for the address")
@@ -135,6 +138,7 @@ class AppearanceTest(MerlinTestCase):
         appearance = self.browser.snapshot()["appearance"]
         self.assertEqual((appearance["mode"], appearance["accent"]), ("dark", "ruby"))
         self.assertEqual(saved("toolbarColor"), "workspace")
+        self.reveal("Site colour", "Match")
         self.press("Match")
         self.wait(lambda: saved("toolbarColor") in (None, "match"), "the default toolbar colour")
         self.press("Close Settings")
@@ -145,6 +149,7 @@ class AppearanceTest(MerlinTestCase):
         field = "Search or enter an address"
         for label, value in (("Keycap", "keycap"), ("Merlin 98", "merlin98"), ("Signal", "signal"), ("Echo", None)):
             self.open_appearance()
+            self.reveal("New Tab design", label)
             self.press(label)
             self.wait(lambda: saved("newTabDesign") == value, f"{label} to become the saved New Tab design")
             self.pointer("key escape")
@@ -262,11 +267,12 @@ class AppearanceTest(MerlinTestCase):
                           "the address field to reach its layout")
                 original = self.pointer("find Address and search")
                 # With the address in the toolbar, the extensions are among the
-                # page's controls, on a panel without an arrow.
+                # page's controls. That panel and the downloads pour out of
+                # their button and have no arrow.
                 extensions = ("Extensions", "Manage extensions") if side == "on" else ("Page controls", "Get extensions")
                 for button, row in (("Downloads", "View all downloads"), extensions):
                     self.press(button)
-                    self.check_panel(row, 0.65 if style == "Glass" else None, arrow=button != "Page controls")
+                    self.check_panel(row, 0.65 if style == "Glass" else None, arrow=button == "Extensions")
                     self.pointer("key escape")
                     self.wait(lambda: not self.shown(row), f"{button} to close")
                 self.press("Address and search")
@@ -313,8 +319,8 @@ class AppearanceTest(MerlinTestCase):
         for start, end, expected in ((x + w / 2, x + 1, "0"), (x + h / 2, x + w - 1, "1")):
             self.assertEqual(self.pointer(f"dragwait {start} {cy} {end} {cy}"), "ok")
             self.wait(lambda: saved(key) == expected, f"{label} to reach {expected}")
-        # From the end a step down is a tenth, and at the default nothing is written.
-        for expected in ("0.9", None):
+        # From the end a step down is a twentieth, and at the default nothing is written.
+        for expected in ("0.95", "0.9", "0.85", None):
             self.pointer(f"decrement {label}")
             self.wait(lambda: saved(key) == expected, f"a step down to {expected or 'the default'}")
         self.press("Tint glass with the space colour")
@@ -360,7 +366,7 @@ class AppearanceTest(MerlinTestCase):
         self.press("Tint glass with the space colour")
         self.wait(lambda: self.shown("Tint amount"), "the tint slider")
         self.pointer("decrement Tint amount")
-        self.wait(lambda: saved("glassTintAmount") == "0.7", "a custom tint amount")
+        self.wait(lambda: saved("glassTintAmount") == "0.75", "a custom tint amount")
 
         # Classic hides the tint control. Switching back must restore its value.
         for style in ("Classic", "Glass"):
@@ -381,12 +387,12 @@ class AppearanceTest(MerlinTestCase):
                 self.assertEqual(browser.snapshot()["appearance"], theme)
                 self.assertEqual(saved_style() or "glass", style.lower())
                 self.assertEqual(saved("glassTintWithTheme"), "on")
-                self.assertEqual(saved("glassTintAmount"), "0.7")
+                self.assertEqual(saved("glassTintAmount"), "0.75")
             self.open_appearance()
 
         self.wait(lambda: self.shown("Tint amount"), "Glass to retain the tint switch")
         self.pointer("increment Tint amount")
-        self.wait(lambda: saved("glassTintAmount") in (None, "0.8"), "the slider to step from the retained amount")
+        self.wait(lambda: saved("glassTintAmount") is None, "the slider to step from the retained amount")
         self.press("Tint glass with the space colour")
         self.wait(lambda: not self.shown("Tint amount"), "the default tint setting")
         self.press("Close Settings")

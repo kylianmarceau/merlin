@@ -424,6 +424,10 @@ class Request:
         return f"Request({self.host}{self.path}, cookie={self.cookie!r})"
 
 
+# What /members asks for: ada, with the password tulip.
+MEMBER = "Basic " + base64.b64encode(b"ada:tulip").decode()
+
+
 class PageServer:
     """Serves the fixtures on 127.0.0.1 and records every path requested."""
 
@@ -445,6 +449,8 @@ class PageServer:
                     paced.serve(self)
                     return
                 status, kind, body, headers = server.respond(host, self.path)
+                if self.path == "/members" and self.headers.get("Authorization") != MEMBER:
+                    status, headers = 401, {"WWW-Authenticate": 'Basic realm="Members"'}
                 # WebKit probes movie resources with a two-byte range request.
                 # Only fixtures that advertise byte ranges use this path.
                 if status == 200 and headers.get("Accept-Ranges") == "bytes":
@@ -561,6 +567,7 @@ class PageServer:
             "/form": FORM_HTML,
             "/all-link": '<!doctype html><title>One link</title><a href="/one?from=here" style="position:fixed;inset:0">All of it</a>',
             "/no-link": "<!doctype html><title>No link</title><p>Nothing to follow.</p>",
+            "/members": "<!doctype html><title>Members</title><p>For who knows the password.</p>",
             "/frame": CROSS_FRAME_HTML,
             "/frames": FRAMES_HTML.replace("CROSS", self.url("/frame", "b.test")),
             "/ads": ADS_HTML.replace("AD_URL", self.url("/pagead/js/adsbygoogle.js",
@@ -936,7 +943,10 @@ class Merlin:
         subprocess.run(["defaults", "delete", E2E_BUNDLE_ID], capture_output=True)
         # Keep fixture preferences in the isolated bundle domain. Passing
         # their values on the command line makes Chromium open them as URLs.
-        for key, value in {"newTabPopup": "off", "coloursMet": "on", **(shell_preferences or {})}.items():
+        # A release greets its first start after an update with a note; with a
+        # later version started last, this isn't one.
+        for key, value in {"newTabPopup": "off", "coloursMet": "on", "lastVersion": "999.0.0",
+                           **(shell_preferences or {})}.items():
             subprocess.run(["defaults", "write", E2E_BUNDLE_ID, f"MerlinShell.{key}", "-string", value], check=True)
         try:
             if first_run or implicit_start:

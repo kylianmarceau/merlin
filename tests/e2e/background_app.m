@@ -181,6 +181,8 @@ static void AnswerVisiblePrompt(void) {
 //   type TEXT      (GPUI) TEXT typed, a key at a time, into what has focus
 //   key NAME       (GPUI) one key: up, down, tab, return, escape or backspace,
 //                  "cmd-" before it for ⌘
+//   hold LETTER MS (GPUI) ⌘ and that letter held for MS ms, then the letter let
+//                  go as the app gets it from macOS
 //   shortcut KEYS  (GPUI) one or more strokes through the host NSWindow,
 //                  e.g. "ctrl-down tab shift-tab ctrl-up". "cmd-down" and
 //                  "cmd-up" hold Command alone. "tab-down" and
@@ -1006,6 +1008,40 @@ static void WatchPointer(NSString* path) {
       }
     } else if (gpui && [verb isEqualToString:@"shortcut"]) {
       result = SendShortcuts(window, [rest componentsSeparatedByString:@" "]);
+    } else if (gpui && [verb isEqualToString:@"press"] && words.count == 3) {
+      // A whole key press by its code, "press ctrl-alt 90", by the way a real
+      // one comes: what listens before any window does hears it too.
+      NSDictionary<NSString*, NSNumber*>* flags = @{
+        @"ctrl": @(NSEventModifierFlagControl), @"alt": @(NSEventModifierFlagOption),
+        @"shift": @(NSEventModifierFlagShift), @"cmd": @(NSEventModifierFlagCommand),
+      };
+      NSEventModifierFlags held = 0;
+      for (NSString* name in [words[1] componentsSeparatedByString:@"-"]) held |= flags[name].unsignedIntegerValue;
+      const unsigned short code = (unsigned short)words[2].intValue;
+      void (^send)(NSEventType, NSEventModifierFlags, NSString*, unsigned short) =
+          ^(NSEventType type, NSEventModifierFlags with, NSString* typed, unsigned short key) {
+            [NSApp sendEvent:[NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:with
+                                             timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                                               context:nil characters:typed charactersIgnoringModifiers:typed isARepeat:NO
+                                               keyCode:key]];
+          };
+      send(NSEventTypeFlagsChanged, held, @"", 59);
+      send(NSEventTypeKeyDown, held, @" ", code);
+      send(NSEventTypeKeyUp, held, @" ", code);
+      send(NSEventTypeFlagsChanged, 0, @"", 59);
+    } else if (gpui && [verb isEqualToString:@"hold"] && words.count == 3) {
+      NSEvent* down = KeyEvent(window, words[1], 0, NSEventModifierFlagCommand, NO);
+      if (![window performKeyEquivalent:down]) [NSApp.mainMenu performKeyEquivalent:down];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(words[2].doubleValue * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        // Chromium hands this one on to the key window, which the instance never has.
+        Method key = class_getInstanceMethod(NSApplication.class, @selector(keyWindow));
+        IMP none = method_setImplementation(key, imp_implementationWithBlock(^NSWindow*(id self) { return window; }));
+        [NSApp sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand
+                                         timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+                                           context:nil characters:words[1] charactersIgnoringModifiers:words[1] isARepeat:NO
+                                           keyCode:0]];
+        method_setImplementation(key, none);
+      });
     } else if (gpui && ([verb isEqualToString:@"tab-latency"] || [verb isEqualToString:@"t-latency"])) {
       MeasureTabLatency(window, rest, [path stringByAppendingString:@".result"], [verb isEqualToString:@"t-latency"]);
       result = nil;
@@ -1198,6 +1234,19 @@ static void KeepPanelsAside(void) {
   }));
 }
 
+// The shell draws by the display's ticks. Asleep, as it soon is behind a locked
+// screen, a display has none, and nothing a test waits for would ever appear:
+// the shell's windows are asked for their frames instead.
+static void DrawWithoutADisplay(void) {
+  [NSTimer scheduledTimerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer* timer) {
+    if (!CGDisplayIsAsleep(CGMainDisplayID())) return;
+    for (NSWindow* window in NSApp.windows) {
+      NSView* root = window.visible ? ShellRoot(window) : nil;
+      if (root && IsGpuiRoot(root)) [(id<CALayerDelegate>)root displayLayer:root.layer];
+    }
+  }];
+}
+
 __attribute__((constructor)) static void MerlinTestInBackground(void) {
   // Helpers (renderers, GPU, utilities) never see this library: the browser
   // removes the variable before it launches any of them.
@@ -1230,6 +1279,7 @@ __attribute__((constructor)) static void MerlinTestInBackground(void) {
                    queue:nil
               usingBlock:^(NSNotification* note) {
                 [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+                DrawWithoutADisplay();
                 NSString* sight = NSProcessInfo.processInfo.environment[@"MERLIN_E2E_PIP_SIGHT"];
                 if (sight) WatchPictureInPictureWindow(sight);
                 if ([NSProcessInfo.processInfo.environment[@"MERLIN_E2E_ANSWER_VISIBLE_PROMPT"] isEqual:@"1"])

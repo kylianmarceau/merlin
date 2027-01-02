@@ -328,17 +328,22 @@ class SiteTest(PageControlsCase):
         self.click("Opens in, Work")
         self.frame("Opens in, Any Space")
 
-    def test_forgetting_asks_then_signs_out(self) -> None:
+    def test_forgetting_is_held_down_then_signs_out(self) -> None:
         self.browser.eval("document.cookie = 'signed=in; max-age=600'")
         self.open()
         self.click("More")
+        # It can't be undone, so a press only says what holding it does.
+        said = lambda words: words in self.pointer("texts").split("\n")
+        means = "Signs you out of it. History, bookmarks and downloads stay."
+        self.assertFalse(said(means))
         self.click("Forget this site")
-        self.frame("Forget")
-        self.assertIn("signed=in", self.browser.eval("document.cookie"), "it only asked so far")
-        self.click("Cancel")
-        self.click("Forget this site")
-        self.click("Forget")
+        self.wait(lambda: said(means), "what it does")
+        self.assertIn("signed=in", self.browser.eval("document.cookie"), "a press isn't enough")
+        self.wait(lambda: not said(means), "the line to fold away")
+        x, y, w, h = self.frame("Forget this site")
+        self.pointer(f"dragwait {x + w / 2} {y + h / 2} {x + w / 2} {y + h / 2} 1200")
         self.wait(lambda: self.browser.eval("document.cookie") == "", "the site's cookies to go")
+        self.wait(lambda: self.drawn("Forgotten"), "the button to say so")
 
 
 del WindowKeysCase
