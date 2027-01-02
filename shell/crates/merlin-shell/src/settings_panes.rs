@@ -1,5 +1,7 @@
 //! Settings' larger sections: General, Appearance and the config file.
 
+use std::rc::Rc;
+
 use gpui::{AnyElement, App, Entity, SharedString, Window, div, prelude::*};
 use merlin_macos::services::{LoginItem, choose_save_file, is_default_browser, login_item, make_default_browser, set_login_item};
 use merlin_protocol::Request;
@@ -13,6 +15,7 @@ use merlin_state::prefs::{
 use merlin_state::private_site_prefs::{private_session, site_prefs};
 use merlin_state::settings::tilde;
 use merlin_theme::Role;
+use merlin_theme::motion::marks::seal as seal_motion;
 use merlin_theme::tokens::{geometry, radius, space};
 
 use gpui::{ElementId, FontWeight};
@@ -23,25 +26,31 @@ use merlin_state::prefs::{
     SIDEBAR_WIDTH, ScrollBars, SidebarFold, TabGlow, ToolbarColor,
 };
 use merlin_theme::Theme;
-use merlin_theme::tokens::{font, settings_art, settings_geometry};
-use merlin_ui::artwork::{picture, picture_element, picture_in_space};
-use merlin_ui::button::{Button, ButtonSize, ButtonVariant};
-use merlin_ui::controls::Slider;
-use merlin_ui::motion::{use_eased, use_hover_fade};
-use merlin_ui::press::Interaction;
+use merlin_theme::tokens::{font, pictures, settings_geometry};
+use merlin_ui::artwork::picture_in_space;
+use merlin_ui::button::{Button, ButtonSize, ButtonVariant, frame_probe};
+use merlin_ui::carry::{Carries, CarryButton};
+use merlin_ui::fold::fold;
+use merlin_ui::motion::use_since;
+use merlin_ui::scenery::Shows;
+use merlin_ui::showcase::{Face, Sample, Scenes, Showcase, use_scenes};
+use merlin_ui::slider::Slider;
 use merlin_ui::style::{TextVariant, color, text};
 
 use crate::model::WindowModel;
 use merlin_ui::controls::Segment;
 use merlin_ui::feedback::{NoticeTone, notice, shake};
 use merlin_ui::field::{Field, TextField};
-use merlin_ui::icon::{IconSize, IconWeight, icon};
+use merlin_ui::icon::IconSize;
+use merlin_ui::mistake::{Wrong, mistake};
 use merlin_ui::overlay::{FormRow, section_header};
+use merlin_ui::seal::seal;
 use merlin_ui::style::{pt, theme};
-use merlin_ui::worn::Dress;
+use merlin_ui::waiting::{Mood, said};
+use merlin_ui::worn::{Dress, looks};
 
 use crate::settings::{
-    Pane, ask, ask_within, load_config, now_ms, open_page, page_link, popup_row, row_id, segmented_row, set, set_option,
+    Data, Pane, ask, ask_within, load_config, now_ms, open_page, page_link, popup_row, row_id, segmented_row, set, set_option,
     toggle_row,
 };
 
@@ -325,31 +334,36 @@ pub fn general(pane: &Pane, window: &mut Window, cx: &mut App) -> Vec<AnyElement
 /// Merlin's version and its updates: checking, installing, the release,
 /// automatic checks and the channel. A development build has neither.
 fn updates(pane: &Pane, prefs: &ShellPrefs, window: &mut Window, cx: &mut App) -> AnyElement {
-    use merlin_state::updates::Status;
+    use merlin_state::updates::{Status, Step};
     let state = crate::updates::state(cx);
     let ready = state.version.is_some();
-    let installing = state.status == Status::Installing;
-    let busy = installing || state.status == Status::Checking;
     let channel = if crate::updates::channel(cx) == merlin_state::updates::Channel::Beta { "beta" } else { "stable" };
     let detail = state.detail(|ms| merlin_macos::dates::date_and_time(ms as f64));
-    let action = if state.installable().is_some() {
-        Button::new("settings-install-update", "Update and Restart")
-            .variant(ButtonVariant::Primary)
-            .on_click(|_, _, cx| crate::updates::install(cx))
-    } else {
-        Button::new("settings-check-updates", "Check Now").disabled(!ready || busy).on_click(|_, _, cx| crate::updates::check(cx))
-    };
-    let control = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(pt(space::SM))
-        .when(busy, |d| d.child(merlin_ui::feedback::spinner("settings-updates-spinner", true)))
-        .child(action);
+    // One button all the way: it looks, fills up and ends in a tick.
+    let step = state.step();
+    let installs = step == Step::Install;
+    let control = CarryButton::new(
+        "settings-updates-button",
+        match step {
+            Step::Check => Carries::Ready("Check Now".into()),
+            Step::Checking => Carries::Busy("Checking".into()),
+            Step::Install => Carries::Next("Update and Restart".into()),
+            Step::Getting(version) => Carries::Filling(format!("Getting {version}").into(), f64::from(state.received) / 100.0),
+            Step::Restarting => Carries::Done("Restarting".into()),
+        },
+    )
+    .disabled(!ready)
+    .on_click(move |_, _, cx| if installs { crate::updates::install(cx) } else { crate::updates::check(cx) });
     // The app's icon leads it, as the one chosen in Appearance.
     let leading = crate::app_icon::picture(crate::app_icon::current())
         .map(|path| gpui::img(std::path::PathBuf::from(path)).size(pt(geometry::CONTROL_LARGE)).flex_none().into_any_element());
-    let mut row = FormRow::new(row_id("Merlin"), state.title()).detail(detail).control(control);
+    let mood = match state.status {
+        Status::Checking => Mood::Busy,
+        Status::Current => Mood::Done,
+        _ => Mood::Plain,
+    };
+    let says = said("settings-updates-says", detail, mood, TextVariant::Label, Some(Role::TextSecondary), window, cx);
+    let mut row = FormRow::new(row_id("Merlin"), state.title()).says(says).control(control);
     if let Some(leading) = leading {
         row = row.leading(leading);
     }
@@ -384,7 +398,7 @@ fn updates(pane: &Pane, prefs: &ShellPrefs, window: &mut Window, cx: &mut App) -
         Some("Beta gets every pre-release first. Switching back to Stable never offers an older version.".into()),
         channel,
         &[("stable", "Stable"), ("beta", "Beta")],
-        !ready || installing,
+        !ready || state.status == Status::Installing,
         shell_choice(SimpleKey::update_channel, |p, v| p.update_channel = v),
     ));
     pane.group("updates", None, None, rows, window, cx)
@@ -403,26 +417,58 @@ fn default_browser(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement
             value
         }
     };
+    let since = use_since("default-browser-since", is_default, true, window, cx);
+    let wanted = pane.data.update(cx, |d, _| (is_default && std::mem::take(&mut d.default_wanted)).then_some(d.default_button));
+    if let Some(Some(place)) = wanted {
+        // The person said yes to macOS.
+        pane.model.update(cx, |model, cx| model.throw_petals(place, cx));
+    }
     let mut row = FormRow::new(
         row_id("Default browser"),
         if is_default { "Merlin is your default browser" } else { "Use Merlin as your default browser" },
     );
     if is_default {
-        row =
-            row.control(icon("checkmark.seal.fill", Role::TextSuccess, IconSize::Large, IconWeight::Regular, &theme, window, cx));
+        row = row.control(seal(since.filter(|_| !theme.reduce_motion), IconSize::Large.points(), &theme, window));
     } else {
-        let data = pane.data.clone();
-        row = row.detail("Links from other apps open in Merlin. macOS asks you to confirm.").control(
-            Button::new("settings-make-default", "Set Merlin as Default").on_click(move |_, _, cx| {
-                make_default_browser();
-                data.update(cx, |d, cx| {
-                    d.default_browser = None;
-                    cx.notify();
-                });
-            }),
-        );
+        let (data, placed) = (pane.data.clone(), pane.data.clone());
+        let button = Button::new("settings-make-default", "Set Merlin as Default").on_click(move |_, _, cx| {
+            make_default_browser();
+            data.update(cx, |d, cx| {
+                d.default_browser = None;
+                d.default_wanted = true;
+                cx.notify();
+            });
+            await_default(&data, cx);
+        });
+        let probe = frame_probe(Rc::new(move |place, _, cx| placed.update(cx, |d, _| d.default_button = Some(place))));
+        row = row
+            .detail("Links from other apps open in Merlin. macOS asks you to confirm.")
+            .control(div().relative().child(button).child(probe));
     }
     pane.group("default-browser", Some("Default browser"), None, vec![row.into_any_element()], window, cx)
+}
+
+/// Asks macOS again and again, for a while, until the person has said yes.
+fn await_default(data: &Data, cx: &mut App) {
+    let data = data.downgrade();
+    cx.spawn(async move |cx| {
+        for _ in 0..seal_motion::ASKS {
+            cx.background_executor().timer(seal_motion::ASKS_EVERY).await;
+            let waits = data.update(cx, |d, cx| {
+                if d.default_wanted && is_default_browser() {
+                    d.default_browser = None;
+                    cx.notify();
+                    return false;
+                }
+                d.default_wanted
+            });
+            if !matches!(waits, Ok(true)) {
+                return;
+            }
+        }
+        let _ = data.update(cx, |d, _| d.default_wanted = false);
+    })
+    .detach();
 }
 
 /// How long a default-browser answer is trusted before asking macOS again.
@@ -544,97 +590,27 @@ fn command_line(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement {
     pane.group("command-line", Some("Command line"), None, rows, window, cx)
 }
 
-/// Settings › Appearance (`AppearancePane.tsx`): the colour scheme and
-/// Reduce Motion, the toolbar, tabs, bookmarks, the page frame, the
-/// selected tab's glow, scroll bars, the space colour and its gradient.
-/// The interface style and its glass rows come with glass windows.
+/// Settings › Appearance (`AppearancePane.tsx`): how Merlin looks, chosen
+/// from pictures of it, then the toolbar, tabs, bookmarks, the page frame,
+/// the selected tab's glow, scroll bars, the space colour and its gradient.
 pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let prefs = crate::prefs::get(cx);
     let Some(look) = pane.model.read(cx).snapshot().map(|s| s.appearance) else { return Vec::new() };
     let mut parts = Vec::new();
-
     // Liquid Glass needs macOS 26: before it the style isn't offered.
     let liquid = merlin_macos::system::liquid_glass();
-    let expand = liquid && card_width >= settings_geometry::GALLERY_WIDTH;
-    let schemes = [
-        (AppearanceMode::System, "Auto", SCHEME_ART[0]),
-        (AppearanceMode::Light, "Light", SCHEME_ART[1]),
-        (AppearanceMode::Dark, "Dark", SCHEME_ART[2]),
-    ];
-    let tiles: Vec<AnyElement> = schemes
-        .iter()
-        .map(|(mode, title, (name, bytes))| {
-            let (model, mode) = (pane.model.clone(), *mode);
-            let art = picture(name, bytes, None, cx).map(|image| {
-                picture_element(image)
-                    .w(pt(settings_geometry::MINI_WINDOW))
-                    .h(pt(settings_geometry::MINI_HEIGHT))
-                    .into_any_element()
-            });
-            preview_tile(
-                title,
-                look.mode == mode,
-                expand,
-                Preview::Wallpaper(art),
-                move |cx| set_look(&model, cx, |a| a.mode = mode),
-                window,
-                cx,
-            )
-        })
-        .collect();
+    let space = pane.model.read(cx).state().active_space.clone();
+    let space = merlin_state::workspace_theme::space_theme(&prefs.spaces, space.as_deref(), prefs.workspace_theme.as_ref());
+    let tint = if prefs.glass_tint_with_theme { prefs.glass_tint_amount } else { 0.0 };
+    let scenes = use_scenes("settings-scenes", looks(&theme(cx), space, !top, tint), window, cx);
+    let inner = card_width - 2.0 * space::MD;
+    let card = look_card(pane, &prefs, look, &scenes, inner, top, liquid, window, cx);
+    parts.push(pane.group("appearance", Some("Appearance"), None, vec![card], window, cx));
+    let dress = Dress::of(&theme(cx), space, false);
     let theme = theme(cx).settings();
-    let gallery = div()
-        .id("settings-colour-scheme")
-        .role(gpui::Role::RadioGroup)
-        .aria_label("Colour scheme")
-        .flex()
-        .flex_col()
-        .gap(pt(space::XS))
-        .py(pt(space::MD))
-        .child(
-            div().ml(pt(space::XS)).child(
-                text("Colour scheme", TextVariant::Label, Some(Role::TextSecondary), &theme)
-                    .font_weight(FontWeight(font::weight::SEMIBOLD)),
-            ),
-        )
-        .child(div().flex().flex_row().when(!expand, |row| row.flex_wrap()).gap(pt(space::XS)).children(tiles))
-        .when(expand, |group| group.flex_grow(3.0).flex_basis(pt(0.0)).min_w_0())
-        .into_any_element();
-    let styles = liquid.then(|| interface_styles(prefs.interface_style, expand, window, cx));
-    let rule = expand.then(|| div().w(pt(geometry::HAIRLINE)).bg(color(theme.colors.get(Role::BorderSubtle))));
-    let galleries = div()
-        .relative()
-        .flex()
-        .flex_row()
-        .when(!expand, |row| row.flex_wrap())
-        .gap(pt(space::SM))
-        .child(gallery)
-        .children(rule)
-        .children(styles)
-        .into_any_element();
-    let mut rows = vec![galleries];
-    if liquid && prefs.interface_style == InterfaceStyle::Glass {
-        rows.push(toggle_row(pane, "Tint glass with the space colour", None, prefs.glass_tint_with_theme, false, |on, cx| {
-            crate::prefs::set(cx, SimpleKey::glass_tint_with_theme, |p| p.glass_tint_with_theme = on)
-        }));
-        if prefs.glass_tint_with_theme {
-            rows.push(percent_row(
-                pane,
-                "Tint amount",
-                prefs.glass_tint_amount,
-                |v, cx| crate::prefs::set(cx, SimpleKey::glass_tint_amount, |p| p.glass_tint_amount = v),
-                cx,
-            ));
-        }
-    }
-    let model = pane.model.clone();
-    rows.push(toggle_row(pane, "Reduce motion", None, look.reduce_motion, false, move |on, cx| {
-        set_look(&model, cx, |a| a.reduce_motion = on)
-    }));
-    parts.push(pane.group("appearance", Some("Appearance"), None, rows, window, cx));
 
     let new_tab = vec![
-        new_tab_designs(prefs.new_tab_design, &pane.model, window, cx),
+        new_tab_designs(prefs.new_tab_design, &dress, &scenes, inner, window, cx),
         toggle_row(
             pane,
             "Open new tabs as a pop-up",
@@ -717,22 +693,6 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
     ));
 
     let mut tabs = Vec::new();
-    if pane.prefs.is_some() {
-        let (data, model) = (pane.data.clone(), pane.model.clone());
-        tabs.push(segmented_row(
-            pane,
-            "Tab position",
-            "Tab position",
-            Some("Press ⌘S to show or hide your tabs.".into()),
-            false,
-            if top { "top" } else { "side" }.to_owned(),
-            vec![
-                Segment::new("side".to_owned(), "Sidebar").icon("sidebar.left"),
-                Segment::new("top".to_owned(), "Top").icon("rectangle.topthird.inset.filled"),
-            ],
-            move |value, cx| set(&data, &model, PreferenceKey::Tabs, serde_json::json!(value), cx),
-        ));
-    }
     if !top {
         tabs.push(folding);
     }
@@ -879,12 +839,13 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
                     PAGE_FRAME.2
                 ))
                 .control(amount_control(
-                    Slider::new("settings-page-frame", "Frame around the page", prefs.page_frame / PAGE_FRAME.1, spoken).on_change(
-                        |v, _, cx| {
+                    Slider::new("settings-page-frame", "Frame around the page", prefs.page_frame / PAGE_FRAME.1, spoken)
+                        .amount(amount.clone())
+                        .home(PAGE_FRAME.2 / PAGE_FRAME.1)
+                        .on_change(|v, _, cx| {
                             let frame = (v * PAGE_FRAME.1).round();
                             crate::prefs::set(cx, SimpleKey::page_frame, |p| p.page_frame = frame)
-                        },
-                    ),
+                        }),
                     amount,
                     &theme,
                 ))
@@ -958,57 +919,141 @@ pub fn appearance(pane: &Pane, card_width: f32, top: bool, window: &mut Window, 
     ));
 
     parts.push(crate::space_colours::group(pane, card_width, top, window, cx));
-    parts.extend(app_icons(pane, window, cx));
+    parts.extend(app_icons(pane, &scenes, inner, window, cx));
     parts
 }
 
+/// The top of Appearance: the colour scheme, where the tabs are and what
+/// panels are made of. Each is a picture of this person's own Merlin with
+/// that one thing changed, so a choice in one row shows in the others.
+#[allow(clippy::too_many_arguments)]
+fn look_card(
+    pane: &Pane,
+    prefs: &ShellPrefs,
+    look: merlin_protocol::Appearance,
+    scenes: &Entity<Scenes>,
+    inner: f32,
+    top: bool,
+    liquid: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let rule = {
+        let ink = color(theme(cx).settings().colors.get(Role::BorderSubtle));
+        move || div().flex_none().h(pt(geometry::HAIRLINE)).bg(ink)
+    };
+    let row = || div().w_full().pt(pt(pictures::ABOVE)).pb(pt(pictures::BELOW));
+
+    let scheme = |mode, name, shows| {
+        let model = pane.model.clone();
+        Sample::new(name, look.mode == mode, Face::Scene(shows), move |cx| set_look(&model, cx, |a| a.mode = mode))
+    };
+    let schemes = Showcase::new("settings-colour-scheme", "Colour scheme", scenes)
+        .measures(pictures::SCHEME, pictures::GAP)
+        .lit(pane.lit("Colour scheme"))
+        .samples([
+            scheme(AppearanceMode::System, "Auto", Shows::Auto),
+            scheme(AppearanceMode::Light, "Light", Shows::Light),
+            scheme(AppearanceMode::Dark, "Dark", Shows::Dark),
+        ]);
+
+    let place = |value: &'static str, name, shows| {
+        let (data, model) = (pane.data.clone(), pane.model.clone());
+        Sample::new(name, top == (value == "top"), Face::Scene(shows), move |cx| {
+            set(&data, &model, PreferenceKey::Tabs, serde_json::json!(value), cx)
+        })
+    };
+    let tabs = Showcase::new("settings-tab-position", "Tabs", scenes)
+        .measures(pictures::CHOICE, pictures::PAIR_GAP)
+        .lit(pane.lit("Tab position"))
+        .samples([place("side", "Sidebar", Shows::Sidebar), place("top", "Top", Shows::Top)]);
+
+    let style = |style, name, shows| {
+        Sample::new(name, prefs.interface_style == style, Face::Scene(shows), move |cx| {
+            crate::prefs::set(cx, SimpleKey::interface_style, |p| p.interface_style = style)
+        })
+    };
+    let styles = liquid.then(|| {
+        Showcase::new("settings-interface-style", "Interface style", scenes)
+            .measures(pictures::CHOICE, pictures::PAIR_GAP)
+            .lit(pane.lit("Interface style"))
+            .samples([
+                style(InterfaceStyle::Classic, "Classic", Shows::Classic),
+                style(InterfaceStyle::Glass, "Glass", Shows::Glass),
+            ])
+    });
+    // Side by side while their pictures stay large enough to tell apart.
+    let half = (inner - 2.0 * pictures::GROUPS - geometry::HAIRLINE) / 2.0;
+    let beside = half >= 2.0 * (pictures::NARROWEST + pictures::RING) + pictures::PAIR_GAP;
+    let cell = || div().min_w_0().when(beside, |cell| cell.flex_1());
+    let pair = row()
+        .flex()
+        .map(|pair| if beside { pair.flex_row().gap(pt(pictures::GROUPS)) } else { pair.flex_col().gap(pt(pictures::ABOVE)) })
+        .child(cell().child(tabs))
+        .when(beside && liquid, |pair| pair.child(rule().h_auto().w(pt(geometry::HAIRLINE))))
+        .children(styles.map(|styles| cell().child(styles)));
+
+    // What only glass has unfolds under it.
+    let still = theme(cx).reduce_motion;
+    let glassy = liquid && prefs.interface_style == InterfaceStyle::Glass;
+    let glassy = fold("settings-glass-rows", glassy, still, window, cx, |window, cx| {
+        let amount = fold("settings-glass-amount", prefs.glass_tint_with_theme, still, window, cx, |_, cx| {
+            let set = |v, cx: &mut App| crate::prefs::set(cx, SimpleKey::glass_tint_amount, |p| p.glass_tint_amount = v);
+            let amount = percent_row(pane, "Tint amount", prefs.glass_tint_amount, set, cx);
+            div().flex().flex_col().child(rule()).child(amount).into_any_element()
+        });
+        let tint = toggle_row(pane, "Tint glass with the space colour", None, prefs.glass_tint_with_theme, false, |on, cx| {
+            crate::prefs::set(cx, SimpleKey::glass_tint_with_theme, |p| p.glass_tint_with_theme = on)
+        });
+        div().flex().flex_col().child(rule()).child(tint).children(amount).into_any_element()
+    });
+    let model = pane.model.clone();
+    let calm = toggle_row(pane, "Reduce motion", None, look.reduce_motion, false, move |on, cx| {
+        set_look(&model, cx, |a| a.reduce_motion = on)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .child(row().child(schemes))
+        .child(rule())
+        .child(pair)
+        .children(glassy)
+        .child(rule())
+        .child(calm)
+        .into_any_element()
+}
+
+/// How many small pictures stand in a row: four, or two where those would be
+/// too small.
+fn in_a_row(inner: f32) -> u16 {
+    let four = 4.0 * settings_geometry::PREVIEW + 3.0 * pictures::GAP + 2.0 * pictures::RING;
+    if inner >= four { 4 } else { 2 }
+}
+
 /// The app icon (`AppIconSection`), shown in the Dock and the app switcher.
-fn app_icons(pane: &Pane, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn app_icons(pane: &Pane, scenes: &Entity<Scenes>, inner: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let current = crate::app_icon::current();
-    let tiles: Vec<AnyElement> = VARIANTS
+    let icons: Vec<Sample> = VARIANTS
         .iter()
         .filter_map(|(id, name)| {
             let path = crate::app_icon::picture(id)?;
             let data = pane.data.clone();
             let art = gpui::img(std::path::PathBuf::from(path)).size(pt(geometry::APP_ICON)).into_any_element();
-            let tile = preview_tile(
-                name,
-                *id == current,
-                true,
-                Preview::Wallpaper(Some(art)),
-                move |cx| {
-                    crate::app_icon::set(id);
-                    data.update(cx, |_, cx| cx.notify());
-                },
-                window,
-                cx,
-            );
-            Some(
-                div()
-                    .flex_basis(gpui::relative(0.25))
-                    .min_w(pt(settings_geometry::PREVIEW))
-                    .px(pt(space::XS))
-                    .flex()
-                    .child(tile)
-                    .into_any_element(),
-            )
+            Some(Sample::new(*name, *id == current, Face::Stands(art), move |cx| {
+                crate::app_icon::set(id);
+                data.update(cx, |_, cx| cx.notify());
+            }))
         })
         .collect();
-    if tiles.len() < 2 {
+    if icons.len() < 2 {
         return None;
     }
-    let icons = div()
-        .id("settings-app-icons")
-        .role(gpui::Role::RadioGroup)
-        .aria_label("App icon")
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .mx(pt(-space::XS))
-        .gap_y(pt(space::MD))
-        .py(pt(space::MD))
-        .children(tiles)
-        .into_any_element();
+    let icons = Showcase::new("settings-app-icons", "App icon", scenes)
+        .untitled()
+        .measures(settings_geometry::PREVIEW_HEIGHT, pictures::GAP)
+        .across(in_a_row(inner))
+        .samples(icons);
+    let icons = div().py(pt(space::SM)).child(icons).into_any_element();
     Some(pane.group(
         "app-icon",
         Some("App Icon"),
@@ -1019,14 +1064,6 @@ fn app_icons(pane: &Pane, window: &mut Window, cx: &mut App) -> Option<AnyElemen
     ))
 }
 
-/// The colour-scheme pictures.
-const SCHEME_ART: [(&str, &[u8]); 3] = [
-    ("settings-scheme-system", include_bytes!("../../../assets/settings/art/system.png")),
-    ("settings-scheme-light", include_bytes!("../../../assets/settings/art/light.png")),
-    ("settings-scheme-dark", include_bytes!("../../../assets/settings/art/dark.png")),
-];
-const WALLPAPER: &[u8] = include_bytes!("../../../assets/settings/art/wallpaper.png");
-
 /// Changes Merlin's appearance (scheme, accent, Reduce Motion) in Chromium,
 /// which every window then shows.
 pub(crate) fn set_look(model: &Entity<WindowModel>, cx: &mut App, edit: impl FnOnce(&mut merlin_protocol::Appearance)) {
@@ -1035,96 +1072,6 @@ pub(crate) fn set_look(model: &Entity<WindowModel>, cx: &mut App, edit: impl FnO
     model.update(cx, |model, cx| {
         model.run(Call::AppearanceSet(look), cx);
     });
-}
-
-/// The existing scheme and material samples sit over wallpaper. A New Tab
-/// preview fills the tile with the page's own background.
-enum Preview {
-    Wallpaper(Option<AnyElement>),
-    /// In what the page wears in the Space this window shows.
-    Page(NewTabDesign, Dress),
-}
-
-/// A picture to choose, with a ring when chosen or hovered and its title below.
-fn preview_tile(
-    title: &'static str,
-    selected: bool,
-    expand: bool,
-    preview: Preview,
-    choose: impl Fn(&mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let theme = theme(cx).settings();
-    let id = ElementId::Name(format!("settings-preview-{title}").into());
-    let interaction = Interaction::of(&id, window, cx);
-    // The ring comes and goes with the pointer, and with the choice.
-    let near = use_hover_fade((id.clone(), "near"), interaction.hovered(cx), theme.reduce_motion, window, cx) as f32;
-    let chosen = use_eased((id.clone(), "chosen"), selected, theme.reduce_motion, window, cx) as f32;
-    let ring = theme.colors.get(Role::FillTransparent).towards(theme.colors.get(Role::BorderDefault), near);
-    let ring = ring.towards(theme.colors.get(Role::Accent), chosen);
-    let (name, bytes, fit, page, art) = match preview {
-        Preview::Wallpaper(art) => ("settings-wallpaper", WALLPAPER, gpui::ObjectFit::Fill, None, art),
-        Preview::Page(design, dress) => {
-            let (name, bytes) = new_tab_preview(design, theme.mode);
-            let surface = crate::start_page::surface(design, theme.mode, &dress);
-            (name, bytes, gpui::ObjectFit::Contain, Some((surface, dress.tint)), None)
-        }
-    };
-    let background = match page {
-        Some((_, tint)) => picture_in_space(name, bytes, tint, window, cx),
-        None => picture(name, bytes, None, cx),
-    };
-    let background = background.map(|image| {
-        gpui::img(gpui::ImageSource::Render(image))
-            .object_fit(fit)
-            .rounded(pt(radius::CARD))
-            .absolute()
-            .inset_0()
-            .size_full()
-            .into_any_element()
-    });
-    let tile = div()
-        .id(id)
-        .role(gpui::Role::RadioButton)
-        .aria_label(title)
-        .aria_selected(selected)
-        .cursor_pointer()
-        .map(|tile| if expand { tile.flex_1().min_w_0() } else { tile.w(pt(settings_geometry::PREVIEW)) })
-        .flex()
-        .flex_col()
-        .gap(pt(space::XS))
-        .child(
-            div().p(pt(space::HAIR)).border(pt(geometry::FOCUS_RING)).border_color(color(ring)).rounded(pt(radius::PANEL)).child(
-                div()
-                    .relative()
-                    .h(pt(settings_geometry::PREVIEW_HEIGHT))
-                    .when_some(page, |d, (surface, _)| d.bg(color(surface)))
-                    .rounded(pt(radius::CARD))
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(background)
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(pt(radius::CARD))
-                            .border(pt(geometry::HAIRLINE))
-                            .border_color(color(settings_art::PREVIEW_EDGE)),
-                    )
-                    .children(art),
-            ),
-        )
-        .child(
-            div().flex().justify_center().child(
-                text(title, TextVariant::Caption, Some(if selected { Role::TextPrimary } else { Role::TextSecondary }), &theme)
-                    .font_weight(FontWeight(if selected { font::weight::SEMIBOLD } else { font::weight::MEDIUM })),
-            ),
-        )
-        .on_click(move |_, _, cx| choose(cx));
-    interaction.wire(tile, true).into_any_element()
 }
 
 /// The artwork cache is keyed by name, so each finish needs its own key.
@@ -1142,94 +1089,40 @@ fn new_tab_preview(design: NewTabDesign, mode: merlin_theme::Mode) -> (&'static 
     }
 }
 
-fn new_tab_designs(chosen: NewTabDesign, model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let prefs = crate::prefs::get(cx);
-    let space = model.read(cx).state().active_space.clone();
-    let space = merlin_state::workspace_theme::space_theme(&prefs.spaces, space.as_deref(), prefs.workspace_theme.as_ref());
-    let dress = Dress::of(&theme(cx), space, false);
-    let mut tile = |&design: &NewTabDesign| {
-        let title = match design {
-            NewTabDesign::Echo => "Echo",
-            NewTabDesign::Keycap => "Keycap",
-            NewTabDesign::Merlin98 => "Merlin 98",
-            NewTabDesign::Signal => "Signal",
-        };
-        preview_tile(
-            title,
-            design == chosen,
-            true,
-            Preview::Page(design, dress),
-            move |cx| crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = design),
-            window,
-            cx,
-        )
-    };
-    div()
-        .id("settings-new-tab-design")
-        .role(gpui::Role::RadioGroup)
-        .aria_label("New Tab design")
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap(pt(space::XS))
-        .py(pt(space::MD))
-        // Each pair wraps as a unit, so a narrow pane gets a balanced
-        // two-by-two grid instead of a single orphaned tile.
-        .children(NewTabDesign::ALL.chunks(2).map(|pair| {
-            div()
-                .flex()
-                .flex_row()
-                .flex_grow(1.)
-                .flex_basis(pt(settings_geometry::PREVIEW * 2. + space::XS))
-                .gap(pt(space::XS))
-                .children(pair.iter().map(&mut tile))
-        }))
-        .into_any_element()
-}
-
-/// Interface style: Classic's solid panels or Glass, each as a disc of its
-/// material (`PreviewGroup` in `AppearancePane.tsx`).
-fn interface_styles(chosen: InterfaceStyle, expand: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-    let theme = theme(cx).settings();
-    let tiles: Vec<AnyElement> = [(InterfaceStyle::Classic, "Classic"), (InterfaceStyle::Glass, "Glass")]
-        .into_iter()
-        .map(|(style, title)| {
-            let glass = style == InterfaceStyle::Glass;
-            let disc = div()
-                .size(pt(settings_geometry::MATERIAL))
-                .rounded(pt(radius::PILL))
-                .bg(color(if glass { settings_art::GLASS } else { settings_art::CLASSIC }))
-                .border(pt(geometry::HAIRLINE))
-                .border_color(color(if glass { settings_art::GLASS_EDGE } else { theme.colors.get(Role::SurfaceSheet) }))
-                .into_any_element();
-            preview_tile(
-                title,
-                chosen == style,
-                expand,
-                Preview::Wallpaper(Some(disc)),
-                move |cx| crate::prefs::set(cx, SimpleKey::interface_style, |p| p.interface_style = style),
-                window,
-                cx,
-            )
+/// The New Tab designs, each in what the page wears in this window's Space.
+fn new_tab_designs(
+    chosen: NewTabDesign,
+    dress: &Dress,
+    scenes: &Entity<Scenes>,
+    inner: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let mode = theme(cx).mode;
+    let designs: Vec<Sample> = NewTabDesign::ALL
+        .iter()
+        .copied()
+        .map(|design| {
+            let title = match design {
+                NewTabDesign::Echo => "Echo",
+                NewTabDesign::Keycap => "Keycap",
+                NewTabDesign::Merlin98 => "Merlin 98",
+                NewTabDesign::Signal => "Signal",
+            };
+            let (name, bytes) = new_tab_preview(design, mode);
+            let image = picture_in_space(name, bytes, dress.tint, window, cx);
+            let face = Face::Picture(image, crate::start_page::surface(design, mode, dress));
+            Sample::new(title, design == chosen, face, move |cx| {
+                crate::prefs::set(cx, SimpleKey::new_tab_design, |p| p.new_tab_design = design)
+            })
         })
         .collect();
-    div()
-        .id("settings-interface-style")
-        .role(gpui::Role::RadioGroup)
-        .aria_label("Interface style")
-        .flex()
-        .flex_col()
-        .gap(pt(space::XS))
-        .py(pt(space::MD))
-        .child(
-            div().ml(pt(space::XS)).child(
-                text("Interface style", TextVariant::Label, Some(Role::TextSecondary), &theme)
-                    .font_weight(FontWeight(font::weight::SEMIBOLD)),
-            ),
-        )
-        .child(div().flex().flex_row().when(!expand, |row| row.flex_wrap()).gap(pt(space::XS)).children(tiles))
-        .when(expand, |group| group.flex_grow(2.0).flex_basis(pt(0.0)).min_w_0())
-        .into_any_element()
+    let designs = Showcase::new("settings-new-tab-design", "New Tab design", scenes)
+        .untitled()
+        .measures(settings_geometry::PREVIEW_HEIGHT, pictures::GAP)
+        .across(in_a_row(inner))
+        .samples(designs);
+    div().py(pt(space::SM)).child(designs).into_any_element()
 }
 
 /// A share from 0 to 100% on a slider (`AmountRow`).
@@ -1238,6 +1131,7 @@ fn percent_row(pane: &Pane, title: &'static str, value: f64, set: impl Fn(f64, &
     let percent = (value * 100.0).round();
     let id = ElementId::Name(format!("settings-amount-{title}").into());
     let slider = Slider::new(id, title, value, format!("{percent} percent"))
+        .amount(format!("{percent}%"))
         .on_change(move |v, _, cx| set((v * 100.0).round() / 100.0, cx));
     FormRow::new(row_id(title), title)
         .lit(pane.lit(title))
@@ -1337,15 +1231,12 @@ pub fn config(pane: &Pane, field: &Entity<TextField>, window: &mut Window, cx: &
     if let Some(error) = file.as_ref().map(|f| f.error.clone()).filter(|e| !e.is_empty()) {
         notes.push(notice("settings-config-file-error", NoticeTone::Error, error, window, cx).into_any_element());
     }
-    match result {
-        Some(error) if !error.is_empty() => {
-            notes.push(notice("settings-config-result", NoticeTone::Error, error, window, cx).into_any_element())
-        }
-        Some(_) => notes.push(
-            notice("settings-config-saved", NoticeTone::Info, "Saved. Every window has reloaded the config.", window, cx)
-                .into_any_element(),
-        ),
-        None => {}
+    // Why it wasn't saved unfolds over the editor, and goes with the next key.
+    let wrong = result.clone().filter(|error| !error.is_empty()).map(Wrong::new);
+    let wrong = mistake("settings-config-result", wrong, space::XS, &theme, window, cx);
+    if result.is_some_and(|error| error.is_empty()) {
+        let saved = "Saved. Every window has reloaded the config.";
+        notes.push(notice("settings-config-saved", NoticeTone::Info, saved, window, cx).into_any_element());
     }
     if let Some(error) = action_error {
         notes.push(notice("settings-config-action-error", NoticeTone::Error, error, window, cx).into_any_element());
@@ -1363,6 +1254,6 @@ pub fn config(pane: &Pane, field: &Entity<TextField>, window: &mut Window, cx: &
     );
     vec![
         section_header("Configuration", Some(detail.into()), Some(buttons), &theme).into_any_element(),
-        div().flex().flex_col().gap(pt(space::MD)).children(notes).child(editor).into_any_element(),
+        div().flex().flex_col().gap(pt(space::MD)).children(notes).child(div().children(wrong).child(editor)).into_any_element(),
     ]
 }

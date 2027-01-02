@@ -1,11 +1,13 @@
 //! Space menus, the sidebar header and the chip at the end of the tab strip.
 //! Both layouts use the same switch, creation and management actions.
 
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, Global, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    AnyElement, App, Context, ElementId, Entity, Global, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, point, prelude::FluentBuilder,
 };
 use merlin_protocol::Request;
 use merlin_state::favourite_folders::forget_data_folders;
@@ -18,9 +20,10 @@ use merlin_state::workspace_theme::WorkspaceTheme;
 use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{geometry, space};
 use merlin_theme::{Role, Theme};
-use merlin_ui::button::{IconButton, warmed};
+use merlin_ui::button::{IconButton, frame_probe, warmed};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::menu::{MenuItem, context_menu, show_menu};
+use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
 use merlin_ui::style::{Radius, TextVariant, Tokens, color, pt, text, text_width, theme};
 use merlin_ui::tooltip::{TooltipSpec, with_tooltip};
@@ -267,6 +270,19 @@ impl WindowModel {
     }
 }
 
+/// Where something is in the window.
+pub(crate) type Spot = Rc<Cell<Option<Point<Pixels>>>>;
+
+/// Notes where its parent has the space's icon, or would have it: at its
+/// start. Another space's colours run out from there.
+pub(crate) fn space_spot(model: &Entity<WindowModel>, cx: &App) -> impl IntoElement + use<> {
+    let spot = model.read(cx).space_spot.clone();
+    frame_probe(Rc::new(move |frame: Frame, _, _| {
+        let (from_start, down) = (frame.width.min(frame.height) / 2.0, frame.height / 2.0);
+        spot.set(Some(point(pt(frame.x + from_start), pt(frame.y + down))));
+    }))
+}
+
 /// The space showing, if the window has spaces.
 pub(crate) fn active_space(model: &Entity<WindowModel>, cx: &App) -> Option<Space> {
     let active = model.read(cx).state().active_space.as_deref()?;
@@ -315,6 +331,7 @@ pub fn space_header(model: &Entity<WindowModel>, room: f32, window: &mut Window,
                     .border_color(color(theme.colors.get(Role::FocusRing))),
             )
         })
+        .child(space_spot(model, cx))
         .child(text(current.name.clone(), TextVariant::BodyStrong, Some(Role::TextPrimary), &theme).min_w_0().truncate())
         .when(chevron, |button| {
             button.child(icon("chevron.down", Role::IconSecondary, IconSize::Chevron, IconWeight::Semibold, &theme, window, cx))
@@ -365,6 +382,7 @@ pub fn pill_space(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App
         .bg(if pressed { color(theme.colors.get(Role::FillPressed)) } else { warm })
         .border(pt(geometry::FOCUS_RING))
         .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
+        .child(space_spot(model, cx))
         .child(div().scale(scale).child(space_icon(&current.icon, Role::IconPrimary, IconSize::Medium, &theme, window, cx)));
     let button = interaction.wire(button, true);
     let tip = TooltipSpec::new(SharedString::from(current.name.clone())).detail("Swipe with two fingers to change space");

@@ -21,19 +21,25 @@ use merlin_state::site_look::styled;
 use merlin_state::store::{AnchorName, Panel, PopoverName};
 use merlin_state::surfaces::PopoverLayer;
 use merlin_theme::chrome::panel_theme;
-use merlin_theme::motion::presence;
+use merlin_theme::motion::marks::hold;
+use merlin_theme::motion::telling;
 use merlin_theme::tokens::{geometry, opacity, page_controls as token, space};
 use merlin_theme::{Role, Theme};
-use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
+use merlin_ui::button::{Button, ButtonVariant, IconButton, IconButtonSize};
+use merlin_ui::carry::{Carries, CarryButton};
 use merlin_ui::feedback::{NoticeTone, notice};
 use merlin_ui::fold::{fold, turned};
+use merlin_ui::hold::Grip;
 use merlin_ui::leaving::use_held;
 use merlin_ui::menu::{MenuItem, context_menu, show_menu};
 use merlin_ui::motion::use_hover_fade;
 use merlin_ui::popover::{Frame, POPOVER_GAP, Placement, Popover, PopoverLook};
+use merlin_ui::pour::{Landing, use_pour};
+use merlin_ui::stepper::Stepper;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, color, pt, spoken, text, theme};
 use merlin_ui::tiles::{CornerButton, Fact, Tile, tile_plate};
 use merlin_ui::tooltip::TooltipSpec;
+use merlin_ui::torch::torch_lit;
 
 use crate::extensions::{Listing, act, load};
 use crate::model::WindowModel;
@@ -69,11 +75,27 @@ struct Controls {
     blocking: Option<Adblock>,
     /// How many parts were hidden when `blocking` was asked for.
     counted: u32,
+    forgetting: Forgetting,
+}
+
+/// How forgetting the site is getting on, once its tile was held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Forgetting {
+    #[default]
+    Not,
+    Now,
+    Done,
 }
 
 /// The button, drawn as its neighbours in the field are. What opens from it
 /// opens there when `anchors`.
-pub fn button(model: &Entity<WindowModel>, (size, radius): (IconButtonSize, Radius), anchors: bool, cx: &App) -> AnyElement {
+pub fn button(
+    model: &Entity<WindowModel>,
+    (size, radius): (IconButtonSize, Radius),
+    anchors: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let (selected, there, connection) = {
         let model = model.read(cx);
         let tab = model.active_tab();
@@ -86,6 +108,7 @@ pub fn button(model: &Entity<WindowModel>, (size, radius): (IconButtonSize, Radi
     }
     let toggle = model.clone();
     let button = IconButton::new("page-controls-button", "Page controls", "slider.horizontal.3")
+        .nod(crate::prompt::nod("page-controls-nod", model, window, cx))
         .size(size)
         .radius(radius)
         .selected(selected)
@@ -112,7 +135,7 @@ fn anchor(model: &WindowModel, name: AnchorName) -> Option<Frame> {
 
 /// Under the toolbar, `toolbar` tall, and clear of it, in line with the
 /// field's end. The button is a little in from both.
-fn under_the_toolbar(model: &WindowModel, toolbar: f32) -> Option<Frame> {
+pub(crate) fn under_the_toolbar(model: &WindowModel, toolbar: f32) -> Option<Frame> {
     let button = anchor(model, AnchorName::Extensions)?;
     let Some(field) = anchor(model, AnchorName::Address) else { return Some(button) };
     let under = field.y + (field.height + toolbar) / 2.0 + space::HAIR;
@@ -155,6 +178,8 @@ struct Panelled<'a> {
     webkit_plays: bool,
     /// What the person hid on its site.
     hidden: Vec<HiddenBlock>,
+    /// Its rows, one after another as it opens.
+    landing: Landing,
     theme: &'a Theme,
 }
 
@@ -176,6 +201,7 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
         if opened {
             controls.foot = Foot::Closed;
             controls.restyling = at_restyle;
+            controls.forgetting = Forgetting::Not;
         }
     });
     let look = tab.as_ref().and_then(|tab| tab.look.clone()).unwrap_or_default();
@@ -200,23 +226,18 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
     let (anchor, bounds) = {
         let model = model.read(cx);
         let size = model.state().window_size;
+        // Where it opens, and the button it pours out of.
         let place = match toolbar {
-            Some(height) => under_the_toolbar(model, height),
-            None => anchor(model, AnchorName::Site).or_else(|| anchor(model, AnchorName::Address)),
+            Some(height) => under_the_toolbar(model, height).zip(anchor(model, AnchorName::Extensions)),
+            None => anchor(model, AnchorName::Site).or_else(|| anchor(model, AnchorName::Address)).map(|site| (site, site)),
         };
         (place, (size.0 as f32, size.1 as f32))
     };
-    let held = use_held(
-        "page-controls-held",
-        (open && anchor.is_some()).then_some(anchor),
-        presence::POPOVER.exit,
-        theme.reduce_motion,
-        window,
-        cx,
-    );
+    let held = use_held("page-controls-held", anchor.filter(|_| open), telling::panel::GONE, theme.reduce_motion, window, cx);
     let Some(held) = held else {
         return Popover::new("page-controls", "Page controls", false, None, bounds, |_, _, _| {}).into_any_element();
     };
+    let pour = use_pour("page-controls-pour", !held.leaving, theme.reduce_motion, window, cx);
     let start = tab.as_ref().is_none_or(|tab| tab.start == Some(true));
     let hidden = {
         let known = controls.read(cx).blocking.as_ref().zip(host.as_deref());
@@ -232,6 +253,7 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
         webkit_plays: tab.as_ref().and_then(|tab| crate::webkit::tab(&tab.id, cx)).is_some_and(|page| page.media),
         hidden,
         tab: tab.filter(|_| !start),
+        landing: pour.landing().clone(),
         theme: &theme,
     };
     let first = panel.tab.is_none();
@@ -240,7 +262,7 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
     let face = match restyling {
         Some(restyle) => {
             let (back, hide) = (panel.turn(false), panel.hide(cx));
-            restyle.face(back, hide, window, cx)
+            panel.landing.row(restyle.face(back, hide, window, cx)).into_any_element()
         }
         None => div()
             .flex()
@@ -259,8 +281,10 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
         cx,
         face,
     ));
+    let content = torch_lit("page-controls-light", content, &theme, window, cx);
     let close = model.clone();
-    Popover::new("page-controls", "Page controls", open, held.value, bounds, move |_, _, cx| {
+    let (place, button) = held.value;
+    Popover::new("page-controls", "Page controls", open, Some(place), bounds, move |_, _, cx| {
         close.update(cx, |model, cx| model.close_popover(cx));
     })
     .toggled_by_anchor()
@@ -268,6 +292,7 @@ pub fn page_controls(model: &Entity<WindowModel>, toolbar: Option<f32>, window: 
     .placement(Placement::BelowEnd)
     .corner_radius(token::RADIUS)
     .width(token::WIDTH)
+    .pours(pour, button)
     .leaving(held.leaving)
     .child(content)
     .into_any_element()
@@ -285,13 +310,16 @@ fn place(width: f32, tile: impl IntoElement) -> gpui::Div {
 
 /// Two to a row; the last has the row to itself if it is alone in it.
 pub(crate) fn pairs(tiles: Vec<AnyElement>) -> gpui::Div {
+    landing_pairs(tiles, &Landing::default())
+}
+
+/// The same, each row landing after the one above it.
+fn landing_pairs(tiles: Vec<AnyElement>, landing: &Landing) -> gpui::Div {
     let last = tiles.len().checked_sub(1).filter(|last| last % 2 == 0);
-    row().children(
-        tiles
-            .into_iter()
-            .enumerate()
-            .map(|(index, tile)| place(if Some(index) == last { token::ROOM } else { token::HALF }, tile)),
-    )
+    row().children(tiles.into_iter().enumerate().map(|(index, tile)| {
+        let tile = if index % 2 == 0 { landing.row(tile) } else { landing.beside(tile) };
+        place(if Some(index) == last { token::ROOM } else { token::HALF }, tile)
+    }))
 }
 
 pub(crate) fn heading(words: &'static str, first: bool, theme: &Theme) -> gpui::Div {
@@ -388,23 +416,18 @@ impl Panelled<'_> {
             .tip(Some(TooltipSpec::new("Find in page").keys(["⌘", "F"])))
             .on_click(self.leave(|model, cx| model.find_in_page(cx)));
         let percent = tab.zoom.as_ref().map_or(100.0, |zoom| zoom.percent.round());
-        let step = |id: &'static str, label: &'static str, symbol: &'static str, keys: &'static str, tool: &'static str| {
-            IconButton::new(id, label, symbol).keys(["⌘", keys]).on_click(self.press(move |model, cx| model.zoom_page(tool, cx)))
-        };
-        let zoom = tile_plate(self.theme)
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .px(pt(space::HAIR + geometry::HAIRLINE))
-            .child(step("page-zoom-out", "Zoom out", "minus", "−", "zoom-out").disabled(percent <= ZOOM.0))
-            .child(
-                Button::new("page-zoom-reset", format!("{percent}%"))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Small)
-                    .on_click(self.press(|model, cx| model.zoom_page("zoom-reset", cx))),
-            )
-            .child(step("page-zoom-in", "Zoom in", "plus", "+", "zoom-in").disabled(percent >= ZOOM.1));
+        let out = IconButton::new("page-zoom-out", "Zoom out", "minus").keys(["⌘", "−"]);
+        let in_ = IconButton::new("page-zoom-in", "Zoom in", "plus").keys(["⌘", "+"]);
+        let (steps, whole) = (self.model.clone(), self.model.clone());
+        let stepper = Stepper::new(
+            "page-zoom-reset",
+            format!("{percent}%"),
+            (out, in_),
+            move |up, _, cx| steps.update(cx, |model, cx| model.zoom_page(if up { "zoom-in" } else { "zoom-out" }, cx)),
+            move |_, cx| whole.update(cx, |model, cx| model.zoom_page("zoom-reset", cx)),
+        )
+        .ends(percent <= ZOOM.0, percent >= ZOOM.1);
+        let zoom = tile_plate(self.theme).px(pt(space::HAIR + geometry::HAIRLINE)).child(stepper);
         let first = row().child(place(token::QUARTER, share)).child(place(token::QUARTER, find)).child(place(token::HALF, zoom));
 
         let mut tools = self.looks(cx);
@@ -429,12 +452,13 @@ impl Panelled<'_> {
             }));
             tools.push(mute.into_any_element());
         }
-        let tools = (!tools.is_empty()).then(|| pairs(tools));
+        let first = self.landing.row(first);
+        let tools = (!tools.is_empty()).then(|| landing_pairs(tools, &self.landing));
         let translate = self.model.read(cx).translation().map(|page| {
             let ((words, on), working) = (page.tile(), page.working());
-            Tile::new("page-translate", words, "translate").named().on(on).on_click(
+            self.landing.row(Tile::new("page-translate", words, "translate").named().on(on).on_click(
                 self.leave(move |model, cx| if on || working { model.show_original(cx) } else { model.translate_page(None, cx) }),
-            )
+            ))
         });
         Some(div().flex().flex_col().gap(pt(token::GAP)).child(first).children(tools).children(translate).into_any_element())
     }
@@ -449,12 +473,18 @@ impl Panelled<'_> {
         let more = Tile::new("extensions-get", "Get extensions", "plus").on_click(self.leave(|model, cx| {
             model.new_tab(Some(STORE.to_owned()), cx);
         }));
+        let head = self.landing.row(heading("Extensions", first, self.theme));
+        let tiles = tiles.into_iter().chain([place(token::QUARTER, more).into_any_element()]);
+        let tiles = row().children(tiles.enumerate().map(|(index, tile)| {
+            let tile = if index % token::ACROSS == 0 { self.landing.row(tile) } else { self.landing.beside(tile) };
+            tile.flex_none()
+        }));
         div()
-            .child(heading("Extensions", first, self.theme))
+            .child(head)
             .children(error.map(|error| {
                 div().mb(pt(token::GAP)).child(notice("page-extensions-error", NoticeTone::Error, error, window, cx))
             }))
-            .child(row().children(tiles).child(place(token::QUARTER, more)))
+            .child(tiles)
             .into_any_element()
     }
 
@@ -568,7 +598,8 @@ impl Panelled<'_> {
                 }))
                 .into_any_element(),
         );
-        Some(div().child(heading("This site", false, self.theme)).child(pairs(facts)).into_any_element())
+        let head = self.landing.row(heading("This site", false, self.theme));
+        Some(div().child(head).child(landing_pairs(facts, &self.landing)).into_any_element())
     }
 
     fn blocking(&self, tab: &Tab, host: &str, cx: &App) -> AnyElement {
@@ -643,6 +674,7 @@ impl Panelled<'_> {
             .named()
             .foot(false)
             .when(tone != Role::TextPrimary, |tile| tile.tone(tone))
+            .busy(matches!(tab.security, Some(Security::Pending) | None))
             .on_click(turn(Foot::Connection));
         let more = Tile::new("page-more", "More", "ellipsis").foot(true).on_click(turn(Foot::More));
         let reduce = self.theme.reduce_motion;
@@ -661,57 +693,102 @@ impl Panelled<'_> {
                 ))
                 .into_any_element()
         });
-        let rest = fold("page-more-list", open == Foot::More, reduce, window, cx, |_, _| self.rest(tab));
+        let rest = fold("page-more-list", open == Foot::More, reduce, window, cx, |window, cx| self.rest(tab, window, cx));
         let forget = self
             .host
             .as_deref()
             .and_then(|host| fold("page-forget", open == Foot::Forget, reduce, window, cx, |_, _| self.forget(host)));
         let rule = div().h(pt(geometry::HAIRLINE)).bg(color(self.theme.colors.get(Role::BorderDefault)));
         Some(
-            div()
-                .mt(pt(token::SECTION))
-                .child(rule)
-                .child(
-                    div().mt(pt(token::INSET)).flex().flex_row().items_center().justify_between().child(connection).child(more),
+            self.landing
+                .row(
+                    div()
+                        .mt(pt(token::SECTION))
+                        .child(rule)
+                        .child(
+                            div()
+                                .mt(pt(token::INSET))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(connection)
+                                .child(more),
+                        )
+                        .children(explained)
+                        .children(rest)
+                        .children(forget),
                 )
-                .children(explained)
-                .children(rest)
-                .children(forget)
                 .into_any_element(),
         )
     }
 
-    fn rest(&self, tab: &Tab) -> AnyElement {
+    fn rest(&self, tab: &Tab, window: &mut Window, cx: &mut App) -> AnyElement {
         let tile = |id: &'static str, label: &'static str| Tile::new(id, label, "").words();
         let mut tiles = vec![
-            tile("page-print", "Print…").on_click(self.leave(|model, cx| model.print_page(cx))),
-            tile("page-save", "Save page…").on_click(self.leave(|model, cx| model.save_page(cx))),
-            tile("page-passwords", "Passwords").on_click(self.leave(|model, cx| {
-                model.command("browser passwords", cx);
-            })),
+            tile("page-print", "Print…").on_click(self.leave(|model, cx| model.print_page(cx))).into_any_element(),
+            tile("page-save", "Save page…").on_click(self.leave(|model, cx| model.save_page(cx))).into_any_element(),
+            tile("page-passwords", "Passwords")
+                .on_click(self.leave(|model, cx| {
+                    model.command("browser passwords", cx);
+                }))
+                .into_any_element(),
         ];
-        if self.host.is_some() {
+        let mut means = None;
+        if let Some(host) = &self.host {
             if !self.webkit {
                 let settings = site_settings_url(&tab.url);
-                tiles.push(tile("page-settings", "Site settings").on_click(self.leave(move |model, cx| {
+                let open = self.leave(move |model, cx| {
                     model.new_tab(settings.clone(), cx);
-                })));
+                });
+                tiles.push(tile("page-settings", "Site settings").on_click(open).into_any_element());
             }
-            let controls = self.controls.clone();
-            tiles.push(tile("page-forget-site", "Forget this site").on_click(move |_, _, cx| {
-                controls.update(cx, |controls, cx| {
-                    controls.foot = Foot::Forget;
-                    cx.notify();
+            // Held until it is full, and its line says what goes meanwhile.
+            let grip = window.use_keyed_state("page-forget-grip", cx, |_, _| Grip::default());
+            let forgetting = self.controls.read(cx).forgetting;
+            let asks = self.controls.clone();
+            let (controls, model, host) = (self.controls.clone(), self.model.clone(), host.clone());
+            tiles.push(
+                CarryButton::new(
+                    "page-forget-site",
+                    match forgetting {
+                        Forgetting::Not => Carries::Ready("Forget this site".into()),
+                        Forgetting::Now => Carries::Busy("Forgetting".into()),
+                        Forgetting::Done => Carries::Done("Forgotten".into()),
+                    },
+                )
+                .tile()
+                .held(&grip, "Keep holding", move |_, cx| {
+                    asks.update(cx, |controls, cx| {
+                        controls.foot = Foot::Forget;
+                        cx.notify();
+                    })
                 })
-            }));
+                .on_click(move |_, _, cx| forget_held(&controls, &model, host.clone(), cx))
+                .into_any_element(),
+            );
+            let told = grip.read(cx).tells() || forgetting != Forgetting::Not;
+            means = fold("page-forget-words", told, self.theme.reduce_motion, window, cx, |_, _| {
+                let means = "Signs you out of it. History, bookmarks and downloads stay.";
+                div()
+                    .pt(pt(space::SM))
+                    .px(pt(space::HAIR + geometry::HAIRLINE))
+                    .child(spoken(
+                        text(means, TextVariant::Label, Some(Role::TextSecondary), self.theme),
+                        "page-forget-says",
+                        means,
+                    ))
+                    .into_any_element()
+            });
         }
-        tiles.push(tile("extensions-manage", "Extensions").on_click(self.leave(|model, cx| {
+        let extensions = tile("extensions-manage", "Extensions").on_click(self.leave(|model, cx| {
             model.tell(Request::ExtensionsManage { id: None }, cx);
-        })));
-        div().pt(pt(token::INSET)).child(pairs(tiles.into_iter().map(IntoElement::into_any_element).collect())).into_any_element()
+        }));
+        tiles.push(extensions.into_any_element());
+        div().pt(pt(token::INSET)).child(pairs(tiles)).children(means).into_any_element()
     }
 
-    /// Asks first: it signs the person out.
+    /// The question VoiceOver gets in place of a press that is held.
     fn forget(&self, host: &str) -> AnyElement {
         let controls = self.controls.clone();
         let (clear, asked) = (host.to_owned(), format!("Forget {}?", plain_host(host)));
@@ -725,7 +802,7 @@ impl Panelled<'_> {
         });
         let forget = Button::new("page-forget-yes", "Forget")
             .variant(ButtonVariant::Danger)
-            .on_click(self.leave(move |model, cx| model.forget_site(clear.clone(), cx)));
+            .on_click(self.leave(move |model, cx| model.forget_and_say(clear.clone(), cx)));
         div()
             .pt(pt(token::INSET))
             .px(pt(space::HAIR + geometry::HAIRLINE))
@@ -741,6 +818,36 @@ impl Panelled<'_> {
             .child(div().pt(pt(space::XS)).flex().flex_row().justify_end().gap_t(Space::Sm).child(cancel).child(forget))
             .into_any_element()
     }
+}
+
+/// Forgets the site whose tile was held. The tile says so itself while the
+/// panel is open; once it isn't, a note does.
+fn forget_held(controls: &Entity<Controls>, model: &Entity<WindowModel>, host: String, cx: &mut App) {
+    fn to(controls: &Entity<Controls>, forgetting: Forgetting, cx: &mut App) {
+        controls.update(cx, |controls, cx| {
+            controls.forgetting = forgetting;
+            cx.notify();
+        });
+    }
+    to(controls, Forgetting::Now, cx);
+    let forgotten = model.update(cx, |model, cx| model.forget_site(&host, cx));
+    let (controls, model) = (controls.clone(), model.clone());
+    cx.spawn(async move |cx| {
+        let result = forgotten.await;
+        let told = cx.update(|cx| {
+            let told = result.is_ok() && controls.read(cx).open;
+            to(&controls, if told { Forgetting::Done } else { Forgetting::Not }, cx);
+            if !told {
+                model.update(cx, |model, cx| model.say_forgotten(&host, result, cx));
+            }
+            told
+        });
+        if told {
+            cx.background_executor().timer(hold::DONE).await;
+            cx.update(|cx| to(&controls, Forgetting::Not, cx));
+        }
+    })
+    .detach();
 }
 
 /// The window, and the list its extensions are in.
@@ -942,17 +1049,27 @@ impl WindowModel {
     }
 
     /// Clears what both engines keep for the host's site, and signs out.
-    fn forget_site(&mut self, host: String, cx: &mut gpui::Context<Self>) {
+    fn forget_site(&mut self, host: &str, cx: &mut gpui::Context<Self>) -> gpui::Task<Result<(), String>> {
         let types = vec![ClearDataType::Cookies, ClearDataType::Cache];
-        let request = Request::PrivacyClearData { since: 0.0, types, site: Some(host.clone()) };
+        let request = Request::PrivacyClearData { since: 0.0, types, site: Some(host.to_owned()) };
         let answer = self.engine().clone().request(&request, cx);
+        cx.spawn(async move |_, _| answer.await.map(|_| ()).map_err(|error| error.0))
+    }
+
+    /// The same, and a note says so.
+    fn forget_and_say(&mut self, host: String, cx: &mut gpui::Context<Self>) {
+        let forgotten = self.forget_site(&host, cx);
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |model, cx| match answer {
-                Ok(_) => model.say("checkmark.circle", format!("Forgot {}", plain_host(&host)), cx),
-                Err(error) => model.fail(error.0, cx),
-            });
+            let result = forgotten.await;
+            let _ = this.update(cx, |model, cx| model.say_forgotten(&host, result, cx));
         })
         .detach();
+    }
+
+    fn say_forgotten(&mut self, host: &str, result: Result<(), String>, cx: &mut gpui::Context<Self>) {
+        match result {
+            Ok(()) => self.say("checkmark.circle", format!("Forgot {}", plain_host(host)), cx),
+            Err(error) => self.fail(error, cx),
+        }
     }
 }

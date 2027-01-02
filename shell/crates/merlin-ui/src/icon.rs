@@ -119,7 +119,13 @@ fn symbol_image(name: &SharedString, request: &SymbolRequest<'_>, cx: &mut App) 
 /// A symbol's shape alone, to paint through in any colour: one picture for
 /// every colour it is ever drawn in, so a colour on its way somewhere
 /// doesn't fill the cache.
-fn symbol_mask(name: &SharedString, points: f32, weight: IconWeight, window: &Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+pub(crate) fn symbol_mask(
+    name: &SharedString,
+    points: f32,
+    weight: IconWeight,
+    window: &Window,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
     let shape = Rgba::BLACK;
     symbol_image(name, &SymbolRequest { name, points, weight, color: shape, scale: window.scale_factor() }, cx)
 }

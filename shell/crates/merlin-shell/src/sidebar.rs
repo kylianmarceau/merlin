@@ -31,6 +31,7 @@ use merlin_theme::tokens::{geometry, opacity, radius, shadow, space};
 use merlin_theme::{Rgba, Role};
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::favicon::PEEK_MARK;
+use merlin_ui::give::{stretchy, use_give};
 use merlin_ui::icon::{IconSize, IconWeight, icon, turned_icon};
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::{use_eased, use_shown};
@@ -263,6 +264,8 @@ fn tab_row(view: &ListView<'_>, tab: &Arc<Tab>, look: &RowLook, window: &mut Win
     let favicon = crate::actions::tab_icon(model, tab, cx);
     // The row and its title stay still under a press; only the icon dips.
     let dip = if place.lifted { 1.0 } else { interaction.scale(press_scale::FAVICON, window, cx) };
+    // A link on its way to it brings its icon and its title.
+    let (arrival, spot) = model.read(cx).arrival(&tab.id);
     let muted = tab.muted == Some(true);
     let rail = view.rail;
     let sound = rail.named() && ((tab.audible && !muted) || (muted && hovered));
@@ -278,10 +281,19 @@ fn tab_row(view: &ListView<'_>, tab: &Arc<Tab>, look: &RowLook, window: &mut Win
         .items_center()
         .gap(pt(geometry::TAB_ROW_TITLE_GAP))
         .pl(pt(rail.lead()))
-        .child(div().flex_none().scale(dip).child(favicon.busy(tab.loading && !active).badges(true).card(1.0 - rail.names)))
         .child(
             div()
-                .opacity(rail.names)
+                .flex_none()
+                .scale(dip)
+                .opacity(arrival.icon)
+                .child(favicon.busy(tab.loading && !active).badges(true).card(1.0 - rail.names))
+                .children(spot),
+        )
+        .child(
+            div()
+                .relative()
+                .left(pt(arrival.title_shift()))
+                .opacity(rail.names * arrival.title)
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
@@ -427,7 +439,7 @@ fn tab_row(view: &ListView<'_>, tab: &Arc<Tab>, look: &RowLook, window: &mut Win
         .children(sound_button)
         .child(close)
         .children(focus_ring(&interaction, window, cx))
-        .top(pt(place.offset + motion.shift))
+        .top(pt(place.offset + motion.shift + arrival.dip))
         // Over the favourites the row fades: its tile stands in for it there.
         .opacity(if place.pinning { opacity::DIM } else { motion.shown });
     let row = reaching(div().id(id), *reach)
@@ -508,6 +520,9 @@ pub fn tab_column(
         scroll.set_offset(point(scroll.offset().x, pt(-offset)));
     }
     let (list, shown) = tab_list(model, tint, rail, &scroll, &calm, room, window, cx);
+    let give = use_give("tab-list-give", &scroll, window, cx).height(shown.view);
+    // Pulled down, a short list takes New Tab along.
+    let tail = shown.tail.max(0.0) + give.by().max(0.0);
     let (wheel, settle, handle) = (model.clone(), calm.clone(), scroll.clone());
     let list = div()
         .id("tab-list")
@@ -523,7 +538,7 @@ pub fn tab_column(
                 wheel.update(cx, |model, _| model.list_motion.stop_reveal());
             }
         })
-        .child(div().pb(pt(shown.tail.max(0.0))).child(list));
+        .child(div().pb(pt(tail)).child(list));
     let measure = canvas(move |bounds, _, _| tall.set(f32::from(bounds.size.height)), |_, (), _, _| {});
     // A link held over the list: a line shows where it would open.
     let link = window.use_keyed_state("tab-list-link", cx, |_, _| false);
@@ -565,7 +580,7 @@ pub fn tab_column(
                 .flex_col()
                 .flex_shrink(1.0)
                 .min_h_0()
-                .child(list)
+                .child(give.around(list))
                 .children(edge_lines(&shown, padding, window, cx).into_iter().flatten())
                 .children(way_back(model, &shown, &scroll, &calm, window, cx)),
         )
@@ -746,6 +761,7 @@ fn tab_list(
             band,
             held: model.rows_held(),
             glide,
+            pace: model.tabs_pace(crate::list_motion::USUAL),
             reduce,
         };
         model.list_motion.step(&facts, Instant::now())
@@ -771,7 +787,7 @@ fn tab_list(
         && !view.places.values().any(|place| place.lifted)
     {
         let glow = crate::prefs::get(cx).selected_tab_glow;
-        list = list.child(
+        list = list.child(stretchy(
             div()
                 .absolute()
                 .top(pt(y))
@@ -779,7 +795,7 @@ fn tab_list(
                 .right_0()
                 .h(pt(geometry::TAB_ROW))
                 .child(selection_face(paint, glow)),
-        );
+        ));
     }
     // No favourites: the first one's place is the band just above the list.
     if open.len() == snapshot.tabs.len() {
@@ -797,7 +813,7 @@ fn tab_list(
         let Some(group) = block.group else {
             let (rows, end) = unit_rows(&view, block.tabs, y, 0.0, window, cx);
             y = end + geometry::TAB_ROW_GAP;
-            list = list.children(rows);
+            list = list.children(rows.into_iter().map(stretchy));
             continue;
         };
         let holds_active = block.tabs.iter().any(|t| active == Some(t.id.as_str()));
@@ -815,7 +831,7 @@ fn tab_list(
             tail: block.tabs.last().map_or(0.0, |tab| view.frame.row(&tab.id).shift - carried),
         };
         y = if unfolded { end } else { y + geometry::ROW } + geometry::TAB_ROW_GAP;
-        list = list.child(sidebar_group(&view, group, block.tabs.len(), unfolded, body, window, cx));
+        list = list.child(stretchy(sidebar_group(&view, group, block.tabs.len(), unfolded, body, window, cx)));
     }
     (list.into_any_element(), shown)
 }

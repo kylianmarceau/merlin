@@ -1,0 +1,273 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -479,6 +479,7 @@
+ #include "ui/base/ui_base_features.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/color/color_provider_key.h"
++#include "ui/gfx/animation/animation.h"
+ #include "ui/gfx/color_utils.h"
+ #include "ui/gfx/switches.h"
+ #include "ui/native_theme/native_theme.h"
+@@ -4105,6 +4106,15 @@
+ }
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
++// Merlin: pages glide to what is found in them, unless motion is reduced, on
++// the Mac or in Settings.
++bool GlidesToFound(const PrefService& prefs) {
++  return !gfx::Animation::PrefersReducedMotion() &&
++         !prefs.GetDict("merlin.shell.appearance")
++              .FindBool("reduceMotion")
++              .value_or(false);
++}
++
+ std::tuple<blink::mojom::PreferredColorScheme,
+            blink::mojom::PreferredColorScheme>
+ GetPreferredColorScheme(const WebPreferences& web_prefs,
+@@ -4847,6 +4857,7 @@
+   web_prefs->force_dark_mode_enabled =
+       prefs->GetBoolean(prefs::kWebKitForceDarkModeEnabled) ||
+       merlin_adblock::WantsDarkPage(web_contents);
++  web_prefs->smooth_scroll_for_find_enabled = GlidesToFound(*prefs);
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   web_prefs->always_show_focus =
+@@ -5198,6 +5209,10 @@
+   prefs_changed |= web_prefs->force_dark_mode_enabled != force_dark;
+   web_prefs->force_dark_mode_enabled = force_dark;
+ 
++  const bool glides = GlidesToFound(*profile->GetPrefs());
++  prefs_changed |= web_prefs->smooth_scroll_for_find_enabled != glides;
++  web_prefs->smooth_scroll_for_find_enabled = glides;
++
+   const auto old_preferred_color_scheme = web_prefs->preferred_color_scheme;
+   const auto old_preferred_root_scrollbar_color_scheme =
+       web_prefs->preferred_root_scrollbar_color_scheme;
+diff --git a/third_party/blink/renderer/core/editing/finder/text_finder.cc b/third_party/blink/renderer/core/editing/finder/text_finder.cc
+--- a/third_party/blink/renderer/core/editing/finder/text_finder.cc
++++ b/third_party/blink/renderer/core/editing/finder/text_finder.cc
+@@ -150,14 +150,16 @@
+   }
+ }
+ 
+-static void ScrollToVisible(Range* match) {
++// Merlin: returns where the match will be once it has, in absolute coordinates
++// of the local root.
++static std::optional<PhysicalRect> ScrollToVisible(Range* match) {
+   const EphemeralRangeInFlatTree range(match);
+   const Node& first_node = *match->FirstNode();
+ 
+   // We don't always have a LayoutObject for the node we're trying to scroll to
+   // after the async step: crbug.com/1129341
+   if (!first_node.GetLayoutObject()) {
+-    return;
++    return std::nullopt;
+   }
+ 
+   Settings* settings = first_node.GetDocument().GetSettings();
+@@ -166,15 +168,17 @@
+   mojom::blink::ScrollBehavior scroll_behavior =
+       smooth_find_enabled ? mojom::blink::ScrollBehavior::kSmooth
+                           : mojom::blink::ScrollBehavior::kInstant;
+-  scroll_into_view_util::ScrollRectToVisible(
+-      *first_node.GetLayoutObject(), PhysicalRect(match->BoundingBox()),
+-      scroll_into_view_util::CreateScrollIntoViewParams(
+-          ScrollAlignment::CenterIfNeeded(), ScrollAlignment::CenterIfNeeded(),
+-          mojom::blink::ScrollType::kUser,
+-          true /* make_visible_in_visual_viewport */, scroll_behavior,
+-          true /* is_for_scroll_sequence */));
++  const std::optional<PhysicalRect> place =
++      scroll_into_view_util::ScrollRectToVisibleAndLocate(
++          *first_node.GetLayoutObject(), PhysicalRect(match->BoundingBox()),
++          scroll_into_view_util::CreateScrollIntoViewParams(
++              ScrollAlignment::CenterIfNeeded(),
++              ScrollAlignment::CenterIfNeeded(), mojom::blink::ScrollType::kUser,
++              true /* make_visible_in_visual_viewport */, scroll_behavior,
++              true /* is_for_scroll_sequence */));
+   first_node.GetDocument().SetSequentialFocusNavigationStartingPoint(
+       const_cast<Node*>(&first_node));
++  return place;
+ }
+ 
+ // Returns whether `match` is at least partially visible in the viewport after
+@@ -269,6 +273,8 @@
+   } else {
+     SetMarkerActive(active_match_.Get(), false);
+   }
++  // Merlin: until the page has scrolled to the match found now.
++  active_match_place_ = kPlaceUnknown;
+   if (active_match_ && &active_match_->OwnerDocument() !=
+                            OwnerFrame().GetFrame()->GetDocument()) {
+     active_match_ = nullptr;
+@@ -422,9 +428,7 @@
+     if (active_match_index_ < 0) {
+       active_match_index_ += match_count;
+     }
+-    gfx::Rect selection_rect = OwnerFrame().GetFrameView()->ConvertToRootFrame(
+-        active_match_->BoundingBox());
+-    ReportFindInPageSelection(selection_rect, active_match_index_ + 1,
++    ReportFindInPageSelection(active_match_place_, active_match_index_ + 1,
+                               identifier);
+   }
+ 
+@@ -740,9 +744,8 @@
+       should_locate_active_rect_ = false;
+ 
+       // Notify browser of new location for the selected rectangle.
+-      ReportFindInPageSelection(
+-          OwnerFrame().GetFrameView()->ConvertToRootFrame(result_bounds),
+-          active_match_index_ + 1, identifier);
++      ReportFindInPageSelection(active_match_place_, active_match_index_ + 1,
++                                identifier);
+     }
+   }
+   DocumentMarkerController& marker_controller =
+@@ -1113,7 +1116,21 @@
+     return;
+   }
+ 
+-  ScrollToVisible(context->range);
++  // Merlin: an embedded page of another site can't tell where it is in the
++  // whole one, and a pinched page isn't where its layout says.
++  const std::optional<PhysicalRect> place = ScrollToVisible(context->range);
++  const LocalFrame& local_root = GetFrame()->LocalFrameRoot();
++  if (place && local_root.IsOutermostMainFrame() &&
++      local_root.GetPage()->GetVisualViewport().Scale() == 1) {
++    active_match_place_ = ToEnclosingRect(*place);
++  }
++  if (!should_locate_active_rect_ && active_match_index_ >= 0 &&
++      !context->options.run_synchronously_for_testing) {
++    // Not for accessibility, which has been told of this match.
++    OwnerFrame().GetFindInPage()->ReportFindInPageSelection(
++        context->identifier, active_match_index_ + 1, active_match_place_,
++        false /* final_update */);
++  }
+ 
+   // DidFindMatch will race against this to add a text match marker to this
+   // range. In the case where the match is hidden and the beforematch event (or
+diff --git a/third_party/blink/renderer/core/editing/finder/text_finder.h b/third_party/blink/renderer/core/editing/finder/text_finder.h
+--- a/third_party/blink/renderer/core/editing/finder/text_finder.h
++++ b/third_party/blink/renderer/core/editing/finder/text_finder.h
+@@ -311,6 +311,13 @@
+   bool find_match_rects_are_valid_ = false;
+ 
+   base::CancelableOnceClosure scroll_task_;
++
++  // Merlin: where the active match will be once the page has scrolled to it,
++  // in the root frame. The browser is told this instead of where the match was
++  // before, and hears of a match first as `kPlaceUnknown`, then with its place.
++  // (Last in the class, so that its other members stay where they were.)
++  static constexpr gfx::Rect kPlaceUnknown{-1, -1, 1, 1};
++  gfx::Rect active_match_place_ = kPlaceUnknown;
+ };
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/scroll/scroll_into_view_util.cc b/third_party/blink/renderer/core/scroll/scroll_into_view_util.cc
+--- a/third_party/blink/renderer/core/scroll/scroll_into_view_util.cc
++++ b/third_party/blink/renderer/core/scroll/scroll_into_view_util.cc
+@@ -589,16 +589,17 @@
+   return nullptr;
+ }
+ 
+-bool ScrollRectToVisible(const LayoutObject& layout_object,
+-                         const PhysicalRect& absolute_rect_to_scroll,
+-                         mojom::blink::ScrollIntoViewParamsPtr params,
+-                         const LayoutObject* container,
+-                         bool from_remote_frame,
+-                         bool include_self,
+-                         ScrollPromiseResolver* resolver) {
++static BubblingScrollResult ScrollRectToVisibleWithResult(
++    const LayoutObject& layout_object,
++    const PhysicalRect& absolute_rect_to_scroll,
++    mojom::blink::ScrollIntoViewParamsPtr params,
++    const LayoutObject* container,
++    bool from_remote_frame,
++    bool include_self,
++    ScrollPromiseResolver* resolver) {
+   LayoutBox* enclosing_box = layout_object.EnclosingBox();
+   if (!enclosing_box) {
+-    return false;
++    return BubblingScrollResult{};
+   }
+   // If we've already skipped the layout object, we shouldn't skip scrolling
+   // an ancestor scrolling container.
+@@ -620,14 +621,14 @@
+   // there's no need to continue bubbling or finishing a scroll focused
+   // editable into view.
+   if (!result.rect) {
+-    return result.did_scroll;
++    return result;
+   }
+ 
+   LocalFrame& local_root = frame->LocalFrameRoot();
+   LocalFrameView* local_root_view = local_root.View();
+ 
+   if (!local_root_view) {
+-    return result.did_scroll;
++    return result;
+   }
+ 
+   if (!local_root.IsOutermostMainFrame()) {
+@@ -646,9 +647,33 @@
+         caret_rect_in_root_frame, std::move(params));
+   }
+ 
+-  return result.did_scroll;
++  return result;
+ }
+ 
++bool ScrollRectToVisible(const LayoutObject& layout_object,
++                         const PhysicalRect& absolute_rect_to_scroll,
++                         mojom::blink::ScrollIntoViewParamsPtr params,
++                         const LayoutObject* container,
++                         bool from_remote_frame,
++                         bool include_self,
++                         ScrollPromiseResolver* resolver) {
++  return ScrollRectToVisibleWithResult(
++             layout_object, absolute_rect_to_scroll, std::move(params),
++             container, from_remote_frame, include_self, resolver)
++      .did_scroll;
++}
++
++std::optional<PhysicalRect> ScrollRectToVisibleAndLocate(
++    const LayoutObject& layout_object,
++    const PhysicalRect& absolute_rect_to_scroll,
++    mojom::blink::ScrollIntoViewParamsPtr params) {
++  return ScrollRectToVisibleWithResult(
++             layout_object, absolute_rect_to_scroll, std::move(params),
++             /*container=*/nullptr, /*from_remote_frame=*/false,
++             /*include_self=*/true, /*resolver=*/nullptr)
++      .rect;
++}
++
+ gfx::RectF FocusedEditableBoundsFromParams(
+     const gfx::RectF& caret_rect,
+     const mojom::blink::ScrollIntoViewParamsPtr& params) {
+diff --git a/third_party/blink/renderer/core/scroll/scroll_into_view_util.h b/third_party/blink/renderer/core/scroll/scroll_into_view_util.h
+--- a/third_party/blink/renderer/core/scroll/scroll_into_view_util.h
++++ b/third_party/blink/renderer/core/scroll/scroll_into_view_util.h
+@@ -5,6 +5,8 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_SCROLL_SCROLL_INTO_VIEW_UTIL_H_
+ #define THIRD_PARTY_BLINK_RENDERER_CORE_SCROLL_SCROLL_INTO_VIEW_UTIL_H_
+ 
++#include <optional>
++
+ #include "cc/input/scroll_snap_data.h"
+ #include "third_party/blink/public/mojom/scroll/scroll_into_view_params.mojom-blink.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_scroll_into_view_options.h"
+@@ -47,6 +49,14 @@
+                                      bool include_self = true,
+                                      ScrollPromiseResolver* = nullptr);
+ 
++// Merlin: does the same, and returns where the rect will be once everything
++// has scrolled, in absolute coordinates of the local root. Nothing when the
++// scroll stopped on the way there.
++std::optional<PhysicalRect> CORE_EXPORT
++ScrollRectToVisibleAndLocate(const LayoutObject& target,
++                             const PhysicalRect&,
++                             mojom::blink::ScrollIntoViewParamsPtr);
++
+ // ScrollFocusedEditableIntoView uses the caret rect for ScrollIntoView but
+ // stores enough information in `params` so that the editable element's bounds
+ // can be reconstructed. Given `caret_rect`, this will return the editable

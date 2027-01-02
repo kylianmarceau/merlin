@@ -655,6 +655,8 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       webView.observe(\.themeColor) { view, _ in changed(view) },
       webView.observe(\.underPageBackgroundColor) { view, _ in changed(view) },
       webView.observe(\.hasOnlySecureContent) { view, _ in changed(view) },
+      webView.observe(\.cameraCaptureState) { view, _ in changed(view) },
+      webView.observe(\.microphoneCaptureState) { view, _ in changed(view) },
     ]
   }
 
@@ -771,6 +773,12 @@ final class WebKitPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       "media": hasMedia,
       "clicked": clicked,
     ]
+    switch (webView.cameraCaptureState == .active, webView.microphoneCaptureState == .active) {
+    case (true, true): state["capture"] = "both"
+    case (true, false): state["capture"] = "camera"
+    case (false, true): state["capture"] = "microphone"
+    case (false, false): break
+    }
     if let color = webView.themeColor.flatMap({ hex($0) }) { state["color"] = color }
     if let surface = hex(webView.underPageBackgroundColor) { state["surface"] = surface }
     if let favicon, faviconPage == webView.url?.host { state["favicon"] = favicon }

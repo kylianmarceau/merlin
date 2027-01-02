@@ -6,10 +6,12 @@ use std::time::Duration;
 
 use gpui::{App, Global, Task};
 use merlin_state::prefs::UpdateChannel;
-use merlin_state::updates::{CHECK_EVERY_MS, Channel, UpdateState, effective_channel, read_releases};
+use merlin_state::updates::{CHECK_EVERY_MS, Channel, UpdateState, effective_channel, first_start, read_releases};
 
 /// Where the last check's time is kept between launches.
 const LAST_CHECK: &str = "updateLastCheck";
+/// And the version started last.
+const LAST_VERSION: &str = "lastVersion";
 
 struct Updates {
     state: UpdateState,
@@ -17,6 +19,8 @@ struct Updates {
     timer: Option<Task<()>>,
     /// The settings last followed: automatic checks and the channel.
     followed: (bool, UpdateChannel),
+    /// The version started before this one, until the first window has asked.
+    before: Option<Option<String>>,
 }
 
 impl Global for Updates {}
@@ -76,19 +80,45 @@ pub fn install(cx: &mut App) {
     let mut target = None;
     edit(cx, |state| target = state.begin_install());
     let Some((tag, current)) = target else { return };
-    merlin_macos::update::install(&tag, &current, |error| {
+    let came = |share| {
+        crate::gpui_app::later(move |cx| {
+            let said = cx.has_global::<Updates>() && cx.global_mut::<Updates>().state.install_came(share);
+            if said {
+                cx.refresh_windows();
+            }
+        });
+    };
+    merlin_macos::update::install(&tag, &current, came, |error| {
         crate::gpui_app::later(move |cx| edit(cx, |state| state.install_failed(error)));
     });
+}
+
+/// The version running, when this is its first start after an update: for the
+/// first window to say so. `used` is whether somebody had Merlin before.
+pub fn take_news(used: bool, cx: &mut App) -> Option<String> {
+    if !cx.has_global::<Updates>() {
+        return None;
+    }
+    let updates = cx.global_mut::<Updates>();
+    let before = updates.before.take()?;
+    updates.state.version.clone().filter(|now| first_start(before.as_deref(), now, used))
 }
 
 /// Starts following the settings; call once at startup.
 pub fn install_global(cx: &mut App) {
     let version = merlin_macos::system::release_version();
+    let before = version.as_deref().map(|version| {
+        let before = merlin_macos::defaults::read(LAST_VERSION);
+        if before.as_deref() != Some(version) {
+            merlin_macos::defaults::write(LAST_VERSION, Some(version));
+        }
+        before
+    });
     let can_install = version.is_some() && merlin_macos::update::can_install();
     let mut state = UpdateState::new(version, can_install);
     state.last_check = merlin_macos::defaults::read(LAST_CHECK).and_then(|v| v.parse().ok()).unwrap_or(0);
     let prefs = crate::prefs::get(cx);
-    cx.set_global(Updates { state, timer: None, followed: (!prefs.update_checks, prefs.update_channel) });
+    cx.set_global(Updates { state, timer: None, followed: (!prefs.update_checks, prefs.update_channel), before });
     follow(cx);
     cx.observe_global::<crate::prefs::Prefs>(follow).detach();
 }

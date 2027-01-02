@@ -10,7 +10,7 @@ use merlin_theme::tokens::colour_panel as token;
 use merlin_theme::tokens::colour_panel::wheel;
 use merlin_theme::{Mode, Rgba};
 
-use crate::controls::slider_place;
+use crate::slider::slider_place;
 use crate::style::{color, pt};
 use crate::surface::shadow_of;
 

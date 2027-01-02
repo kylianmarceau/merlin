@@ -5,11 +5,18 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 
 type Answer = extern "C" fn(*mut c_void, *const c_char);
+type Progress = extern "C" fn(*mut c_void, f64);
 
 unsafe extern "C" {
     fn merlin_update_can_install() -> bool;
     fn merlin_update_releases(context: *mut c_void, answer: Answer);
-    fn merlin_update_install(tag: *const c_char, current: *const c_char, context: *mut c_void, answer: Answer);
+    fn merlin_update_install(
+        tag: *const c_char,
+        current: *const c_char,
+        context: *mut c_void,
+        progress: Progress,
+        answer: Answer,
+    );
 }
 
 type Reply = Box<dyn FnOnce(String)>;
@@ -62,20 +69,38 @@ pub fn releases(done: impl FnOnce(Fetched) + 'static) {
     ask(|context, answer| unsafe { merlin_update_releases(context, answer) }, move |json| done(read_fetched(&json)));
 }
 
+/// What an installation calls back: how much has come, again and again,
+/// then why it failed.
+struct Install {
+    came: Box<dyn Fn(f64)>,
+    failed: Box<dyn FnOnce(String)>,
+}
+
+extern "C" fn came(context: *mut c_void, share: f64) {
+    // SAFETY: `context` is the box `install` leaked; Swift never calls this
+    // after `ended`, which takes the box back.
+    let install = unsafe { &*context.cast::<Install>() };
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (install.came)(share)));
+}
+
+extern "C" fn ended(context: *mut c_void, error: *const c_char) {
+    // SAFETY: As for `answered`: the box `install` leaked, for this one answer.
+    let (install, error) =
+        unsafe { (Box::from_raw(context.cast::<Install>()), CStr::from_ptr(error).to_string_lossy().into_owned()) };
+    if !error.is_empty() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (install.failed)(error)));
+    }
+}
+
 /// Downloads, checks and installs `tag` over `current`, then quits for the
-/// installer; `failed` hears why it couldn't. A successful install ends
-/// the process.
-pub fn install(tag: &str, current: &str, failed: impl FnOnce(String) + 'static) {
+/// installer. `came` hears how much of it is here, 0 to 1, and `failed` why
+/// it couldn't. A successful install ends the process.
+pub fn install(tag: &str, current: &str, came_: impl Fn(f64) + 'static, failed: impl FnOnce(String) + 'static) {
     let (tag, current) = (c(tag), c(current));
-    ask(
-        // SAFETY: Both strings outlive the call, which copies them.
-        |context, answer| unsafe { merlin_update_install(tag.as_ptr(), current.as_ptr(), context, answer) },
-        move |error| {
-            if !error.is_empty() {
-                failed(error);
-            }
-        },
-    );
+    let install = Box::new(Install { came: Box::new(came_), failed: Box::new(failed) });
+    // SAFETY: Both strings outlive the call, which copies them; Swift hands
+    // the context back once, to `ended`.
+    unsafe { merlin_update_install(tag.as_ptr(), current.as_ptr(), Box::into_raw(install).cast(), came, ended) };
 }
 
 #[cfg(test)]

@@ -8,8 +8,9 @@ use merlin_state::block_rules::{Meaning, RuleRows, about_list, verdict};
 use merlin_theme::Role;
 use merlin_theme::tokens::{font, space};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
-use merlin_ui::feedback::spinner;
+use merlin_ui::carry::{Carries, CarryButton};
 use merlin_ui::field::{Field, FieldEvent};
+use merlin_ui::mistake::{Wrong, mistake};
 use merlin_ui::overlay::FormRow;
 use merlin_ui::style::{Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::tooltip::TooltipSpec;
@@ -283,10 +284,11 @@ pub fn add_list(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement {
     );
     let (add, model, cancel) = (data.clone(), pane.model.clone(), data);
     let busy = adding.busy;
+    // Why it couldn't be added unfolds under it, and goes with the next key.
+    let wrong = mistake("settings-list-error", adding.error.map(Wrong::new), space::XS, &theme, window, cx);
     div()
         .flex()
         .flex_col()
-        .gap_t(Space::Xs)
         .py(pt(space::SM))
         .child(
             div()
@@ -295,13 +297,14 @@ pub fn add_list(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement {
                 .items_center()
                 .gap(pt(space::SM))
                 .child(div().flex_1().min_w_0().child(Field::new(field)))
-                .when(busy, |row| row.child(spinner("settings-list-spinner", true)))
                 .child(
-                    Button::new("settings-list-fetch", "Add")
-                        .size(ButtonSize::Small)
-                        .variant(ButtonVariant::Primary)
-                        .disabled(busy || adding.url.trim().is_empty())
-                        .on_click(move |_, _, cx| fetch(&add, &model, cx)),
+                    CarryButton::new(
+                        "settings-list-fetch",
+                        if busy { Carries::Busy("Adding".into()) } else { Carries::Next("Add".into()) },
+                    )
+                    .size(ButtonSize::Small)
+                    .disabled(!busy && adding.url.trim().is_empty())
+                    .on_click(move |_, _, cx| fetch(&add, &model, cx)),
                 )
                 .child(
                     Button::new("settings-list-cancel", "Cancel")
@@ -316,17 +319,7 @@ pub fn add_list(pane: &Pane, window: &mut Window, cx: &mut App) -> AnyElement {
                         }),
                 ),
         )
-        .children(adding.error.map(|error| {
-            div()
-                .id("settings-list-error")
-                .role(gpui::Role::Alert)
-                .aria_label(SharedString::from(error.clone()))
-                .px(pt(space::MD))
-                .child(
-                    text(error, TextVariant::Label, Some(Role::TextDanger), &theme)
-                        .font_weight(FontWeight(font::weight::REGULAR)),
-                )
-        }))
+        .children(wrong)
         .into_any_element()
 }
 

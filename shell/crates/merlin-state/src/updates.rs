@@ -156,6 +156,23 @@ pub fn newest_update(releases: &[Release], current: &str, channel: Channel) -> O
     })
 }
 
+/// The page of `version`'s release.
+pub fn release_page(version: &str) -> String {
+    format!("{RELEASES}/tag/v{version}")
+}
+
+/// Whether this is the first start of `now` after an update. `last` is the
+/// version started before, which Merlin keeps since 0.6.26; without one,
+/// whoever had `used` it comes from an older one.
+pub fn first_start(last: Option<&str>, now: &str, used: bool) -> bool {
+    last.map_or(used, |last| compare_versions(last, now) == Ordering::Less)
+}
+
+/// What is said then.
+pub fn arrived_text(version: &str) -> String {
+    format!("Merlin {version} is here")
+}
+
 /// How often automatic checks run while Merlin is open.
 pub const CHECK_EVERY_MS: u64 = 8 * 60 * 60 * 1000;
 
@@ -180,10 +197,24 @@ pub struct UpdateState {
     pub status: Status,
     pub can_install: bool,
     pub update: Option<Update>,
+    /// How much of the update being installed is here, in percent.
+    pub received: u32,
     /// Milliseconds since the epoch of the last finished check, or 0.
     pub last_check: u64,
     pub error: Option<String>,
     pub install_error: Option<String>,
+}
+
+/// What the one button for updates does, or is doing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    Check,
+    Checking,
+    Install,
+    /// It fetches this version.
+    Getting(String),
+    /// All of it is here: Merlin puts it in place and restarts.
+    Restarting,
 }
 
 /// What GitHub's answer to the release list says: the update a channel
@@ -249,7 +280,29 @@ impl UpdateState {
         let target = self.installable()?;
         self.status = Status::Installing;
         self.install_error = None;
+        self.received = 0;
         Some(target)
+    }
+
+    /// So much of it is here, 0 to 1; false when that says nothing new.
+    pub fn install_came(&mut self, share: f64) -> bool {
+        let percent = (share.clamp(0.0, 1.0) * 100.0).round() as u32;
+        if self.status != Status::Installing || percent <= self.received {
+            return false;
+        }
+        self.received = percent;
+        true
+    }
+
+    /// What the button for updates is at.
+    pub fn step(&self) -> Step {
+        match self.status {
+            Status::Checking => Step::Checking,
+            Status::Installing if self.received >= 100 => Step::Restarting,
+            Status::Installing => Step::Getting(self.update.as_ref().map(|update| update.version.clone()).unwrap_or_default()),
+            _ if self.installable().is_some() => Step::Install,
+            _ => Step::Check,
+        }
     }
 
     pub fn install_failed(&mut self, error: String) {
@@ -289,7 +342,7 @@ impl UpdateState {
         match (self.status, &self.update) {
             (Status::Current, _) if self.last_check > 0 => format!("Checked {}.", when(self.last_check)),
             (Status::Installing, _) => "Preparing the update. Merlin will restart when it’s ready.".to_owned(),
-            (Status::Checking, _) => "Checking…".to_owned(),
+            (Status::Checking, _) => "Looking for a newer version…".to_owned(),
             (Status::Available, Some(update)) => format!("{} is available.", update.name),
             (Status::Current, _) => "Merlin is up to date.".to_owned(),
             (Status::Failed, _) => format!("Couldn’t check: {}", self.error.as_deref().unwrap_or_default()),
@@ -309,6 +362,17 @@ mod tests {
 
     fn auto(tag: &str) -> Release {
         release(tag, tag.contains('-'), false)
+    }
+
+    #[test]
+    fn only_the_first_start_after_an_update_is_one() {
+        assert!(first_start(Some("0.6.25"), "0.6.26", true));
+        assert!(first_start(Some("0.6.26-beta.1"), "0.6.26", true));
+        assert!(!first_start(Some("0.6.26"), "0.6.26", true));
+        assert!(!first_start(Some("0.6.27"), "0.6.26", true), "going back to an older one");
+        assert!(first_start(None, "0.6.26", true), "from one that kept no version");
+        assert!(!first_start(None, "0.6.26", false), "somebody new");
+        assert_eq!(release_page("0.6.26"), "https://github.com/kylianmarceau/merlin/releases/tag/v0.6.26");
     }
 
     #[test]
@@ -374,7 +438,7 @@ mod tests {
         assert_eq!(state.detail(when), "Not checked yet.");
         assert!(state.begin_check());
         assert!(!state.begin_check(), "one check at a time");
-        assert_eq!(state.detail(when), "Checking…");
+        assert_eq!(state.detail(when), "Looking for a newer version…");
         state.finish_check(Ok(Some(update(true))), 5);
         assert_eq!(state.status, Status::Available);
         assert_eq!(state.detail(when), "Merlin 1.1.0 is available.");
@@ -420,5 +484,27 @@ mod tests {
         state.last_check = 1;
         assert!(state.due(CHECK_EVERY_MS + 2));
         assert!(!state.due(CHECK_EVERY_MS));
+    }
+
+    #[test]
+    fn the_button_says_each_step_and_fills_only_forwards() {
+        let mut state = UpdateState::new(Some("1.0.0".into()), true);
+        assert_eq!(state.step(), Step::Check);
+        assert!(!state.install_came(0.5), "nothing is being fetched");
+        state.begin_check();
+        assert_eq!(state.step(), Step::Checking);
+        let found =
+            Update { tag: "v1.1.0".into(), version: "1.1.0".into(), installable: true, url: String::new(), name: String::new() };
+        state.finish_check(Ok(Some(found)), 1);
+        assert_eq!(state.step(), Step::Install);
+        state.begin_install();
+        assert!(state.install_came(0.4) && !state.install_came(0.401) && !state.install_came(0.2));
+        assert_eq!((state.step(), state.received), (Step::Getting("1.1.0".into()), 40));
+        state.install_came(1.0);
+        assert_eq!(state.step(), Step::Restarting);
+        state.install_failed("Merlin stayed open.".into());
+        assert_eq!(state.step(), Step::Install, "it can be tried again");
+        state.begin_install();
+        assert_eq!(state.received, 0);
     }
 }

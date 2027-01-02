@@ -1,4 +1,6 @@
-//! Clear Browsing Data's time ranges (`lib/clearData.ts`).
+//! Clear Browsing Data's time ranges (`lib/clearData.ts`), and what goes.
+
+use merlin_protocol::vocabulary::ClearDataType;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClearRange {
@@ -50,9 +52,50 @@ impl ClearRange {
     }
 }
 
+/// What goes when `types` are cleared from `range`, to follow "Clear":
+/// "history and cookies from the last hour".
+pub fn what_goes(types: &[ClearDataType], range: ClearRange) -> String {
+    let names: Vec<&str> = types
+        .iter()
+        .map(|kind| match kind {
+            ClearDataType::History => "history",
+            ClearDataType::Cookies => "cookies",
+            ClearDataType::Cache => "cached files",
+        })
+        .collect();
+    let listed = match names.as_slice() {
+        [] => return "nothing".to_owned(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    match range {
+        ClearRange::All => format!("all {listed}"),
+        _ => format!("{listed} from the {}", range.title().to_lowercase()),
+    }
+}
+
+/// The same as a line of its own: "History and cookies from the last hour".
+pub fn what_goes_alone(types: &[ClearDataType], range: ClearRange) -> String {
+    let goes = what_goes(types, range);
+    goes[..1].to_uppercase() + &goes[1..]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_goes_is_said_in_words() {
+        use ClearDataType::{Cache, Cookies, History};
+        assert_eq!(what_goes(&[History], ClearRange::Hour), "history from the last hour");
+        assert_eq!(what_goes(&[History, Cookies], ClearRange::Week), "history and cookies from the last 7 days");
+        assert_eq!(
+            what_goes(&[History, Cookies, Cache], ClearRange::Day),
+            "history, cookies and cached files from the last 24 hours"
+        );
+        assert_eq!(what_goes(&[Cookies, Cache], ClearRange::All), "all cookies and cached files");
+        assert_eq!(what_goes_alone(&[Cookies, Cache], ClearRange::Hour), "Cookies and cached files from the last hour");
+    }
 
     #[test]
     fn each_range_clears_from_that_long_before_now_in_seconds_all_time_is_0() {

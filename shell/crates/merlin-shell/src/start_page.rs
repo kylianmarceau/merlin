@@ -16,20 +16,22 @@ use merlin_protocol::Tab;
 use merlin_state::format::is_start_url;
 use merlin_state::prefs::NewTabDesign;
 use merlin_state::store::AnchorName;
-use merlin_theme::blend::{Blend, Hue};
+use merlin_theme::blend::Hue;
 use merlin_theme::motion::colour_panel;
 use merlin_theme::motion::new_tab::{self as motion, Light};
 use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{font, keycap as key, merlin98 as retro, new_tab as design, space};
 use merlin_theme::{Mode, Rgba, Theme};
-use merlin_ui::blend_picture::{blend_page, page_under_glass};
+use merlin_ui::blend_picture::{blend_page, page_under_glass, plain_page};
 use merlin_ui::bloom::{Bloom, Wish};
 use merlin_ui::field::{FieldEvent, FieldInk, FieldKey};
 use merlin_ui::field_light::field_light;
+use merlin_ui::lean::{feels, use_lean};
 use merlin_ui::motion::use_since;
 use merlin_ui::painted_tulip::Canvas;
+use merlin_ui::spread::{Spread, Wardrobe, Wave, Worn};
 use merlin_ui::style::{color, pt, theme};
-use merlin_ui::worn::{Arrivals, Dress, Wardrobe, Worn};
+use merlin_ui::worn::{Arrivals, Dress};
 
 use crate::address_field::OnEdit;
 use crate::model::WindowModel;
@@ -83,8 +85,8 @@ pub struct StartPage {
     /// The tab shown, and the address-focus count last acted on.
     shown: Option<(String, u64)>,
     edits: u64,
-    wardrobe: Wardrobe,
-    worn: Option<Worn>,
+    wardrobe: Wardrobe<Dress>,
+    worn: Option<Worn<Dress>>,
     arrivals: Arrivals,
     bloom: Option<Bloom>,
     /// Echo's painted flower, as it last was.
@@ -120,11 +122,12 @@ impl StartPage {
         }
     }
 
-    /// Dresses the page for this frame in `space`'s colours, `dress`. The
-    /// window asks for it first: the toolbar over the page wears it too.
-    pub fn wear(&mut self, space: Option<&str>, dress: Dress, theme: &Theme, window: &Window) {
-        let (worn, melting) = self.wardrobe.wear(space, dress, theme.reduce_motion, Instant::now());
-        if melting {
+    /// Dresses the page for this frame in `space`'s colours, `dress`, new
+    /// ones running out by `wave`. The window asks for it first: the toolbar
+    /// over the page wears it too.
+    pub fn wear(&mut self, space: Option<&str>, dress: Dress, wave: Option<Wave>, theme: &Theme, window: &Window) {
+        let worn = self.wardrobe.wear(space, dress, wave, theme.reduce_motion, Instant::now());
+        if !worn.still() {
             window.request_animation_frame();
         }
         self.worn = Some(worn);
@@ -132,8 +135,8 @@ impl StartPage {
 
     /// The window's colours as the page shows them: the last ones, once it
     /// has gone.
-    pub fn blend(&self) -> Option<Blend> {
-        self.worn.map(|worn| worn.dress().blend)
+    pub fn blend(&self) -> Option<Spread> {
+        self.worn.as_ref().map(|worn| worn.dress().blend)
     }
 
     /// How the field of `tab` is lit at `now`, and whether that goes on.
@@ -190,7 +193,8 @@ impl StartPage {
             if self.shown.take().is_some() {
                 self.search.reset(model, cx);
             }
-            self.wardrobe.leave();
+            // The next one starts in its own colour.
+            self.wardrobe = Wardrobe::default();
             self.canvas.clear(cx);
             return None;
         };
@@ -209,14 +213,11 @@ impl StartPage {
         let prefs = crate::prefs::get(cx);
         let theme = theme(cx);
         let style = prefs.new_tab_design;
-        let worn = self.worn?;
+        let worn = self.worn.clone()?;
         let dress = worn.dress();
         let tint = dress.tint;
         let ink = palette(style, theme.mode, tint);
-        // The toolbar above melts from one page's colour into the other's.
-        let surface = palette(style, theme.mode, worn.from.tint)
-            .surface
-            .towards(palette(style, theme.mode, worn.to.tint).surface, worn.progress);
+        let surface = worn.map(|dress| palette(style, theme.mode, dress.tint).surface);
         let still = theme.reduce_motion || prefs.quiet_new_tab || !ambient;
         // The light goes round a bar: the other two designs have none.
         let plain = private || !matches!(style, NewTabDesign::Echo | NewTabDesign::Keycap);
@@ -237,6 +238,10 @@ impl StartPage {
             window.request_animation_frame();
         }
         let pointer = if still || style != NewTabDesign::Echo { None } else { echo::pointer(window, cx) };
+        // Signal's dots notice the pointer wherever it is on the page.
+        let dots = style == NewTabDesign::Signal && !theme.reduce_motion && !prefs.quiet_new_tab;
+        let lean = dots.then(|| use_lean("signal-lean", ambient, window, cx));
+        let (lean, leaning) = lean.map_or_else(Default::default, |(lean, leaning)| (Some(lean), leaning));
         let bloom = self.bloom.get_or_insert_with(|| Bloom::new(&dress.ramp));
         let pose = bloom.step(&dress.ramp, Wish { shut: ready, pointer }, still, now);
         if pose.moving {
@@ -283,6 +288,7 @@ impl StartPage {
         let mut results = suggestions::Pictured::of(style)
             .and_then(|design| suggestions::render(&self.search, model, design, tint, (width, height), still, window, cx));
         let mut seen = None;
+        let tints = worn.map(|dress| dress.tint);
         let (center, content) = match style {
             NewTabDesign::Echo => {
                 let (look, tulip) = (echo.as_ref()?, (&mut self.canvas, &pose));
@@ -299,7 +305,10 @@ impl StartPage {
                 } else {
                     0.
                 };
-                (keycap::height(width) / 2., keycap::render(field, ready, on_go, worn, width, press, pose.openness(), window, cx))
+                (
+                    keycap::height(width) / 2.,
+                    keycap::render(field, ready, on_go, &tints, width, press, pose.openness(), window, cx),
+                )
             }
             NewTabDesign::Merlin98 => {
                 let namespace = gpui::SharedString::from(format!("merlin98-{}-{focus}", tab.id));
@@ -312,7 +321,7 @@ impl StartPage {
             }
             NewTabDesign::Signal => (
                 signal::baseline(width),
-                signal::render(field, ready, on_go, tint, width, still, (pose.openness(), pose.grown), window, cx),
+                signal::render(field, ready, on_go, &tints, width, still, (pose.openness(), pose.grown), leaning, window, cx),
             ),
         };
         let top = (design::field_center(height) - center).max(space::SM);
@@ -325,8 +334,11 @@ impl StartPage {
                 design::results::TRAY_RADIUS,
             ))
         });
-        let backdrop =
-            blended(style).then(|| blend_page(&dress.blend, theme.mode, corners, cx)).map(IntoElement::into_any_element);
+        let backdrop = if blended(style) {
+            Some(blend_page(&dress.blend, theme.mode, corners, cx).into_any_element())
+        } else {
+            surface.spreading().then(|| plain_page(surface.clone(), theme.mode, corners, cx).into_any_element())
+        };
         // Under all of it, for the glass over the page to see: the field's,
         // and any panel's that opens there.
         let under = (blended(style) && theme.glass.on).then(|| page_under_glass(&dress.blend, theme.mode, corners));
@@ -379,8 +391,10 @@ impl StartPage {
                 .children(seen)
                 .map(|page| match backdrop {
                     Some(backdrop) => page.child(backdrop),
-                    None => page.bg(color(surface)),
+                    // The toolbar above melts from one page's colour into the other's.
+                    None => page.bg(color(surface.as_one(|one| *one, |under, next, comes| under.towards(next, comes.share())))),
                 })
+                .children(lean.as_ref().filter(|_| ambient).map(feels))
                 .child(
                     div()
                         .id("start-scroll")

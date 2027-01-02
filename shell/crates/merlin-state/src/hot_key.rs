@@ -11,7 +11,8 @@ pub struct Held {
 }
 
 impl Held {
-    fn each(self) -> [(bool, &'static str, &'static str); 4] {
+    /// Whether each is held, with its name and the sign on its key.
+    pub fn each(self) -> [(bool, &'static str, &'static str); 4] {
         [(self.control, "control", "⌃"), (self.option, "option", "⌥"), (self.shift, "shift", "⇧"), (self.command, "command", "⌘")]
     }
 

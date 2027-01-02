@@ -1,0 +1,527 @@
+diff --git a/chrome/browser/ui/views/overlay/playback_image_button.cc b/chrome/browser/ui/views/overlay/playback_image_button.cc
+--- a/chrome/browser/ui/views/overlay/playback_image_button.cc
++++ b/chrome/browser/ui/views/overlay/playback_image_button.cc
+@@ -4,15 +4,20 @@
+ 
+ #include "chrome/browser/ui/views/overlay/playback_image_button.h"
+ 
++#include <array>
++
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/views/overlay/constants.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/vector_icons/vector_icons.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/models/image_model.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/color/color_id.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/scoped_canvas.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/animation/ink_drop.h"
+ #include "ui/views/background.h"
+@@ -21,6 +26,24 @@
+ 
+ constexpr int kPlaybackButtonIconSize = 24;
+ 
++// Merlin: the halves of play and of pause, corner by corner, on a square of 16
++// units, and the line that rounds them. They are those of the player in the
++// sidebar (merlin-theme's tokens::marks).
++using Halves = std::array<std::array<SkPoint, 4>, 2>;
++constexpr Halves kPlay = {{
++    {{{3.6f, 2.2f}, {8.3f, 5.1f}, {8.3f, 10.9f}, {3.6f, 13.8f}}},
++    {{{8.1f, 5.0f}, {13.2f, 8.0f}, {13.2f, 8.0f}, {8.1f, 11.0f}}},
++}};
++constexpr Halves kPause = {{
++    {{{3.4f, 2.6f}, {6.7f, 2.6f}, {6.7f, 13.4f}, {3.4f, 13.4f}}},
++    {{{9.3f, 2.6f}, {12.6f, 2.6f}, {12.6f, 13.4f}, {9.3f, 13.4f}}},
++}};
++constexpr float kSymbolUnits = 16.0f;
++constexpr float kSymbolLine = 1.1f;
++constexpr float kSymbolSize = 22.0f;
++// How small it gets as the one becomes the other.
++constexpr double kSymbolDip = 0.84;
++
+ }  // namespace
+ 
+ PlaybackImageButton::PlaybackImageButton(PressedCallback callback)
+@@ -54,16 +77,69 @@
+   GetViewAccessibility().SetName(playback_accessible_button_label);
+ }
+ 
++PlaybackImageButton::~PlaybackImageButton() = default;
++
+ void PlaybackImageButton::SetPlaybackState(
+     const VideoOverlayWindowViews::PlaybackState playback_state) {
+   if (playback_state_ == playback_state) {
+     return;
+   }
+ 
++  // Merlin: play and pause melt into each other. After the end of a video, and
++  // when the window opens, the symbol is there at once.
++  const double to_pause =
++      playback_state == VideoOverlayWindowViews::kPlaying ? 1 : 0;
++  if (playback_state_ == VideoOverlayWindowViews::kEndOfVideo ||
++      playback_state == VideoOverlayWindowViews::kEndOfVideo) {
++    melt_.Jump(to_pause);
++    dip_.Jump(1);
++  } else {
++    melt_.Aim(to_pause);
++    dip_.Jump(kSymbolDip);
++    dip_.Aim(1);
++  }
++
+   playback_state_ = playback_state;
+   UpdateImageAndText();
+ }
+ 
++void PlaybackImageButton::PaintButtonContents(gfx::Canvas* canvas) {
++  if (playback_state_ == VideoOverlayWindowViews::kEndOfVideo) {
++    OverlayWindowImageButton::PaintButtonContents(canvas);
++    return;
++  }
++
++  const float to_pause = melt_.GetCurrentValue();
++  SkPathBuilder halves;
++  for (size_t half = 0; half < kPlay.size(); ++half) {
++    for (size_t corner = 0; corner < kPlay[half].size(); ++corner) {
++      const SkPoint play = kPlay[half][corner];
++      const SkPoint at = play + (kPause[half][corner] - play) * to_pause;
++      if (corner == 0) {
++        halves.moveTo(at);
++      } else {
++        halves.lineTo(at);
++      }
++    }
++    halves.close();
++  }
++  const SkPath symbol = halves.detach();
++
++  gfx::ScopedCanvas scoped_canvas(canvas);
++  const float unit = kSymbolSize / kSymbolUnits * dip_.GetCurrentValue();
++  canvas->sk_canvas()->translate(width() / 2.0f, height() / 2.0f);
++  canvas->sk_canvas()->scale(unit, unit);
++  canvas->sk_canvas()->translate(-kSymbolUnits / 2, -kSymbolUnits / 2);
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(GetColorProvider()->GetColor(kColorPipWindowForeground));
++  canvas->DrawPath(symbol, flags);
++  flags.setStyle(cc::PaintFlags::kStroke_Style);
++  flags.setStrokeJoin(cc::PaintFlags::kRound_Join);
++  flags.setStrokeWidth(kSymbolLine);
++  canvas->DrawPath(symbol, flags);
++}
++
+ void PlaybackImageButton::UpdateImageAndText() {
+   switch (playback_state_) {
+     case VideoOverlayWindowViews::kPlaying: {
+diff --git a/chrome/browser/ui/views/overlay/playback_image_button.h b/chrome/browser/ui/views/overlay/playback_image_button.h
+--- a/chrome/browser/ui/views/overlay/playback_image_button.h
++++ b/chrome/browser/ui/views/overlay/playback_image_button.h
+@@ -9,6 +9,7 @@
+ 
+ #include "chrome/browser/ui/views/overlay/overlay_window_image_button.h"
+ #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
++#include "components/modal_browser/spring_animation.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/base/models/image_model.h"
+ 
+@@ -20,12 +21,16 @@
+   explicit PlaybackImageButton(PressedCallback callback);
+   PlaybackImageButton(const PlaybackImageButton&) = delete;
+   PlaybackImageButton& operator=(const PlaybackImageButton&) = delete;
+-  ~PlaybackImageButton() override = default;
++  ~PlaybackImageButton() override;
+ 
+   // Show appropriate images based on playback state.
+   void SetPlaybackState(
+       const VideoOverlayWindowViews::PlaybackState playback_state);
+ 
++ protected:
++  // views::ImageButton:
++  void PaintButtonContents(gfx::Canvas* canvas) override;
++
+  private:
+   void UpdateImageAndText();
+   void UpdatePosition();
+@@ -39,6 +44,11 @@
+   ui::ImageModel play_image_;
+   ui::ImageModel pause_image_;
+   ui::ImageModel replay_image_;
++
++  // Merlin: play and pause are two halves that move from the one (0) to the
++  // other (1), and the whole symbol dips as they do.
++  modal_browser::SpringAnimation melt_{this, 0.34, 0.62, 0};
++  modal_browser::SpringAnimation dip_{this, 0.32, 0.45, 1};
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_OVERLAY_PLAYBACK_IMAGE_BUTTON_H_
+diff --git a/chrome/browser/ui/views/overlay/simple_overlay_window_image_button.cc b/chrome/browser/ui/views/overlay/simple_overlay_window_image_button.cc
+--- a/chrome/browser/ui/views/overlay/simple_overlay_window_image_button.cc
++++ b/chrome/browser/ui/views/overlay/simple_overlay_window_image_button.cc
+@@ -4,13 +4,25 @@
+ 
+ #include "chrome/browser/ui/views/overlay/simple_overlay_window_image_button.h"
+ 
++#include <algorithm>
++
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/views/overlay/constants.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/models/image_model.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/image/image_skia.h"
++#include "ui/gfx/scoped_canvas.h"
+ #include "ui/gfx/vector_icon_types.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ 
++namespace {
++
++// Merlin: how far the arrow of a skip button goes.
++constexpr float kSkipDistance = 17.0f;
++
++}  // namespace
++
+ SimpleOverlayWindowImageButton::SimpleOverlayWindowImageButton(
+     PressedCallback callback,
+     const gfx::VectorIcon& icon,
+@@ -43,6 +55,35 @@
+   UpdateImage();
+ }
+ 
++void SimpleOverlayWindowImageButton::NotifyClick(const ui::Event& event) {
++  if (skips_ != 0) {
++    skip_.Jump(0);
++    skip_.Aim(1);
++  }
++  OverlayWindowImageButton::NotifyClick(event);
++}
++
++void SimpleOverlayWindowImageButton::PaintButtonContents(gfx::Canvas* canvas) {
++  if (!skip_.is_animating()) {
++    OverlayWindowImageButton::PaintButtonContents(canvas);
++    return;
++  }
++
++  const gfx::ImageSkia arrow = GetImageToPaint();
++  const auto paint = [&](float along, float strength) {
++    gfx::ScopedCanvas scoped_canvas(canvas);
++    canvas->sk_canvas()->translate(
++        (width() - arrow.width()) / 2.0f + skips_ * kSkipDistance * along,
++        (height() - arrow.height()) / 2.0f);
++    cc::PaintFlags flags;
++    flags.setAlphaf(std::clamp(strength, 0.0f, 1.0f));
++    canvas->DrawImageInt(arrow, 0, 0, flags);
++  };
++  const float come = skip_.GetCurrentValue();
++  paint(come, 1 - come * 1.3f);
++  paint(come - 1, come * 1.3f - 0.3f);
++}
++
+ void SimpleOverlayWindowImageButton::UpdateImage() {
+   const int icon_size = std::max(0, width() - (2 * kPipWindowIconPadding));
+   SetImageModel(views::Button::STATE_NORMAL,
+diff --git a/chrome/browser/ui/views/overlay/simple_overlay_window_image_button.h b/chrome/browser/ui/views/overlay/simple_overlay_window_image_button.h
+--- a/chrome/browser/ui/views/overlay/simple_overlay_window_image_button.h
++++ b/chrome/browser/ui/views/overlay/simple_overlay_window_image_button.h
+@@ -7,6 +7,7 @@
+ 
+ #include "base/memory/raw_ref.h"
+ #include "chrome/browser/ui/views/overlay/overlay_window_image_button.h"
++#include "components/modal_browser/spring_animation.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ 
+ namespace gfx {
+@@ -30,10 +31,18 @@
+   // Overridden from views::View.
+   void SetVisible(bool is_visible) override;
+ 
++  // Merlin: pressed, the arrow leaves the way it points (-1 is left and 1 is
++  // right) as its twin comes in behind it.
++  void set_skips(int way) { skips_ = way; }
++
+  protected:
+   // Overridden from views::View.
+   void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+ 
++  // Overridden from views::ImageButton.
++  void NotifyClick(const ui::Event& event) override;
++  void PaintButtonContents(gfx::Canvas* canvas) override;
++
+  private:
+   void UpdateImage();
+ 
+@@ -41,6 +50,10 @@
+ 
+   // Last visible size of the image button.
+   gfx::Size last_visible_size_;
++
++  // Which way it skips, or 0, and how far the arrow's twin has come.
++  int skips_ = 0;
++  modal_browser::SpringAnimation skip_{this, 0.38, 0.8, 1};
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_OVERLAY_SIMPLE_OVERLAY_WINDOW_IMAGE_BUTTON_H_
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -1191,6 +1191,7 @@
+           l10n_util::GetStringUTF16(
+               IDS_PICTURE_IN_PICTURE_PREVIOUS_TRACK_CONTROL_ACCESSIBLE_TEXT));
+   previous_track_controls_view->SetSize(kActionButtonSize);
++  previous_track_controls_view->set_skips(-1);
+ 
+   auto next_track_controls_view =
+       std::make_unique<SimpleOverlayWindowImageButton>(
+@@ -1208,6 +1209,7 @@
+           l10n_util::GetStringUTF16(
+               IDS_PICTURE_IN_PICTURE_NEXT_TRACK_CONTROL_ACCESSIBLE_TEXT));
+   next_track_controls_view->SetSize(kActionButtonSize);
++  next_track_controls_view->set_skips(1);
+ 
+   // `base::Unretained()` is okay here since we own the progress view.
+   auto progress_view =
+diff --git a/components/global_media_controls/public/views/media_progress_view.cc b/components/global_media_controls/public/views/media_progress_view.cc
+--- a/components/global_media_controls/public/views/media_progress_view.cc
++++ b/components/global_media_controls/public/views/media_progress_view.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "components/global_media_controls/public/views/media_progress_view.h"
+ 
++#include <algorithm>
+ #include <cmath>
+ #include <utility>
+ 
+@@ -39,9 +40,13 @@
+ // also the focus ring.
+ constexpr double kStrokeWidth = 2.0;
+ 
+-// The stroke width to paint the straight progress line when user is dragging
+-// the progress line.
+-constexpr double kLargeStrokeWidth = 4.0;
++// Merlin: the stroke width to paint the straight progress line, when the
++// pointer is over it or dragging it, and how large the round knob is then.
++constexpr double kStraightStrokeWidth = 3.0;
++constexpr double kLargeStrokeWidth = 6.0;
++constexpr double kKnobRadius = 5.0;
++// Shorter ways than this many pixels aren't worth a glide.
++constexpr double kLeastGlide = 3.0;
+ 
+ // Defines the x of where the painting of progress should start since we own the
+ // OnPaint() function.
+@@ -66,10 +71,6 @@
+ // and straight lines will take.
+ constexpr base::TimeDelta kSlideAnimationDuration = base::Milliseconds(200);
+ 
+-// Defines how long the animation for transitioning between a thicker and
+-// thinner progress line.
+-constexpr base::TimeDelta kThicknessAnimationDuration = base::Milliseconds(150);
+-
+ // Defines the interval for updating the progress when animating the squiggly
+ // wave. Uses `base::Hertz(60)` (~16.67ms) to align with standard 60Hz/120Hz
+ // display refresh rates and preserve microsecond precision since 1/60s is not
+@@ -95,7 +96,8 @@
+ constexpr float kFocusRingRadius = 18.0f;
+ 
+ // Defines how much the current media position will change for increment.
+-constexpr base::TimeDelta kCurrentPositionChange = base::Seconds(5);
++// Merlin: as the buttons beside the line, and the line in the sidebar.
++constexpr base::TimeDelta kCurrentPositionChange = base::Seconds(10);
+ 
+ // Spelled-out duration (e.g. "2 minutes, 0 seconds") so screen readers don't
+ // read "2:00" as a time of day. Floors to match the visible timestamp label.
+@@ -135,13 +137,13 @@
+       seek_callback_(std::move(seek_callback)),
+       on_update_progress_callback_(std::move(on_update_progress_callback)),
+       slide_animation_(this),
+-      thickness_animation_(this) {
++      thickness_animation_(this, 0.28, 0.62, 0),
++      shown_value_(this, 0.26, 0.86, 0) {
+   SetFlipCanvasOnPaintForRTLUI(true);
+   SetFocusBehavior(FocusBehavior::ALWAYS);
+ 
+   slide_animation_.SetSlideDuration(kSlideAnimationDuration);
+-  thickness_animation_.SetSlideDuration(kThicknessAnimationDuration);
+-  straight_progress_stroke_width_ = kStrokeWidth;
++  straight_progress_stroke_width_ = kStraightStrokeWidth;
+ 
+   GetViewAccessibility().SetRole(ax::mojom::Role::kSlider);
+   GetViewAccessibility().SetName(l10n_util::GetStringUTF16(
+@@ -164,12 +166,14 @@
+                         views::PropertyEffects::kPaint);
+     }
+   } else if (animation == &thickness_animation_) {
+-    straight_progress_stroke_width_ =
+-        animation->CurrentValueBetween(kStrokeWidth, kLargeStrokeWidth);
++    straight_progress_stroke_width_ = animation->CurrentValueBetween(
++        kStraightStrokeWidth, kLargeStrokeWidth);
+     if (IsDrawn()) {
+       OnPropertyChanged(&straight_progress_stroke_width_,
+                         views::PropertyEffects::kPaint);
+     }
++  } else if (IsDrawn()) {
++    SchedulePaint();
+   }
+ }
+ 
+@@ -232,7 +236,8 @@
+   const auto* color_provider = GetColorProvider();
+   const float view_width = GetContentsBounds().width() - kWidthInset * 2;
+   const float view_height = CalculatePreferredSize({}).height();
+-  const float progress_width = view_width * current_value_;
++  const float progress_width =
++      view_width * std::clamp(shown_value_.GetCurrentValue(), 0.0, 1.0);
+ 
+   // Create the paint flags which will be reused for painting.
+   cc::PaintFlags flags;
+@@ -271,17 +276,26 @@
+     canvas->ClipRect(gfx::RectF(0, 0, progress_width, view_height));
+     canvas->DrawPath(progress_path.detach(), flags);
+   } else {
+-    // Paint the foreground straight progress line with rounded corners.
++    // Merlin: one line with rounded corners, and what has played over the
++    // rest of it. Live media has no place to show a knob at.
+     flags.setStyle(cc::PaintFlags::kFill_Style);
+-    const float foreground_progress_width =
+-        progress_width - kStraightProgressIndicatorGap -
+-        kStraightProgressIndicatorSize.width() / 2;
+-    if (foreground_progress_width > 0) {
++    const auto paint_line = [&](float length, ui::ColorId color_id) {
++      flags.setColor(color_provider->GetColor(color_id));
+       canvas->DrawRoundRect(
+           gfx::RectF(0, (view_height - straight_progress_stroke_width_) / 2,
+-                     foreground_progress_width,
+-                     straight_progress_stroke_width_),
++                     length, straight_progress_stroke_width_),
+           straight_progress_stroke_width_ / 2, flags);
++    };
++    paint_line(view_width, use_paused_colors_ ? paused_background_color_id_
++                                              : playing_background_color_id_);
++    paint_line(progress_width, use_paused_colors_
++                                   ? paused_foreground_color_id_
++                                   : playing_foreground_color_id_);
++    if (!is_live_) {
++      canvas->DrawCircle(
++          gfx::PointF(progress_width, view_height / 2),
++          kKnobRadius * std::max(0.0, thickness_animation_.GetCurrentValue()),
++          flags);
+     }
+   }
+   canvas->Restore();
+@@ -291,8 +305,9 @@
+   gfx::SizeF indicator_size =
+       (use_squiggly_line_ ? kSquigglyProgressIndicatorSize
+                           : kStraightProgressIndicatorSize);
+-  // For live media, we should not draw an indicator.
+-  if (is_live_) {
++  // For live media, we should not draw an indicator. Merlin: the straight line
++  // has been painted whole.
++  if (is_live_ || !use_squiggly_line_) {
+     indicator_size = gfx::SizeF();
+   } else {
+     canvas->DrawRoundRect(
+@@ -306,7 +321,7 @@
+   const float background_line_x =
+       progress_width + indicator_size.width() / 2 +
+       (use_squiggly_line_ ? 0 : kStraightProgressIndicatorGap);
+-  if (background_line_x < view_width) {
++  if (use_squiggly_line_ && background_line_x < view_width) {
+     flags.setColor(color_provider->GetColor(
+         use_paused_colors_ ? paused_background_color_id_
+                            : playing_background_color_id_));
+@@ -493,6 +508,15 @@
+   double new_value = CalculateNewValue(current_position_);
+   const bool progress_changed = (new_value != current_value_);
+   if (progress_changed) {
++    // Merlin: the line glides to where the media is sent, and keeps up with a
++    // pointer that drags it.
++    if (IsDrawn() && !is_dragging_ &&
++        (shown_value_.is_animating() ||
++         std::abs(new_value - current_value_) * width() > kLeastGlide)) {
++      shown_value_.Aim(new_value);
++    } else {
++      shown_value_.Jump(new_value);
++    }
+     current_value_ = new_value;
+   }
+ 
+@@ -725,7 +749,8 @@
+   return slide_animation_;
+ }
+ 
+-gfx::SlideAnimation& MediaProgressView::thickness_animation_for_testing() {
++modal_browser::SpringAnimation&
++MediaProgressView::thickness_animation_for_testing() {
+   return thickness_animation_;
+ }
+ 
+diff --git a/components/global_media_controls/public/views/media_progress_view.h b/components/global_media_controls/public/views/media_progress_view.h
+--- a/components/global_media_controls/public/views/media_progress_view.h
++++ b/components/global_media_controls/public/views/media_progress_view.h
+@@ -8,6 +8,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
++#include "components/modal_browser/spring_animation.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/color/color_id.h"
+ #include "ui/gfx/animation/animation_delegate.h"
+@@ -112,7 +113,7 @@
+   void set_progress_drag_started_delay_timer_for_testing(
+       std::unique_ptr<base::OneShotTimer> test_timer);
+   gfx::SlideAnimation& slide_animation_for_testing();
+-  gfx::SlideAnimation& thickness_animation_for_testing();
++  modal_browser::SpringAnimation& thickness_animation_for_testing();
+ 
+  private:
+   // Runs the progress update callback and updates the accessible value if the
+@@ -187,9 +188,12 @@
+   gfx::SlideAnimation slide_animation_;
+ 
+   // Animation for progress line to transition between thicker and less thick
+-  // states.
+-  gfx::SlideAnimation thickness_animation_;
++  // states. Merlin: on a spring, as is the line of the player in the sidebar.
++  modal_browser::SpringAnimation thickness_animation_;
+ 
++  // Merlin: where the line shows the media, which glides to where it is sent.
++  modal_browser::SpringAnimation shown_value_;
++
+   // Timer to continuously update the progress value if the media is playing.
+   std::unique_ptr<base::OneShotTimer> update_progress_timer_ =
+       std::make_unique<base::OneShotTimer>();
+diff --git a/components/global_media_controls/public/views/media_progress_view_unittest.cc b/components/global_media_controls/public/views/media_progress_view_unittest.cc
+--- a/components/global_media_controls/public/views/media_progress_view_unittest.cc
++++ b/components/global_media_controls/public/views/media_progress_view_unittest.cc
+@@ -339,7 +339,7 @@
+ TEST_F(MediaProgressViewTest, KeyEventSeekBackward) {
+   media_session::MediaPosition media_position(
+       /*playback_rate=*/1, /*duration=*/base::Seconds(60),
+-      /*position=*/base::Seconds(35), /*end_of_media=*/false);
++      /*position=*/base::Seconds(40), /*end_of_media=*/false);
+   EXPECT_CALL(*this, OnProgressUpdated(testing::_));
+   view()->UpdateProgress(media_position);
+ 
+@@ -367,7 +367,7 @@
+ TEST_F(MediaProgressViewTest, KeyEventSeekForward) {
+   media_session::MediaPosition media_position(
+       /*playback_rate=*/1, /*duration=*/base::Seconds(60),
+-      /*position=*/base::Seconds(25), /*end_of_media=*/false);
++      /*position=*/base::Seconds(20), /*end_of_media=*/false);
+   EXPECT_CALL(*this, OnProgressUpdated(testing::_));
+   view()->UpdateProgress(media_position);
+ 
+@@ -911,9 +911,9 @@
+ 
+   // Simulate thickness animation progress while hidden, verifying fractional
+   // subpixel stroke width interpolation.
+-  view()->thickness_animation_for_testing().Reset(0.25);
++  view()->thickness_animation_for_testing().Jump(0.25);
+   view()->AnimationProgressed(&view()->thickness_animation_for_testing());
+-  EXPECT_FLOAT_EQ(view()->straight_progress_stroke_width_for_testing(), 2.5f);
++  EXPECT_FLOAT_EQ(view()->straight_progress_stroke_width_for_testing(), 3.75f);
+ }
+ 
+ TEST_F(MediaProgressViewTest, UpdateProgressSchedulesPaintOnlyWhenDrawn) {

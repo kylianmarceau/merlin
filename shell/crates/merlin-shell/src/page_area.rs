@@ -7,16 +7,19 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, Corners, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder,
 };
-use merlin_protocol::{SplitLayout, Tab, TabEngine};
+use merlin_protocol::calls::Call;
+use merlin_protocol::{Split, SplitLayout, Tab, TabEngine};
 use merlin_state::format::is_start_url;
 use merlin_state::geometry::Rect;
 use merlin_state::split_motion::{self, Inset};
 use merlin_state::status_line::StatusLine;
 use merlin_state::store::AnchorName;
 use merlin_state::tab_drag::pane_rects;
+use merlin_theme::motion::controls::divider as divider_motion;
 use merlin_theme::tokens::geometry;
-use merlin_theme::{Role, Theme};
+use merlin_theme::{Rgba, Role, Theme};
 use merlin_ui::button::{Button, ButtonVariant, frame_probe};
+use merlin_ui::divider::{Divider, Lies, Moved, divider, leaving_page, middle_shown};
 use merlin_ui::feedback::empty_state;
 use merlin_ui::popover::Frame;
 use merlin_ui::style::{Space, Tokens, pt, theme};
@@ -65,13 +68,17 @@ impl CardFit {
 
 /// How a split's two sides lie, and how far they have come.
 pub struct SplitPlace {
+    pub tabs: Vec<String>,
     pub layout: SplitLayout,
-    /// The first side's share.
+    /// What moves the line between them, and the first side's share.
+    pub divider: Entity<Divider>,
     pub ratio: f64,
     /// The side that was there before, or stays after.
     pub stay: usize,
     /// 0 with that side alone, 1 with both in place.
     pub open: f64,
+    /// It is still a split, and not closing.
+    pub live: bool,
 }
 
 /// A side's place in the page area, as insets that follow its size.
@@ -83,6 +90,30 @@ fn placed(area: gpui::Div, layout: SplitLayout, side: &split_motion::Side) -> gp
         area.left_0().right_0().top(share(side.start)).mt(points(side.start)).bottom(share(side.end)).mb(points(side.end))
     } else {
         area.top_0().bottom_0().left(share(side.start)).ml(points(side.start)).right(share(side.end)).mr(points(side.end))
+    }
+}
+
+/// The colour a tab's page has, to stand in for it.
+pub fn page_colour(tab: &Tab, theme: &Theme) -> Rgba {
+    let role = if is_start_url(Some(&tab.url)) { Role::StartBackground } else { Role::ContentBackground };
+    tab.surface.as_deref().and_then(Rgba::parse_opaque_hex).unwrap_or_else(|| theme.colors.get(role))
+}
+
+/// What the divider between `tabs` was moved to: the browser keeps the share
+/// with the split, and a page pushed away leaves the other alone.
+fn moved(model: &Entity<WindowModel>, divider: &Entity<Divider>, tabs: &[String], moved: Moved, cx: &mut App) {
+    let [first, second] = tabs else { return };
+    let done = model.update(cx, |model, cx| match moved {
+        Moved::Shares(ratio) => model.run(Call::TabsSetSplitRatio { tab_id: first.clone(), ratio }, cx),
+        Moved::Away(side) => {
+            let stays = if side == 0 { second } else { first };
+            let active = model.active_tab().is_some_and(|tab| tab.id == *stays);
+            (active || model.activate_tab(stays.clone(), cx)) && model.run(Call::TabsUnsplit { tab_id: stays.clone() }, cx)
+        }
+    });
+    if !done {
+        let reduce = theme(cx).reduce_motion;
+        divider.update(cx, |divider, _| divider.stays(reduce));
     }
 }
 
@@ -120,13 +151,15 @@ pub fn page_area(
     }
     // Where the page is: dragged tabs dropped on it leave for a window of their own.
     let probe = model.clone();
+    let share = pages.split.as_ref().map(|split| split.ratio.clamp(divider_motion::GOES, 1.0 - divider_motion::GOES));
     let frame = frame_probe(std::rc::Rc::new(move |frame: Frame, _: &mut Window, cx: &mut App| {
         let rect = Rect { x: frame.x.into(), y: frame.y.into(), width: frame.width.into(), height: frame.height.into() };
         probe.update(cx, |model, cx| {
             model.set_anchor(AnchorName::Page, rect, cx);
             // Where each page on screen is, for the drop zones.
             let panes = model.snapshot().map_or_else(Vec::new, |s| {
-                pane_rects(&rect, s.split.as_ref(), s.active_tab_id.as_deref(), f64::from(geometry::SPLIT_GAP))
+                let split = s.split.clone().map(|split| Split { ratio: share.unwrap_or(split.ratio), ..split });
+                pane_rects(&rect, split.as_ref(), s.active_tab_id.as_deref(), f64::from(geometry::SPLIT_GAP))
             });
             if model.state().panes != panes {
                 model.update_state(cx, |state| state.panes = panes);
@@ -138,6 +171,8 @@ pub fn page_area(
     let mut over = Some(over);
     let mut shown = Vec::with_capacity(pages.sides.len());
     let split = pages.split.as_ref().map(|split| (split.layout, pages.sides.len()));
+    let ratio = pages.split.as_ref().map_or(0.5, |split| split.ratio);
+    let dims = pages.split.as_ref().map_or([0.0; 2], |split| split.divider.read(cx).dims(ratio));
     for (index, side) in pages.sides.into_iter().enumerate() {
         let over = if side.active { over.take() } else { None };
         // A sheet of colour that fills the side where it shows.
@@ -153,17 +188,37 @@ pub fn page_area(
             };
             sheet
         };
-        shown.push(pane(model, index, side, sheet, window, cx).children(over.into_iter().flatten()));
+        // One held near its edge says that letting go closes the split.
+        let leaving = side.tab.as_ref().filter(|_| dims[index & 1] > 0.0).map(|tab| {
+            let icon = crate::actions::tab_icon(model, tab, cx).large(true);
+            let off = (middle_shown(ratio, index & 1), split.is_some_and(|(layout, _)| layout == SplitLayout::Stacked));
+            leaving_page(dims[index & 1], page_colour(tab, &theme), corners, off, icon, geometry::ICON_LARGE)
+        });
+        shown.push(pane(model, index, side, sheet, window, cx).children(over.into_iter().flatten()).children(leaving));
     }
     let area = match pages.split {
         Some(split) => {
-            let places = split_motion::sides(split.ratio, f64::from(geometry::SPLIT_GAP), split.stay, split.open);
-            area.overflow_hidden().fill(Role::SidebarFallback, &theme).children(backing).children(
-                shown
-                    .into_iter()
-                    .zip(places)
-                    .map(|(side, place)| placed(div(), split.layout, &place).flex().flex_col().child(side)),
-            )
+            let gap = f64::from(geometry::SPLIT_GAP);
+            let places = split_motion::divided(split.ratio, divider_motion::GOES, gap, split.stay, split.open);
+            let lies = Lies {
+                middle: split_motion::between(places),
+                gap: geometry::SPLIT_GAP,
+                stacked: split.layout == SplitLayout::Stacked,
+                live: split.live && split.open >= 1.0,
+            };
+            let (told, state, tabs) = (model.clone(), split.divider.clone(), split.tabs);
+            let on_moved = move |to: Moved, _: &mut Window, cx: &mut App| moved(&told, &state, &tabs, to, cx);
+            let divider = divider("split-divider", &split.divider, lies, on_moved, window, cx);
+            area.overflow_hidden()
+                .fill(Role::SidebarFallback, &theme)
+                .children(backing)
+                .children(
+                    shown
+                        .into_iter()
+                        .zip(places)
+                        .map(|(side, place)| placed(div(), split.layout, &place).flex().flex_col().child(side)),
+                )
+                .child(divider)
         }
         None => area.children(shown),
     };

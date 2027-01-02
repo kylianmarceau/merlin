@@ -8,6 +8,7 @@
 //! (`RevealActivePage`) before the interface redraws.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, NativeView,
@@ -24,14 +25,17 @@ use merlin_state::geometry::Rect;
 use merlin_state::peek_motion::{Growth, growth};
 use merlin_state::store::AnchorName;
 use merlin_theme::Role;
+use merlin_theme::motion::controls::divider as divider_motion;
 use merlin_theme::motion::{Curve, curve, duration, presence};
 use merlin_theme::tokens::{geometry, opacity, radius};
 use merlin_ui::button::IconButton;
 use merlin_ui::dismiss::CloseReason;
+use merlin_ui::divider::Divider;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
 use merlin_ui::motion::{use_eased, use_presence, use_shown, use_tween};
 use merlin_ui::style::{CurrentTheme, Radius, Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::surface::{Elevation, Level, Panel, layer};
+use merlin_ui::waiting::{TilesSize, lit, tiles_then, tiles_while};
 
 use crate::model::WindowModel;
 use crate::nudges::Nudged;
@@ -85,6 +89,11 @@ pub struct BrowserWindow {
     palette: crate::palette::Palette,
     /// The new tab page's search field.
     start: crate::start_page::StartPage,
+    /// The space shown and the colours it wore last, and the wave any new
+    /// ones set out by this frame.
+    wears: Option<(Option<String>, Option<merlin_state::workspace_theme::WorkspaceTheme>)>,
+    wave: Option<merlin_ui::spread::Wave>,
+    accents: merlin_ui::spread::Wardrobe<merlin_protocol::vocabulary::AppearanceAccent>,
     colours: Entity<crate::colour_panel::ColourPanel>,
     /// The new-tab pop-up's field.
     new_tab: crate::new_tab_popup::NewTabPopup,
@@ -93,6 +102,8 @@ pub struct BrowserWindow {
     /// History, bookmarks and downloads.
     library: crate::library::Library,
     settings: crate::settings::SettingsView,
+    /// What is said over everything else.
+    pub(crate) notices: crate::notices::Notices,
     editing: bool,
     /// The address field's text as last typed, and whether that was a deletion.
     address_text: String,
@@ -140,6 +151,8 @@ struct SplitView {
     alone: Option<String>,
     /// The side that was there first, or stays.
     stay: usize,
+    /// What moves the line between its pages.
+    divider: Option<Entity<Divider>>,
 }
 
 /// How much of the page the peeked page's card takes.
@@ -279,6 +292,9 @@ impl BrowserWindow {
             split: SplitView::default(),
             tabs_motion: TabsMotion::default(),
             slide_pointer: None,
+            wears: None,
+            wave: None,
+            accents: Default::default(),
             focused_slot: None,
             peek_holder,
             page_fit: CardFit::default(),
@@ -300,6 +316,7 @@ impl BrowserWindow {
             prompt,
             library,
             settings,
+            notices: Default::default(),
             editing: false,
             address_text: String::new(),
             deleting: false,
@@ -332,7 +349,17 @@ impl BrowserWindow {
         crate::trace::mark("initial-snapshot-start");
         model.update(cx, |model, cx| model.read_snapshot(cx));
         crate::trace::mark("initial-snapshot-ready");
-        if model.read(cx).snapshot().is_some_and(|s| s.onboarding) {
+        let (setup, regular) = model
+            .read(cx)
+            .snapshot()
+            .map_or((false, false), |s| (s.onboarding, !s.private && s.kind != Some(merlin_protocol::WindowKind::Popup)));
+        if regular && let Some(version) = crate::updates::take_news(!setup, cx) {
+            model.update(cx, |model, cx| {
+                model.news = Some(version);
+                model.tell_news(cx);
+            });
+        }
+        if setup {
             match crate::onboarding::Onboarding::new(window, cx) {
                 Ok(setup) => {
                     window.focus(&setup.view.focus_handle(cx), cx);
@@ -377,6 +404,14 @@ impl BrowserWindow {
     }
 
     fn shortcut(&mut self, key: Shortcut, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if key == Shortcut::Quit {
+            // A window that can't draw can't ask.
+            return self.failure.is_none() && self.notices.press_quit(cx);
+        }
+        if key == Shortcut::QuitUp {
+            self.notices.let_go(cx);
+            return true;
+        }
         if key == Shortcut::Escape {
             // A tab being dragged goes back.
             if self.model.update(cx, WindowModel::cancel_drags) {
@@ -452,7 +487,12 @@ impl BrowserWindow {
                 model.nudge(Nudged::NewTab, cx);
                 model.open_new_tab(cx);
             }
-            Shortcut::Back | Shortcut::Forward | Shortcut::Reload | Shortcut::OpenInMerlin => {}
+            Shortcut::Back
+            | Shortcut::Forward
+            | Shortcut::Reload
+            | Shortcut::OpenInMerlin
+            | Shortcut::Quit
+            | Shortcut::QuitUp => {}
             Shortcut::ToggleTabs => {
                 model.command("sidebar", cx);
             }
@@ -468,6 +508,9 @@ impl BrowserWindow {
 
     /// Window activity, screen edges and the title bar's clickable depth.
     fn window_facts(&mut self, facts: WindowFacts, cx: &mut Context<Self>) {
+        if self.model.read(cx).state().window_key && !facts.key {
+            self.notices.let_go(cx);
+        }
         self.mac_full_screen = facts.full_screen;
         self.model.update(cx, |model, cx| {
             let state = model.state();
@@ -484,6 +527,7 @@ impl BrowserWindow {
                     state.window_buttons_max_center = facts.window_buttons_max_center;
                 });
             }
+            model.tell_news(cx);
         });
         cx.notify();
     }
@@ -884,33 +928,33 @@ impl BrowserWindow {
             .gap(pt(Space::Sm.value()))
             .pl(pt(Space::Md.value() + Space::Xs.value()))
             .pr(pt(Space::Sm.value()))
-            .child(div().w(pt(geometry::ICON)).flex().justify_center().child(if shown.loading {
-                merlin_ui::feedback::spinner("peek-loading", true).into_any_element()
-            } else {
-                merlin_ui::icon::icon(
-                    "globe",
-                    Role::IconSecondary,
-                    merlin_ui::icon::IconSize::Small,
-                    merlin_ui::icon::IconWeight::Regular,
-                    &theme,
-                    window,
-                    cx,
-                )
-                .into_any_element()
-            }))
+            .child(tiles_then(
+                "peek-loading",
+                shown.loading,
+                TilesSize::Small,
+                |_, cx| crate::sidebar_bookmarks::page_icon(&self.model, &shown.url, cx),
+                window,
+                cx,
+            ))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(
-                        text(title.clone(), TextVariant::Body, None, &theme)
-                            .weight(merlin_ui::style::Weight::Medium)
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap(),
-                    )
+                    .child(lit(
+                        "peek-title",
+                        shown.loading,
+                        |theme| {
+                            text(title.clone(), TextVariant::Body, None, theme)
+                                .weight(merlin_ui::style::Weight::Medium)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                        },
+                        window,
+                        cx,
+                    ))
                     .when(!host.is_empty() && host != title, |names| {
                         names.child(
                             text(host.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme)
@@ -1031,7 +1075,16 @@ impl BrowserWindow {
         };
         let loading = tab.as_ref().is_some_and(|t| t.loading);
         let model = self.model.clone();
-        let bar =
+        let compact = self.model.read(cx).compact;
+        let bar = (!fullscreen && compact).then(|| {
+            let bar = crate::compact::bar(Some(&self.model), &SharedString::default(), window, cx);
+            crate::compact::bar_ground(0.0, &theme)
+                .relative()
+                .flex_none()
+                .child(merlin_ui::gesture::drag_region("popup-drag").absolute().inset_0())
+                .child(bar)
+        });
+        let bar = bar.or_else(|| {
             (!fullscreen).then(|| {
                 div()
                     .relative()
@@ -1060,9 +1113,10 @@ impl BrowserWindow {
                     .child(div().flex_1().min_w_0().child(
                         text(host, TextVariant::Label, None, &theme).overflow_hidden().text_ellipsis().whitespace_nowrap(),
                     ))
-                    .when(loading, |bar| bar.child(text("Loading…", TextVariant::Caption, None, &theme)))
+                    .children(tiles_while("popup-loading", loading, TilesSize::Small, window, cx))
                     .children(tab.as_ref().map(|_| crate::compact::open_in_merlin(&self.model, window)))
-            });
+            })
+        });
         let pages = self.pages(CardFit::default(), window, cx);
         div()
             .relative()
@@ -1073,7 +1127,13 @@ impl BrowserWindow {
             .children(bar)
             .child(page_area(&self.model, pages, CardFit::default(), None, Vec::new(), window, cx))
             .children(self.naming.render(&self.model.clone(), window, cx))
+            .children(self.notice(window, cx))
             .into_any_element()
+    }
+
+    /// What is said over everything else in the window, if anything is.
+    fn notice(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.notices.render(&self.model.clone(), self.host, self.mac_full_screen, window, cx)
     }
 
     /// Runs a browser command; a failure becomes a notice.
@@ -1440,14 +1500,16 @@ impl BrowserWindow {
             });
         }
         if let Some(setup) = &self.onboarding {
-            return div().size_full().child(setup.view.clone()).into_any_element();
+            let setup = div().relative().size_full().child(setup.view.clone());
+            return setup.children(self.notice(window, cx)).into_any_element();
         }
         if self.model.read(cx).snapshot().is_some_and(|s| s.kind == Some(merlin_protocol::WindowKind::Popup)) {
             return self.popup_window(window, cx);
         }
         // Much of the window reads the theme as it is put together, before
         // it is drawn inside the scope, so the space's holds for that too.
-        let Some(scoped) = self.space_look(cx) else { return self.whole_window(window, cx) };
+        self.wave = self.sets_out(window, cx);
+        let Some(scoped) = self.space_look(window, cx) else { return self.whole_window(window, cx) };
         let outer = theme(cx);
         cx.set_global(CurrentTheme(Arc::new(scoped.clone())));
         let content = self.whole_window(window, cx);
@@ -1455,9 +1517,30 @@ impl BrowserWindow {
         merlin_ui::style::ThemeScope::new(scoped, content).into_any_element()
     }
 
+    /// The wave the window's colours run out by, in the frame they change:
+    /// from where they were just picked, or another space's from its icon.
+    fn sets_out(&mut self, window: &Window, cx: &App) -> Option<merlin_ui::spread::Wave> {
+        let (prefs, model) = (crate::prefs::get(cx), self.model.read(cx));
+        let picked = model.picked.take();
+        let space = model.state().active_space.clone();
+        let wears =
+            merlin_state::workspace_theme::space_theme(&prefs.spaces, space.as_deref(), prefs.workspace_theme.as_ref()).cloned();
+        let now = (space, wears);
+        let last = self.wears.replace(now.clone()).filter(|last| *last != now)?;
+        let from = match (last.0 == now.0, last.0) {
+            (true, _) => picked,
+            (false, Some(_)) => model.space_spot.get(),
+            // The window only now hears which space it shows.
+            (false, None) => None,
+        }?;
+        let (at, whole) = ((from.x.into(), from.y.into()), window.viewport_size());
+        let whole = (whole.width.into(), whole.height.into());
+        Some(merlin_ui::spread::Wave::new(at, whole, theme(cx).mode, std::time::Instant::now()))
+    }
+
     /// The theme this window draws with when its space's colour changes it:
     /// its glass takes the colour, and its highlights the accent beside it.
-    fn space_look(&self, cx: &App) -> Option<merlin_theme::Theme> {
+    fn space_look(&mut self, window: &Window, cx: &App) -> Option<merlin_theme::Theme> {
         let base = theme(cx);
         let prefs = crate::prefs::get(cx);
         let active = self.model.read(cx).state().active_space.clone();
@@ -1467,8 +1550,17 @@ impl BrowserWindow {
             ..base.glass.clone()
         };
         let accent = merlin_state::space_colour::worn(Some(space), base.accent).0.accent;
-        let scoped = base.with_accent(accent).with_glass(glass);
-        (scoped.accent != base.accent || scoped.glass != base.glass).then_some(scoped)
+        let accents = self.accents.wear(active.as_deref(), accent, self.wave, base.reduce_motion, std::time::Instant::now());
+        let mut scoped = base.with_accent(accent).with_glass(glass);
+        if !accents.still() {
+            let (x, y) = merlin_theme::motion::passing::spread::ACCENT_AT;
+            scoped.colors = accents.as_one(
+                |accent| merlin_theme::palette(base.mode, *accent).clone(),
+                |under, next, comes| under.towards(&next, comes.at(x, y)),
+            );
+            window.request_animation_frame();
+        }
+        (!accents.still() || scoped.accent != base.accent || scoped.glass != base.glass).then_some(scoped)
     }
 
     fn whole_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1613,7 +1705,7 @@ impl BrowserWindow {
         let space = self.model.read(cx).state().active_space.clone();
         let dress = merlin_ui::worn::Dress::of(theme, workspace, private);
         if on_start {
-            self.start.wear(space.as_deref(), dress, theme, window);
+            self.start.wear(space.as_deref(), dress, self.wave, theme, window);
         }
         let chrome = crate::chrome::site_chrome_for(active_tab.as_deref(), &prefs, theme, colour, &dress);
         // Over a new tab the toolbar is part of the page, and its colours
@@ -1624,7 +1716,8 @@ impl BrowserWindow {
         let shown = use_tween("page-colours", shown, duration::SPACE_COLOR, curve::MOVE, theme.reduce_motion, window, cx) as f32;
         let page_colours =
             self.start.blend().filter(|_| shown > 0.0).map(|blend| crate::chrome::PageColours { blend, mode: theme.mode, shown });
-        let colour_fade = crate::shell_tint::use_shell_fade(space.as_deref(), &chrome, workspace, window, cx);
+        let look = merlin_ui::shell_wash::Look::of(&chrome, workspace);
+        let shell_wears = crate::shell_tint::use_look("shell-fade", space.as_deref(), look, self.wave, window, cx);
         let (chrome, rule) = merlin_ui::melt::use_melting(&chrome, theme, window, cx);
 
         // In the toolbar the field takes the site's colours, as the toolbar does.
@@ -1705,6 +1798,7 @@ impl BrowserWindow {
         self.page_fit = fit;
         let pages = self.pages(fit, window, cx);
         let model = self.model.clone();
+        let match_ring = self.find.ring(&model, window, cx);
         let find = self.find.render(&model, window, cx);
         let finding = model.read(cx).snapshot().is_some_and(|s| s.find.as_ref().is_some_and(|find| find.visible));
         let zoom = crate::zoom_pill::zoom_pill(&model, finding, window, cx);
@@ -1749,7 +1843,7 @@ impl BrowserWindow {
                 .child(div().relative().flex_1().child(content))
                 .into_any_element()
         });
-        let over = [start, zoom, find, crate::swipe_arrow::swipe_arrow(&self.model, window, cx)]
+        let over = [start, zoom, match_ring, find, crate::swipe_arrow::swipe_arrow(&self.model, window, cx)]
             .into_iter()
             .flatten()
             .map(IntoElement::into_any_element)
@@ -1757,16 +1851,10 @@ impl BrowserWindow {
         let inactive = use_eased("window-inactive", !window.is_window_active(), theme.reduce_motion, window, cx);
         // Between a split's pages the window's own backing shows: nothing
         // drawn there has to keep up with the pages as they move.
-        let backing = pages.split.is_some().then(|| {
-            crate::shell_tint::shell_backdrop(
-                &chrome,
-                workspace,
-                colour_fade.as_ref(),
-                inactive,
-                gpui::VisualEffectBlending::BehindWindow,
-                cx,
-            )
-        });
+        let backing = pages
+            .split
+            .is_some()
+            .then(|| crate::shell_tint::shell_backdrop(&shell_wears, inactive, gpui::VisualEffectBlending::BehindWindow, cx));
         let page_area = page_area(&self.model, pages, fit, backing, over, window, cx);
         // On its way the page already has the size it will have without the
         // toolbar, past the card's foot, so it is laid out again only once.
@@ -1928,16 +2016,8 @@ impl BrowserWindow {
         // Reached before the page has covered them, it has them out after that.
         let edge = peekable.then(|| tabs_edge(&self.model, top, peeking || folds, cx));
         let shell = !fullscreen && (framed || tabs_seen);
-        let backdrop = shell.then(|| {
-            crate::shell_tint::shell_backdrop(
-                &chrome,
-                workspace,
-                colour_fade.as_ref(),
-                inactive,
-                gpui::VisualEffectBlending::BehindWindow,
-                cx,
-            )
-        });
+        let backdrop = shell
+            .then(|| crate::shell_tint::shell_backdrop(&shell_wears, inactive, gpui::VisualEffectBlending::BehindWindow, cx));
         // While a sheet is open VoiceOver reads only the sheet, as behind a
         // modal (`accessibilityElementsHidden={sheetOpen}`).
         let sheet_open = {
@@ -1996,8 +2076,11 @@ impl BrowserWindow {
             .children(crate::note::note(&self.model, window, cx))
             .children(crate::translate_pill::translate_pill(&self.model, window, cx))
             .children(switcher.map(|cards| layer(Level::Activity, cards)))
-            .children(self.prompt.render(&self.model.clone(), window, cx))
-            .children(crate::downloads::download_flights(&self.model, window, cx));
+            .children(self.prompt.render(&self.model.clone(), in_toolbar.anchors.then_some(toolbar_height), window, cx))
+            .children(crate::downloads::download_flights(&self.model, window, cx))
+            .children(crate::lands::landings(&self.model, window, cx))
+            .children(crate::joy::petals(&self.model, window, cx))
+            .children(self.notice(window, cx));
         content.into_any_element()
     }
 }
@@ -2267,8 +2350,22 @@ impl BrowserWindow {
     /// shows WebKit (`state/webkit.ts`); the focused side's takes the keys.
     fn pages(&mut self, fit: CardFit, window: &mut Window, cx: &mut Context<Self>) -> crate::page_area::Pages {
         let active = self.model.read(cx).snapshot().and_then(|s| s.active_tab_id.clone());
-        let split = self.active_split(cx);
+        let mut split = self.active_split(cx);
         let last = self.split.last.clone();
+        // Where the line between its pages is, and is going: a hand's own
+        // place comes before the share the browser has for it.
+        let divider = self.split.divider.get_or_insert_with(|| cx.new(|_| Divider::default())).clone();
+        let reduce = theme(cx).reduce_motion;
+        let pushed = divider.update(cx, |divider, _| {
+            let now = Instant::now();
+            let Some(split) = &mut split else { return divider.closes(now) };
+            divider.follow(&split.tabs.join(" "), split.ratio, reduce);
+            split.ratio = divider.share(now);
+            if divider.moving() {
+                window.request_animation_frame();
+            }
+            false
+        });
         let mut jump = theme(cx).reduce_motion;
         if split.as_ref().map(|s| &s.tabs) != last.as_ref().map(|s| &s.tabs) {
             // It opens beside the page that was there, and closes to the one
@@ -2288,7 +2385,12 @@ impl BrowserWindow {
         if split.is_none() {
             self.split.alone.clone_from(&active);
         }
-        let shown = use_shown("split-view", split, (duration::SPLIT, duration::SPLIT), Curve::CubicOut, jump, window, cx);
+        let live = split.is_some();
+        let (closes, curve) = if pushed { divider_motion::GOES_IN } else { (duration::SPLIT, Curve::CubicOut) };
+        let shown = use_shown("split-view", split, (duration::SPLIT, closes), curve, jump, window, cx);
+        if shown.is_none() {
+            divider.update(cx, |divider, _| *divider = Divider::default());
+        }
         let sides: Vec<String> = shown.as_ref().map_or_else(|| active.iter().cloned().collect(), |(split, _)| split.tabs.clone());
         let front = self.front_slot();
         let place = shown.as_ref().map(|(split, _)| (split.layout, sides.len()));
@@ -2304,10 +2406,8 @@ impl BrowserWindow {
                 let page = if webkit { &self.webkit_pages[index] } else { &self.slots[slot].page };
                 // Chromium takes a side's page away the moment the split
                 // closes: the page's colour goes on sliding out without it.
-                let sheet = tab.as_ref().filter(|_| shown.is_some()).map(|tab| {
-                    let surface = tab.surface.as_deref().and_then(merlin_theme::Rgba::parse_opaque_hex);
-                    surface.unwrap_or_else(|| theme(cx).colors.get(Role::ContentBackground))
-                });
+                let sheet = tab.as_ref().filter(|_| shown.is_some());
+                let sheet = sheet.map(|tab| crate::page_area::page_colour(tab, &theme(cx)));
                 self.slots[slot].holder.set_sheet(sheet.map(|colour| [colour.r, colour.g, colour.b]));
                 if let Some(page) = page {
                     let corners = fit.corners(place, index);
@@ -2320,10 +2420,13 @@ impl BrowserWindow {
             host.show("", false);
         }
         let split = shown.map(|(split, open)| crate::page_area::SplitPlace {
+            tabs: split.tabs,
             layout: split.layout,
+            divider,
             ratio: split.ratio,
             stay: self.split.stay,
             open,
+            live,
         });
         crate::page_area::Pages { sides, split }
     }

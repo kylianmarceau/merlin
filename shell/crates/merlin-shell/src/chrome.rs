@@ -8,10 +8,10 @@ use merlin_protocol::Tab;
 use merlin_state::ShellPrefs;
 use merlin_state::format::is_start_url;
 use merlin_state::prefs::ToolbarColor as Style;
-use merlin_theme::blend::Blend;
 use merlin_theme::chrome::{SiteChrome, ToolbarColor, field_tint, site_chrome, workspace_chrome};
 use merlin_theme::tokens::new_tab::veiled;
 use merlin_theme::{Mode, Rgba, Theme};
+use merlin_ui::spread::Spread;
 use merlin_ui::style::{Radius, color, pt};
 use merlin_ui::worn::Dress;
 
@@ -29,7 +29,7 @@ fn toolbar_color(style: Style) -> ToolbarColor {
 /// to that show them, so that all three are one sheet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageColours {
-    pub blend: Blend,
+    pub blend: Spread,
     pub mode: Mode,
     /// How far they have come over the toolbar's own, 0 to 1.
     pub shown: f32,

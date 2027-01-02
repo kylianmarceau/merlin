@@ -152,7 +152,7 @@ impl WindowModel {
                 model.with_spaces(cx, |manager, facts| manager.brought(facts, &first));
                 match failure {
                     Some(message) => model.fail(message, cx),
-                    None => model.say("checkmark", brought_text(&names), cx),
+                    None => model.cheer(brought_text(&names), None, cx),
                 }
             });
         })

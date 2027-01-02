@@ -1,6 +1,8 @@
 //! A number that rolls to its next value: the digits that change slide past
 //! each other, up for more and down for less, and the rest stay still.
 
+use std::time::{Duration, Instant};
+
 use gpui::{AnyElement, App, Div, ElementId, SharedString, Window, div, prelude::*};
 use merlin_theme::motion::spring;
 use merlin_theme::{Role, Theme};
@@ -159,6 +161,60 @@ pub fn rolling(
     });
     let drawn = drawn.collect::<Vec<_>>();
     div().flex().flex_row().flex_none().children(drawn).into_any_element()
+}
+
+/// What a line shows, what it showed before, and how far it has turned.
+struct Turn<T> {
+    now: T,
+    was: Option<T>,
+    since: Instant,
+    run: SpringValue,
+}
+
+/// A line that turns over when `shown` changes: the old one leaves upwards
+/// as the new one comes up into its place. `draw` draws one, given how long
+/// it has been there. It is as wide as the new one from the start.
+pub fn turning<T: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    shown: T,
+    line: f32,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl Fn(&T, Duration, &mut Window, &mut App) -> AnyElement,
+) -> AnyElement {
+    let reduce = crate::style::theme(cx).reduce_motion;
+    let first = shown.clone();
+    let state = window.use_keyed_state(id, cx, |_, _| Turn {
+        now: first,
+        was: None,
+        since: Instant::now(),
+        run: SpringValue::at(merlin_theme::motion::waiting::words::roll(), 1.0),
+    });
+    let (was, since, t, moving) = state.update(cx, |turn, _| {
+        if turn.now != shown {
+            turn.was = Some(std::mem::replace(&mut turn.now, shown.clone()));
+            turn.since = Instant::now();
+            turn.run.jump(if reduce { 1.0 } else { 0.0 });
+            turn.run.aim(1.0);
+        }
+        let t = turn.run.tick(Instant::now());
+        if !turn.run.moving() {
+            turn.was = None;
+        }
+        (turn.was.clone(), turn.since.elapsed(), t, turn.run.moving())
+    });
+    let new = draw(&shown, since, window, cx);
+    let Some(was) = was.filter(|_| moving) else { return new };
+    window.request_animation_frame();
+    let old = draw(&was, since, window, cx);
+    let seen = t.clamp(0.0, 1.0) as f32;
+    let at = |shift: f64| pt((shift * REACH) as f32 * line);
+    div()
+        .relative()
+        .min_h(pt(line))
+        .child(div().absolute().left_0().max_w_full().top(at(-t)).opacity((1.0 - seen * 2.0).max(0.0)).child(old))
+        .child(div().relative().top(at(1.0 - t)).opacity(seen).child(new))
+        .into_any_element()
 }
 
 #[cfg(test)]

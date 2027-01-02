@@ -2,7 +2,8 @@
 //! `tabs/tabHover.ts`), as in Dia and Ardia: its whole title, its address,
 //! and what can be done to it in one press. Beside a sidebar row it opens
 //! to the right; under a pinned tile, below. It stays while the pointer is
-//! on it, and fades in as it arrives.
+//! on it, and fades in as it arrives. There is one for all the tabs: going
+//! from one to the next it slides along and changes what it says.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -12,17 +13,20 @@ use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
+use merlin_protocol::{Snapshot, Tab};
 use merlin_state::format::tab_title;
 use merlin_state::geometry::Rect;
 use merlin_state::hover::{HoverGate, HoverTiming};
 use merlin_state::pinned::away_from_home;
 use merlin_state::store::{CardSide, HoverCard};
-use merlin_theme::Role;
 use merlin_theme::chrome::{GlassRole, panel_theme};
-use merlin_theme::motion::duration;
+use merlin_theme::motion::{duration, passing};
 use merlin_theme::tokens::geometry;
+use merlin_theme::{Role, Theme};
 use merlin_ui::button::{ButtonVariant, IconButton, IconButtonSize};
+use merlin_ui::glide::{Words, natural_height, use_glide};
 use merlin_ui::motion::use_eased;
+use merlin_ui::popover::Frame;
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, spoken, text, theme};
 use merlin_ui::surface::{Elevation, Panel};
 
@@ -170,16 +174,30 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
     let away = away_from_home(&tab, home.as_ref());
     let title = tab_title(&tab, "New Tab");
     let address = tab.display_url.clone().unwrap_or_else(|| tab.url.clone());
-    let page = !tab.url.is_empty() && !["about:", "chrome:", "merlin:"].iter().any(|s| tab.url.starts_with(s));
-    // Place the measured card, including a wrapped title and any extra
-    // status lines. Keep actions reachable at the bottom of the sidebar.
+    let page = is_page(&tab);
+    let says = Said {
+        tab: tab.id.clone(),
+        title,
+        address: (page && !address.is_empty()).then_some(address),
+        home: home
+            .filter(|_| away)
+            .map(|home| format!("Pinned on {}", if home.title.is_empty() { home.url } else { home.title })),
+        asleep: tab.discarded == Some(true),
+    };
+    // Measured, with a wrapped title and any extra lines, to place it. Its
+    // actions stay within reach at the bottom of the sidebar.
     let margin = Space::Sm.value();
-    let width = geometry::HOVER_CARD.min(f32::from(window.viewport_size().width) - 2.0 * margin);
+    let view = window.viewport_size().map(f32::from);
+    let width = geometry::HOVER_CARD.min(view.width - 2.0 * margin);
+    let room = width - 2.0 * (PAD.0 + geometry::HAIRLINE);
+    let (above, below) = (PAD.1 + geometry::HAIRLINE, PAD.2 + geometry::HAIRLINE);
+    let words = natural_height(said(&says, false, &theme).w(pt(room)), room, window, cx);
+    let row = natural_height(div().w(pt(room)).child(actions(model, &snapshot, &tab, away, None)), room, window, cx);
+    let height = (above + words + Space::Hair.value() + row + below).ceil();
     let anchor = card.anchor;
     // Beside a folded sidebar's names, which come out before the card does.
     let names = if snapshot.modal.sidebar_hidden == Some(true) && crate::rail::folds(model.read(cx), cx) {
-        let window = f32::from(window.viewport_size().width);
-        crate::resize_edge::visible_width(window, crate::prefs::sidebar_width(cx)) - geometry::SIDEBAR_LIST_INSET
+        crate::resize_edge::visible_width(view.width, crate::prefs::sidebar_width(cx)) - geometry::SIDEBAR_LIST_INSET
     } else {
         0.0
     };
@@ -187,6 +205,90 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
         CardSide::Right => (((anchor.x + anchor.width) as f32).max(names) + margin, anchor.y as f32 - Space::Xs.value()),
         CardSide::Below => (anchor.x as f32, (anchor.y + anchor.height) as f32 + Space::Xs.value()),
     };
+    let inside = |at: f32, size: f32, room: f32| at.min(room - size - margin).max(margin);
+    let place = Frame::new(inside(left, width, view.width), inside(top, height, view.height), width, height);
+    // One card for all tabs: while it shows it goes along to the next one.
+    let slides = shown > passing::tip::SLIDES_FROM && !theme.reduce_motion;
+    let seen = use_glide("hover-card-glide", &says, place, &passing::card::passage(), slides, window, cx);
+    let line = |said: Div, words: Words| words.place(said.w(pt(room)), (PAD.0, PAD.1));
+    let (sheets, _) =
+        crate::copied::copy_sheets(model, COPY, (IconButtonSize::Card.icon(), Role::IconPrimary), &theme, window, cx);
+    let hold = model.clone();
+    let body = Panel::new()
+        .glass(GlassRole::Popover)
+        .fill(Role::SurfacePopoverSolid)
+        .radius(Radius::Card)
+        .elevation(Elevation::Menu)
+        .size_full()
+        .overflow_hidden()
+        .children(seen.was.map(|(was, words)| line(said(&was, false, &theme), words)))
+        .child(line(said(&says, true, &theme), seen.words))
+        .child(div().absolute().left(pt(PAD.0)).bottom(pt(PAD.2)).w(pt(room)).child(actions(
+            model,
+            &snapshot,
+            &tab,
+            away,
+            Some(sheets),
+        )));
+    Some(
+        gpui::anchored()
+            .position(gpui::point(pt(seen.frame.x), pt(seen.frame.y)))
+            .snap_to_window()
+            .child(
+                div()
+                    .id("hover-card")
+                    .w(pt(seen.frame.width))
+                    .h(pt(seen.frame.height))
+                    .opacity(shown as f32)
+                    .occlude()
+                    .on_hover(move |over, _, cx| hold.update(cx, |model, cx| model.hold_hover_card(*over, cx)))
+                    .child(body),
+            )
+            .into_any_element(),
+    )
+}
+
+/// The room around a card's content: to the sides, above and below.
+const PAD: (f32, f32, f32) =
+    (Space::Md.value(), Space::Sm.value() + Space::Hair.value(), Space::Xs.value() + Space::Hair.value());
+
+/// What a card says about its tab.
+#[derive(Clone, Debug, PartialEq)]
+struct Said {
+    tab: String,
+    title: String,
+    address: Option<String>,
+    home: Option<String>,
+    asleep: bool,
+}
+
+/// Those words, `read` aloud unless they are on their way out.
+fn said(words: &Said, read: bool, theme: &Theme) -> Div {
+    // Glass can be as dark or light as the quietest tone.
+    let quiet = if theme.glass.on { Role::TextSecondary } else { Role::TextTertiary };
+    let line = |line: Div, id: &'static str, words: &str| {
+        if read { spoken(line, id, words.to_owned()).into_any_element() } else { line.into_any_element() }
+    };
+    let caption = |words: &str, tone: Role| text(words.to_owned(), TextVariant::Caption, Some(tone), theme);
+    let title = text(words.title.clone(), TextVariant::BodyStrong, None, theme).line_clamp(2).overflow_hidden();
+    let asleep = "Asleep to save memory; it reloads when you open it";
+    div()
+        .flex()
+        .flex_col()
+        .gap(pt(Space::Hair.value()))
+        .child(line(title, "card-title", &words.title))
+        .children(words.address.as_ref().map(|at| line(caption(at, Role::TextSecondary).truncate(), "card-address", at)))
+        .children(words.home.as_ref().map(|home| line(caption(home, quiet).truncate(), "card-home", home)))
+        .when(words.asleep, |card| card.child(line(caption(asleep, quiet), "card-asleep", asleep)))
+}
+
+/// The card's Copy link, among the buttons that copy.
+const COPY: &str = "card";
+
+/// What can be done to the tab in one press. `sheets` is how Copy link's stand
+/// on a card that shows.
+fn actions(model: &Entity<WindowModel>, snapshot: &Snapshot, tab: &Tab, away: bool, sheets: Option<AnyElement>) -> Div {
+    let page = is_page(tab);
     let act = |model: &Entity<WindowModel>, run: CardAction| {
         let model = model.clone();
         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -268,60 +370,19 @@ pub fn hover_card_overlay(model: &Entity<WindowModel>, window: &mut Window, cx: 
         );
     }
     if page {
-        let url = tab.url.clone();
-        actions = actions.child(
-            button("copy", "Copy link", "link").on_click(act(model, Box::new(move |m, cx| m.copy_link(url.clone(), None, cx)))),
-        );
+        // The card stays, to say that it did.
+        let (model, url) = (model.clone(), tab.url.clone());
+        let mut copy = button("copy", "Copy link", "doc.on.doc")
+            .on_click(move |_, _, cx| model.update(cx, |model, cx| model.copy_link(url.clone(), Some(COPY), cx)));
+        if let Some(sheets) = sheets {
+            copy = copy.art(sheets);
+        }
+        actions = actions.child(copy);
     }
-    let hold = model.clone();
-    // Glass can be as dark or light as the quietest tone.
-    let quiet = if theme.glass.on { Role::TextSecondary } else { Role::TextTertiary };
-    let body = Panel::new()
-        .glass(GlassRole::Popover)
-        .fill(Role::SurfacePopoverSolid)
-        .radius(Radius::Card)
-        .elevation(Elevation::Menu)
-        .pad_x(Space::Md)
-        .pt(pt(Space::Sm.value() + Space::Hair.value()))
-        .pb(pt(Space::Xs.value() + Space::Hair.value()))
-        .flex()
-        .flex_col()
-        .gap(pt(Space::Hair.value()))
-        .child(spoken(
-            text(title.clone(), TextVariant::BodyStrong, None, &theme).line_clamp(2).overflow_hidden(),
-            "card-title",
-            title,
-        ))
-        .when(page && !address.is_empty(), |card| {
-            card.child(spoken(
-                text(address.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme).truncate(),
-                "card-address",
-                address,
-            ))
-        })
-        .when_some(home.filter(|_| away), |card, home| {
-            let place = if home.title.is_empty() { home.url } else { home.title };
-            let words = format!("Pinned on {place}");
-            card.child(spoken(text(words.clone(), TextVariant::Caption, Some(quiet), &theme).truncate(), "card-home", words))
-        })
-        .when(tab.discarded == Some(true), |card| {
-            let words = "Asleep to save memory; it reloads when you open it";
-            card.child(spoken(text(words, TextVariant::Caption, Some(quiet), &theme), "card-asleep", words))
-        })
-        .child(actions);
-    Some(
-        gpui::anchored()
-            .position(gpui::point(pt(left), pt(top)))
-            .snap_to_window_with_margin(pt(margin))
-            .child(
-                div()
-                    .id("hover-card")
-                    .w(pt(width))
-                    .opacity(shown as f32)
-                    .occlude()
-                    .on_hover(move |over, _, cx| hold.update(cx, |model, cx| model.hold_hover_card(*over, cx)))
-                    .child(body),
-            )
-            .into_any_element(),
-    )
+    actions
+}
+
+/// A page of the web, with an address worth showing.
+fn is_page(tab: &Tab) -> bool {
+    !tab.url.is_empty() && !["about:", "chrome:", "merlin:"].iter().any(|own| tab.url.starts_with(own))
 }

@@ -951,6 +951,7 @@ mod tests {
                 )),
                 opacity: 0.6,
             },
+            picture: None,
             grain: Some(GrainLayer {
                 texture: GrainTexture::Sand,
                 intensity: 0.3,
@@ -1092,6 +1093,7 @@ mod tests {
                 sublayers(&stack.gradient_group),
                 [
                     Retained::as_ptr(&stack.gradient),
+                    Retained::as_ptr(&stack.picture),
                     Retained::as_ptr(&stack.overlay_gradient),
                 ]
             );

@@ -15,12 +15,13 @@ use merlin_theme::motion::{duration, presence};
 use merlin_theme::tokens::{geometry, opacity};
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::controls::Toggle;
-use merlin_ui::feedback::{NoticeTone, notice, spinner};
+use merlin_ui::feedback::{NoticeTone, notice};
 use merlin_ui::leaving::use_held;
 use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook, auto_placement};
 use merlin_ui::rows::{MenuTextButton, PopoverRow, menu_section, menu_separator, popover_body};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, pt, text, theme};
 use merlin_ui::tooltip::TooltipSpec;
+use merlin_ui::waiting::{TilesSize, tiles, tiles_while};
 
 use crate::model::WindowModel;
 
@@ -225,7 +226,11 @@ pub fn extensions_popover(model: &Entity<WindowModel>, shown: bool, window: &mut
     let empty = data.as_ref().is_some_and(Vec::is_empty);
     let manage = (listing.clone(), model.clone());
     popover = popover
-        .child(menu_section("Extensions", loading.then(|| spinner("extensions-loading", true).into_any_element()), &theme))
+        .child(menu_section(
+            "Extensions",
+            tiles_while("extensions-loading", loading, TilesSize::Small, window, cx).map(IntoElement::into_any_element),
+            &theme,
+        ))
         .children(error.map(|e| popover_body(Space::Sm).child(notice("extensions-error", NoticeTone::Error, e, window, cx))))
         .when(empty, |p| {
             p.child(popover_body(Space::Sm).child(text(
@@ -294,6 +299,8 @@ pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, wi
                 .overflow_hidden()
                 .fill(Role::ContentBackground, &theme)
                 .children(page.map(|page| div().absolute().inset_0().child(page)))
+                // The cover goes as soon as the page is ready: the page is a
+                // window of its own and can't be seen through it.
                 .when(!popup.ready, |slot| {
                     slot.child(
                         div()
@@ -304,7 +311,7 @@ pub fn extension_popup(model: &Entity<WindowModel>, page: Option<NativeView>, wi
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(spinner("extension-popup-loading", false)),
+                            .child(tiles("extension-popup-loading", TilesSize::Large)),
                     )
                 }),
         );

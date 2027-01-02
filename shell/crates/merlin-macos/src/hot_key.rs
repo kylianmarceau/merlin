@@ -11,7 +11,7 @@ use block2::RcBlock;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags as Flags};
+use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags as Flags, NSEventType};
 use objc2_foundation::NSString;
 
 /// A key by its place on the keyboard, and what is held with it.
@@ -153,8 +153,17 @@ pub fn stop() {
     ON_PRESS.set(None);
 }
 
+/// What is heard while a shortcut is chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// Other keys are held now, and nothing is typed.
+    Held(Keys),
+    /// A key, and what it types on its own.
+    Typed(Keys, String),
+}
+
 /// Hears each key pressed in Merlin until dropped, before anything else
-/// does and in its place.
+/// does and in its place, and which are held.
 pub struct Recorder {
     monitor: Retained<AnyObject>,
 }
@@ -166,11 +175,15 @@ impl std::fmt::Debug for Recorder {
 }
 
 impl Recorder {
-    /// `heard` is given the keys and what the key types on its own.
-    pub fn new(heard: impl Fn(Keys, String) + 'static) -> Option<Self> {
-        let hear = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-            // SAFETY: AppKit passes a live key-down event.
-            let event = unsafe { event.as_ref() };
+    pub fn new(heard: impl Fn(Heard) + 'static) -> Option<Self> {
+        let heard = move |what| {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| heard(what))).is_err() {
+                log::error!("the shortcut recorder panicked");
+            }
+        };
+        let hear = RcBlock::new(move |passed: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit passes a live event of a kind asked for below.
+            let event = unsafe { passed.as_ref() };
             let flags = event.modifierFlags();
             let keys = Keys {
                 code: event.keyCode(),
@@ -179,17 +192,24 @@ impl Recorder {
                 shift: flags.contains(Flags::Shift),
                 command: flags.contains(Flags::Command),
             };
+            if event.r#type() == NSEventType::FlagsChanged {
+                // Everything else that follows what is held has to know too.
+                heard(Heard::Held(keys));
+                return passed.as_ptr();
+            }
+            // A key that is held down was heard when it went down.
+            if event.isARepeat() {
+                return std::ptr::null_mut();
+            }
             // SAFETY: Takes modifier flags and returns a string or nil.
             let typed: Option<Retained<NSString>> = unsafe { msg_send![event, charactersByApplyingModifiers: Flags::empty()] };
-            let typed = typed.map(|typed| typed.to_string()).unwrap_or_default();
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| heard(keys, typed))).is_err() {
-                log::error!("the shortcut recorder panicked");
-            }
+            heard(Heard::Typed(keys, typed.map(|typed| typed.to_string()).unwrap_or_default()));
             std::ptr::null_mut()
         });
+        let kinds = NSEventMask::KeyDown | NSEventMask::FlagsChanged;
         // SAFETY: The block returns the event or null, as AppKit asks, and
         // AppKit keeps its own copy of it.
-        let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &hear) }?;
+        let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(kinds, &hear) }?;
         Some(Self { monitor })
     }
 }

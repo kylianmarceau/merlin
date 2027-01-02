@@ -243,6 +243,28 @@ pub fn suggestion_detail(item: &Suggestion, host: &str, on_return: OpenPageRetur
     }
 }
 
+/// What a row leads to, which is how it is known from one answer to the next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LeadsTo {
+    /// Whatever is typed: a search for just that, or the address itself. One
+    /// row, as more is typed.
+    Typed(SuggestionKind),
+    Search(String),
+    Page(String),
+}
+
+/// Where `item` leads, in the answer to `typed`.
+pub fn leads_to(item: &Suggestion, typed: &str) -> LeadsTo {
+    let plain = |text: &str| text.trim().trim_end_matches('/').to_lowercase();
+    if item.kind != SuggestionKind::Tab && plain(&item.title) == plain(typed) {
+        return LeadsTo::Typed(item.kind);
+    }
+    match item.kind {
+        SuggestionKind::Search => LeadsTo::Search(plain(&item.title)),
+        SuggestionKind::Url | SuggestionKind::Tab => LeadsTo::Page(item.url.clone()),
+    }
+}
+
 /// A row is a page open in a tab, which can be switched to or opened again.
 pub fn offers_open_tab(omnibox: Option<&Omnibox>) -> bool {
     omnibox.is_some_and(|o| o.items.iter().any(|item| item.kind == SuggestionKind::Tab))
@@ -262,6 +284,30 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_row_is_known_by_what_it_leads_to() {
+        let row = |kind, title: &str, url: &str| Suggestion {
+            kind,
+            title: title.into(),
+            detail: String::new(),
+            url: url.into(),
+            completion: String::new(),
+            default: false,
+        };
+        let (search, page) = (SuggestionKind::Search, SuggestionKind::Url);
+        // The search for what is typed is one row, whatever that is by now.
+        let typed = leads_to(&row(search, "fel", "https://s.test/?q=fel"), "Fel ");
+        assert_eq!(typed, leads_to(&row(search, "fells", "https://s.test/?q=fells"), "fells"));
+        assert_ne!(typed, leads_to(&row(search, "fells walk", "https://s.test/?q=fells+walk"), "fells"));
+        // So is the address itself, which isn't the search beside it.
+        let address = leads_to(&row(page, "fells.test", "https://fells.test/"), "fells.test/");
+        assert_eq!(address, LeadsTo::Typed(page));
+        assert_ne!(address, leads_to(&row(search, "fells.test", "https://s.test/?q=fells.test"), "fells.test"));
+        // A page is the same page once it is open in a tab.
+        let open = leads_to(&row(SuggestionKind::Tab, "The fells", "https://fells.test/"), "fe");
+        assert_eq!(open, leads_to(&row(page, "The fells", "https://fells.test/"), "fel"));
+    }
 
     fn row(url: &str) -> Suggestion {
         Suggestion {

@@ -58,7 +58,8 @@ has no such feature:
 | Top controls, immersive mode, custom tab bars | Unavailable | Mobile and other platforms only |
 | Virtual-desktop workspaces (`GetWorkspace`) | Unavailable | Not a macOS feature; window spaces work as normal |
 | App and DevTools windows | Fallback: Chromium's own window | Upstream implementation |
-| The fullscreen exit and security indicator | Fallback: Chromium's native bubble | |
+| The fullscreen exit and security indicator, pointer and keyboard lock | Fallback: Merlin's own pill, which names the site and can't be covered by the page. Chromium's native bubble takes over if it hasn't come within three seconds | The shell draws it |
+| "Warn before quitting" | Fallback: the same pill, in place of Chromium's own panel | The shell draws it |
 
 Tested by the end-to-end suite through the assembled app, and by hand for
 the surfaces it can't see.

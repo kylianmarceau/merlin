@@ -31,6 +31,7 @@ newest first:
 
 | Date | From | Change |
 |---|---|---|
+| 2027-01-01 | Merlin | A `BackdropPicture` has its own width and shares its pixels (`Arc<[[u16; 3]]>`), where it was 24 by 15 for good: while a Space's colour runs out over the window the picture has a pixel for every 12 points, and goes back to 24 by 15 once it is there. It and `VisualEffectLayers` are cloned now, not copied. Two of `gpui_macos`'s own tests know of the picture at last. See `gpui/src/scene/visual_effect.rs` and `gpui_macos/src/window/backdrop.rs`. |
 | 2026-12-26 | Merlin | `on_handler_panic` and `contain_panic`: a panic in an input handler or a main-thread task goes to the app's handler instead of ending the process at the C function AppKit or libdispatch called. An update a panic interrupts puts back the entity, window, global and subscribers it had taken, and the next borrow of the app clears its count of updates. `Window::request_animation_frame` outside a draw, where there is no current view, refreshes the window instead of panicking. See `gpui/src/containment.rs`, `gpui/src/app.rs`, `gpui/src/subscription.rs`, `gpui/src/window.rs` and `gpui_apple/src/dispatcher.rs`. |
 | 2026-12-26 | Merlin | `VisualEffectLayers::picture` puts a small picture, 24 by 15 colours stretched smoothly over the window, between a window backdrop's gradient and its overlay gradient, for a Space of several colours: a gradient layer has one direction, and each colour has a side of its own. See `gpui/src/scene/visual_effect.rs` and `gpui_macos/src/window/backdrop.rs`. |
 | 2026-12-24 | Merlin | `Window::start_window_move` part way through a press (the address field waits to see whether it is dragged) hands AppKit a press made at the pointer, as `performWindowDragWithEvent:` asks for one. See `gpui_macos/src/window.rs`. |
@@ -51,7 +52,7 @@ above, build `shell/` and run its tests and the e2e suite.
 
 ## Patch inventory
 
-`patches/` holds **124 patches**, the only edits to upstream files. Merlin's own
+`patches/` holds **131 patches**, the only edits to upstream files. Merlin's own
 code lives in `overlay/` and is symlinked into the checkout. Numbers are never
 reused: gaps are patches that were removed (0002, 0003, 0005, 0006, 0010,
 0011, 0013, 0047 and 0057 with the Views interface on 2026-11-11; 0064 with
@@ -83,6 +84,7 @@ checkout changes; it fails on conflicts rather than resetting files.
 | 0093 `merlin-auto-pip-page-visibility` | Automatic picture in picture follows the shell's page visibility (`merlin_auto_pip.cc`) instead of Chromium's tab and occlusion signals, and reports whether a page was asked to float |
 | 0097 `merlin-instant-pip-window` | The floating video window appears at once on macOS, without Chromium's half-second fade-in |
 | 0098 `merlin-site-boundary` | Exposes Chromium’s public suffix comparison for WebKit popup routing |
+| 0158 `merlin-find-that-points` | Find in page says where a match will be once the page is at rest, for the shell's ring, and the page glides to a match out of sight, unless Reduce Motion is on |
 | 0094 `merlin-no-reading-mode-voices` | The shell doesn't register the component with reading mode's voices (`WasmTtsEngine`, about 23 MB): it has no reading mode (0072) |
 
 ### Name, icons and visible strings
@@ -130,6 +132,7 @@ upstream browser tests, which run without the shell.
 | 0062 `merlin-popup-placement` | Bubbles hang from Merlin's address field (`BrowserView` windows only) |
 | 0063 `merlin-popover-width` | One 260 DIP bubble width |
 | 0066 `merlin-appearance-geometry` | Runtime corner and density metrics for bubbles, menus and controls |
+| 0159 `merlin-floating-video-moves` | The floating video's play and pause, its track arrows and its line move as the player in the sidebar does (`overlay/components/modal_browser/spring_animation.h`) |
 
 **Audit before the next rebase.** 0062 targets controls only a
 `BrowserView` window has, and normal windows no longer have one (0061, the

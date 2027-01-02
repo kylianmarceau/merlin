@@ -22,6 +22,7 @@ pub mod menus;
 pub mod onboarding;
 pub mod onboarding_import;
 pub mod page;
+pub mod quit;
 pub mod root;
 pub mod services;
 pub mod share;

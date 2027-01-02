@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ElementId, MouseButton, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, App, ElementId, MouseButton, Pixels, Point, SharedString, Window, div, prelude::*};
 use merlin_state::space_colour::{SPACE_COLOURS, SpaceColour, along, closest, worn};
 use merlin_state::workspace_theme::{MOST_STOPS, TEXTURES, WorkspaceTheme, to_hex, to_hsl};
 use merlin_theme::color::Rgba;
@@ -14,19 +14,20 @@ use merlin_theme::tokens::{TRAFFIC_LIGHT_COLORS, geometry, radius, settings_geom
 use merlin_theme::{Role, Theme};
 use merlin_ui::artwork::{picture, picture_element};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize};
-use merlin_ui::controls::{PopUp, Slider};
+use merlin_ui::controls::PopUp;
 use merlin_ui::fold::fold;
 use merlin_ui::motion::{use_hover_fade, use_spring};
 use merlin_ui::overlay::FormRow;
 use merlin_ui::press::Interaction;
+use merlin_ui::slider::Slider;
 use merlin_ui::style::{TextVariant, color, pt, text, theme};
 
 use crate::settings::{Pane, row_id};
 use crate::settings_panes::set_look;
 use crate::shell_tint::colour_sample;
 
-/// Puts a space colour on.
-type Choose = Rc<dyn Fn(&'static SpaceColour, &mut App)>;
+/// Puts a space colour on, picked at a place in the window.
+type Choose = Rc<dyn Fn(&'static SpaceColour, Point<Pixels>, &mut App)>;
 
 const HUE_WHEEL: &[u8] = include_bytes!("../../../assets/settings/hue-wheel.png");
 
@@ -52,7 +53,8 @@ pub fn group(pane: &Pane, card_width: f32, top: bool, window: &mut Window, cx: &
     // accent. With one space it goes along; with more it is nobody's to change.
     let alone = prefs.spaces.len() <= 1;
     let (model, give) = (pane.model.clone(), apply.clone());
-    let choose: Choose = Rc::new(move |colour, cx| {
+    let choose: Choose = Rc::new(move |colour, at, cx| {
+        model.read(cx).picked.set(Some(at));
         give(colour.theme(), cx);
         if alone {
             set_look(&model, cx, |look| look.accent = colour.accent);
@@ -109,7 +111,7 @@ pub fn group(pane: &Pane, card_width: f32, top: bool, window: &mut Window, cx: &
                                 Button::new("settings-colour-reset", "Reset")
                                     .size(ButtonSize::Small)
                                     .variant(ButtonVariant::Ghost)
-                                    .on_click(move |_, _, cx| reset(colour, cx)),
+                                    .on_click(move |click, _, cx| reset(colour, click.position(), cx)),
                             )
                         })
                         .child(customise),
@@ -203,7 +205,7 @@ fn sample(wears: Option<&WorkspaceTheme>, top: bool, theme: &Theme, window: &mut
         .h(pt(settings_geometry::SAMPLE))
         .rounded(pt(radius::CARD))
         .overflow_hidden()
-        .child(colour_sample("settings-colour-sample-fade", wears, 0.0, window, cx))
+        .child(colour_sample("settings-colour-sample-fade", wears, radius::CARD, window, cx))
         .child(front)
         .child(
             div()
@@ -220,7 +222,9 @@ fn sample(wears: Option<&WorkspaceTheme>, top: bool, theme: &Theme, window: &mut
 fn swatches(chosen: &'static SpaceColour, card_width: f32, choose: Choose, window: &mut Window, cx: &mut App) -> AnyElement {
     let arrow = |id: &'static str, label: &'static str, symbol: &'static str, by: isize| {
         let choose = choose.clone();
-        IconButton::new(id, label, symbol).size(IconButtonSize::Compact).on_click(move |_, _, cx| choose(along(chosen, by), cx))
+        IconButton::new(id, label, symbol)
+            .size(IconButtonSize::Compact)
+            .on_click(move |click, _, cx| choose(along(chosen, by), click.position(), cx))
     };
     let (back, next) = (
         arrow("settings-colour-previous", "Previous colour", "chevron.left", -1),
@@ -233,7 +237,7 @@ fn swatches(chosen: &'static SpaceColour, card_width: f32, choose: Choose, windo
         .iter()
         .map(|colour| {
             let choose = choose.clone();
-            swatch(colour, colour == chosen, move |cx| choose(colour, cx), window, cx)
+            swatch(colour, colour == chosen, move |at, cx| choose(colour, at, cx), window, cx)
         })
         .collect();
     div()
@@ -263,7 +267,7 @@ fn swatches(chosen: &'static SpaceColour, card_width: f32, choose: Choose, windo
 fn swatch(
     colour: &'static SpaceColour,
     chosen: bool,
-    choose: impl Fn(&mut App) + 'static,
+    choose: impl Fn(Point<Pixels>, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -299,7 +303,7 @@ fn swatch(
             let inset = pt(grown as f32 * (geometry::FOCUS_RING + space::HAIR));
             div().absolute().top(inset).left(inset).right(inset).bottom(inset).rounded(pt(radius::PILL)).bg(color(fill))
         })
-        .on_click(move |_, _, cx| choose(cx));
+        .on_click(move |click, _, cx| choose(click.position(), cx));
     interaction.wire(dot, true).into_any_element()
 }
 

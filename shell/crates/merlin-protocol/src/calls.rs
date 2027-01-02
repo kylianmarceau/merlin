@@ -55,6 +55,9 @@ pub enum Call {
         opener: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         peek: Option<bool>,
+        /// The tab in front stays there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        background: Option<bool>,
     },
     #[serde(rename = "tabs.activate")]
     TabsActivate { tab_id: String },
@@ -64,6 +67,9 @@ pub enum Call {
     TabsSleep { tab_id: String },
     #[serde(rename = "tabs.keepAwake")]
     TabsKeepAwake { tab_id: String, awake: bool },
+    /// Turns the camera and the microphone off for the tab's page.
+    #[serde(rename = "tabs.endCapture")]
+    TabsEndCapture { tab_id: String },
     #[serde(rename = "tabs.pin")]
     TabsPin { tab_id: String, pinned: bool },
     /// Without `bookmarked`, toggles.
@@ -77,6 +83,9 @@ pub enum Call {
     TabsMute { tab_id: String, muted: bool },
     #[serde(rename = "tabs.media")]
     TabsMedia { tab_id: String, action: MediaAction },
+    /// What the tab plays goes to so many seconds in.
+    #[serde(rename = "tabs.seek")]
+    TabsSeek { tab_id: String, seconds: f64 },
     /// Moves the tab before `before_id` (`None`: the end).
     #[serde(rename = "tabs.move")]
     TabsMove { tab_id: String, before_id: Option<String> },
@@ -117,8 +126,18 @@ pub enum Call {
     },
     #[serde(rename = "tabs.unsplit")]
     TabsUnsplit { tab_id: String },
+    /// The first page of the tab's split view has this share of the room.
+    #[serde(rename = "tabs.setSplitRatio")]
+    TabsSetSplitRatio { tab_id: String, ratio: f64 },
     #[serde(rename = "tabs.detach")]
     TabsDetach { tab_id: String },
+    /// The window has said what its page has taken (`Snapshot.access`), the
+    /// time numbered `times`.
+    #[serde(rename = "access.seen")]
+    AccessSeen { times: f64 },
+    /// The page gives back the screen, the pointer and the keyboard.
+    #[serde(rename = "access.leave")]
+    AccessLeave {},
     #[serde(rename = "navigation.open")]
     NavigationOpen { tab_id: String, text: String },
     #[serde(rename = "navigation.back")]
@@ -265,7 +284,13 @@ pub enum Request {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         before: Option<f64>,
+        /// Everything back to this moment, rather than a page of it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        until: Option<f64>,
     },
+    /// How many pages were visited on each day there is history for.
+    #[serde(rename = "history.days")]
+    HistoryDays {},
     #[serde(rename = "history.remove")]
     HistoryRemove { urls: Vec<String> },
     #[serde(rename = "bookmarks.folder")]

@@ -13,6 +13,9 @@ extension WebKitPage {
     case "zoom-reset": zoom(to: 1)
     case "mute": setMuted(true)
     case "unmute": setMuted(false)
+    case "endCapture":
+      webView.setCameraCaptureState(.none, completionHandler: nil)
+      webView.setMicrophoneCaptureState(.none, completionHandler: nil)
     case "float": toggleFloating()
     case "print": printPage()
     case "save": savePage()

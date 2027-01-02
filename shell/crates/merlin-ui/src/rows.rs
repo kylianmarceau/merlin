@@ -18,7 +18,9 @@ use crate::highlight::Highlight;
 use crate::icon::{IconSize, IconWeight, icon};
 use crate::motion::use_eased;
 use crate::press::Interaction;
-use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
+use crate::skeleton::Arriving;
+use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, text_width, theme};
+use crate::waiting::lit;
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// Runs a row action.
@@ -330,8 +332,12 @@ pub struct PopoverRow {
     detail_tone: Role,
     wrap: bool,
     strike: bool,
+    busy: bool,
     label: Option<SharedString>,
+    /// It only just came where bars of these widths stood.
+    arriving: Option<(Arriving, f32, f32)>,
     on_click: Option<OnClick>,
+    on_space: Option<RunAction>,
     with_press: Option<WithPress>,
 }
 
@@ -356,8 +362,11 @@ impl PopoverRow {
             detail_tone: Role::TextSecondary,
             wrap: false,
             strike: false,
+            busy: false,
             label: None,
+            arriving: None,
             on_click: None,
+            on_space: None,
             with_press: None,
         }
     }
@@ -379,6 +388,11 @@ impl PopoverRow {
     }
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+    /// The title says what is being waited for: a light passes over it.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
         self
     }
     pub fn tones(mut self, title: Role, detail: Role) -> Self {
@@ -404,6 +418,16 @@ impl PopoverRow {
         self.on_click = Some(Rc::new(handler));
         self
     }
+    /// Bars `title` and `detail` points wide stood for its words.
+    pub fn arriving(mut self, arriving: Arriving, title: f32, detail: f32) -> Self {
+        self.arriving = arriving.moving().then_some((arriving, title, detail));
+        self
+    }
+    /// Space picks the row that has the keyboard; Return still opens it.
+    pub fn on_space(mut self, run: Option<RunAction>) -> Self {
+        self.on_space = run;
+        self
+    }
     pub fn with_press(mut self, add: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> + 'static) -> Self {
         self.with_press = Some(Box::new(add));
         self
@@ -424,20 +448,27 @@ impl RenderOnce for PopoverRow {
         let hovered = interaction.hovered(cx);
         let show_actions = hovered || interaction.focus_within(window, cx);
         let state = row_state(pressable && hovered, pressable && interaction.pressed(cx), self.selected);
-        let mut title = text(self.title.clone(), TextVariant::Row, Some(self.title_tone), &theme);
-        if !self.wrap {
-            title = title.truncate();
-        }
-        if self.strike {
-            title = title.line_through();
+        let words = self.title.clone();
+        let title = move |theme: &Theme| {
+            let title = text(words.clone(), TextVariant::Row, Some(self.title_tone), theme);
+            title.when(!self.wrap, Styled::truncate).when(self.strike, Styled::line_through)
+        };
+        let own = text_width(&self.title, TextVariant::Row, window);
+        let mut title = lit((self.id.clone(), "title"), self.busy, title, window, cx);
+        if let Some((arriving, stood, _)) = self.arriving {
+            title = arriving.words(title, own, stood, &theme);
         }
         let mut words = div().flex_1().min_w_0().child(title).children(self.children);
         if let Some(detail) = self.detail {
-            let mut detail = text(detail, TextVariant::RowDetail, Some(self.detail_tone), &theme);
+            let own = text_width(&detail, TextVariant::RowDetail, window);
+            let mut line = text(detail, TextVariant::RowDetail, Some(self.detail_tone), &theme);
             if !self.wrap {
-                detail = detail.truncate();
+                line = line.truncate();
             }
-            words = words.child(detail);
+            words = words.child(match self.arriving {
+                Some((arriving, _, stood)) => arriving.words(line.into_any_element(), own, stood, &theme),
+                None => line.into_any_element(),
+            });
         }
         let hover_trailing = self.hover_trailing.map(|trailing| {
             div()
@@ -473,12 +504,36 @@ impl RenderOnce for PopoverRow {
         } else {
             // Clickable rows already register their hover listener in wire.
             row = interaction.watch_hover(row);
+            if self.on_space.is_some() {
+                let label = self.label.unwrap_or(self.title);
+                row = row.track_focus(&interaction.focus).role(AxRole::Group).aria_label(label);
+            }
         }
+        row = hears_space(row, &interaction.focus, self.on_space);
         match self.with_press {
             Some(add) => add(row),
             None => row,
         }
     }
+}
+
+/// `row`, which does `run` for Space while it has the keyboard itself, and
+/// not one of the buttons in it. Return still presses it.
+pub fn hears_space(
+    row: gpui::Stateful<gpui::Div>,
+    focus: &gpui::FocusHandle,
+    run: Option<RunAction>,
+) -> gpui::Stateful<gpui::Div> {
+    let Some(run) = run else { return row };
+    let focus = focus.clone();
+    row.capture_key_down(move |event, window, cx| {
+        let keys = &event.keystroke;
+        if keys.key == "space" && !keys.modifiers.modified() && focus.is_focused(window) {
+            run(window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    })
 }
 
 /// Free content in a popover, inset like its rows.
@@ -556,6 +611,9 @@ pub struct ListRow {
     id: ElementId,
     title: SharedString,
     detail: Option<SharedString>,
+    words: Option<AnyElement>,
+    ground: Option<AnyElement>,
+    height: Option<f32>,
     leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
     hover_trailing: Option<AnyElement>,
@@ -566,6 +624,8 @@ pub struct ListRow {
     selected_fill: Role,
     tone: Role,
     on_click: Option<OnClick>,
+    on_space: Option<RunAction>,
+    takes_focus: bool,
 }
 
 debug_fields!(ListRow { id, title, detail, actions, selected, tall });
@@ -576,6 +636,9 @@ impl ListRow {
             id: id.into(),
             title: title.into(),
             detail: None,
+            words: None,
+            ground: None,
+            height: None,
             leading: None,
             trailing: None,
             hover_trailing: None,
@@ -586,10 +649,26 @@ impl ListRow {
             selected_fill: Role::FillSelected,
             tone: Role::TextPrimary,
             on_click: None,
+            on_space: None,
+            takes_focus: false,
         }
     }
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+    /// Drawn in place of the title and detail, which are still read out.
+    pub fn words(mut self, words: impl IntoElement) -> Self {
+        self.words = Some(words.into_any_element());
+        self
+    }
+    /// Lies under what the row holds and over its highlight.
+    pub fn ground(mut self, ground: Option<AnyElement>) -> Self {
+        self.ground = ground;
+        self
+    }
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
     pub fn leading(mut self, leading: impl IntoElement) -> Self {
@@ -635,12 +714,25 @@ impl ListRow {
         self.on_click = Some(Rc::new(handler));
         self
     }
+    /// It takes the keyboard as it is drawn.
+    pub fn takes_focus(mut self, takes: bool) -> Self {
+        self.takes_focus = takes;
+        self
+    }
+    /// Space picks the row that has the keyboard; Return still opens it.
+    pub fn on_space(mut self, run: Option<RunAction>) -> Self {
+        self.on_space = run;
+        self
+    }
 }
 
 impl RenderOnce for ListRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
+        if self.takes_focus {
+            window.focus(&interaction.focus, cx);
+        }
         let hovered = interaction.hovered(cx);
         let focus_within = interaction.focus_within(window, cx);
         let highlight = use_eased((self.id.clone(), "highlight"), hovered && !self.selected, theme.reduce_motion, window, cx);
@@ -649,10 +741,13 @@ impl RenderOnce for ListRow {
         if self.selected {
             title = title.font_weight(FontWeight(font::weight::MEDIUM));
         }
-        let mut words = div().flex_1().min_w_0().child(title);
-        if let Some(detail) = self.detail {
-            words = words.child(text(detail, TextVariant::Caption, None, &theme).truncate());
-        }
+        let mut words = div().flex_1().min_w_0();
+        words = match self.words {
+            Some(own) => words.child(own),
+            None => {
+                words.child(title).children(self.detail.map(|detail| text(detail, TextVariant::Caption, None, &theme).truncate()))
+            }
+        };
         let enabled = self.on_click.is_some();
         let hover_trailing = self.hover_trailing.map(|trailing| {
             div()
@@ -673,7 +768,7 @@ impl RenderOnce for ListRow {
             .flex_row()
             .items_center()
             .gap_t(Space::Sm)
-            .min_h(pt(if self.tall { geometry::ROW_TALL } else { geometry::ROW }))
+            .min_h(pt(self.height.unwrap_or(if self.tall { geometry::ROW_TALL } else { geometry::ROW })))
             .pad_x(Space::Sm)
             .when(self.tall, |row| row.pad_y(Space::Xs))
             .rounded(r)
@@ -682,11 +777,12 @@ impl RenderOnce for ListRow {
             .aria_label(self.label.unwrap_or(self.title))
             .aria_selected(self.selected)
             .child(div().absolute().inset_0().rounded(r).fill(Role::FillHover, &theme).opacity(highlight as f32))
+            .children(self.ground)
             .children(self.leading)
             .child(words)
             .children(hover_trailing)
             .children(self.trailing);
-        press = interaction.wire(press, enabled);
+        press = hears_space(interaction.wire(press, enabled), &interaction.focus, self.on_space);
         if let Some(handler) = self.on_click {
             press = press.on_click(move |event, window, cx| handler(event, window, cx));
         }

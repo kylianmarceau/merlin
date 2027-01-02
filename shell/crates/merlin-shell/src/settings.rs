@@ -9,25 +9,31 @@ use merlin_protocol::calls::OptionValue;
 use merlin_protocol::validate::Answer;
 use merlin_protocol::vocabulary::{BooleanOption, ClearDataType, PreferenceKey};
 use merlin_protocol::{ConfigFile, Preferences, Request, Workspace};
-use merlin_state::clear_data::ClearRange;
+use merlin_state::clear_data::{ClearRange, what_goes, what_goes_alone};
 use merlin_state::settings::{FILTER_LISTS, History, Hit, Navigation, Section, os_name, results_title, search, with_list};
 use merlin_state::store::Panel;
 use merlin_theme::Role;
+use merlin_theme::motion::marks::hold;
 use merlin_theme::motion::presence;
 use merlin_theme::tokens::{geometry, settings_art, settings_geometry as size, space};
 use merlin_ui::artwork::{picture, picture_element};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant};
+use merlin_ui::carry::{Carries, CarryButton};
 use merlin_ui::controls::{Checkbox, PopUp, Segment, Segmented, Toggle};
 use merlin_ui::feedback::{NoticeTone, notice};
 use merlin_ui::field::{Field, FieldEvent, TextField};
+use merlin_ui::fold::fold;
+use merlin_ui::give::{stretchy, use_give};
 use merlin_ui::highlight::{Highlight, use_highlight};
+use merlin_ui::hold::Grip;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::leaving::use_held;
 use merlin_ui::motion::use_travel;
 use merlin_ui::overlay::{FormRow, Sheet, form_group, section_header, sheet_body};
 use merlin_ui::press::Interaction;
 use merlin_ui::rows::ListRow;
-use merlin_ui::style::{Radius, TextVariant, ThemeScope, Tokens, Weight, color, pt, text, theme};
+use merlin_ui::style::{Radius, TextVariant, ThemeScope, Tokens, Weight, color, pt, spoken, text, theme};
+use merlin_ui::waiting::{Mood, said};
 
 use crate::model::WindowModel;
 
@@ -58,9 +64,11 @@ pub struct SettingsData {
 
     pub clear_range: Option<ClearRange>,
     pub clear_skipped: Vec<ClearDataType>,
-    pub cleared: bool,
+    pub clearing: Clearing,
 
     pub workspaces: Option<Vec<Workspace>>,
+    /// The saved space VoiceOver asked to delete, until it is answered.
+    pub workspace_asked: Option<String>,
     loading_workspaces: bool,
     pub workspaces_error: Option<String>,
 
@@ -79,6 +87,9 @@ pub struct SettingsData {
     pub login_error: Option<String>,
     /// Whether Merlin is the default browser, and when that was asked.
     pub default_browser: Option<(bool, f64)>,
+    /// macOS was asked from here to make it that, and where the button is.
+    pub default_wanted: bool,
+    pub default_button: Option<merlin_ui::popover::Frame>,
     pub export: Option<merlin_state::bookmarks::ExportOutcome>,
     /// The space colour's mixer is open.
     pub mixing: bool,
@@ -86,6 +97,17 @@ pub struct SettingsData {
     pub blocking: crate::own_blocking::BlockingData,
     pub shortcut: crate::compact::Recording,
     pub translations: crate::translate_settings::Kept,
+}
+
+/// How clearing data is getting on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clearing {
+    #[default]
+    Not,
+    /// VoiceOver can't hold the button down, so it is asked.
+    Asked,
+    Now,
+    Done,
 }
 
 pub type Data = Entity<SettingsData>;
@@ -148,6 +170,63 @@ pub fn ask_within(
         });
     })
     .detach();
+}
+
+/// Clears data in both engines. The button that was held for it, and the
+/// line beside it, say how it is getting on.
+fn clear_data(data: &Data, model: &Entity<WindowModel>, request: Request, cx: &mut App) {
+    data.update(cx, |d, cx| {
+        d.clearing = Clearing::Now;
+        d.action_error = None;
+        cx.notify();
+    });
+    let wait = merlin_protocol::client::CLEAR_DATA_TIMEOUT;
+    let answer = model.read(cx).engine().clone().request_within(&request, wait, cx);
+    let data = data.clone();
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        data.update(cx, |d, cx| {
+            d.clearing = if answer.is_ok() { Clearing::Done } else { Clearing::Not };
+            d.action_error = answer.err().map(|error| error.0);
+            cx.notify();
+        });
+        cx.background_executor().timer(hold::DONE).await;
+        data.update(cx, |d, cx| {
+            if d.clearing == Clearing::Done {
+                d.clearing = Clearing::Not;
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+/// The question VoiceOver gets in place of a press that is held, in a row of
+/// its own: what it asks, Cancel, and what it does.
+fn held_question(
+    id: &str,
+    asks: String,
+    (does, go): (&'static str, impl Fn(&mut App) + 'static),
+    cancel: impl Fn(&mut App) + 'static,
+    theme: &merlin_theme::Theme,
+) -> AnyElement {
+    let named = |part: &str| ElementId::Name(format!("{id}-{part}").into());
+    let words = text(asks.clone(), TextVariant::Label, Some(Role::TextPrimary), theme);
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(pt(space::SM))
+        .pb(pt(space::MD))
+        .child(spoken(words, named("asks"), asks).flex_1().min_w_0())
+        .child(Button::new(named("cancel"), "Cancel").size(ButtonSize::Small).on_click(move |_, _, cx| cancel(cx)))
+        .child(
+            Button::new(named("yes"), does)
+                .size(ButtonSize::Small)
+                .variant(ButtonVariant::Danger)
+                .on_click(move |_, _, cx| go(cx)),
+        )
+        .into_any_element()
 }
 
 /// Changes a preference; Chromium answers with them all.
@@ -512,11 +591,11 @@ impl SettingsView {
                 }
                 scroll.clone()
             });
-        sheet_body("settings-results", size::INSET, space::LG)
+        let found = sheet_body("settings-results", size::INSET, space::LG)
             .track_scroll(&scroll)
-            .child(section_header(results_title(hits.len()), detail, None, &theme))
-            .when(!rows.is_empty(), |d| d.child(form_group("settings-hits", None, None, None, rows, window, cx)))
-            .into_any_element()
+            .child(stretchy(section_header(results_title(hits.len()), detail, None, &theme)))
+            .when(!rows.is_empty(), |d| d.child(stretchy(form_group("settings-hits", None, None, None, rows, window, cx))));
+        use_give("settings-results-give", &scroll, window, cx).around(found).into_any_element()
     }
 
     fn hit_row<T>(&self, hit: &Hit, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
@@ -571,6 +650,7 @@ impl SettingsView {
         let theme = theme(cx).settings();
         let id = ElementId::Name(format!("settings-{}", section.id()).into());
         let scroll = window.use_keyed_state((id.clone(), "scroll"), cx, |_, _| gpui::ScrollHandle::new()).read(cx).clone();
+        let give = use_give((id.clone(), "give"), &scroll, window, cx);
         let mut body = sheet_body(id, size::INSET, space::LG).track_scroll(&scroll);
         if let Some(error) = action_error {
             body = body.child(div().mb(pt(space::LG)).child(notice("settings-error", NoticeTone::Error, error, window, cx)));
@@ -617,7 +697,7 @@ impl SettingsView {
             Section::General => crate::settings_panes::general(&ctx, window, cx),
             Section::Appearance => crate::settings_panes::appearance(&ctx, card_width, top, window, cx),
         };
-        body.flex().flex_col().children(parts).into_any_element()
+        give.around(body.flex().flex_col().children(parts.into_iter().map(stretchy))).into_any_element()
     }
 
     /// Typing in the search field searches; Escape there closes Settings.
@@ -876,16 +956,15 @@ impl Pane {
             (ClearDataType::Cookies, "Cookies and site data (signs you out of most sites)"),
             (ClearDataType::Cache, "Cached images and files"),
         ];
-        let (range, skipped, cleared, busy) = {
+        let (range, skipped, clearing) = {
             let d = self.data.read(cx);
-            (d.clear_range.unwrap_or(ClearRange::Hour), d.clear_skipped.clone(), d.cleared, d.busy)
+            (d.clear_range.unwrap_or(ClearRange::Hour), d.clear_skipped.clone(), d.clearing)
         };
         let data = self.data.clone();
         let ranges: Vec<(&str, &str)> = ClearRange::ALL.iter().map(|r| (r.value(), r.title())).collect();
         let range_row = popup_row(self, "Time range", None, range.value(), &ranges, false, move |value, cx| {
             data.update(cx, |d, cx| {
                 d.clear_range = ClearRange::ALL.into_iter().find(|r| r.value() == value.as_ref());
-                d.cleared = false;
                 cx.notify();
             })
         });
@@ -899,36 +978,65 @@ impl Pane {
                         if !on {
                             d.clear_skipped.push(kind);
                         }
-                        d.cleared = false;
                         cx.notify();
                     })
                 },
             )
         }));
         let types: Vec<ClearDataType> = KINDS.iter().map(|(k, _)| *k).filter(|k| !skipped.contains(k)).collect();
-        let (data, model) = (self.data.clone(), self.model.clone());
-        let clear_types = types.clone();
-        let action = div()
+        let goes = what_goes(&types, range);
+        let clear = {
+            let (data, model, types) = (self.data.clone(), self.model.clone(), types.clone());
+            move |cx: &mut App| {
+                let request = Request::PrivacyClearData { since: range.since(now_ms()), types: types.clone(), site: None };
+                clear_data(&data, &model, request, cx);
+            }
+        };
+        // It has to be held, and the line beside it says what goes.
+        let grip = window.use_keyed_state("settings-clear-grip", cx, |_, _| Grip::default());
+        let (words, mood) = match clearing {
+            Clearing::Now => ("Clearing from Chromium and WebKit…".to_owned(), Mood::Busy),
+            Clearing::Done => ("Cleared from Chromium and WebKit".to_owned(), Mood::Done),
+            _ if grip.read(cx).tells() => (what_goes_alone(&types, range), Mood::Plain),
+            _ => (String::new(), Mood::Plain),
+        };
+        let line = said("settings-clear-says", words, mood, TextVariant::Label, Some(Role::TextSecondary), window, cx);
+        let to = |clearing: Clearing| {
+            let data = self.data.clone();
+            move |cx: &mut App| {
+                data.update(cx, |d, cx| {
+                    d.clearing = clearing;
+                    cx.notify();
+                })
+            }
+        };
+        let (held, asks) = (clear.clone(), to(Clearing::Asked));
+        let row = div()
             .flex()
             .flex_row()
             .items_center()
             .gap(pt(space::MD))
             .py(pt(space::MD))
-            .child(div().flex_1().when(busy, |d| {
-                d.child(text("Clearing…", TextVariant::Label, Some(Role::TextSecondary), &theme).weight(Weight::Regular))
-            }))
-            .child(
-                Button::new("settings-clear-data", "Clear data")
-                    .variant(ButtonVariant::Danger)
-                    .disabled(types.is_empty() || busy)
-                    .on_click(move |_, _, cx| {
-                        data.update(cx, |d, _| d.cleared = false);
-                        let request =
-                            Request::PrivacyClearData { since: range.since(now_ms()), types: clear_types.clone(), site: None };
-                        let wait = merlin_protocol::client::CLEAR_DATA_TIMEOUT;
-                        ask_within(&data, &model, request, wait, |d, _| d.cleared = true, cx);
-                    }),
-            );
+            .child(div().flex_1().min_w_0().child(line));
+        let row = row.child(
+            CarryButton::new(
+                "settings-clear-data",
+                match clearing {
+                    Clearing::Not | Clearing::Asked => Carries::Ready("Clear data".into()),
+                    Clearing::Now => Carries::Busy("Clearing".into()),
+                    Clearing::Done => Carries::Done("Cleared".into()),
+                },
+            )
+            .variant(ButtonVariant::DangerSoft)
+            .disabled(types.is_empty())
+            .held(&grip, "Keep holding", move |_, cx| asks(cx))
+            .on_click(move |_, _, cx| held(cx)),
+        );
+        let (cancel, asked) = (to(Clearing::Not), clearing == Clearing::Asked && !types.is_empty());
+        let question = fold("settings-clear-question", asked, theme.reduce_motion, window, cx, |_, _| {
+            held_question("settings-clear", format!("Clear {goes}?"), ("Clear", clear), cancel, &theme)
+        });
+        let action = div().child(row).children(question);
         let mut parts = vec![
             self.group(
                 "clear",
@@ -942,10 +1050,6 @@ impl Pane {
                 cx,
             ),
         ];
-        if cleared {
-            let message = notice("settings-cleared", NoticeTone::Info, "Cleared from Chromium and WebKit.", window, cx);
-            parts.push(div().mt(pt(-space::MD)).mb(pt(space::XL)).child(message).into_any_element());
-        }
         let chromium = page_link(self, "clear-data", "Passwords, autofill and other Chromium data", window, cx);
         parts.push(self.group("clear-more", None, None, vec![chromium], window, cx));
         parts
@@ -1170,60 +1274,73 @@ impl Pane {
                 parts.push(text("No spaces saved yet.", TextVariant::Body, Some(Role::TextSecondary), &theme).into_any_element())
             }
             Some(list) => {
+                let asked = self.data.read(cx).workspace_asked.clone();
                 let rows: Vec<AnyElement> = list
                     .iter()
                     .map(|w| {
                         let (open_model, name) = (self.model.clone(), w.name.clone());
-                        let (data, model, delete_name) = (self.data.clone(), self.model.clone(), w.name.clone());
-                        let saved = format!(
-                            "Saved {}, {}",
-                            merlin_macos::dates::long_day(w.modified * 1000.0),
-                            merlin_macos::dates::time_of_day(w.modified * 1000.0)
-                        );
-                        FormRow::new(row_id(&format!("workspace-{}", w.name)), w.name.clone())
-                            .detail(saved)
-                            .control(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .gap(pt(space::SM))
-                                    .child(
-                                        Button::new(
-                                            ElementId::Name(format!("settings-workspace-open-{}", w.name).into()),
-                                            "Open",
-                                        )
-                                        .size(ButtonSize::Small)
-                                        .on_click(move |_, _, cx| {
-                                            open_model.update(cx, |model, cx| {
-                                                model.command(format!("space open {name}"), cx);
-                                                model.close_panel(cx);
-                                            })
-                                        }),
-                                    )
-                                    .child(
-                                        Button::new(
-                                            ElementId::Name(format!("settings-workspace-delete-{}", w.name).into()),
-                                            "Delete",
-                                        )
+                        let id = |part: &str| ElementId::Name(format!("settings-workspace-{part}-{}", w.name).into());
+                        let grip = window.use_keyed_state(id("grip"), cx, |_, _| Grip::default());
+                        // Held, it says what goes in place of when it was saved.
+                        let detail = if grip.read(cx).tells() {
+                            "Deletes the saved copy. Tabs that are open stay.".to_owned()
+                        } else {
+                            format!(
+                                "Saved {}, {}",
+                                merlin_macos::dates::long_day(w.modified * 1000.0),
+                                merlin_macos::dates::time_of_day(w.modified * 1000.0)
+                            )
+                        };
+                        let secondary = Some(Role::TextSecondary);
+                        let says = said(id("says"), detail, Mood::Plain, TextVariant::Label, secondary, window, cx);
+                        let delete = {
+                            let (data, model, name) = (self.data.clone(), self.model.clone(), w.name.clone());
+                            move |cx: &mut App| {
+                                let request = Request::SettingsDeleteWorkspace { name: name.clone() };
+                                let then = |d: &mut SettingsData, answer: Answer| {
+                                    if let Answer::Workspaces(list) = answer {
+                                        d.workspaces = Some(list);
+                                    }
+                                };
+                                ask(&data, &model, request, then, cx)
+                            }
+                        };
+                        let to = |asked: Option<String>| {
+                            let data = self.data.clone();
+                            move |cx: &mut App| {
+                                data.update(cx, |d, cx| {
+                                    d.workspace_asked = asked.clone();
+                                    cx.notify();
+                                })
+                            }
+                        };
+                        let (held, asks, cancel) = (delete.clone(), to(Some(w.name.clone())), to(None));
+                        let asked = asked.as_ref() == Some(&w.name);
+                        let question = fold(id("question"), asked, theme.reduce_motion, window, cx, |_, _| {
+                            let asks = format!("Delete the saved copy of {}?", w.name);
+                            held_question(&format!("settings-workspace-{}", w.name), asks, ("Delete", delete), cancel, &theme)
+                        });
+                        let row = FormRow::new(row_id(&format!("workspace-{}", w.name)), w.name.clone()).says(says).control(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .gap(pt(space::SM))
+                                .child(Button::new(id("open"), "Open").size(ButtonSize::Small).on_click(move |_, _, cx| {
+                                    open_model.update(cx, |model, cx| {
+                                        model.command(format!("space open {name}"), cx);
+                                        model.close_panel(cx);
+                                    })
+                                }))
+                                .child(
+                                    CarryButton::new(id("delete"), Carries::Ready("Delete".into()))
                                         .size(ButtonSize::Small)
                                         .variant(ButtonVariant::DangerGhost)
                                         .icon("trash")
-                                        .on_click(move |_, _, cx| {
-                                            ask(
-                                                &data,
-                                                &model,
-                                                Request::SettingsDeleteWorkspace { name: delete_name.clone() },
-                                                |d, answer| {
-                                                    if let Answer::Workspaces(list) = answer {
-                                                        d.workspaces = Some(list);
-                                                    }
-                                                },
-                                                cx,
-                                            )
-                                        }),
-                                    ),
-                            )
-                            .into_any_element()
+                                        .held(&grip, "Keep holding", move |_, cx| asks(cx))
+                                        .on_click(move |_, _, cx| held(cx)),
+                                ),
+                        );
+                        div().child(row).children(question).into_any_element()
                     })
                     .collect();
                 parts.push(self.group("workspaces", None, None, rows, window, cx));

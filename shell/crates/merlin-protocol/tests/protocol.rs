@@ -214,7 +214,8 @@ fn request(client: &EngineClient<Rc<Recorder>>, request: Request, timeout: Durat
 #[test]
 fn requests_resolve_from_the_matching_reply_and_release_their_subscription() {
     let (client, recorder) = client(r#"{"ok":true,"value":null}"#);
-    let (id, outcome) = request(&client, Request::HistorySearch { text: "ex".into(), before: None }, Duration::from_secs(30));
+    let (id, outcome) =
+        request(&client, Request::HistorySearch { text: "ex".into(), before: None, until: None }, Duration::from_secs(30));
     let args: Value = serde_json::from_str(&recorder.calls.borrow()[0].2).unwrap();
     assert_eq!(recorder.calls.borrow()[0].1, "history.search");
     assert_eq!(args["requestId"], json!(id));

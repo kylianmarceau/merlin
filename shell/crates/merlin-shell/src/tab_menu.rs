@@ -116,6 +116,7 @@ impl WindowModel {
     /// Opens a favourite folder in a pop-over under its tile at `anchor`.
     pub fn open_favourite_folder(&mut self, folder_id: String, anchor: Frame, cx: &mut Context<Self>) {
         self.close_hover_card(cx);
+        self.folder_at.set(anchor);
         let anchor = Rect::new(f64::from(anchor.x), f64::from(anchor.y), f64::from(anchor.width), f64::from(anchor.height));
         self.update_state(cx, |state| {
             state.open_folder = Some(OpenFolder { folder_id, anchor });
@@ -204,7 +205,7 @@ impl WindowModel {
             TabChoice::UsePageTitle => self.set_tab_look(&tab_id, TabLook { name: Some(String::new()), symbol: None }, cx),
             TabChoice::Icon(symbol) => self.set_tab_look(&tab_id, TabLook { name: None, symbol: Some(symbol) }, cx),
             TabChoice::Duplicate(url) => {
-                self.run(Call::TabsCreate { url: Some(url), opener: None, peek: None }, cx);
+                self.run(Call::TabsCreate { url: Some(url), opener: None, peek: None, background: None }, cx);
             }
             TabChoice::Bookmark => {
                 self.run(Call::TabsBookmark { tab_id, bookmarked: None }, cx);

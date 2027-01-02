@@ -86,6 +86,14 @@ impl CompactSearch {
         }
     }
 
+    /// What to call `address` until its page is there: its row's title, or
+    /// what was typed.
+    pub fn called(&self, address: &str) -> String {
+        let rows = search_rows(self.omnibox.as_ref(), &self.typed);
+        let row = rows.items.iter().find(|item| item.url == address && !item.title.is_empty());
+        row.map_or_else(|| self.typed.trim().to_owned(), |item| item.title.clone())
+    }
+
     /// The address of row `index`, unless it answers something older.
     pub fn row(&self, index: usize) -> Option<String> {
         let rows = search_rows(self.omnibox.as_ref(), &self.typed);
@@ -125,6 +133,16 @@ mod tests {
         assert!(search.step(1));
         assert_eq!(search.enter("").as_deref(), Some("https://b.example/"));
         assert_eq!(search.completion(), Some(""));
+    }
+
+    #[test]
+    fn the_window_is_called_what_was_opened_until_its_page_says() {
+        let mut search = CompactSearch::default();
+        search.typed("tides ");
+        let row = Suggestion { title: "Tide tables".into(), ..page("https://tides.example/", "", false) };
+        search.answer("compact-1", vec![row, page("https://b.example/", "", false)]);
+        assert_eq!(search.called("https://tides.example/"), "Tide tables");
+        assert_eq!(search.called("https://b.example/"), "tides");
     }
 
     #[test]

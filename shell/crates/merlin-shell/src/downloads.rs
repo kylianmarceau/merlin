@@ -16,18 +16,21 @@ use merlin_state::surfaces::{PopoverLayer, overlays};
 use merlin_theme::Role;
 use merlin_theme::chrome::GlassState;
 use merlin_theme::chrome::panel_theme;
-use merlin_theme::motion::{Curve, curve, duration, presence, spring};
+use merlin_theme::motion::waiting::bar;
+use merlin_theme::motion::{curve, duration, flight, spring, telling};
 use merlin_theme::tokens::{geometry, opacity, space};
-use merlin_ui::feedback::progress_track;
 use merlin_ui::fold::fold;
 use merlin_ui::glyph::{swap, tick, tick_at, use_swap};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
-use merlin_ui::leaving::{Ghost, ROW_LEAVES, departing, use_held};
+use merlin_ui::leaving::{Ghost, Passage, ROW_LEAVES, departing, use_held};
 use merlin_ui::menu::{MenuItem, context_menu, show_menu};
 use merlin_ui::motion::{flight_at, use_hover_fade, use_since, use_spring, use_tween};
-use merlin_ui::popover::{Frame, Popover, auto_placement};
+use merlin_ui::popover::{Frame, Popover, PopoverLook, auto_placement};
+use merlin_ui::pour::use_pour;
 use merlin_ui::press::Interaction;
+use merlin_ui::progress::ProgressBar;
 use merlin_ui::rows::{MenuTextButton, PopoverRow, menu_section, menu_separator, popover_body, row_fill};
+use merlin_ui::skeleton::Arriving;
 use merlin_ui::style::{Space, TextVariant, Tokens, pt, text, theme};
 
 use crate::model::WindowModel;
@@ -143,8 +146,52 @@ impl Render for DraggedFile {
 /// Library rows outside the recent snapshot need an explicit refresh after removal.
 pub(crate) type OnRemoved = Rc<dyn Fn(&mut App)>;
 
-fn forgettable(status: &str) -> bool {
+/// Picks a row; with true, everything up to it.
+type OnPick = Rc<dyn Fn(bool, &mut App)>;
+/// Takes a row out of the list, where that can be undone.
+type OnForget = Rc<dyn Fn(&mut App)>;
+
+/// What the Library adds to a download's row.
+#[derive(Default)]
+pub(crate) struct Listed {
+    /// Drawn in place of the file's icon.
+    pub mark: Option<AnyElement>,
+    pub pick: Option<OnPick>,
+    /// Bars this wide stood for its words until it came.
+    pub arriving: Option<(Arriving, f32, f32)>,
+    pub on_removed: Option<OnRemoved>,
+    pub on_forget: Option<OnForget>,
+}
+
+pub(crate) fn forgettable(status: &str) -> bool {
     matches!(status, "done" | "cancelled" | "removed" | "failed")
+}
+
+fn part(d: &Download, name: &str) -> gpui::ElementId {
+    gpui::ElementId::Name(format!("download-{}-{name}", d.id).into())
+}
+
+/// One that arrives while it is looked at fills its bar, which folds away;
+/// its button goes and a tick draws itself on the file. Says whether the bar
+/// still fills, and how long ago it was full.
+fn arrival(d: &Download, window: &mut Window, cx: &mut App) -> (Option<Duration>, bool, Option<Duration>) {
+    let done = download_status(d) == "done";
+    let reduce = theme(cx).reduce_motion;
+    let arrived = use_since(part(d, "arrived"), done, true, window, cx).filter(|_| done && !reduce);
+    let settled = arrived.map(|since| since.checked_sub(bar::DONE));
+    if settled == Some(None) {
+        window.request_animation_frame();
+    }
+    (arrived, settled == Some(None), settled.flatten())
+}
+
+/// The file's icon, with the tick of one that has just arrived.
+pub(crate) fn file_mark(d: &Download, window: &mut Window, cx: &mut App) -> AnyElement {
+    let (_, _, settled) = arrival(d, window, cx);
+    let file = file_icon(&d.name, geometry::FILE_ICON, download_status(d) == "removed", window, cx);
+    let Some(since) = settled else { return file };
+    let theme = theme(cx);
+    div().relative().child(file).child(arrived_mark(part(d, "tick"), since, &theme, window, cx)).into_any_element()
 }
 
 /// One download, as in Ardia's downloads panel: the file's icon, its name
@@ -154,10 +201,11 @@ fn forgettable(status: &str) -> bool {
 pub(crate) fn download_row(
     model: &Entity<WindowModel>,
     d: Download,
-    on_removed: Option<OnRemoved>,
+    listed: Listed,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let Listed { mark, pick, arriving, on_removed, on_forget } = listed;
     let theme = theme(cx);
     let status = download_status(&d);
     let running = status == "progress" || status == "paused";
@@ -170,14 +218,7 @@ pub(crate) fn download_row(
     };
     let key = |part: &str| SharedString::from(format!("download-{}-{part}", d.id));
     let reduce = theme.reduce_motion;
-    // One that arrives while it is looked at fills its bar, which folds
-    // away; its button goes and a tick draws itself on the file.
-    let arrived = use_since(gpui::ElementId::Name(key("arrived")), done, true, window, cx).filter(|_| done && !reduce);
-    let settled = arrived.map(|since| since.checked_sub(duration::FLOW));
-    if settled == Some(None) {
-        window.request_animation_frame();
-    }
-    let (filling, settled) = (settled == Some(None), settled.flatten());
+    let (arrived, filling, _) = arrival(&d, window, cx);
     let trailing = if dangerous {
         let discard = act(DownloadAction::Discard);
         Some(
@@ -228,10 +269,12 @@ pub(crate) fn download_row(
     } else {
         None
     };
-    let hover = done.then(|| {
+    // It takes the place of the two that go, once the bar is full.
+    let hover = (done && !filling).then(|| {
         row_button(key("show"), "magnifyingglass.circle.fill", None, "Show in Finder", act(DownloadAction::Show), window, cx)
     });
-    let title = if d.name.is_empty() { "Preparing…".to_owned() } else { d.name.clone() };
+    let preparing = d.name.is_empty();
+    let title = if preparing { "Preparing…".to_owned() } else { d.name.clone() };
     let title_tone = if removed {
         Role::TextSecondary
     } else if status == "failed" {
@@ -240,16 +283,11 @@ pub(crate) fn download_row(
         Role::TextPrimary
     };
     let detail_tone = if dangerous || status == "failed" { Role::TextDanger } else { Role::TextSecondary };
-    let file = file_icon(&d.name, geometry::FILE_ICON, removed, window, cx);
-    let leading = match settled {
-        None => file,
-        Some(since) => {
-            div().relative().child(file).child(arrived_mark(key("tick"), since, &theme, window, cx)).into_any_element()
-        }
-    };
+    let leading = mark.unwrap_or_else(|| file_mark(&d, window, cx));
     let mut row = PopoverRow::new(gpui::ElementId::Name(key("row")), title)
         .detail(download_line(&d))
         .strike(removed)
+        .busy(preparing && running)
         .tones(title_tone, detail_tone)
         .leading(leading)
         .label(if done { format!("Open {}", d.name) } else { d.name.clone() });
@@ -259,9 +297,26 @@ pub(crate) fn download_row(
     if let Some(hover) = hover {
         row = row.hover_trailing(hover);
     }
+    if let Some((arriving, title, detail)) = arriving {
+        row = row.arriving(arriving, title, detail);
+    }
+    if let Some(pick) = pick.clone() {
+        row = row.on_space(Some(Rc::new(move |_, cx| pick(false, cx))));
+    }
     if done {
-        let open = act(DownloadAction::Open);
-        row = row.on_click(move |_, _, cx| open(cx));
+        let (open, pick) = (act(DownloadAction::Open), pick);
+        row = row.on_click(move |event, _, cx| {
+            if !crate::library::picks(&pick, event.modifiers(), cx) {
+                open(cx);
+            }
+        });
+    } else if let Some(pick) = pick {
+        // There is nothing to open, but it can be picked like the others.
+        row = row.with_press(move |press| {
+            press.on_mouse_down(gpui::MouseButton::Left, move |event, _, cx| {
+                crate::library::picks(&Some(pick.clone()), event.modifiers, cx);
+            })
+        });
     }
     // A finished file drags out of the window as Finder's would: to the
     // desktop, Mail or a page's upload field.
@@ -276,38 +331,42 @@ pub(crate) fn download_row(
         });
     }
     let value = if done { Some(1.0) } else { percent(d.received, d.total).map(|p| f64::from(p) / 100.0) };
-    let value =
-        value.map(|to| use_tween(gpui::ElementId::Name(key("flow")), to, duration::FLOW, Curve::Linear, reduce, window, cx));
     let bar = fold(gpui::ElementId::Name(key("bar")), running || filling, reduce, window, cx, |_, _| {
-        let track = progress_track(gpui::ElementId::Name(key("progress")), value, true, status == "paused", &theme);
-        div().pt(pt(space::XS)).pb(pt(space::HAIR)).child(track).into_any_element()
+        let track = ProgressBar::new(gpui::ElementId::Name(key("progress")), value).paused(status == "paused").done(arrived);
+        // As it folds away it keeps the length it had beside those two.
+        let freed = match (running || filling, done) {
+            (true, _) => 0.0,
+            (false, true) => geometry::ROW_BUTTON + (geometry::ROW_BUTTON - geometry::ROW_GLYPH) / 2.0,
+            (false, false) => geometry::ROW_BUTTON * 2.0 + geometry::PANEL_ICON_GAP,
+        };
+        div().pt(pt(space::XS)).pb(pt(space::HAIR)).mr(pt(freed)).child(track).into_any_element()
     });
     row = row.children(bar);
     let left = model.read(cx).download_left(&d.id);
     let off = gpui::ElementId::Name(key("off"));
     let menu_model = model.clone();
     let row = context_menu(div().id(gpui::ElementId::Name(key("menu"))).flex_none().child(row), move |_, cx| {
-        menu_model.update(cx, |model, cx| model.download_menu(&d, on_removed.clone(), cx));
+        menu_model.update(cx, |model, cx| model.download_menu(&d, on_removed.clone(), on_forget.clone(), cx));
     });
-    departing(off, left, reduce, row, window, cx)
+    departing(off, left.map(Passage::Out), reduce, row, window, cx)
 }
 
 /// The tick on a file that has just arrived: its disc pops up, then the
 /// tick draws itself.
 fn arrived_mark(
-    id: SharedString,
+    id: gpui::ElementId,
     since: std::time::Duration,
     theme: &merlin_theme::Theme,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     // Grown from nothing on the frame it first shows.
-    let seen = window.use_keyed_state(gpui::ElementId::Name(format!("{id}-seen").into()), cx, |_, _| false);
+    let seen = window.use_keyed_state((id.clone(), "seen"), cx, |_, _| false);
     let first = !seen.update(cx, |seen, _| std::mem::replace(seen, true));
     if first {
         window.request_animation_frame();
     }
-    let grown = use_spring(gpui::ElementId::Name(id), spring::pop(), if first { 0.0 } else { 1.0 }, false, window, cx);
+    let grown = use_spring(id, spring::pop(), if first { 0.0 } else { 1.0 }, false, window, cx);
     let (drawn, drawing) = tick_at(since, false);
     if drawing {
         window.request_animation_frame();
@@ -349,7 +408,7 @@ pub fn downloads_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &
     let held = use_held(
         "downloads-held",
         (open && anchor.is_some()).then_some(anchor),
-        presence::POPOVER.exit,
+        telling::panel::GONE,
         theme.reduce_motion,
         window,
         cx,
@@ -361,10 +420,13 @@ pub fn downloads_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &
         close.update(cx, |model, cx| model.close_popover(cx));
     })
     .toggled_by_anchor()
+    .look(PopoverLook::Plain)
     .placement(placement)
     .leaving(leaving)
     .width(geometry::POPOVER);
     if held.is_some() {
+        let pour = use_pour("downloads-pour", !leaving, theme.reduce_motion, window, cx);
+        let landing = pour.landing().clone();
         let clearable = downloads.iter().any(|d| forgettable(&download_status(d)));
         let clear = model.clone();
         let trailing = clearable.then(|| {
@@ -373,27 +435,33 @@ pub fn downloads_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &
             })
             .into_any_element()
         });
-        let rows: Vec<AnyElement> =
-            downloads.iter().take(RECENT).map(|d| download_row(model, (**d).clone(), None, window, cx)).collect();
+        let head = landing.row(menu_section("Recent downloads", trailing, &theme));
+        let rows: Vec<AnyElement> = downloads
+            .iter()
+            .take(RECENT)
+            .map(|d| landing.row(download_row(model, (**d).clone(), Listed::default(), window, cx)).into_any_element())
+            .collect();
+        let none = rows.is_empty().then(|| {
+            landing.row(popover_body(Space::Sm).child(text(
+                "No recent downloads",
+                TextVariant::Row,
+                Some(Role::TextSecondary),
+                &theme,
+            )))
+        });
         let all = model.clone();
-        popover = popover
-            .child(menu_section("Recent downloads", trailing, &theme))
-            .when(rows.is_empty(), |p| {
-                p.child(popover_body(Space::Sm).child(text(
-                    "No recent downloads",
-                    TextVariant::Row,
-                    Some(Role::TextSecondary),
-                    &theme,
-                )))
-            })
-            .children(rows)
-            .child(menu_separator(&theme))
-            .child(
+        let foot = landing.row(
+            div().child(menu_separator(&theme)).child(
                 MenuTextButton::new("downloads-all", "View all downloads", move |_, _, cx| {
                     all.update(cx, |model, cx| model.open_panel(Panel::Downloads, cx));
                 })
                 .footer(),
-            );
+            ),
+        );
+        popover = popover.child(head).children(none).children(rows).child(foot);
+        if let Some(button) = anchor {
+            popover = popover.pours(pour, button);
+        }
     }
     popover.into_any_element()
 }
@@ -403,14 +471,15 @@ pub fn downloads_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &
 struct Flight {
     name: String,
     started: Instant,
+    from: (f64, f64),
 }
 
-/// When a download starts, its file's icon lifts off the page and flies
-/// into the downloads button, as in Safari, so it is clear where the file
-/// went. Only downloads that start while the window is open fly, and only
+/// When a download starts, its file's icon lifts off where the pointer was
+/// pressed for it and flies into the downloads button, as in Safari, so it is
+/// clear where the file went. Only downloads that start while the window is open fly, and only
 /// when the button is on screen.
 pub fn download_flights(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let (ids, started, anchor, size, shown) = {
+    let (ids, started, anchor, from, shown) = {
         let model = model.read(cx);
         let snapshot = model.snapshot()?;
         let state = model.state();
@@ -427,7 +496,9 @@ pub fn download_flights(model: &Entity<WindowModel>, window: &mut Window, cx: &m
             .filter(|d| d.state == DownloadState::Progress)
             .map(|d| (d.id.clone(), d.name.clone()))
             .collect();
-        (ids, started, anchor, state.window_size, shown)
+        let pressed = model.host.and_then(merlin_macos::window_state::pressed).filter(|(_, ago)| *ago < flight::FROM_PRESS);
+        let size = state.window_size;
+        (ids, started, anchor, pressed.map_or((size.0 / 2.0, size.1 / 2.0), |(at, _)| at), shown)
     };
     let state = window.use_keyed_state("download-flights", cx, |_, _| (None::<HashSet<String>>, Vec::<Flight>::new()));
     let reduce = theme(cx).reduce_motion;
@@ -438,7 +509,7 @@ pub fn download_flights(model: &Entity<WindowModel>, window: &mut Window, cx: &m
                 let new: Vec<Flight> = started
                     .iter()
                     .filter(|(id, _)| !known.contains(id))
-                    .map(|(_, name)| Flight { name: name.clone(), started: Instant::now() })
+                    .map(|(_, name)| Flight { name: name.clone(), started: Instant::now(), from })
                     .collect();
                 known.extend(ids.iter().cloned());
                 if shown && !new.is_empty() {
@@ -454,15 +525,12 @@ pub fn download_flights(model: &Entity<WindowModel>, window: &mut Window, cx: &m
     if flights.is_empty() {
         return None;
     }
-    let from = (size.0 / 2.0, size.1 / 2.0);
-    // Both layouts put the glyph in the button's leading square. The
-    // sidebar's wider hit target also includes the label.
-    let to = (anchor.x + anchor.height / 2.0, anchor.y + anchor.height / 2.0);
+    let to = (anchor.x + anchor.width / 2.0, anchor.y + anchor.height / 2.0);
     let side = geometry::FLYING_ICON;
     let mut landed = 0;
     let mut icons = Vec::new();
     for flight in &flights {
-        let ((x, y, scale, alpha), done) = flight_at(flight.started.elapsed(), from, to, reduce);
+        let ((x, y, scale, alpha), done) = flight_at(flight.started.elapsed(), flight.from, to, reduce);
         if done {
             landed += 1;
             continue;
@@ -480,7 +548,7 @@ pub fn download_flights(model: &Entity<WindowModel>, window: &mut Window, cx: &m
         );
     }
     if landed > 0 {
-        state.update(cx, |(_, flights), _| flights.retain(|f| !flight_at(f.started.elapsed(), from, to, reduce).1));
+        state.update(cx, |(_, flights), _| flights.retain(|f| !flight_at(f.started.elapsed(), f.from, to, reduce).1));
         let model = model.clone();
         cx.defer(move |cx| model.update(cx, |model, cx| model.download_landed(landed, cx)));
     }
@@ -574,7 +642,7 @@ impl WindowModel {
         cx.spawn(async move |this, cx| {
             going.await;
             let _ = this.update(cx, Self::close_popover);
-            cx.background_executor().timer(presence::POPOVER.exit + duration::FRAME * 2).await;
+            cx.background_executor().timer(telling::panel::GONE + duration::FRAME * 2).await;
             let all = match answer.await {
                 Ok(merlin_protocol::Answer::Downloads(all)) => all,
                 _ => recent,
@@ -593,7 +661,13 @@ impl WindowModel {
 
     /// A download's right-click menu: what its row buttons do, and what the
     /// panel leaves out.
-    fn download_menu(&mut self, d: &Download, on_removed: Option<OnRemoved>, cx: &mut Context<Self>) {
+    fn download_menu(
+        &mut self,
+        d: &Download,
+        on_removed: Option<OnRemoved>,
+        on_forget: Option<OnForget>,
+        cx: &mut Context<Self>,
+    ) {
         // The full Library also includes downloads older than the snapshot.
         let status = download_status(d);
         let running = status == "progress" || status == "paused";
@@ -645,7 +719,10 @@ impl WindowModel {
                     "cancel" => DownloadAction::Cancel,
                     "retry" => DownloadAction::Retry,
                     "discard" => DownloadAction::Discard,
-                    "forget" => DownloadAction::Forget,
+                    "forget" => match on_forget {
+                        Some(forget) => return forget(cx),
+                        None => DownloadAction::Forget,
+                    },
                     _ => return,
                 };
                 model.update(cx, |model, cx| model.download_action(&id, action, on_removed, cx));

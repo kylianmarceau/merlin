@@ -3,6 +3,7 @@
 use gpui::App;
 use merlin_macos::menus;
 use merlin_macos::symbols::{SymbolWeight, render_symbol};
+use merlin_macos::system::{Haptic, haptic};
 use merlin_state::PreferenceStore;
 use merlin_ui::icon::{IconWeight, SymbolPixels, SymbolRequest};
 use merlin_ui::menu::{MenuDone, MenuItem};
@@ -24,6 +25,11 @@ pub fn draw_symbol(request: &SymbolRequest<'_>) -> Option<SymbolPixels> {
         f64::from(request.scale),
     )?;
     Some(SymbolPixels { width: bitmap.width, height: bitmap.height, bgra: bitmap.bgra })
+}
+
+/// The trackpad's tick, for `merlin-ui`'s controls.
+pub fn tick_trackpad() {
+    haptic(Haptic::Alignment);
 }
 
 /// The shell's preferences, in user defaults.

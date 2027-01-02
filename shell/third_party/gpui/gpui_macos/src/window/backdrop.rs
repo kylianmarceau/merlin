@@ -117,7 +117,7 @@ pub(super) struct LayerStack {
     backing_fill: Cell<Option<Rgba>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct LayerContent {
     pub(super) tint: Option<Rgba>,
     pub(super) base: Option<BackdropGradient>,
@@ -140,7 +140,7 @@ impl LayerContent {
         Self {
             tint: layers.tint,
             base: gradients.base,
-            picture: layers.picture,
+            picture: layers.picture.clone(),
             overlay: gradients.overlay,
             group_opacity: gradients.opacity,
             grain: GrainLayer {
@@ -341,17 +341,6 @@ impl LayerStack {
         let gradient: Retained<AnyObject> = unsafe { msg_send![class!(CAGradientLayer), layer] };
         let picture = unsafe { new_layer() };
         unsafe {
-            // The outer pixels' middles lie on the edges, so the colors run
-            // all the way there.
-            let (across, down) = (
-                1. / BackdropPicture::WIDTH as f64,
-                1. / BackdropPicture::HEIGHT as f64,
-            );
-            let shown = NSRect::new(
-                NSPoint::new(across / 2., down / 2.),
-                NSSize::new(1. - across, 1. - down),
-            );
-            let _: () = msg_send![&*picture, setContentsRect: shown];
             let _: () = msg_send![&*picture, setHidden: Bool::YES];
         }
         let overlay_gradient: Retained<AnyObject> =
@@ -448,24 +437,37 @@ impl LayerStack {
             );
         }
         if self.shown_picture != content.picture {
-            let pixels = content.picture.map(|picture| picture.pixels);
-            if self.shown_picture.map(|picture| picture.pixels) != pixels {
-                let image = pixels.as_ref().and_then(picture_image);
+            let parts = |picture: &Option<BackdropPicture>| {
+                picture.as_ref().map(|picture| (picture.width, picture.pixels.clone()))
+            };
+            if parts(&self.shown_picture) != parts(&content.picture) {
+                let image = content.picture.as_ref().and_then(picture_image);
                 let contents: *const CGImage =
                     image.as_deref().map_or(ptr::null(), |image| image as *const _);
                 unsafe {
                     let _: () = msg_send![&*self.picture, setContents: contents.cast::<AnyObject>()];
+                    if let Some((width, height)) = content.picture.as_ref().and_then(BackdropPicture::size) {
+                        // The outer pixels' middles lie on the edges, so the
+                        // colors run all the way there.
+                        let (across, down) = (1. / width as f64, 1. / height as f64);
+                        let shown = NSRect::new(
+                            NSPoint::new(across / 2., down / 2.),
+                            NSSize::new(1. - across, 1. - down),
+                        );
+                        let _: () = msg_send![&*self.picture, setContentsRect: shown];
+                    }
                 }
             }
             let opacity = content
                 .picture
+                .as_ref()
                 .map_or(0., |picture| picture.opacity)
                 .clamp(0., 1.);
             unsafe {
                 let _: () = msg_send![&*self.picture, setOpacity: opacity];
                 let _: () = msg_send![&*self.picture, setHidden: Bool::new(opacity <= 0.)];
             }
-            self.shown_picture = content.picture;
+            self.shown_picture = content.picture.clone();
         }
         let grain = content.grain;
         let grain_key = (
@@ -488,11 +490,9 @@ impl LayerStack {
 }
 
 /// A picture's pixels as an image for a layer to stretch.
-fn picture_image(
-    pixels: &[[[u16; 3]; BackdropPicture::WIDTH]; BackdropPicture::HEIGHT],
-) -> Option<impl Deref<Target = CGImage> + use<>> {
+fn picture_image(picture: &BackdropPicture) -> Option<impl Deref<Target = CGImage> + use<>> {
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
-    let (width, height) = (BackdropPicture::WIDTH, BackdropPicture::HEIGHT);
+    let (width, height) = picture.size()?;
     let context = unsafe {
         CGBitmapContextCreate(
             ptr::null_mut(),
@@ -510,7 +510,7 @@ fn picture_image(
         return None;
     }
     let bytes = unsafe { std::slice::from_raw_parts_mut(data, row * height) };
-    for (line, colors) in bytes.chunks_exact_mut(row).zip(pixels) {
+    for (line, colors) in bytes.chunks_exact_mut(row).zip(picture.pixels.chunks_exact(width)) {
         for (pixel, [red, green, blue]) in line.chunks_exact_mut(8).zip(colors) {
             for (part, value) in pixel.chunks_exact_mut(2).zip([*red, *green, *blue, u16::MAX]) {
                 part.copy_from_slice(&value.to_le_bytes());
@@ -969,14 +969,15 @@ mod tests {
     fn a_picture_lies_between_the_gradients_and_goes_with_its_layers() {
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(200., 100.));
         let mut stack = LayerStack::new(frame);
-        let mut pixels = [[[0; 3]; BackdropPicture::WIDTH]; BackdropPicture::HEIGHT];
-        pixels[0][0] = [u16::MAX, 0, 0];
+        let mut pixels = vec![[0; 3]; 48 * 30];
+        pixels[0] = [u16::MAX, 0, 0];
         let layers = |picture| VisualEffectLayers {
             picture,
             ..VisualEffectLayers::default()
         };
         let shown = layers(Some(BackdropPicture {
-            pixels,
+            pixels: pixels.into(),
+            width: 48,
             opacity: 0.5,
         }));
         assert!(!shown.is_empty());

@@ -297,6 +297,13 @@ pub fn text(content: impl Into<SharedString>, variant: TextVariant, tone: Option
     div().type_style(variant).tone(tone.unwrap_or(variant.default_tone()), theme).child(content)
 }
 
+/// A paragraph that begins with strong words.
+pub fn lead_text(lead: &str, rest: &str, variant: TextVariant, theme: &Theme) -> Div {
+    let strong = gpui::HighlightStyle { font_weight: Some(FontWeight(Weight::Semibold.value())), ..Default::default() };
+    let words = gpui::StyledText::new(format!("{lead}{rest}")).with_highlights([(0..lead.len(), strong)]);
+    div().type_style(variant).tone(variant.default_tone(), theme).child(words)
+}
+
 /// How wide `content` is in `variant`, on one line.
 pub fn text_width(content: &SharedString, variant: TextVariant, window: &gpui::Window) -> f32 {
     let style = variant.style();

@@ -104,21 +104,39 @@ pub fn naming(
     })
 }
 
-/// Whether `name` is refused, which shakes the pop-up: a group renamed to
+/// Why a name is refused, and one that would do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mistake {
+    pub says: &'static str,
+    pub free: Option<String>,
+}
+
+/// What is wrong with `name`, which shakes the pop-up: a group renamed to
 /// nothing or to another group's name, and a space renamed to nothing. A
 /// new space left unnamed takes the next "Space n"; tabs and folders left
 /// unnamed show their own titles again.
-pub fn refused(dialog: &GroupDialog, name: &str, groups: &[TabGroup]) -> bool {
+pub fn mistake(dialog: &GroupDialog, name: &str, groups: &[TabGroup]) -> Option<Mistake> {
     let trimmed = name.trim();
+    let empty = |says| trimmed.is_empty().then_some(Mistake { says, free: None });
     let own = match dialog {
-        GroupDialog::RenameSpace { .. } => return trimmed.is_empty(),
+        GroupDialog::RenameSpace { .. } => return empty("A Space needs a name."),
+        GroupDialog::New { .. } if trimmed.is_empty() => return None,
         GroupDialog::New { .. } => None,
         GroupDialog::Rename { group_id } => Some(group_id.as_str()),
-        _ => return false,
+        _ => return None,
     };
-    let taken = !trimmed.is_empty()
-        && groups.iter().any(|g| Some(g.id.as_str()) != own && g.title.trim().to_lowercase() == trimmed.to_lowercase());
-    taken || (own.is_some() && trimmed.is_empty())
+    let taken =
+        |name: &str| groups.iter().any(|g| Some(g.id.as_str()) != own && g.title.trim().to_lowercase() == name.to_lowercase());
+    empty("A group needs a name.").or_else(|| {
+        taken(trimmed).then(|| Mistake { says: "Another group is called that. Try", free: Some(free_name(trimmed, taken)) })
+    })
+}
+
+/// `name` with the next number after it that isn't taken.
+fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let numbered = name.rsplit_once(' ').and_then(|(stem, number)| Some((stem, number.parse::<u32>().ok()?.checked_add(1)?)));
+    let (stem, next) = numbered.unwrap_or((name, 2));
+    (next..).map(|n| format!("{stem} {n}")).find(|name| !taken(name)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -159,14 +177,26 @@ mod tests {
     fn groups_refuse_nothing_and_each_others_names_and_spaces_refuse_nothing() {
         let groups = [group("a", "Work"), group("b", "Play")];
         let rename = GroupDialog::Rename { group_id: "a".into() };
-        assert!(refused(&rename, "  ", &groups));
-        assert!(refused(&rename, " play ", &groups));
-        assert!(!refused(&rename, "work", &groups), "its own name is fine");
+        let says = |dialog: &GroupDialog, name: &str| mistake(dialog, name, &groups).map(|mistake| mistake.says);
+        assert_eq!(says(&rename, "  "), Some("A group needs a name."));
+        assert_eq!(says(&rename, " play "), Some("Another group is called that. Try"));
+        assert_eq!(says(&rename, "work"), None, "its own name is fine");
         let new = GroupDialog::New { tab_id: "1".into() };
-        assert!(!refused(&new, "", &groups), "a new group may go unnamed");
-        assert!(refused(&new, "Work", &groups));
-        assert!(refused(&GroupDialog::RenameSpace { space_id: "s".into() }, " ", &groups));
-        assert!(!refused(&GroupDialog::NewSpace { theme: None, own_data: false }, "", &groups));
-        assert!(!refused(&GroupDialog::RenameTab { tab_id: "1".into() }, "", &groups));
+        assert_eq!(says(&new, ""), None, "a new group may go unnamed");
+        assert!(says(&new, "Work").is_some());
+        assert_eq!(says(&GroupDialog::RenameSpace { space_id: "s".into() }, " "), Some("A Space needs a name."));
+        assert_eq!(says(&GroupDialog::NewSpace { theme: None, own_data: false }, ""), None);
+        assert_eq!(says(&GroupDialog::RenameTab { tab_id: "1".into() }, ""), None);
+    }
+
+    #[test]
+    fn a_taken_name_comes_with_one_that_is_free() {
+        let groups = [group("a", "Work"), group("b", "Play"), group("c", "play 2"), group("d", "Room 101")];
+        let free = |name: &str| mistake(&GroupDialog::New { tab_id: "1".into() }, name, &groups).and_then(|mistake| mistake.free);
+        assert_eq!(free("Work").as_deref(), Some("Work 2"));
+        assert_eq!(free(" Play").as_deref(), Some("Play 3"), "the second is taken too");
+        assert_eq!(free("play 2").as_deref(), Some("play 3"));
+        assert_eq!(free("Room 101").as_deref(), Some("Room 102"));
+        assert_eq!(free("Else"), None);
     }
 }

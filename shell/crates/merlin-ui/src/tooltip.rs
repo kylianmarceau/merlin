@@ -1,7 +1,8 @@
 //! Tooltips (`Tooltip.tsx`): what a control does, its shortcut as keys and
 //! an optional second line, as in Dia. A window has one tooltip. It waits
-//! half a second under a still pointer; while one shows, or just after, the
-//! next appears at once as the pointer moves along the controls. It opens
+//! half a second under a still pointer; while it shows, it slides along to
+//! the next control the pointer comes to and changes its words on the way,
+//! and just after it has gone the next appears at once. It opens
 //! only for the control the pointer is on when it was measured
 //! (`merlin_state::hover`), and goes when the window resizes or goes to the
 //! back. Controls under a sheet or dialog get no hover, since the scrim
@@ -17,10 +18,12 @@ use gpui::{
     prelude::*, px,
 };
 use merlin_state::hover::{HoverGate, HoverTiming};
-use merlin_theme::Role;
+use merlin_theme::motion::passing::tip as passing;
 use merlin_theme::motion::{duration, presence};
 use merlin_theme::tokens::{font, geometry, space};
+use merlin_theme::{Role, Theme};
 
+use crate::glide::{Words, use_glide};
 use crate::motion::{use_latest, use_presence};
 use crate::popover::Frame;
 use crate::rule::KeyCap;
@@ -91,7 +94,7 @@ fn with_gate<R>(window: &Window, cx: &mut App, change: impl FnOnce(&mut HoverGat
         gate: HoverGate::new(HoverTiming {
             open: duration::HOVER_CARD.as_millis() as u64,
             warm: duration::HOVER_WARM.as_millis() as u64,
-            close: 0,
+            close: passing::STAYS.as_millis() as u64,
         }),
         size: (0.0, 0.0),
         active: true,
@@ -155,6 +158,7 @@ pub fn with_tooltip(
                 wake_at_deadline(window, cx);
             } else {
                 with_gate(window, cx, |gate, at| gate.leave(&enter_id, at));
+                wake_at_deadline(window, cx);
             }
             window.refresh();
         });
@@ -232,57 +236,84 @@ pub fn tooltip_layer(bounds: (f32, f32), suppress: bool, window: &mut Window, cx
     let (Some(progress), Some(Shown { spec, frame })) = (progress, kept) else {
         return div().into_any_element();
     };
+    let (opacity, _, _) = presence::FADE.style(progress, false);
+    // Measured as it will draw, to place it.
+    let size = measured(&spec, bounds, window);
+    let (left, top) = place_tooltip(frame, size, bounds);
+    let place = Frame::new(left, top, size.0, size.1);
+    // While it shows, it slides along to the next control.
+    let slides = opacity > passing::SLIDES_FROM && !theme.reduce_motion;
+    let says = (spec, size.0);
+    let seen = use_glide("tooltip-glide", &says, place, &passing::passage(), slides, window, cx);
+    let bubble = Panel::new()
+        .fill(Role::SurfacePopoverSolid)
+        .radius(Radius::Sm)
+        .elevation(Elevation::Menu)
+        .size_full()
+        .overflow_hidden()
+        .children(seen.was.map(|(was, words)| said(&was, words, false, &theme)))
+        .child(said(&says, seen.words, true, &theme));
+    let place = seen.frame;
+    gpui::deferred(
+        div()
+            .absolute()
+            .left(pt(place.x))
+            .top(pt(place.y))
+            .w(pt(place.width))
+            .h(pt(place.height))
+            .opacity(opacity as f32)
+            .child(bubble),
+    )
+    .with_priority(crate::surface::Level::Activity.order() as usize + 1)
+    .into_any_element()
+}
 
-    // Measure it as it will draw, to place it.
-    let pad_x = space::SM;
-    let pad_y = space::XS + space::HAIR;
+/// The room around a tooltip's words, to the sides and above.
+const PAD: (f32, f32) = (space::SM, space::XS + space::HAIR);
+
+/// How large a tooltip that says `spec` is, edge included.
+fn measured(spec: &TooltipSpec, bounds: (f32, f32), window: &Window) -> (f32, f32) {
+    let regular = FontWeight(font::weight::REGULAR);
     let cap = geometry::KEYCAP;
-    let label = font::size::LABEL;
-    let mut width = line_width(&spec.text, label, FontWeight(font::weight::REGULAR), window);
+    let words = line_width(&spec.text, font::size::LABEL, regular, window);
+    let mut keys = 0.0;
     if !spec.keys.is_empty() {
-        width += space::SM + (spec.keys.len() - 1) as f32 * space::HAIR;
+        keys += space::SM + (spec.keys.len() - 1) as f32 * space::HAIR;
         for key in &spec.keys {
             let text = line_width(key, font::size::CAPTION, FontWeight(font::weight::SEMIBOLD), window);
-            width += cap.max(text + 2. * (space::XS + geometry::HAIRLINE));
+            keys += cap.max(text + 2. * (space::XS + geometry::HAIRLINE));
         }
     }
-    if let Some(detail) = &spec.detail {
-        width = width.max(line_width(detail, font::size::CAPTION, FontWeight(font::weight::REGULAR), window));
-    }
+    let detail = spec.detail.as_ref().map(|detail| line_width(detail, font::size::CAPTION, regular, window));
+    let around = 2. * (PAD.0 + geometry::HAIRLINE);
     let limit = geometry::TOOLTIP.min((bounds.0 - 2. * space::SM).max(0.));
-    let width = (width + 2. * (pad_x + geometry::HAIRLINE)).ceil().min(limit);
-    let height = (pad_y + geometry::HAIRLINE) * 2.0
-        + font::line::LABEL.max(if spec.keys.is_empty() { 0.0 } else { cap })
-        + spec.detail.as_ref().map_or(0.0, |_| font::line::CAPTION);
-    let (left, top) = place_tooltip(frame, (width, height), bounds);
-    let (opacity, _, _) = presence::FADE.style(progress, false);
+    let width = ((words + keys).max(detail.unwrap_or(0.0)) + around).ceil().min(limit);
+    // Words too long for it wrap.
+    let lines = |text: f32, room: f32| (text / room.max(1.0)).ceil().max(1.0);
+    let first = font::line::LABEL * lines(words, width - around - keys);
+    let second = detail.map_or(0.0, |detail| font::line::CAPTION * lines(detail, width - around));
+    (width, (PAD.1 + geometry::HAIRLINE) * 2.0 + first.max(if keys > 0.0 { cap } else { 0.0 }) + second)
+}
 
+/// What a tooltip says, in one as wide as its words want it. Only what it
+/// says now is `read` aloud.
+fn said((spec, width): &(TooltipSpec, f32), words: Words, read: bool, theme: &Theme) -> Div {
+    let line = text(spec.text.clone(), TextVariant::Label, None, theme).font_weight(FontWeight(font::weight::REGULAR));
+    let detail = spec.detail.clone().map(|detail| {
+        let line = text(detail.clone(), TextVariant::Caption, Some(Role::TextSecondary), theme);
+        if read { spoken(line, "tooltip-detail", detail).into_any_element() } else { line.into_any_element() }
+    });
     let line = div()
         .flex()
         .flex_row()
         .items_center()
         .gap_t(Space::Sm)
-        .child(spoken(
-            text(spec.text.clone(), TextVariant::Label, None, &theme).font_weight(FontWeight(font::weight::REGULAR)),
-            "tooltip-text",
-            spec.text.clone(),
-        ))
+        .child(if read { spoken(line, "tooltip-text", spec.text.clone()).into_any_element() } else { line.into_any_element() })
         .when(!spec.keys.is_empty(), |line| {
             line.child(div().flex_none().flex().flex_row().gap_t(Space::Hair).children(spec.keys.iter().cloned().map(KeyCap)))
         });
-    let bubble = Panel::new()
-        .fill(Role::SurfacePopoverSolid)
-        .radius(Radius::Sm)
-        .elevation(Elevation::Menu)
-        .px(pt(pad_x))
-        .py(pt(pad_y))
-        .child(line)
-        .children(spec.detail.map(|detail| {
-            spoken(text(detail.clone(), TextVariant::Caption, Some(Role::TextSecondary), &theme), "tooltip-detail", detail)
-        }));
-    gpui::deferred(div().absolute().left(pt(left)).top(pt(top)).max_w(pt(limit)).opacity(opacity as f32).child(bubble))
-        .with_priority(crate::surface::Level::Activity.order() as usize + 1)
-        .into_any_element()
+    let room = width - 2.0 * (PAD.0 + geometry::HAIRLINE);
+    words.place(div().w(pt(room)).child(line).children(detail), PAD)
 }
 
 #[cfg(test)]

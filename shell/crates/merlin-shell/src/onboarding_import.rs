@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use gpui::{AsyncApp, Entity};
 use merlin_protocol::{Transport, validate::decode_reply, vocabulary::method};
+use merlin_state::onboarding::imported_text;
 use serde_json::{Value, json};
 
 use crate::engine::{AbiTransport, Engine};
@@ -34,10 +35,11 @@ pub fn brings_spaces(choices: &Value) -> bool {
     choices["browser"] == "Arc" && choices["openTabs"] == true
 }
 
-pub async fn apply(model: &Entity<WindowModel>, choices: &Value, cx: &mut AsyncApp) -> Result<(), String> {
+/// Brings what was chosen. Says what came, once it is all here.
+pub async fn apply(model: &Entity<WindowModel>, choices: &Value, cx: &mut AsyncApp) -> Result<Option<String>, String> {
     let browser = choices["browser"].as_str().ok_or("Choose a browser in Import.")?;
     if browser == "Start fresh" {
-        return Ok(());
+        return Ok(None);
     }
     let categories: Vec<_> = [("bookmarks", "bookmarks"), ("history", "history"), ("openTabs", "tabs")]
         .into_iter()
@@ -45,9 +47,10 @@ pub async fn apply(model: &Entity<WindowModel>, choices: &Value, cx: &mut AsyncA
         .map(|name| if name == "tabs" && brings_spaces(choices) { "spaces" } else { name })
         .collect();
     if categories.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let profile = choices["profile"].as_str().filter(|s| !s.is_empty()).ok_or("Choose a profile in Import.")?.to_owned();
+    let from = browser;
     let browser = browser.to_ascii_lowercase();
     let selected = categories.join(",");
     let batches = cx
@@ -56,16 +59,20 @@ pub async fn apply(model: &Entity<WindowModel>, choices: &Value, cx: &mut AsyncA
         .await?;
     let engine = cx.update(|cx| model.read(cx).engine().clone());
     let mut start = Instant::now();
+    let mut brought = Vec::new();
     for data in batches {
         if !categories.contains(&data.category.as_str()) {
             return Err("Check the selected categories in Import.".into());
         }
-        batch(&engine, Source::Setup, &data.category, &data.entries)?;
+        if batch(&engine, Source::Setup, &data.category, &data.entries)? > 0 {
+            brought.push(data.category);
+        }
         // Let AppKit paint and handle input during a large profile import.
         if start.elapsed() >= duration::IMPORT_SLICE {
             cx.background_executor().timer(duration::IMPORT_YIELD).await;
             start = Instant::now();
         }
     }
-    Ok(())
+    let brought: Vec<&str> = brought.iter().map(AsRef::as_ref).collect();
+    Ok(imported_text(from, &brought))
 }

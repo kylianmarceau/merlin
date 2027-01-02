@@ -101,6 +101,26 @@ pub fn player_tab<'a>(
         .min_by_key(|tab| (!media_playing(tab), rank(tab)))
 }
 
+/// Where a track is at `now`, in milliseconds since 1970: as many seconds in
+/// as its page last said, and what it has gone on since.
+pub fn place(media: &TabMedia, now: f64) -> Option<f64> {
+    let said = media.position?;
+    let on = if media.playing { said.rate * (now - said.since).max(0.0) / 1000.0 } else { 0.0 };
+    Some((said.at + on).clamp(0.0, said.length.max(0.0)))
+}
+
+/// Seconds as a clock has them: 0:07, 12:04, 1:02:03.
+pub fn clock(seconds: f64) -> String {
+    let whole = seconds.max(0.0) as u64;
+    let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
+    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
+}
+
+/// How far along a track is, in words.
+pub fn time_words(place: f64, length: f64) -> String {
+    format!("{} of {}", clock(place), clock(length))
+}
+
 /// Dismissals that still hold: a tab's is dropped once it starts playing
 /// again after a pause (or has gone), so the player comes back for it.
 pub fn keep_dismissed(dismissed: &BTreeSet<String>, tabs: &[Arc<Tab>], was_playing: &BTreeMap<String, bool>) -> BTreeSet<String> {
@@ -117,11 +137,32 @@ pub fn keep_dismissed(dismissed: &BTreeSet<String>, tabs: &[Arc<Tab>], was_playi
 
 #[cfg(test)]
 mod tests {
+    use merlin_protocol::MediaPosition;
+
     use super::*;
     use crate::testing::tab;
 
     fn media(playing: bool) -> Option<TabMedia> {
         Some(TabMedia { playing, ..TabMedia::default() })
+    }
+
+    #[test]
+    fn a_track_goes_on_by_itself_while_it_plays() {
+        let said = MediaPosition { at: 60.0, since: 1000.0, length: 180.0, rate: 1.5, winds: true };
+        let mut media = TabMedia { playing: true, position: Some(said), ..TabMedia::default() };
+        assert_eq!(place(&media, 1000.0), Some(60.0));
+        assert_eq!(place(&media, 11_000.0), Some(75.0));
+        assert_eq!(place(&media, 900_000.0), Some(180.0), "never past its end");
+        assert_eq!(place(&media, 0.0), Some(60.0), "nor back from a clock set earlier");
+        media.playing = false;
+        assert_eq!(place(&media, 11_000.0), Some(60.0));
+        assert_eq!(place(&TabMedia::default(), 1000.0), None);
+    }
+
+    #[test]
+    fn time_reads_as_on_a_clock() {
+        assert_eq!(time_words(724.9, 2640.0), "12:04 of 44:00");
+        assert_eq!([7.0, 59.99, 60.0, 3723.0, -1.0].map(clock), ["0:07", "0:59", "1:00", "1:02:03", "0:00"]);
     }
 
     fn with(id: &str, change: impl FnOnce(&mut Tab)) -> Arc<Tab> {

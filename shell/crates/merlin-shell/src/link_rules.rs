@@ -1,6 +1,8 @@
 //! Settings › General › "Where links from other apps open": the link rules,
 //! in order, what happens to every other link, and a link to try them with.
 
+use std::rc::Rc;
+
 use gpui::{AnyElement, App, Context, ElementId, FontWeight, SharedString, Window, div, prelude::*};
 use merlin_macos::apps::{AppName, choose_app, link_apps};
 use merlin_state::link_rules::{Link, LinkPlace, LinkRule, LinkSource, MAX_RULES, first_match, is_site, next_key};
@@ -8,6 +10,7 @@ use merlin_state::prefs::{ShellPrefs, SimpleKey};
 use merlin_state::settings::Section;
 use merlin_state::store::Panel;
 use merlin_theme::Role;
+use merlin_theme::motion::controls::choices::FOLDED;
 use merlin_theme::tokens::{font, geometry, space};
 use merlin_ui::button::{Button, ButtonSize, IconButton, IconButtonSize};
 use merlin_ui::controls::{PopUp, Toggle};
@@ -115,7 +118,7 @@ fn app_menu(
     apps: &[AppName],
     on: impl Fn(AppName, &mut App) + 'static,
 ) -> PopUp {
-    let known = apps.to_vec();
+    let (known, on) = (apps.to_vec(), Rc::new(on));
     let mut options: Vec<(SharedString, SharedString)> =
         apps.iter().map(|app| (app.id.clone().into(), app.name.clone().into())).collect();
     if !apps.iter().any(|known| known.id == app.id) {
@@ -123,10 +126,24 @@ fn app_menu(
     }
     options.push((OTHER.into(), "Another App…".into()));
     PopUp::new(id, label, app.id.clone(), options).on_change(move |value, _, cx| {
-        let chosen = if value == OTHER { choose_app() } else { known.iter().find(|app| app.id == value.as_ref()).cloned() };
-        if let Some(app) = chosen {
-            on(app, cx);
+        if value != OTHER {
+            if let Some(app) = known.iter().find(|app| app.id == value.as_ref()).cloned() {
+                on(app, cx);
+            }
+            return;
         }
+        // The Mac's own panel holds everything up while it is open, so the
+        // list folds first.
+        let on = on.clone();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(FOLDED).await;
+            crate::gpui_app::later(move |cx| {
+                if let Some(app) = choose_app() {
+                    on(app, cx);
+                }
+            });
+        })
+        .detach();
     })
 }
 

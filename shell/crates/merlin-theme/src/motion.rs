@@ -6,6 +6,16 @@
 
 use std::time::Duration;
 
+pub mod acts;
+pub mod asking;
+pub mod controls;
+pub mod drag;
+pub mod lists;
+pub mod marks;
+pub mod passing;
+pub mod telling;
+pub mod waiting;
+
 const fn ms(v: u64) -> Duration {
     Duration::from_millis(v)
 }
@@ -100,8 +110,8 @@ pub mod duration {
     pub const NUDGE_WAIT: Duration = ms(1200);
     /// A download's bar flowing from one report of it to the next.
     pub const FLOW: Duration = ms(460);
-    /// From answering a question to its folding back: its button's tick
-    /// draws, and is there a moment.
+    /// A tick draws in a button that has done its work, and is there a
+    /// moment.
     pub const PROMPT_DONE: Duration = ms(440);
     /// A badge bouncing as its count grows.
     pub const BOUNCE: Duration = ms(420);
@@ -128,7 +138,6 @@ pub mod duration {
     /// A new download's icon rising, flying to the downloads button, and the button's nudge.
     pub const FLY_RISE: Duration = ms(260);
     pub const FLY_TRAVEL: Duration = ms(620);
-    pub const FLY_LAND: Duration = ms(360);
     /// The downloads ring stays full this long after the last file arrives.
     pub const RING_HOLD: Duration = ms(900);
     /// A dragged tab's drop zones sliding in, and growing once they have.
@@ -281,6 +290,8 @@ pub mod flight {
     pub const LIFT: f64 = 28.0;
     pub const START_SCALE: f64 = 0.5;
     pub const LAND_SCALE: f64 = 0.32;
+    /// It lifts off where the pointer was pressed, if that was this recently.
+    pub const FROM_PRESS: super::Duration = super::ms(60_000);
 }
 
 /// A dragged edge past its limits, as a scroll view's rubber band (Apple's
@@ -316,6 +327,8 @@ pub enum Curve {
     BackOut(f64),
     /// `Easing.inOut(Easing.sin)`.
     SinInOut,
+    /// A spring, by its response as a share of the length, and its damping.
+    Sprung(f64, f64),
 }
 
 /// The named curves.
@@ -356,6 +369,7 @@ impl Curve {
                 let u = 1.0 - t;
                 1.0 - u * u * ((s + 1.0) * u - s)
             }
+            Self::Sprung(response, damping) => Spring::response(response, damping).sample(0.0, 1.0, 0.0, t).0,
             Self::SinInOut => {
                 let sin = |x: f64| 1.0 - (x * std::f64::consts::PI / 2.0).cos();
                 if t < 0.5 { sin(t * 2.0) / 2.0 } else { 1.0 - sin((1.0 - t) * 2.0) / 2.0 }
@@ -533,6 +547,10 @@ pub mod spring {
     pub fn space() -> Spring {
         Spring::response(0.3, 0.88)
     }
+    /// One thing gliding into the place of another, with the least swing.
+    pub fn glide() -> Spring {
+        Spring::response(0.26, 0.86)
+    }
     /// A glyph popping as it takes effect.
     pub fn pop() -> Spring {
         Spring::response(0.32, 0.45)
@@ -634,14 +652,14 @@ impl SpringAnimation {
         self.value
     }
 
-    /// Sends it towards `to` from where it is, keeping its speed, as a
-    /// redirected React Native spring does.
     /// A knock: faster by `velocity`, still on its way to where it was going.
     pub fn push(&mut self, velocity: f64) {
         self.velocity += velocity;
         self.retarget(self.to);
     }
 
+    /// Sends it towards `to` from where it is, keeping its speed, as a
+    /// redirected React Native spring does.
     pub fn retarget(&mut self, to: f64) {
         *self = Self { to, ..Self::new(self.spring, self.value, to, self.velocity) }
             .resting_within(self.rest_displacement, self.rest_speed);
@@ -686,9 +704,6 @@ pub mod presence {
     /// The address of the link under the pointer, up from the page's foot.
     pub const LINK: Presence =
         Presence { enter: duration::SLOW, exit: duration::FAST, scale_from: 0.96, shift_from: 6.0, spring_in: false };
-    /// A Space's colours, up from their button.
-    pub const COLOURS: Presence =
-        Presence { enter: duration::SLOW, exit: duration::FAST, scale_from: 0.86, shift_from: -8.0, spring_in: true };
     pub const DROP_ZONE: Presence =
         Presence { enter: duration::DROP_ZONE, exit: duration::DROP_ZONE, scale_from: 1.0, shift_from: 0.0, spring_in: false };
 }

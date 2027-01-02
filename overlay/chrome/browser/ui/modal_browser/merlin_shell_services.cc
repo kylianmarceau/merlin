@@ -100,6 +100,11 @@ using bookmarks::BookmarkModel;
 using bookmarks::BookmarkNode;
 
 constexpr size_t kHistoryPage = 100;
+// The most read at once on the way to an earlier day; the shell asks again
+// for the rest.
+constexpr int kHistoryStretch = 5000;
+// Chromium forgets a visit after 90 days.
+constexpr int kHistoryDaysKept = 91;
 constexpr size_t kBookmarkSearchLimit = 200;
 constexpr size_t kMaxText = 4096;
 
@@ -429,10 +434,19 @@ bool RunHistory(BrowserWindowInterface* browser,
       options.end_time =
           base::Time::FromMillisecondsSinceUnixEpoch(*before);
     }
+    // `until` asks for everything back to there rather than for a page, when
+    // the list goes straight to an earlier day.
+    const auto until = args.FindDouble("until");
+    const bool stretch = until && *until > 0;
+    if (stretch) {
+      options.begin_time = base::Time::FromMillisecondsSinceUnixEpoch(*until);
+      options.max_count = kHistoryStretch;
+    }
     service->QueryHistory(
         base::UTF8ToUTF16(*text), options,
         base::BindOnce(
-            [](ShellServiceReply reply, history::QueryResults results) {
+            [](ShellServiceReply reply, bool stretch,
+               history::QueryResults results) {
               List items;
               for (const history::URLResult& r : results) {
                 items.Append(
@@ -446,10 +460,51 @@ bool RunHistory(BrowserWindowInterface* browser,
               Reply(std::move(reply),
                     base::Value(Dict()
                                     .Set("items", std::move(items))
-                                    .Set("done", !results.has_more_results())));
+                                    // What is older than a stretch wasn't
+                                    // looked for.
+                                    .Set("done", !stretch && !results.has_more_results())));
             },
-            std::move(reply)),
+            std::move(reply), stretch),
         &HistoryTracker());
+  } else if (method == shell::method::kHistoryDays) {
+    // How many pages each day has, newest first, counted as the list shows
+    // them: a page once a day. For the ruler beside it.
+    struct Day {
+      base::Time start;
+      int visits;
+    };
+    const auto counted = base::BarrierCallback<Day>(
+        kHistoryDaysKept,
+        base::BindOnce(
+            [](ShellServiceReply reply, std::vector<Day> days) {
+              std::ranges::sort(days, std::ranges::greater(), &Day::start);
+              List list;
+              for (const Day& day : days) {
+                if (day.visits > 0) {
+                  list.Append(Dict()
+                                  .Set("start", day.start.InMillisecondsFSinceUnixEpoch())
+                                  .Set("visits", day.visits));
+                }
+              }
+              Reply(std::move(reply), base::Value(std::move(list)));
+            },
+            std::move(reply)));
+    base::Time end = base::Time::Now() + base::Days(1);
+    base::Time start = base::Time::Now().LocalMidnight();
+    for (int i = 0; i < kHistoryDaysKept; ++i) {
+      service->GetHistoryCount(
+          start, end, history::VisitQuery404sPolicy::kInclude404s,
+          base::BindOnce(
+              [](base::RepeatingCallback<void(Day)> counted, base::Time start,
+                 history::HistoryCountResult result) {
+                counted.Run({start, result.success ? result.count : 0});
+              },
+              counted, start),
+          &HistoryTracker());
+      end = start;
+      // From midday, as a day can have 23 or 25 hours.
+      start = (start - base::Hours(12)).LocalMidnight();
+    }
   } else if (method == shell::method::kHistoryRemove) {
     const List* urls = args.FindList("urls");
     std::vector<GURL> targets;
@@ -806,6 +861,9 @@ bool RunAdblock(BrowserWindowInterface* browser,
     const std::string* selector = args.FindString("selector");
     if (site && selector) {
       merlin_adblock::RemoveHidden(prefs, *site, *selector);
+      if (auto* modal = Controller(browser)) {
+        modal->hide_mode().Forget(*site, *selector);
+      }
       error.clear();
     }
   } else if (!lists) {

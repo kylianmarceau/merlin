@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, Entity, ScrollHandle, Window, prelude::*};
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
-use merlin_state::omnibox::{SearchOwner, current_suggestions, open_page_action, open_page_mark, row_highlighted};
+use merlin_state::omnibox::{SearchOwner, current_suggestions, leads_to, open_page_action, open_page_mark, row_highlighted};
 use merlin_state::store::{AnchorName, Panel};
 use merlin_theme::chrome::address_theme;
 use merlin_theme::motion::{curve, duration};
@@ -20,6 +20,7 @@ use merlin_ui::icon::{IconWeight, icon_ink};
 use merlin_ui::leaving::use_held;
 use merlin_ui::motion::{use_deadline, use_tween};
 use merlin_ui::popover::Frame;
+use merlin_ui::results::{Results, Stand, use_results};
 use merlin_ui::rows::selection_scroll;
 use merlin_ui::style::theme;
 
@@ -81,6 +82,8 @@ pub fn use_address_sheet(
 #[derive(Clone)]
 pub(crate) struct Listed {
     pub items: Vec<Suggestion>,
+    /// What they answer.
+    pub typed: String,
     pub selected: Option<usize>,
     /// Rows of an older query, which can't be chosen.
     pub pending: bool,
@@ -103,6 +106,8 @@ pub(crate) struct PanelList {
     listed: Option<Listed>,
     /// Its rows are on their way out, or answer an older query.
     dead: bool,
+    /// Where each row is on its way to its place.
+    results: Results<Suggestion>,
     pub height: f32,
     pub scroll: ScrollHandle,
     pub highlight: Highlight,
@@ -135,8 +140,14 @@ impl PanelList {
         let listed = kept.map(|kept| kept.value);
         let selected = listed.as_ref().and_then(|listed| listed.selected);
         let scroll = selection_scroll("panel-list-scroll", selected, window, cx);
-        let highlight = use_highlight("panel-list-highlight", Some(&scroll), window, cx);
-        Self { listed, dead, height, scroll, highlight }
+        let highlight = use_highlight("panel-list-highlight", Some(&scroll), window, cx).at_once();
+        let typed = listed.as_ref().map_or("", |listed| &listed.typed);
+        let answer = listed.as_ref().filter(|_| !dead).map(|listed| listed.items.as_slice());
+        // A list that is gone starts again from nothing.
+        let answer = answer.or(listed.is_none().then_some(&[]));
+        let step = around.map_or(0.0, |around| around.shape.step());
+        let results = use_results("panel-list-results", answer, |item| leads_to(item, typed), step, selected, window, cx);
+        Self { listed, dead, results, height, scroll, highlight }
     }
 
     /// What goes before the field's text: the icon of what Return opens.
@@ -165,21 +176,20 @@ impl PanelList {
         let on_open = Rc::new(on_open);
         let command = window.modifiers().platform;
         let on_return = crate::prefs::get(cx).open_page_return;
-        let dead = self.dead;
-        let row = |(index, item): (usize, &Suggestion)| {
+        let mut row = |id: (&'static str, usize), item: &Suggestion, stand: Stand, lit: bool, dead: bool| {
             let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
             let tab = item.kind == SuggestionKind::Tab;
             let detail = if tab { display_host(&item.url) } else { item.detail.clone() };
             // A page without a title goes by its address already.
             let detail = Some(detail).filter(|detail| !detail.is_empty() && *detail != title);
-            let lit = listed.selected == Some(index);
             let opener = on_open.clone();
             let icon = row_icon(model, item, glass, window, cx);
-            let row = AddressRow::new(("suggestion", index), shape, icon, title, &self.highlight, move |event, window, cx| {
+            let row = AddressRow::new(id, shape, icon, title, &self.highlight, move |event, window, cx| {
                 if !dead {
-                    opener(&(index, event.modifiers().platform), window, cx);
+                    opener(&(id.1, event.modifiers().platform), window, cx);
                 }
             })
+            .stand(stand)
             .detail(detail)
             .selected(lit)
             .disabled(listed.stale);
@@ -190,7 +200,13 @@ impl PanelList {
             };
             row.into_any_element()
         };
-        listed.items.iter().enumerate().map(row).collect()
+        let gone = self.results.gone().iter().enumerate();
+        let gone = gone.map(|(index, (item, stand))| row(("suggestion-gone", index), item, *stand, false, true)).collect();
+        let rows = listed.items.iter().enumerate().map(|(index, item)| {
+            row(("suggestion", index), item, self.results.stand(index), listed.selected == Some(index), self.dead)
+        });
+        let rows = rows.collect();
+        self.results.list(rows, gone)
     }
 }
 
@@ -236,7 +252,8 @@ pub fn suggestions(
     let pending = current_suggestions(omnibox.as_ref()).is_empty();
     let stale = use_deadline("suggestions-waiting", pending && !items.is_empty(), true, duration::STALE_ROWS, window, cx);
     let selected = items.iter().enumerate().position(|(i, item)| row_highlighted(omnibox.as_ref(), i, item.default, stale));
-    let listed = Listed { items, selected, pending, stale };
+    let typed = omnibox.as_ref().map(|omnibox| omnibox.text.clone()).unwrap_or_default();
+    let listed = Listed { items, typed, selected, pending, stale };
     // The panel itself keeps to the room there is under it.
     let around = sheet.map(|sheet| Around { shape: sheet.place.rows(), room: f32::MAX, leaving: sheet.leaving });
     let list = window.with_element_namespace("address-list", |window| PanelList::new(listed, around.as_ref(), window, cx));

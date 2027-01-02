@@ -2,14 +2,15 @@
 //! An arrow points at the control; it is Liquid Glass or solid as Settings
 //! says. It grows out of its arrow, closes on Escape, on a press anywhere
 //! outside it (the page included) and when the window loses focus, and
-//! never dims or blocks the page. Closing, it folds back into its arrow.
+//! never dims or blocks the page. Closing, it folds back into its arrow. One
+//! without an arrow may pour out of its button instead ([`crate::pour`]).
 //!
 //! Where the bubble goes and its outline are adapted from Ardia's
 //! PopoverBubble. Copyright 2026 Mantra Patel. Licensed under Apache-2.0 (see NOTICE).
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, ElementId, Role as AxRole, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, ElementId, Role as AxRole, ScrollHandle, SharedString, Window, div, prelude::*, px};
 use merlin_theme::Role;
 use merlin_theme::chrome::panel_theme;
 use merlin_theme::motion::{Presence, presence};
@@ -17,8 +18,10 @@ use merlin_theme::tokens::{geometry, space};
 use smallvec::SmallVec;
 
 use crate::dismiss::{self, CloseReason, OnClose};
+use crate::give::{stretchy, use_give};
 use crate::leaving::Ghost;
 use crate::motion::use_presence;
+use crate::pour::{Pour, Poured};
 use crate::style::{Radius, ThemeScope, pt, theme};
 use crate::surface::{Arrow, Elevation, Panel, PopoverSurface};
 
@@ -52,6 +55,19 @@ pub enum Placement {
     AboveStart,
     AboveEnd,
     RightStart,
+}
+
+impl Placement {
+    /// The corner a panel shares with its button, from the left and from the
+    /// top: 0 is the one side and 1 the other.
+    fn shares(self, upward: bool) -> (f32, f32) {
+        let across = match self {
+            Self::BelowEnd | Self::AboveEnd => 1.0,
+            Self::BelowCenter => 0.5,
+            Self::BelowStart | Self::AboveStart | Self::RightStart => 0.0,
+        };
+        (across, if upward { 1.0 } else { 0.0 })
+    }
 }
 
 /// Where an arrowless popover goes: from its left, from the top or (when
@@ -183,7 +199,9 @@ pub struct Popover {
     instant: bool,
     leaving: bool,
     toggled_by_anchor: bool,
+    button: Option<Frame>,
     corner_radius: Option<f32>,
+    pours: Option<(Pour, Frame)>,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -214,7 +232,9 @@ impl Popover {
             instant: false,
             leaving: false,
             toggled_by_anchor: false,
+            button: None,
             corner_radius: None,
+            pours: None,
             children: SmallVec::new(),
         }
     }
@@ -224,6 +244,13 @@ impl Popover {
     pub fn toggled_by_anchor(mut self) -> Self {
         self.toggled_by_anchor = true;
         self
+    }
+
+    /// As [`Self::toggled_by_anchor`], for a button that can have moved since
+    /// and is at `frame` now. The popover stays where it opened.
+    pub fn toggled_at(mut self, frame: Frame) -> Self {
+        self.button = Some(frame);
+        self.toggled_by_anchor()
     }
 
     pub fn placement(mut self, placement: Placement) -> Self {
@@ -270,6 +297,12 @@ impl Popover {
         self.corner_radius = Some(radius);
         self
     }
+
+    /// A plain panel pours out of the button at `from` and goes back into it.
+    pub fn pours(mut self, pour: Pour, from: Frame) -> Self {
+        self.pours = Some((pour, from));
+        self
+    }
 }
 
 impl ParentElement for Popover {
@@ -285,7 +318,10 @@ impl RenderOnce for Popover {
         // An owner that drops its rows on close has the surface removed in
         // the same frame, so an empty strip cannot flash under the anchor.
         let reduce = theme.reduce_motion || self.instant || !(showing || self.leaving);
-        let progress = use_presence((self.id.clone(), "presence"), showing, self.kind, reduce, window, cx);
+        let progress = match &self.pours {
+            Some(_) => (showing || self.leaving).then_some(1.0),
+            None => use_presence((self.id.clone(), "presence"), showing, self.kind, reduce, window, cx),
+        };
         let (Some(progress), Some(frame)) = (progress, self.anchor) else {
             return div().into_any_element();
         };
@@ -297,8 +333,11 @@ impl RenderOnce for Popover {
         let w = self.width.min(bw - 2.0 * space::SM).max(0.0);
         let fill = self.fill.unwrap_or(Role::SurfacePopoverSolid);
         let content_pad = geometry::PANEL_ROW_INSET;
-        let children = self.children;
         let scroll_id = (self.id.clone(), "scroll");
+        let scroll = window.use_keyed_state((self.id.clone(), "scrolled"), cx, |_, _| ScrollHandle::new()).read(cx).clone();
+        let give = use_give((self.id.clone(), "give"), &scroll, window, cx).when_it_scrolls();
+        let rows =
+            div().id(scroll_id).overflow_y_scroll().track_scroll(&scroll).children(self.children.into_iter().map(stretchy));
 
         let (container, upward, body) = match self.look {
             PopoverLook::Bubble => {
@@ -317,13 +356,7 @@ impl RenderOnce for Popover {
                     .pt(pt(top))
                     .pb(pt(bottom))
                     .child(PopoverSurface::new().arrow(place.arrow, place.arrow_x).fill(fill))
-                    .child(
-                        div()
-                            .id(scroll_id)
-                            .overflow_y_scroll()
-                            .max_h(pt((place.room - 2.0 * content_pad).max(0.0)))
-                            .children(children),
-                    );
+                    .child(give.around(rows.max_h(pt((place.room - 2.0 * content_pad).max(0.0)))));
                 (positioned(place.left, place.top, place.bottom, place.width), upward, body.into_any_element())
             }
             look => {
@@ -338,27 +371,27 @@ impl RenderOnce for Popover {
                             .radius(Radius::Card)
                             .elevation(Elevation::Popover)
                             .overflow_hidden()
-                            .child(
-                                div()
-                                    .id(scroll_id)
-                                    .overflow_y_scroll()
-                                    .max_h(pt((height - 2.0 * geometry::HAIRLINE).max(0.0)))
-                                    .children(children),
-                            )
+                            .child(give.around(rows.max_h(pt((height - 2.0 * geometry::HAIRLINE).max(0.0)))))
                             .into_any_element()
                     }
                     _ => {
                         let room = (place.max_height - 2.0 * content_pad).max(0.0);
-                        let mut surface = PopoverSurface::new().fill(fill);
-                        if let Some(radius) = self.corner_radius {
-                            surface = surface.radius(radius);
+                        let round = self.corner_radius.unwrap_or(Radius::Bubble.value());
+                        let surface = move |round: f32| PopoverSurface::new().fill(fill).radius(round);
+                        let rows = give.around(rows.relative().max_h(pt(room)));
+                        let body = div().relative().py(pt(content_pad));
+                        match &self.pours {
+                            Some((pour, from)) => Poured {
+                                pour: pour.clone(),
+                                from: *from,
+                                held: self.placement.shares(upward),
+                                round,
+                                surface: Box::new(move |round| surface(round).into_any_element()),
+                                body: body.child(rows).into_any_element(),
+                            }
+                            .into_any_element(),
+                            None => body.child(surface(round)).child(rows).into_any_element(),
                         }
-                        div()
-                            .relative()
-                            .py(pt(content_pad))
-                            .child(surface)
-                            .child(div().id(scroll_id).relative().overflow_y_scroll().max_h(pt(room)).children(children))
-                            .into_any_element()
                     }
                 };
                 (positioned(place.left, place.top, place.bottom, w), upward, body)
@@ -370,7 +403,10 @@ impl RenderOnce for Popover {
         } else {
             body
         };
-        let (opacity, shift, scale) = self.kind.style(progress, upward);
+        let (opacity, shift, scale) = match &self.pours {
+            Some((pour, _)) => (pour.shade(), 0.0, 1.0),
+            None => self.kind.style(progress, upward),
+        };
         let leaving = self.leaving;
         let popover = container
             .id(self.id)
@@ -384,6 +420,7 @@ impl RenderOnce for Popover {
                 if leaving {
                     return;
                 }
+                let frame = self.button.unwrap_or(frame);
                 let button =
                     gpui::Bounds::new(gpui::point(pt(frame.x), pt(frame.y)), gpui::size(pt(frame.width), pt(frame.height)));
                 if !(self.toggled_by_anchor && event.button == gpui::MouseButton::Left && button.contains(&event.position)) {

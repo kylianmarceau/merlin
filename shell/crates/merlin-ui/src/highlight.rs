@@ -6,7 +6,9 @@
 //! It is kept where the list scrolls to, so scrolling carries it with its row.
 //!
 //! Control-Tab's keeps up with the keys instead ([`Highlight::keeping_up`]):
-//! a glide that is still under way at the next press only looks late.
+//! a glide that is still under way at the next press only looks late. In a
+//! list of results it is simply there ([`Highlight::at_once`]): the rows
+//! glide, and what is lit is a place among them.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,6 +34,7 @@ enum Pace {
     /// It is there in the frame of the press. Only an unhurried press to a
     /// neighbour glides, and that is over before a hand can press again.
     KeepUp,
+    AtOnce,
 }
 
 /// Whether `to` is the place next to `from` in its row or column.
@@ -63,6 +66,7 @@ impl Gliding {
         let hurried = self.chosen.is_some_and(|last| now.duration_since(last) < duration::HURRIED);
         let (spring, glides) = match pace {
             Pace::Glide => (spring::SNAPPY, true),
+            Pace::AtOnce => (spring::SNAPPY, !changed),
             Pace::KeepUp => (spring::keep_up(), !changed || !hurried && was.is_some_and(|was| beside(was, to))),
         };
         if changed {
@@ -116,6 +120,12 @@ impl Highlight {
     /// The same highlight, never behind the keys that move it.
     pub fn keeping_up(mut self) -> Self {
         self.pace = Pace::KeepUp;
+        self
+    }
+
+    /// The same highlight, in its new place from the frame of the change.
+    pub fn at_once(mut self) -> Self {
+        self.pace = Pace::AtOnce;
         self
     }
 

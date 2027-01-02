@@ -15,8 +15,10 @@ use merlin_theme::tokens::geometry;
 use merlin_ui::button::RoundButton;
 use merlin_ui::feedback::{Refusals, shake};
 use merlin_ui::field::{FieldEvent, TextField};
+use merlin_ui::hop::{Hop, Match};
 use merlin_ui::leaving::{Ghost, use_held};
 use merlin_ui::motion::{use_deadline, use_presence};
+use merlin_ui::popover::Frame;
 use merlin_ui::roll::{Face, rolling};
 use merlin_ui::style::{Radius, Space, TextVariant, ThemeScope, Tokens, Weight, pt, spoken, theme};
 use merlin_ui::surface::{Elevation, Panel};
@@ -30,6 +32,8 @@ pub struct FindBar {
     /// The tab and Command-F count the field was last focused for.
     seen: Option<(String, u64)>,
     refusals: Refusals,
+    /// The ring over the page, and the tab it is for.
+    ring: (Option<String>, Hop),
 }
 
 impl std::fmt::Debug for FindBar {
@@ -46,7 +50,31 @@ fn found_nothing(model: &WindowModel, text: &str) -> bool {
 impl FindBar {
     pub fn new(cx: &mut App) -> Self {
         let field = cx.new(|cx| TextField::new("Find in page", cx).with_label("Find in page").on_glass());
-        Self { field, seen: None, refusals: Refusals::default() }
+        Self { field, seen: None, refusals: Refusals::default(), ring: (None, Hop::default()) }
+    }
+
+    /// The ring that goes from match to match over the active page. WebKit
+    /// doesn't say where its matches are, so there is none there.
+    pub fn ring(&mut self, model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let (tab, found) = {
+            let model = model.read(cx);
+            let find = model.snapshot().and_then(|s| s.find.as_ref()).filter(|find| find.visible);
+            let found = find.map(|find| Match {
+                hops: find.hops as u64,
+                words: find.text.clone().into(),
+                place: find.place.map(|at| Frame {
+                    x: at.x as f32,
+                    y: at.y as f32,
+                    width: at.width as f32,
+                    height: at.height as f32,
+                }),
+            });
+            (model.active_tab().map(|tab| tab.id.clone()), found)
+        };
+        if self.ring.0 != tab {
+            self.ring = (tab, Hop::default());
+        }
+        self.ring.1.draw(found, window, cx)
     }
 
     /// The bar over the page, while the active tab is finding.

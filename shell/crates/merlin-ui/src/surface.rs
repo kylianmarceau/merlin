@@ -176,9 +176,10 @@ impl RenderOnce for PopoverSurface {
             drop_shadow(self.elevation, &theme)
         };
         shadow.iter_mut().for_each(|drop| drop.color.a *= self.shade);
-        let mut body = body.shadow(shadow);
+        // Under the panel it would show through while the panel fades.
+        let mut body = body.shadow(shadow).shadow_outside_only();
         if glass {
-            body = body.shadow_outside_only().child(
+            body = body.child(
                 liquid_glass()
                     .absolute()
                     .inset_0()

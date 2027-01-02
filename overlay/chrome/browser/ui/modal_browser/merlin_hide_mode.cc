@@ -270,6 +270,18 @@ void HideMode::Undo() {
   changed_.Run();
 }
 
+void HideMode::Forget(std::string_view site, std::string_view selector) {
+  if (!std::erase_if(hidden_, [&](const Hidden& hidden) {
+        return hidden.site == site && hidden.selector == selector;
+      })) {
+    return;
+  }
+  if (on_) {
+    Tell("again()");
+  }
+  changed_.Run();
+}
+
 base::Value HideMode::State() const {
   if (!on_ && hidden_.empty()) {
     return base::Value();
@@ -280,7 +292,8 @@ base::Value HideMode::State() const {
     state.Set("last", base::DictValue()
                           .Set("serial", serial_)
                           .Set("label", hidden_.back().label)
-                          .Set("site", hidden_.back().site));
+                          .Set("site", hidden_.back().site)
+                          .Set("selector", hidden_.back().selector));
   }
   return base::Value(std::move(state));
 }

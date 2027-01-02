@@ -24,6 +24,7 @@ use crate::icon::{IconSize, IconWeight, icon};
 use crate::leaving::Ghost;
 use crate::motion::{use_deadline, use_eased, use_popup, use_presence, use_tween};
 use crate::press::Interaction;
+use crate::results::Stand;
 use crate::rows::POPOVER_INSET;
 use crate::rule::KeyCap;
 use crate::style::{Radius, Space, TextVariant, ThemeScope, Tokens, color, pt, text, theme};
@@ -853,6 +854,7 @@ pub struct PopupRow {
     selected: bool,
     highlight: Option<Highlight>,
     disabled: bool,
+    stand: Option<Stand>,
     on_click: OnClick,
 }
 
@@ -875,6 +877,7 @@ impl PopupRow {
             selected,
             highlight: None,
             disabled: false,
+            stand: None,
             on_click: Rc::new(on_click),
         }
     }
@@ -904,23 +907,27 @@ impl PopupRow {
         self.disabled = disabled;
         self
     }
+    /// Where it is on its way to its place ([`crate::results`]).
+    pub fn stand(mut self, stand: Stand) -> Self {
+        self.stand = Some(stand);
+        self
+    }
 }
 
 impl RenderOnce for PopupRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
+        let stand = self.stand.unwrap_or(Stand::still(self.selected));
         let mark = self.highlight.as_ref().filter(|_| self.selected).map(Highlight::mark);
         let fill = if self.selected && mark.is_none() {
             Role::PaletteSelected
-        } else if interaction.hovered(cx) && !self.disabled && !self.selected {
+        } else if interaction.hovered(cx) && !self.disabled && !self.selected && !stand.calm {
             Role::FillHover
         } else {
             Role::FillTransparent
         };
-        // The words change colour as the highlight reaches them.
-        let chosen = use_eased((self.id.clone(), "chosen"), self.selected, theme.reduce_motion, window, cx) as f32;
-        let ink = |role: Role| color(theme.colors.get(role).towards(theme.colors.get(Role::PaletteSelectedText), chosen));
+        let ink = |role: Role| color(theme.colors.get(role).towards(theme.colors.get(Role::PaletteSelectedText), stand.lit));
         let label = match &self.detail {
             Some(detail) => SharedString::from(format!("{}, {detail}", self.title)),
             None => self.title.clone(),
@@ -941,9 +948,9 @@ impl RenderOnce for PopupRow {
             .pad_x(Space::Md)
             .radius(Radius::Field)
             .fill(fill, &theme)
-            .when(self.disabled, |row| row.opacity(opacity::DISABLED))
+            .opacity(stand.opacity * if self.disabled { opacity::DISABLED } else { 1.0 })
             .relative()
-            .children(mark)
+            .top(pt(stand.shift))
             .children(self.leading)
             .child(
                 div()
@@ -962,7 +969,9 @@ impl RenderOnce for PopupRow {
             .children(self.trailing)
             .children(self.keys.map(KeyCap));
         let row = interaction.wire(row, !self.disabled);
-        if self.disabled { row } else { row.on_click(move |event, window, cx| handler(event, window, cx)) }
+        let row = if self.disabled { row } else { row.on_click(move |event, window, cx| handler(event, window, cx)) };
+        // What is lit is its place, not the row.
+        div().flex_none().relative().children(mark).child(row)
     }
 }
 
@@ -1107,7 +1116,7 @@ pub fn form_group(
     // Called while constructing the sheet, before its ThemeScope is entered.
     let theme = theme(cx).settings();
     let id: ElementId = id.into();
-    let glow = lit_glow((id, "lit").into(), highlight, true, window, cx);
+    let (glow, reveal) = lit_glow((id, "lit").into(), highlight, true, window, cx);
     let mut card = div().w_full().min_w_0().radius(Radius::Card).fill(Role::SurfaceCard, &theme).pad_x(Space::Md);
     for (i, row) in rows.into_iter().enumerate() {
         if i > 0 {
@@ -1128,19 +1137,30 @@ pub fn form_group(
                 text(d, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight(font::weight::REGULAR))
             }))
     });
-    div().flex_none().min_w_0().flex().flex_col().gap_t(Space::Sm).mb(pt(space::XL)).children(heading).child(card)
+    div()
+        .relative()
+        .flex_none()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_t(Space::Sm)
+        .mb(pt(space::XL))
+        .children(heading)
+        .child(card)
+        .children(reveal)
 }
 
 /// An accent wash behind a row a search led to: it glows for a moment,
-/// then fades (`useLit`).
-fn lit_glow(
+/// then fades (`useLit`). The second part scrolls to what it is laid in: the
+/// row, or everything under the heading that glows.
+pub(crate) fn lit_glow(
     id: ElementId,
     reveal: Option<gpui::ScrollHandle>,
     heading: bool,
     window: &mut Window,
     cx: &mut App,
-) -> Option<AnyElement> {
-    let scroll = reveal?;
+) -> (Option<AnyElement>, Option<AnyElement>) {
+    let Some(scroll) = reveal else { return (None, None) };
     let theme = theme(cx);
     let first = window.use_keyed_state((id.clone(), "reveal"), cx, |_, _| true).update(cx, |first, _| std::mem::take(first));
     let since = crate::motion::use_since((id.clone(), "since"), (), false, window, cx).unwrap_or_default();
@@ -1150,46 +1170,44 @@ fn lit_glow(
     }
     let glow = use_eased(id, held, theme.reduce_motion, window, cx);
     if !held && glow == 0.0 {
-        return None;
+        return (None, None);
     }
     // Leave the corners of the card and the separators clear. A heading
     // already owns the card's full width, a row is inset by its padding.
     let x = if heading { 0.0 } else { space::XS - space::MD };
     let y = if heading { -space::XS } else { space::XS };
-    Some(
-        div()
-            .absolute()
-            .top(pt(y))
-            .bottom(pt(y))
-            .left(pt(x))
-            .right(pt(x))
-            .radius(Radius::Control)
-            .fill(Role::AccentSoft, &theme)
-            .opacity(glow as f32)
-            .when(first, |d| {
-                d.child(
-                    gpui::canvas(
-                        move |row, window, _| {
-                            // Search results can be several screens down. Reveal them
-                            // once, leaving manual scrolling alone for the rest of the glow.
-                            let viewport = scroll.bounds();
-                            let margin = pt(space::MD);
-                            if row.top() < viewport.top() + margin || row.bottom() > viewport.bottom() - margin {
-                                let mut offset = scroll.offset();
-                                let room = (viewport.size.height - row.size.height) / 2.0;
-                                offset.y += viewport.top() + room.clamp(margin, pt(space::HUGE)) - row.top();
-                                scroll.set_offset(offset);
-                                window.request_animation_frame();
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-            })
-            .into_any_element(),
-    )
+    let wash = div()
+        .absolute()
+        .top(pt(y))
+        .bottom(pt(y))
+        .left(pt(x))
+        .right(pt(x))
+        .radius(Radius::Control)
+        .fill(Role::AccentSoft, &theme)
+        .opacity(glow as f32)
+        .into_any_element();
+    // Search results can be several screens down. Reveal them once, leaving
+    // manual scrolling alone for the rest of the glow.
+    let reveal = first.then(|| {
+        gpui::canvas(
+            move |all, window, _| {
+                let viewport = scroll.bounds();
+                let margin = pt(space::MD);
+                if all.top() < viewport.top() + margin || all.bottom() > viewport.bottom() - margin {
+                    let mut offset = scroll.offset();
+                    let room = (viewport.size.height - all.size.height) / 2.0;
+                    offset.y += viewport.top() + room.clamp(margin, pt(space::HUGE)) - all.top();
+                    scroll.set_offset(offset);
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    });
+    (Some(wash), reveal)
 }
 
 /// A setting with its control alongside the label, or below it for wider
@@ -1199,6 +1217,7 @@ pub struct FormRow {
     id: ElementId,
     title: SharedString,
     detail: Option<SharedString>,
+    says: Option<AnyElement>,
     leading: Option<AnyElement>,
     stacked: bool,
     lit: Option<gpui::ScrollHandle>,
@@ -1209,10 +1228,25 @@ debug_fields!(FormRow { id, title, detail, stacked, lit });
 
 impl FormRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), title: title.into(), detail: None, leading: None, stacked: false, lit: None, control: None }
+        Self {
+            id: id.into(),
+            title: title.into(),
+            detail: None,
+            says: None,
+            leading: None,
+            stacked: false,
+            lit: None,
+            control: None,
+        }
     }
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+    /// A line that says how it is getting on, in the detail's place
+    /// ([`crate::waiting::said`]).
+    pub fn says(mut self, line: impl IntoElement) -> Self {
+        self.says = Some(line.into_any_element());
         self
     }
     pub fn leading(mut self, leading: impl IntoElement) -> Self {
@@ -1239,7 +1273,7 @@ impl RenderOnce for FormRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let stacked = self.stacked;
-        let glow = lit_glow((self.id, "lit").into(), self.lit, false, window, cx);
+        let (glow, reveal) = lit_glow((self.id, "lit").into(), self.lit, false, window, cx);
         let weight = if self.leading.is_some() { FontWeight(font::weight::SEMIBOLD) } else { FontWeight(font::weight::REGULAR) };
         let words = div()
             .when(!stacked, |w| w.flex_grow(1.0).flex_basis(pt(geometry::SLIDER)))
@@ -1250,7 +1284,8 @@ impl RenderOnce for FormRow {
             .child(text(self.title, TextVariant::Body, None, &theme).font_weight(weight))
             .children(self.detail.map(|d| {
                 text(d, TextVariant::Label, Some(Role::TextSecondary), &theme).font_weight(FontWeight(font::weight::REGULAR))
-            }));
+            }))
+            .children(self.says);
         div()
             .relative()
             .flex()
@@ -1260,6 +1295,7 @@ impl RenderOnce for FormRow {
             .pad_y(Space::Sm)
             .min_h(pt(geometry::ROW_TALL - space::XS))
             .children(glow)
+            .children(reveal)
             .children(self.leading)
             .child(words)
             // Center controls even when a button opts out of stretching

@@ -74,16 +74,20 @@ impl BrowserWindow {
         cx.spawn(async move |me, cx| {
             let choices = &event["settings"];
             let result: Result<(), String> = async {
+                let mut brought = None;
                 if save {
                     crate::onboarding_choices::apply(&model, choices, cx).await?;
-                    crate::onboarding_import::apply(&model, choices, cx).await?;
+                    brought = crate::onboarding_import::apply(&model, choices, cx).await?;
                 }
                 engine.call(&Call::SetupFinish {}).map_err(|error| error.0)?;
                 cx.update(|cx| {
                     model.update(cx, |model, cx| {
                         model.read_snapshot(cx);
+                        // Arc's spaces are still to come, and say so themselves.
                         if save && crate::onboarding_import::brings_spaces(choices) {
                             model.find_arc_spaces(cx);
+                        } else if let Some(brought) = brought {
+                            model.cheer(brought, None, cx);
                         }
                     })
                 });

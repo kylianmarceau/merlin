@@ -339,7 +339,7 @@ impl SpaceManager {
             }
             Some(_) => {}
             None if !active_tab.is_some_and(|t| t.pinned) => {
-                out.push(SpaceEffect::Call(Call::TabsCreate { url: None, opener: None, peek: None }));
+                out.push(SpaceEffect::Call(Call::TabsCreate { url: None, opener: None, peek: None, background: None }));
             }
             None => {}
         }

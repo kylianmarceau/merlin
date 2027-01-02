@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use merlin_state::list_motion::{ListShape, Rest};
-use merlin_theme::motion::{ROW_ARRIVAL, curve, duration};
+use merlin_theme::motion::{Curve, ROW_ARRIVAL, curve, duration};
 use merlin_ui::motion::Tween;
 
 /// How a row draws this frame.
@@ -40,8 +40,12 @@ pub struct ListFacts<'a> {
     pub held: bool,
     /// The highlight glides, rather than jumping to the tab picked.
     pub glide: bool,
+    /// How long rows take to slide into place, and how.
+    pub pace: (Duration, Curve),
     pub reduce: bool,
 }
+
+pub const USUAL: (Duration, Curve) = (duration::BASE, curve::GLIDE);
 
 /// What the list draws this frame, besides its rows at rest.
 #[derive(Debug, Default)]
@@ -84,8 +88,12 @@ pub(crate) struct ListMotion {
 }
 
 fn sliding(from: f64, to: f64, length: Duration) -> Tween {
+    paced(from, to, (length, curve::GLIDE))
+}
+
+fn paced(from: f64, to: f64, (length, curve): (Duration, Curve)) -> Tween {
     let mut tween = Tween::at(from);
-    tween.aim(to, length, curve::GLIDE);
+    tween.aim(to, length, curve);
     tween
 }
 
@@ -173,9 +181,8 @@ impl ListMotion {
             scrolled = moves.scrolled;
             let tall = |height: f32| height.min(facts.room);
             let tail = tall(last.height) + self.tail.as_ref().map_or(0.0, |tail| tail.value() as f32) - tall(facts.height);
-            self.tail = (tail != 0.0).then(|| sliding(f64::from(tail), 0.0, duration::BASE));
-            self.shifts =
-                moves.shifts.into_iter().map(|(id, from)| (id, sliding(f64::from(from), 0.0, duration::BASE))).collect();
+            self.tail = (tail != 0.0).then(|| paced(f64::from(tail), 0.0, facts.pace));
+            self.shifts = moves.shifts.into_iter().map(|(id, from)| (id, paced(f64::from(from), 0.0, facts.pace))).collect();
             self.arriving.retain(|id, _| facts.rows.iter().any(|row| row.id == id));
             for id in moves.arrived {
                 self.shifts.insert(id.clone(), sliding(ROW_ARRIVAL, 0.0, duration::BASE));
@@ -262,6 +269,7 @@ mod tests {
             band: (-400.0, 800.0),
             held: false,
             glide: true,
+            pace: USUAL,
             reduce: false,
         }
     }

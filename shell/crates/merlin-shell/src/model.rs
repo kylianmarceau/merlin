@@ -65,15 +65,33 @@ pub struct WindowModel {
     /// The same list's rows sliding, folding and arriving.
     pub(crate) list_motion: crate::list_motion::ListMotion,
     pub(crate) tile_drags: crate::tile_drag::TileDrags,
+    /// Where the open folder has its small icons.
+    pub(crate) folder_squares: std::rc::Rc<std::cell::Cell<merlin_ui::fan::Squares>>,
+    /// Where the open folder's tile is, which a folding sidebar moves.
+    pub(crate) folder_at: std::rc::Rc<std::cell::Cell<merlin_ui::popover::Frame>>,
     pub(crate) strip_drags: crate::strip_drag::StripDrags,
     /// Brings the tab switcher's previews up once its first press is held.
     pub(crate) switcher_hold: Option<gpui::Task<()>>,
     pub(crate) copied: crate::copied::Copied,
+    /// Petals thrown up from a button, while they are in the air.
+    pub(crate) petals: Option<merlin_ui::petals::Petals>,
+    /// It is the compact window, opened from its field.
+    pub(crate) compact: bool,
+    /// Links opened behind the page, on their way to their tabs.
+    pub(crate) landings: Vec<crate::lands::Landing>,
+    /// Where the Space's icon is, and where its colour was just picked: the
+    /// window's colours run out from there.
+    pub(crate) space_spot: crate::spaces::Spot,
+    pub(crate) picked: std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>,
     pub(crate) pins: crate::pinned::Pins,
     /// What the tabs' pages are written in, and the one being translated.
     pub(crate) translations: crate::translate::Translations,
-    /// Takes the note away, and which one it is for.
-    pub(crate) note_timer: Option<(u64, gpui::Task<()>)>,
+    pub(crate) note_clock: crate::note::NoteClock,
+    /// The version this is the first start of, until it is said.
+    pub(crate) news: Option<String>,
+    pub(crate) corner: crate::corner::CornerClock,
+    /// Answers that flew into the button of the page controls.
+    pub(crate) site_nods: crate::prompt::Nods,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -129,12 +147,22 @@ impl WindowModel {
                 row_drags: crate::row_drag::RowDrags::default(),
                 list_motion: crate::list_motion::ListMotion::default(),
                 tile_drags: crate::tile_drag::TileDrags::default(),
+                folder_squares: std::rc::Rc::default(),
+                folder_at: std::rc::Rc::default(),
                 strip_drags: crate::strip_drag::StripDrags::default(),
                 switcher_hold: None,
                 copied: crate::copied::Copied::default(),
+                petals: None,
+                compact: false,
+                landings: Vec::new(),
+                space_spot: Default::default(),
+                picked: Default::default(),
                 pins: crate::pinned::Pins::default(),
                 translations: Default::default(),
-                note_timer: None,
+                note_clock: Default::default(),
+                corner: Default::default(),
+                news: None,
+                site_nods: crate::prompt::Nods::default(),
                 _subscriptions: subscriptions,
             }
         })
@@ -185,6 +213,7 @@ impl WindowModel {
     /// (tab names and symbols, WebKit's pages).
     pub fn refresh_overlay(&mut self, prefs: &merlin_state::ShellPrefs, cx: &mut Context<Self>) {
         self.store.refresh_overlay(prefs);
+        self.heed_corner(cx);
         cx.notify();
     }
 
@@ -277,7 +306,7 @@ impl WindowModel {
         let effects = self.store.handle_event(event, &prefs::get(cx));
         self.follow_tabs(shown);
         self.heed_copied(cx);
-        self.heed_note(cx);
+        self.heed_notes(cx);
         self.settle_pins();
         cx.notify();
         if local || window_only {
@@ -299,6 +328,7 @@ impl WindowModel {
         self.sync_spaces(cx);
         self.finish_joining(cx);
         self.finish_link_drop(cx);
+        self.watch_landings(before.as_deref(), cx);
         self.follow_downloads(cx);
         self.drop_lost_card(cx);
     }
@@ -330,6 +360,7 @@ impl WindowModel {
             }));
         }
         self.downloads_running = running;
+        self.heed_corner(cx);
     }
 
     /// Where a popover's button is; unchanged frames change nothing.
@@ -479,7 +510,7 @@ impl WindowModel {
         cx: &mut Context<Self>,
     ) {
         self.store.show_note(symbol, text, act);
-        self.heed_note(cx);
+        self.heed_notes(cx);
         cx.notify();
     }
 

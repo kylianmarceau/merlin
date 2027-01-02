@@ -61,6 +61,7 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         merlin_ui::field::bind_keys(cx);
         merlin_ui::icon::install_symbols(crate::platform::draw_symbol, cx);
         merlin_ui::menu::install_menus(crate::platform::show_menu, cx);
+        merlin_ui::feel::install_ticks(crate::platform::tick_trackpad, cx);
         cx.set_global(Windows::default());
         crate::prefs::install(cx);
         crate::look::install(cx);
@@ -68,6 +69,7 @@ pub fn boot(on_launch: impl FnOnce(&mut App) + 'static) {
         crate::webkit::install(cx);
         crate::updates::install_global(cx);
         crate::compact::install(cx);
+        crate::notices::install(cx);
         on_launch(cx);
         if let Some(path) = std::env::var_os("MERLIN_GPUI_STATE") {
             match std::env::var_os("MERLIN_GPUI_STATE_REQUEST") {
@@ -135,6 +137,11 @@ pub fn receive(json: &str) {
             return;
         }
     };
+    if let EngineEvent::WindowClosing { window_id } = &event {
+        // On the next turn there is no browser left to tell.
+        crate::library::window_closes(window_id);
+        return;
+    }
     let schedule = EVENTS.with_borrow_mut(|queue| {
         // Only a full snapshot can replace its predecessors. A tab update
         // depends on the preceding delivery even if they arrive together.

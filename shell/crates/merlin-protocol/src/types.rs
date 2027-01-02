@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::vocabulary::{AppearanceAccent, AppearanceMode, GroupColor, Protection, Security};
+use crate::vocabulary::{AccessKind, AppearanceAccent, AppearanceMode, GroupColor, Protection, Security, TabCapture};
 
 /// `Tab`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -33,6 +33,12 @@ pub struct Tab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security: Option<Security>,
     pub audible: bool,
+    /// Its page is using the camera or the microphone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<TabCapture>,
+    /// The words of the link it was opened from, behind the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_text: Option<String>,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -179,6 +185,25 @@ pub struct TabMedia {
     pub artist: String,
     pub can_next: bool,
     pub can_previous: bool,
+    /// Absent when the page doesn't say, for a live stream, and from older
+    /// engines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<MediaPosition>,
+}
+
+/// Where a track was at one moment. It goes on from there by itself, so this
+/// changes only when the page moves, pauses or resumes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MediaPosition {
+    /// Seconds into it, and when that was, in milliseconds since 1970.
+    pub at: f64,
+    pub since: f64,
+    /// Seconds from its start to its end.
+    pub length: f64,
+    /// Seconds it goes on in one.
+    pub rate: f64,
+    /// It can be wound.
+    pub winds: bool,
 }
 
 /// `Download.state`.
@@ -374,6 +399,9 @@ pub struct LastHidden {
     pub serial: i64,
     pub label: String,
     pub site: String,
+    /// Finds it on the site's pages, as `HiddenBlock`'s does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
 }
 
 /// `ExtensionPopup`.
@@ -477,6 +505,23 @@ pub struct FindState {
     pub matches: f64,
     pub ordinal: f64,
     pub focus: f64,
+    /// How often the page was sent to a match.
+    #[serde(default)]
+    pub hops: f64,
+    /// Where that match will be once the page has stopped, in points from
+    /// the top left of the page's view. Absent while it isn't known, and
+    /// after someone scrolls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+}
+
+/// A part of a page's view, in points from its top left.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 /// `Snapshot.kind`.
@@ -598,7 +643,26 @@ pub struct Snapshot {
     pub switcher: Option<TabSwitcher>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fullscreen: Option<bool>,
+    /// What the page has taken of the Mac, while it has any of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
     pub modal: Modal,
+}
+
+/// A page has the whole screen, the pointer or the keyboard, or an extension
+/// has the screen: the person is told who, and how to get out of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Access {
+    pub kind: AccessKind,
+    /// The site as Chromium writes it where it matters who asks. Empty for
+    /// an extension and for a page that has no address of its own.
+    #[serde(default)]
+    pub site: String,
+    /// A download has started meanwhile.
+    #[serde(default)]
+    pub download: bool,
+    /// How often it was to be told: it is told again each time this goes up.
+    pub times: f64,
 }
 
 impl Snapshot {
@@ -798,6 +862,14 @@ pub struct HistoryItem {
 pub struct HistoryPage {
     pub items: Vec<HistoryItem>,
     pub done: bool,
+}
+
+/// A day of the history: when it starts, in milliseconds since the Unix
+/// epoch, and how many pages were visited on it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HistoryDay {
+    pub start: f64,
+    pub visits: u32,
 }
 
 /// `BookmarkItem`.

@@ -93,9 +93,12 @@ impl Interaction {
     /// what it sits on, such as a window drag region.
     pub fn wire(&self, element: Stateful<Div>, enabled: bool) -> Stateful<Div> {
         let element = self.watch_hover(element.track_focus(&self.focus));
-        if !enabled {
-            return element;
-        }
+        if enabled { self.press_on(element) } else { element }
+    }
+
+    /// Tracks only presses on `element`, for one of a group that has the
+    /// keyboard's focus as a whole.
+    pub fn press_on(&self, element: Stateful<Div>) -> Stateful<Div> {
         let press = self.press.clone();
         let release = |press: Entity<Dip>| {
             move |_: &gpui::MouseUpEvent, _: &mut Window, cx: &mut App| {

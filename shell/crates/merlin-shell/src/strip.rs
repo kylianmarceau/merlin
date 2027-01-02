@@ -26,7 +26,7 @@ use merlin_state::strip_layout::{
 use merlin_state::tab_groups::group_title;
 use merlin_theme::chrome::{GlassState, SiteChrome, glass_tab_edges, tab_wash};
 use merlin_theme::motion::{presence, press_scale, spring};
-use merlin_theme::tokens::{geometry, opacity, radius, space};
+use merlin_theme::tokens::{geometry, opacity, radius, space, telling};
 use merlin_theme::{Rgba, Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize};
 use merlin_ui::gesture::drag_region;
@@ -123,6 +123,7 @@ fn tab_label(tab: &Tab, title: &str) -> String {
 
 /// How the active tab meets the toolbar.
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::large_enum_variant, reason = "a strip has one, handed on once a frame")]
 pub enum Joined {
     /// It grows out of it, sunk this far into it as the page covers the
     /// strip, and shows the colours a new tab page has there.
@@ -133,11 +134,21 @@ pub enum Joined {
 }
 
 /// The Space and Downloads, icons on one small piece of glass over the end of
-/// the toolbar. A private window has no Space.
-fn end_pill(model: &Entity<WindowModel>, theme: &Theme, window: &mut Window, cx: &mut App) -> AnyElement {
+/// the toolbar, and before them what it has to say. A private window has no
+/// Space.
+fn end_pill(
+    model: &Entity<WindowModel>,
+    says: Option<AnyElement>,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let radius = geometry::CONTROL / 2.0;
     let space = crate::spaces::pill_space(model, window, cx);
+    let hold = model.clone();
     div()
+        .id("end-pill")
+        .on_hover(move |over, _, cx| hold.update(cx, |model, cx| model.hold_corner(*over, cx)))
         .relative()
         .flex_none()
         .h(pt(geometry::CONTROL))
@@ -153,6 +164,7 @@ fn end_pill(model: &Entity<WindowModel>, theme: &Theme, window: &mut Window, cx:
                 pill.fill(Role::FillShellControl, theme)
             }
         })
+        .children(says)
         .children(space)
         .child(crate::footer::pill_downloads(model, window, cx))
         .into_any_element()
@@ -187,7 +199,10 @@ pub fn tab_strip(
     // The space showing and Downloads end where the toolbar's field does.
     let right = frame + geometry::TOOLBAR_END;
     let pill = PILL_GAP + pill_width(crate::spaces::shows_space(model, cx));
-    let room = (width - LEFT - right - pill - if private { geometry::ICON_SMALL + space::SM } else { 0.0 }).max(0.0);
+    let room = width - LEFT - right - pill - if private { geometry::ICON_SMALL + space::SM } else { 0.0 };
+    // What the pill says takes its room from the tabs as it widens.
+    let says = crate::corner::corner(model, room >= telling::ASIDE_MOST + telling::ASIDE_LEAVES, window, cx);
+    let room = (room - says.width).max(0.0);
     let previous = model.read(cx).strip_drags.frame.clone();
     let previous = previous.as_ref();
     let mut full = StripFrame::measure(previous, &snapshot, room, &METRICS, remembered.hold, None);
@@ -219,8 +234,9 @@ pub fn tab_strip(
     let motion = window.use_keyed_state("strip-motion", cx, |_, _| StripMotion::default());
     let still = theme.reduce_motion || drag.is_some();
     let now = Instant::now();
+    let pace = (!still).then(|| model.read(cx).tabs_pace(merlin_ui::strip_motion::USUAL));
     let glide =
-        motion.update(cx, |motion, _| motion.step(space.as_deref(), settled, plus_x, previous.map(AsRef::as_ref), still, now));
+        motion.update(cx, |motion, _| motion.step(space.as_deref(), settled, plus_x, previous.map(AsRef::as_ref), pace, now));
     let layout = glide.as_ref().map_or(settled, |glide| &glide.layout);
     let slots = if glide.is_some() { std::borrow::Cow::Borrowed(&layout.slots) } else { slots };
     let plus_x = glide.as_ref().map_or(plus_x, |glide| glide.plus);
@@ -372,7 +388,7 @@ pub fn tab_strip(
                     window,
                     cx,
                 )))
-                .child(div().flex().items_center().pl(pt(PILL_GAP)).child(end_pill(model, &theme, window, cx))),
+                .child(div().flex().items_center().pl(pt(PILL_GAP)).child(end_pill(model, says.words, &theme, window, cx))),
         )
         .into_any_element()
 }
@@ -703,6 +719,8 @@ fn strip_tab(
     let x = use_spring((id.clone(), "x"), spring::slide(), f64::from(slot.x), snap, window, cx) as f32;
     let there = use_presence((id.clone(), "there"), !marks.lifted, presence::FADE, reduce, window, cx).unwrap_or(0.0);
     let there = there * f64::from(marks.opening.unwrap_or(1.0));
+    // A link on its way to it brings its icon and its title.
+    let (arrival, spot) = model.read(cx).arrival(&tab.id);
     // A new tab is uncovered as it grows, its content already in place.
     let width = if marks.opening.is_some() { marks.settled } else { slot.width };
     let title = tab_title(tab, "New Tab");
@@ -746,16 +764,21 @@ fn strip_tab(
                 .items_center()
                 .justify_center()
                 .scale(dip)
-                .child(favicon.busy(tab.loading && !active).badges(true).card(1.0)),
+                .opacity(arrival.icon)
+                .child(favicon.busy(tab.loading && !active).badges(true).card(1.0))
+                .children(spot),
         )
         .when(show_title, |row| {
             row.child(
                 div()
+                    .relative()
+                    .left(pt(arrival.title_shift()))
+                    .opacity(arrival.title)
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .when(tab.discarded == Some(true), |title| title.opacity(opacity::SLEEPING))
+                    .when(tab.discarded == Some(true), |title| title.opacity(opacity::SLEEPING * arrival.title))
                     .type_style(TextVariant::Body)
                     .when(active, |title| title.weight(Weight::Medium))
                     .tone(if active { Role::TabTextActive } else { Role::TabText }, theme)
@@ -890,7 +913,7 @@ fn strip_tab(
     let placed = with_hover_card(scoped.into_any_element(), model, &tab.id, CardSide::Below, ROW_TOP, window, cx)
         .absolute()
         .left(pt(x))
-        .top(pt(ROW_TOP))
+        .top(pt(ROW_TOP + arrival.dip))
         .w(pt(width))
         .h(pt(geometry::STRIP_TAB_HEIGHT));
     if marks.opening.is_some() {

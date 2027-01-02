@@ -1,8 +1,10 @@
 //! Signal's 70 × 17 dot display. The first 22 columns belong to the tulip.
 //! The remaining columns alternate between the wordmark and the query's waveform.
 
-use gpui::{AnyElement, App, Bounds, Entity, Focusable, Pixels, Window, canvas, div, fill, point, prelude::*, rgb, size};
+use gpui::{AnyElement, App, Bounds, Entity, Focusable, Pixels, Window, canvas, div, fill, point, prelude::*, size};
+use merlin_theme::Rgba;
 use merlin_theme::motion::new_tab as motion;
+use merlin_theme::motion::passing::spread;
 use merlin_theme::space_tint::SpaceTint;
 use merlin_theme::tokens::{
     font,
@@ -10,8 +12,10 @@ use merlin_theme::tokens::{
     space,
 };
 use merlin_ui::field::TextField;
+use merlin_ui::lean::Leaning;
 use merlin_ui::motion::use_tween;
-use merlin_ui::style::{pt, theme};
+use merlin_ui::spread::Worn;
+use merlin_ui::style::{color, pt, theme};
 use merlin_ui::tulip::{DOTS_WIDE, dotted};
 
 use crate::address_field::OnEdit;
@@ -34,7 +38,14 @@ pub(super) fn baseline(width: f32) -> f32 {
     display_width(width) * token::ROWS / token::COLUMNS + space::LG + token::HEIGHT / 2.
 }
 
-fn display(width: f32, progress: f32, (open, grown): (f32, f32), tail: Vec<char>, accent: u32) -> impl IntoElement {
+fn display(
+    width: f32,
+    progress: f32,
+    (open, grown): (f32, f32),
+    tail: Vec<char>,
+    inks: Worn<Rgba>,
+    leaning: Leaning,
+) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, _| {
@@ -45,9 +56,24 @@ fn display(width: f32, progress: f32, (open, grown): (f32, f32), tail: Vec<char>
                 bounds.center() - point(pt(token::COLUMNS * unit / 2.), pt(token::ROWS * unit / 2. - token::LIFT * progress));
             let mut dot = |x: usize, y: usize, alpha: f32| {
                 let at = origin + point(pt((x as f32 + inset) * unit), pt((y as f32 + inset) * unit));
-                let mut ink: gpui::Hsla = rgb(accent).into();
-                ink.a = alpha;
-                window.paint_quad(fill(Bounds::new(at, size(d, d)), ink).corner_radii(d / 2.));
+                let place = Bounds::new(at, size(d, d));
+                let middle = place.center();
+                let (across, down) = (middle.x.into(), middle.y.into());
+                let leant = leaning.of(middle);
+                // Another colour turns each dot as it passes, and swells it.
+                let ink = inks.as_one(|ink| *ink, |under, next, comes| under.towards(next, comes.at(across, down)));
+                let swells = inks.over.iter().map(|(_, comes)| comes.crest(across, down)).fold(0., f32::max);
+                let ink = color(ink.with_alpha((alpha + leant.map_or(0., |leant| leant.light)).min(1.)));
+                let paint = |window: &mut Window| window.paint_quad(fill(place, ink).corner_radii(d / 2.));
+                let paint = |window: &mut Window| match leant {
+                    Some(leant) => leant.paint(middle, window, paint),
+                    None => paint(window),
+                };
+                if swells > 0. {
+                    window.with_scale(middle, 1. + spread::SWELLS * swells, paint);
+                } else {
+                    paint(window);
+                }
             };
             // It comes on from the foot of its stem.
             let up = grown * (token::ROWS + 2.);
@@ -93,15 +119,17 @@ pub(super) fn render(
     field: &Entity<TextField>,
     ready: bool,
     on_go: OnEdit,
-    tint: SpaceTint,
+    tints: &Worn<SpaceTint>,
     width: f32,
     still: bool,
     tulip: (f32, f32),
+    leaning: Leaning,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let mode = theme(cx).mode;
-    let accent = token::colors(mode, tint).page.caret;
+    let accent = |tint: &SpaceTint| token::colors(mode, *tint).page.caret;
+    let inks = tints.map(|tint| Rgba::hex(accent(tint)));
     let tail = field.read(cx).text().chars().rev().take(48).collect();
     let progress = use_tween("signal-query", if ready { 1. } else { 0. }, motion::SIGNAL, motion::GLIDE, still, window, cx);
     let focus = field.focus_handle(cx);
@@ -118,7 +146,7 @@ pub(super) fn render(
         .w_full()
         .flex_none()
         .on_click(move |_, window, cx| window.focus(&focus, cx))
-        .child(display(display_width(width), progress as f32, tulip, tail, accent))
+        .child(display(display_width(width), progress as f32, tulip, tail, inks, leaning))
         .child(
             div()
                 .relative()
@@ -141,7 +169,7 @@ pub(super) fn render(
                         .line_height(pt(font::line::HEADLINE))
                         .child(field.clone()),
                 )
-                .when(ready, |row| row.child(super::submit("→", accent, mode, on_go).absolute().right_0())),
+                .when(ready, |row| row.child(super::submit("→", accent(tints.last()), mode, on_go).absolute().right_0())),
         )
         .into_any_element()
 }

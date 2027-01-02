@@ -20,7 +20,7 @@ use merlin_state::surfaces::PopoverLayer;
 use merlin_state::workspace_theme::{MOST_STOPS, TEXTURES, WorkspaceTheme, space_theme};
 use merlin_theme::blend::{Blend, Hue, PLUMAGES, Plumage, ramp};
 use merlin_theme::chrome::panel_theme;
-use merlin_theme::motion::{colour_panel as motion, presence, spring};
+use merlin_theme::motion::{colour_panel as motion, spring, telling};
 use merlin_theme::tokens::colour_panel as token;
 use merlin_theme::tokens::{geometry, new_tab, radius, space};
 use merlin_theme::{Rgba, Role, Theme};
@@ -30,16 +30,19 @@ use merlin_ui::colour_mix as mix;
 use merlin_ui::colour_wheel::{
     Pull, Ripple, SliderLook, WheelFace, dial_angle, needle, off_wheel, paint_feather, paint_sand, wheel_face,
 };
-use merlin_ui::controls::{Segment, Segmented, Slider};
+use merlin_ui::controls::{Segment, Segmented};
 use merlin_ui::icon::{IconWeight, icon_ink};
 use merlin_ui::leaving::use_held;
 use merlin_ui::motion::{SpringValue, use_eased, use_hover_fade, use_spring};
 use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook};
+use merlin_ui::pour::{Landing, use_pour};
 use merlin_ui::press::Interaction;
 use merlin_ui::shell_wash::hues;
+use merlin_ui::slider::Slider;
 use merlin_ui::style::{TextVariant, Tokens, Weight, color, pt, text, theme};
 use merlin_ui::surface::shadow_of;
 use merlin_ui::tooltip::{TooltipSpec, with_tooltip};
+use merlin_ui::torch::{Catches, torch_lit};
 use merlin_ui::tulip::tulip;
 
 use crate::model::WindowModel;
@@ -524,10 +527,16 @@ pub fn colour_panel(panel: &Panel, model: &Entity<WindowModel>, window: &mut Win
         let width = token::BUTTON + token::BUTTON_INSET;
         Frame::new(right - width, foot - token::LIFT, token::BUTTON, token::LIFT - token::BUTTON_INSET)
     });
-    let exit = presence::COLOURS.exit;
-    let held = use_held("colours-held", (open && anchor.is_some()).then_some(anchor), exit, theme.reduce_motion, window, cx);
+    // It pours out of the button itself.
+    let button = page.map(|page| {
+        let side = token::BUTTON + token::BUTTON_INSET;
+        let (right, foot) = ((page.x + page.width) as f32, (page.y + page.height) as f32);
+        Frame::new(right - side, foot - side, token::BUTTON, token::BUTTON)
+    });
+    let exit = telling::panel::GONE;
+    let held = use_held("colours-held", anchor.zip(button).filter(|_| open), exit, theme.reduce_motion, window, cx);
     let leaving = held.is_some_and(|held| held.leaving);
-    let anchor = held.map_or(anchor, |held| held.value);
+    let anchor = held.map_or(anchor, |held| Some(held.value.0));
     let close = model.clone();
     let mut popover = Popover::new("colours-panel", "Space colours", open, anchor, bounds, move |_, _, cx| {
         close.update(cx, |model, cx| model.close_popover(cx));
@@ -535,7 +544,6 @@ pub fn colour_panel(panel: &Panel, model: &Entity<WindowModel>, window: &mut Win
     .toggled_by_anchor()
     .look(PopoverLook::Plain)
     .placement(Placement::AboveEnd)
-    .presence(presence::COLOURS)
     .corner_radius(token::RADIUS)
     .leaving(leaving)
     .width(token::WIDTH);
@@ -552,13 +560,15 @@ pub fn colour_panel(panel: &Panel, model: &Entity<WindowModel>, window: &mut Win
         let focus = panel.read(cx).focus.clone();
         window.focus(&focus, cx);
     }
-    if held.is_some() {
-        popover = popover.child(content(panel, subject, &theme, window, cx));
+    if let Some(held) = held {
+        let pour = use_pour("colours-pour", !held.leaving, theme.reduce_motion, window, cx);
+        let content = content(panel, subject, pour.landing(), &theme, window, cx);
+        popover = popover.child(torch_lit("colours-light", content, &theme, window, cx)).pours(pour, held.value.1);
     }
     popover.into_any_element()
 }
 
-fn content(panel: &Panel, subject: Subject, theme: &Theme, window: &mut Window, cx: &mut App) -> AnyElement {
+fn content(panel: &Panel, subject: Subject, landing: &Landing, theme: &Theme, window: &mut Window, cx: &mut App) -> AnyElement {
     let (id, title) = (subject.id.clone(), subject.name.clone());
     let (shown, moving) = panel.update(cx, |panel, _| panel.step(subject.wears.clone(), theme.reduce_motion, Instant::now()));
     if moving {
@@ -568,7 +578,12 @@ fn content(panel: &Panel, subject: Subject, theme: &Theme, window: &mut Window, 
     let focus = panel.read(cx).focus.clone();
     let act = |change: fn(&mut ColourPanel, &mut Context<ColourPanel>)| {
         let panel = panel.clone();
-        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| panel.update(cx, change)
+        move |click: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+            panel.update(cx, |panel, cx| {
+                panel.model.read(cx).picked.set(Some(click.position()));
+                change(panel, cx);
+            });
+        }
     };
     let header = div()
         .flex()
@@ -611,12 +626,12 @@ fn content(panel: &Panel, subject: Subject, theme: &Theme, window: &mut Window, 
         .px(pt(token::SIDE))
         .pt(pt(token::HEAD))
         .pb(pt(token::FOOT))
-        .child(header)
-        .child(wheel(panel, &shown, theme, act(ColourPanel::remove), act(ColourPanel::add), window, cx))
-        .child(birds(panel, &shown, theme, window, cx))
-        .child(dots(panel, &shown, theme, window, cx))
-        .child(tuning(panel, &shown, theme, window, cx))
-        .child(looks(panel, cx))
+        .child(landing.row(header))
+        .child(landing.row(wheel(panel, &shown, theme, act(ColourPanel::remove), act(ColourPanel::add), window, cx)))
+        .child(landing.row(birds(panel, &shown, theme, window, cx)))
+        .child(landing.row(dots(panel, &shown, theme, window, cx)))
+        .child(landing.row(tuning(panel, &shown, theme, window, cx)))
+        .child(landing.row(looks(panel, cx)))
         .child(following(panel))
         .into_any_element()
 }
@@ -816,10 +831,13 @@ fn bird_tile(
         .h(pt(token::BIRD))
         .rounded(pt(token::BIRD_RADIUS))
         .bg(color(back))
+        .relative()
+        .child(Catches { round: token::BIRD_RADIUS })
         .child(tulip(token::BIRD_MARK, open as f32, inks, new_tab::tulip::stem(theme.mode, ramp[0])))
-        .on_click(move |_, _, cx| {
+        .on_click(move |click, _, cx| {
             wear.update(cx, |panel, cx| {
                 let subject = panel.subject(cx);
+                panel.model.read(cx).picked.set(Some(click.position()));
                 panel.dress(mix::plumed(&subject.wears, bird), &subject, cx);
             });
         });
@@ -868,9 +886,10 @@ fn dots(panel: &Panel, shown: &Shown, theme: &Theme, window: &mut Window, cx: &m
                         .rounded_full()
                         .bg(color(Rgba::parse_opaque_hex(colour.hex).unwrap_or(Rgba::BLACK))),
                 )
-                .on_click(move |_, _, cx| {
+                .on_click(move |click, _, cx| {
                     wear.update(cx, |panel, cx| {
                         let subject = panel.subject(cx);
+                        panel.model.read(cx).picked.set(Some(click.position()));
                         let wears = WorkspaceTheme { stops: vec![colour.hex.to_owned()], ..subject.wears.clone() };
                         panel.dress(wears, &subject, cx);
                     });
@@ -915,7 +934,7 @@ fn tuning(panel: &Panel, shown: &Shown, theme: &Theme, window: &mut Window, cx: 
     let strength =
         row().child(text("Strength", TextVariant::Label, Some(Role::TextSecondary), theme).w(pt(token::NAME)).flex_none()).child(
             Slider::new("colours-strength", "Strength", wears.intensity, percent(wears.intensity))
-                .face(width, height, move |bounds, window| paint_feather(feather, bounds, window))
+                .face(width, height, move |bounds, _, window| paint_feather(feather, bounds, window))
                 .on_change(change(Edit::Strength, |wears, value| wears.intensity = value)),
         );
     let id = ElementId::from("colours-texture");
@@ -954,7 +973,7 @@ fn tuning(panel: &Panel, shown: &Shown, theme: &Theme, window: &mut Window, cx: 
     let name = with_tooltip(interaction.wire(name, true), id, Some(TooltipSpec::new("Change the texture")), window, cx);
     let grain = row().child(div().w(pt(token::NAME)).flex_none().child(name)).child(
         Slider::new("colours-grain", weave, wears.noise, percent(wears.noise))
-            .face(width, height, move |bounds, window| paint_sand(sand, bounds, window))
+            .face(width, height, move |bounds, _, window| paint_sand(sand, bounds, window))
             .on_change(change(Edit::Grain, |wears, value| wears.noise = value)),
     );
     div()
@@ -993,7 +1012,7 @@ fn dial(panel: &Panel, shown: &Shown, places: &[Hue], theme: &Theme, window: &mu
         .rounded_full()
         .fill(Role::FillHover, theme)
         .child(canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {}).absolute().size_full())
-        .child(div().absolute().top(inset).left(inset).size(pt(token::DIAL_FACE)).child(blend_picture(&face, round, cx)))
+        .child(div().absolute().top(inset).left(inset).size(pt(token::DIAL_FACE)).child(blend_picture(&face.into(), round, cx)))
         .child(needle(shown.angle))
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             cx.stop_propagation();

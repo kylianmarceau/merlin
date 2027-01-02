@@ -404,6 +404,11 @@ macro_rules! palette_roles {
                     $( Role::$variant => self.$field = color, )*
                 }
             }
+
+            /// `self` on its way to `other`, 0 to 1.
+            pub fn towards(&self, other: &Self, t: f32) -> Self {
+                Self { $( $field: self.$field.towards(other.$field, t), )* }
+            }
         }
     };
 }

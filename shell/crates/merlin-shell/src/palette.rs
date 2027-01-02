@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, Window, div, prelude::*};
 use merlin_protocol::vocabulary::PaletteKey;
-use merlin_protocol::{Call, CommandPalette, Snapshot};
+use merlin_protocol::{Call, CommandPalette, PaletteRow, Snapshot};
 use merlin_state::store::Panel;
 use merlin_state::surfaces::overlays;
 use merlin_theme::Role;
@@ -18,6 +18,7 @@ use merlin_ui::feedback::Refusals;
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
 use merlin_ui::highlight::use_highlight;
 use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint, popup_list, popup_progress};
+use merlin_ui::results::{Stand, use_results};
 use merlin_ui::rows::selection_scroll;
 use merlin_ui::rule::KeyCap;
 use merlin_ui::style::{pt, text, theme};
@@ -191,29 +192,34 @@ impl Palette {
     ) -> AnyElement {
         let selected = palette.selected.max(0.0) as usize;
         let list = selection_scroll("palette-selection", (selected < palette.rows.len()).then_some(selected), window, cx);
-        let highlight = use_highlight("palette-highlight", Some(&list), window, cx);
+        let highlight = use_highlight("palette-highlight", Some(&list), window, cx).at_once();
         let theme = panel_theme(&theme(cx));
-        let mut rows: Vec<AnyElement> = palette
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let chooser = model.clone();
-                let mut item = PopupRow::new(("palette-row", index), row.title.clone(), index == selected, move |_, _, cx| {
-                    chooser.update(cx, |model, cx| {
-                        model.run(Call::ModalPaletteSelect { index: index as i64, revision }, cx);
-                    });
-                })
-                .highlight(&highlight);
-                if !row.detail.is_empty() {
-                    item = item.detail(row.detail.clone());
-                }
-                if !row.keys.is_empty() {
-                    item = item.keys(row.keys.clone());
-                }
-                div().flex_none().pl(pt(row.indent.clamp(0.0, 5.0) as f32 * space::MD)).child(item).into_any_element()
+        // A command is known by what it says it is.
+        let key = |row: &PaletteRow| (row.title.clone(), row.detail.clone());
+        let step = geometry::PALETTE_ROW + geometry::HAIRLINE;
+        let results = use_results("palette-results", Some(&palette.rows), key, step, Some(selected), window, cx);
+        let drawn = |id: (&'static str, usize), row: &PaletteRow, stand: Stand, lit: bool| {
+            let chooser = model.clone();
+            let mut item = PopupRow::new(id, row.title.clone(), lit, move |_, _, cx| {
+                chooser.update(cx, |model, cx| {
+                    model.run(Call::ModalPaletteSelect { index: id.1 as i64, revision }, cx);
+                });
             })
-            .collect();
+            .stand(stand)
+            .highlight(&highlight);
+            if !row.detail.is_empty() {
+                item = item.detail(row.detail.clone());
+            }
+            if !row.keys.is_empty() {
+                item = item.keys(row.keys.clone());
+            }
+            div().flex_none().pl(pt(row.indent.clamp(0.0, 5.0) as f32 * space::MD)).child(item).into_any_element()
+        };
+        let gone = results.gone().iter().enumerate();
+        let gone = gone.map(|(index, (row, stand))| drawn(("palette-gone", index), row, *stand, false)).collect();
+        let rows = palette.rows.iter().enumerate();
+        let rows = rows.map(|(index, row)| drawn(("palette-row", index), row, results.stand(index), index == selected));
+        let mut rows = results.list(rows.collect(), gone);
         let status = if palette.status.is_empty() { "No matching commands".to_owned() } else { palette.status.clone() };
         // The error already says why the list is empty; the same words twice read as a glitch.
         let empty = (palette.rows.is_empty() && status != palette.error).then(|| {

@@ -9,19 +9,29 @@ use merlin_theme::motion::press_scale;
 use merlin_theme::tokens::{geometry, opacity, page_controls as token, space};
 use merlin_theme::{Rgba, Role, Theme};
 
+use crate::act::lively_icon;
 use crate::icon::{IconSize, IconWeight, icon};
 use crate::motion::use_hover_fade;
 use crate::press::Interaction;
-use crate::stir::{stirred_icon, use_stir};
+use crate::stir::Stir;
 use crate::style::{Radius, TextVariant, Tokens, Weight, color, pt, text, theme};
 use crate::tooltip::{TooltipSpec, with_tooltip};
+use crate::torch::Catches;
+use crate::waiting::lit;
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// The plate a tile is on, for something with more than one control in it.
 pub fn tile_plate(theme: &Theme) -> Div {
     let look = panel_tile(theme);
-    div().h(pt(token::TILE)).radius(Radius::Tile).bg(color(look.rest)).border(pt(token::LINE)).border_color(color(look.line))
+    div()
+        .relative()
+        .h(pt(token::TILE))
+        .radius(Radius::Tile)
+        .bg(color(look.rest))
+        .border(pt(token::LINE))
+        .border_color(color(look.line))
+        .child(Catches { round: Radius::Tile.value() })
 }
 
 /// What all tiles share: the plate that warms under the pointer, or is in
@@ -57,7 +67,9 @@ impl Ground {
         };
         let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let line = if self.on { Rgba::TRANSPARENT } else { look.line };
-        let ring = div().absolute().inset_0().rounded(face.style().corner_radii.top_left.unwrap_or_default());
+        let corners = face.style().corner_radii.top_left.unwrap_or_default();
+        let ring = div().absolute().inset_0().rounded(corners);
+        let round = f32::from(corners.to_pixels(window.rem_size()));
         let tile = face
             .id(self.id)
             .role(AxRole::Button)
@@ -68,6 +80,7 @@ impl Ground {
             .bg(color(plate))
             .border(pt(token::LINE))
             .border_color(color(line))
+            .child(Catches { round })
             .child(content)
             .when(focused, |tile| {
                 tile.child(ring.border(pt(geometry::FOCUS_RING)).border_color(color(theme.colors.get(Role::FocusRing))))
@@ -104,6 +117,7 @@ pub struct Tile {
     height: f32,
     face: bool,
     tone: Option<Role>,
+    busy: bool,
     tip: Option<TooltipSpec>,
     on_click: Option<OnClick>,
 }
@@ -127,6 +141,7 @@ impl Tile {
             height: token::TILE,
             face: false,
             tone: None,
+            busy: false,
             on_click: None,
         }
     }
@@ -174,6 +189,11 @@ impl Tile {
         self.tone = Some(tone);
         self
     }
+    /// It is still finding out: a light passes over its name.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
     pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self
@@ -190,14 +210,26 @@ impl RenderOnce for Tile {
         let glyph = match self.art {
             Some(art) => Some(art),
             None if self.bare => None,
-            None => {
-                let stir = use_stir((self.id.clone(), "icon"), &self.symbol, over, theme.reduce_motion, window, cx);
-                Some(stirred_icon(self.symbol, tone, IconSize::Medium, IconWeight::Medium, stir, &theme, window, cx))
-            }
+            None => Some(lively_icon(
+                (self.id.clone(), "icon"),
+                self.symbol,
+                tone,
+                IconSize::Medium,
+                IconWeight::Medium,
+                over,
+                Stir::default(),
+                &theme,
+                window,
+                cx,
+            )),
         };
-        let name = self
-            .named
-            .then(|| text(self.label.clone(), TextVariant::Body, Some(tone), &theme).weight(Weight::Medium).min_w_0().truncate());
+        let name = self.named.then(|| {
+            let words = self.label.clone();
+            let named = move |theme: &Theme| {
+                text(words.clone(), TextVariant::Body, Some(tone), theme).weight(Weight::Medium).min_w_0().truncate()
+            };
+            lit((self.id.clone(), "name"), self.busy, named, window, cx)
+        });
         let glyph = glyph.map(|glyph| {
             let room = div().flex_none().when(self.face, |room| room.w(pt(token::FACE_ROOM)));
             room.child(glyph)
@@ -298,7 +330,18 @@ impl RenderOnce for Fact {
             .items_center()
             .justify_center()
             .fill(plate, &theme)
-            .child(icon(self.symbol, ink, IconSize::Small, IconWeight::Medium, &theme, window, cx));
+            .child(lively_icon(
+                (self.id.clone(), "icon"),
+                self.symbol,
+                ink,
+                IconSize::Small,
+                IconWeight::Medium,
+                !self.disabled && interaction.hovered(cx),
+                Stir::default(),
+                &theme,
+                window,
+                cx,
+            ));
         let words = div()
             .min_w_0()
             .flex_1()

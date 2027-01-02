@@ -46,6 +46,14 @@ bool IsShellStartUrl(const GURL& url);
 // page has drawn something, so the window never shows an empty page.
 bool ShowsShellStartPage(BrowserWindowInterface* browser, content::WebContents* contents);
 void SetShellFindState(BrowserWindowInterface* browser, base::DictValue state);
+// What the page has taken over: the screen, the pointer or the keyboard
+// (`kind`, one of shell::access_kind, `site` and `download`), for the shell to
+// say over the page in place of Chromium's bubble, now and again with every
+// call; or none once it has given it back. Returns which time this is.
+int SetShellAccess(BrowserWindowInterface* browser, base::Value access);
+// Whether the shell has put it on screen that time. When it hasn't, the page
+// must not go without saying: show Chromium's bubble.
+bool ShellSaidAccess(BrowserWindowInterface* browser, int times);
 bool ShellFindHasFocus(BrowserWindowInterface* browser);
 void SendShellEvent(BrowserWindowInterface* browser, const char* type);
 // The link under the pointer in `source`, or an empty `url` once it leaves,

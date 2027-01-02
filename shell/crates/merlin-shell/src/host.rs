@@ -1,11 +1,12 @@
 //! What Chromium calls (`MerlinShellAPI`): a GPUI interface per window.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use gpui::{App, AppContext as _, WindowBackgroundAppearance, WindowOptions};
 use merlin_abi::{OwnedRoot, ShellHost, WebKitDataReply};
+use merlin_macos::floating::{self, ScreenPlace};
 use merlin_macos::root::{HostWindow, RootView};
 
 use crate::browser_window::BrowserWindow;
@@ -19,6 +20,49 @@ pub struct Shell {
 thread_local! {
     /// Each window's root view, by Chromium's window ID.
     static ROOTS: RefCell<HashMap<String, RootView>> = RefCell::new(HashMap::new());
+    /// Where the window Chromium is making is to be, and the one that came.
+    static EXPECTED: Cell<Option<ScreenPlace>> = const { Cell::new(None) };
+    static MADE: RefCell<Option<Made>> = const { RefCell::new(None) };
+    /// The one that is to stay unseen though it has drawn.
+    static HELD: RefCell<Option<Made>> = const { RefCell::new(None) };
+}
+
+/// A browser window made behind something that shows already, which keeps it
+/// from being seen until it lies over all of it.
+#[derive(Clone, Debug)]
+pub struct Made {
+    pub id: String,
+    host: HostWindow,
+}
+
+impl Made {
+    pub fn set_seen(&self, seen: bool) {
+        HELD.set((!seen).then(|| self.clone()));
+        floating::set_seen(self.host, seen);
+    }
+
+    pub fn has_keyboard(&self) -> bool {
+        floating::has_keyboard(self.host)
+    }
+
+    /// Gives it the keyboard.
+    pub fn bring_forward(&self) {
+        floating::bring_forward(self.host);
+    }
+
+    pub fn close(&self) {
+        floating::close(self.host);
+    }
+}
+
+/// Runs `make`, which has Chromium make a window, and puts that one at
+/// `place`. Chromium asks for its interface before it shows it, and keeps it
+/// unseen until that has drawn, so it never shows anywhere else.
+pub fn made_at(place: Option<ScreenPlace>, make: impl FnOnce() -> bool) -> (bool, Option<Made>) {
+    EXPECTED.set(place);
+    let done = make();
+    EXPECTED.set(None);
+    (done, MADE.take())
 }
 
 /// Tells Chromium that `window_id`'s interface has drawn, so it shows it.
@@ -26,6 +70,12 @@ pub fn content_appeared(window_id: &str) {
     ROOTS.with_borrow(|roots| {
         if let Some(root) = roots.get(window_id) {
             root.announce_content_appeared();
+        }
+    });
+    // Chromium has just let it be seen, and nothing has reached the screen yet.
+    HELD.with_borrow(|held| {
+        if let Some(held) = held.as_ref().filter(|held| held.id == window_id) {
+            floating::set_seen(held.host, false);
         }
     });
 }
@@ -49,7 +99,11 @@ impl State {
             return;
         };
         let window_id = window_id.to_owned();
-        let open = move |cx: &mut App| open_window(window_id, host, view, cx);
+        let compact = EXPECTED.take().map(|place| {
+            floating::put(host, place);
+            MADE.set(Some(Made { id: window_id.clone(), host }));
+        });
+        let open = move |cx: &mut App| open_window(window_id, host, view, compact.is_some(), cx);
         if gpui_app::booted() {
             gpui_app::later(open);
         } else {
@@ -63,7 +117,7 @@ impl State {
     }
 }
 
-fn open_window(window_id: String, host: HostWindow, view: merlin_abi::RawView, cx: &mut App) {
+fn open_window(window_id: String, host: HostWindow, view: merlin_abi::RawView, compact: bool, cx: &mut App) {
     if cx.global::<Windows>().0.contains_key(&window_id) {
         return;
     }
@@ -75,7 +129,13 @@ fn open_window(window_id: String, host: HostWindow, view: merlin_abi::RawView, c
         ..Default::default()
     };
     let id = window_id.clone();
-    let opened = cx.open_window(options, move |window, cx| cx.new(|cx| BrowserWindow::new(id, host, window, cx)));
+    let opened = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| {
+            let view = BrowserWindow::new(id, host, window, cx);
+            view.model.update(cx, |model, _| model.compact = compact);
+            view
+        })
+    });
     match opened {
         Ok(handle) => {
             merlin_macos::input::route_through_gpui(host);

@@ -5,13 +5,18 @@
 //! tabs, as in Dia, and centre on the toolbar's line; the window takes the
 //! front tab's title for the Window menu and Mission Control.
 
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
+use block2::RcBlock;
+use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
+use objc2_app_kit::{NSEvent, NSEventMask};
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
 use crate::root::HostWindow;
@@ -195,6 +200,7 @@ impl WindowWatch {
             watched_buttons: HashMap::new(),
         }));
         WATCHES.with_borrow_mut(|watches| watches.insert(observer as usize, watch.clone()));
+        hear_presses();
         for name in [
             "NSWindowWillEnterFullScreenNotification",
             "NSWindowDidEnterFullScreenNotification",
@@ -285,33 +291,105 @@ impl Drop for WindowWatch {
     }
 }
 
+thread_local! {
+    /// Where on the screen the pointer was last pressed in one of Merlin's
+    /// windows, and when.
+    static PRESSED: Cell<Option<(NSPoint, Instant)>> = const { Cell::new(None) };
+    static HEARS: OnceCell<Option<Retained<AnyObject>>> = const { OnceCell::new() };
+}
+
+/// Remembers every press from now on, in a page as anywhere else. They go on
+/// to where they were going.
+fn hear_presses() {
+    HEARS.with(|hears| {
+        hears.get_or_init(|| {
+            let hear = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+                // SAFETY: The class method reads the pointer's place on the screen.
+                let at: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
+                PRESSED.set(Some((at, Instant::now())));
+                event.as_ptr()
+            });
+            let presses = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+            // SAFETY: The block returns the event it was given, as AppKit
+            // asks, and AppKit keeps its own copy of it.
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(presses, &hear) }
+        });
+    });
+}
+
+/// Hears the pointer move over `window`, until it is dropped.
+pub struct PointerWatch {
+    monitor: Retained<AnyObject>,
+}
+
+impl std::fmt::Debug for PointerWatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PointerWatch").finish_non_exhaustive()
+    }
+}
+
+impl PointerWatch {
+    /// `moved` gets its place as [`pointer`] gives it, while AppKit hands the
+    /// move on to the page or whatever it is over, outside GPUI.
+    pub fn new(window: HostWindow, moved: impl Fn((f64, f64)) + 'static) -> Option<Self> {
+        let hear = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            if let Some(at) = pointer(window)
+                && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| moved(at))).is_err()
+            {
+                log::error!("following the pointer panicked");
+            }
+            event.as_ptr()
+        });
+        let moves = NSEventMask::MouseMoved | NSEventMask::LeftMouseDragged;
+        // SAFETY: The block returns the event it was given, as AppKit asks,
+        // and AppKit keeps its own copy of it.
+        let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(moves, &hear) }?;
+        Some(Self { monitor })
+    }
+}
+
+impl Drop for PointerWatch {
+    fn drop(&mut self) {
+        // SAFETY: The monitor this added, removed once.
+        unsafe { NSEvent::removeMonitor(&self.monitor) };
+    }
+}
+
+/// Where in `window` the pointer was last pressed, in points from the top left
+/// of its content, and how long ago. `None` if that was outside it.
+pub fn pressed(window: HostWindow) -> Option<((f64, f64), Duration)> {
+    let (at, when) = PRESSED.get()?;
+    let (place, size) = within(window.as_non_null().as_ptr().cast(), at)?;
+    let inside = (0.0..=size.0).contains(&place.0) && (0.0..=size.1).contains(&place.1);
+    inside.then(|| (place, when.elapsed()))
+}
+
 /// Whether a watch still holds `window`. A timer can outlive its window, and
 /// the address it kept then points at nothing.
-fn watched(window: *mut AnyObject) -> bool {
+pub(crate) fn watched(window: *mut AnyObject) -> bool {
     WATCHES.with_borrow(|watches| watches.values().any(|watch| watch.try_borrow().is_ok_and(|watch| watch.window == window)))
 }
 
 /// Where the pointer is, in points from the top left of `window`'s content,
 /// whether or not it is over the window. `None` once the window has closed.
 pub fn pointer(window: HostWindow) -> Option<(f64, f64)> {
-    let window = window.as_non_null().as_ptr().cast::<AnyObject>();
+    // SAFETY: The class method reads the pointer's place on the screen.
+    let screen: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
+    Some(within(window.as_non_null().as_ptr().cast(), screen)?.0)
+}
+
+/// A place on the `screen` in points from the top left of `window`'s content,
+/// and how large that is.
+fn within(window: *mut AnyObject, screen: NSPoint) -> Option<((f64, f64), (f64, f64))> {
     if !watched(window) {
         return None;
     }
-    // SAFETY: An NSWindow its watch retains, asked on the main thread; the
-    // class method reads the pointer's place on the screen.
+    // SAFETY: An NSWindow its watch retains, asked on the main thread.
     unsafe {
-        let screen: NSPoint = msg_send![class!(NSEvent), mouseLocation];
         let at: NSPoint = msg_send![window, convertPointFromScreen: screen];
         let content: *mut AnyObject = msg_send![window, contentView];
-        let height = if content.is_null() {
-            let frame: NSRect = msg_send![window, frame];
-            frame.size.height
-        } else {
-            let frame: NSRect = msg_send![content, frame];
-            frame.size.height
-        };
-        Some((at.x, height - at.y))
+        let frame: NSRect = if content.is_null() { msg_send![window, frame] } else { msg_send![content, frame] };
+        Some(((at.x, frame.size.height - at.y), (frame.size.width, frame.size.height)))
     }
 }
 

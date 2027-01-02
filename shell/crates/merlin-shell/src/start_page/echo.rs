@@ -202,6 +202,7 @@ pub(super) fn render(
         let found = search.results("start", omnibox.as_ref(), window, cx);
         let listed = Listed {
             items: found.items.to_vec(),
+            typed: omnibox.as_ref().map(|omnibox| omnibox.text.clone()).unwrap_or_default(),
             selected: usize::try_from(found.selected).ok(),
             pending: found.pending,
             stale: found.stale,

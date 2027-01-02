@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use merlin_protocol::types::{FindState, Zoom};
-use merlin_protocol::vocabulary::Security;
+use merlin_protocol::vocabulary::{Security, TabCapture};
 use merlin_protocol::{Snapshot, Tab, TabEngine};
 
 use crate::ShellPrefs;
@@ -81,6 +81,7 @@ pub struct WebKitTab {
     pub muted: bool,
     /// Something on it plays, or can.
     pub media: bool,
+    pub capture: Option<TabCapture>,
     /// Its find bar, while it is out.
     pub find: Option<FindState>,
     /// The page's icon as a data URL, and the favicon key it is shown under.
@@ -328,6 +329,7 @@ pub fn overlay_tab(tab: &Tab, wk: &WebKitTab) -> Tab {
         // Chromium's tab behind is on another page, or the start page; none
         // of its state shows.
         audible: false,
+        capture: wk.capture,
         start: Some(false),
         discarded: Some(wk.asleep || wk.deferred),
         toolbar_hidden: wk.toolbar_hidden,
@@ -663,7 +665,15 @@ mod tests {
 
     #[test]
     fn the_find_bar_is_the_active_pages() {
-        let find = |text: &str| FindState { visible: true, text: text.into(), matches: 2.0, ordinal: 1.0, focus: 1.0 };
+        let find = |text: &str| FindState {
+            visible: true,
+            text: text.into(),
+            matches: 2.0,
+            ordinal: 1.0,
+            focus: 1.0,
+            hops: 0.0,
+            place: None,
+        };
         let tabs = ["a", "b"].map(|id| Arc::new(Tab { id: id.into(), ..tab("https://www.google.com/") }));
         let snapshot = |active: &str| Snapshot {
             tabs: tabs.to_vec(),

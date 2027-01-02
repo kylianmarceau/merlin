@@ -9,22 +9,25 @@
 use std::sync::Arc;
 
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window, div, prelude::*};
-use merlin_protocol::Tab;
+use merlin_protocol::{Suggestion, Tab};
 use merlin_state::format::is_start_url;
-use merlin_state::omnibox::Omnibox;
+use merlin_state::omnibox::{LeadsTo, Omnibox, leads_to};
 use merlin_state::store::Panel;
 use merlin_state::surfaces::overlays;
 use merlin_theme::Role;
 use merlin_theme::chrome::panel_theme;
-use merlin_theme::tokens::space;
+use merlin_theme::motion::duration;
+use merlin_theme::tokens::{geometry, space};
 use merlin_ui::field::{FieldEvent, FieldKey};
 use merlin_ui::highlight::use_highlight;
+use merlin_ui::motion::use_deadline;
 use merlin_ui::overlay::{CenteredPopup, PopupRow, popup_field, popup_footer, popup_hint, popup_list, popup_progress};
+use merlin_ui::results::{Stand, use_results};
 use merlin_ui::rows::selection_scroll;
 use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, pt, text, theme};
 
 use crate::model::WindowModel;
-use crate::search_field::SearchField;
+use crate::search_field::{self, SearchField};
 
 pub struct NewTabPopup {
     pub search: SearchField,
@@ -51,6 +54,13 @@ impl std::fmt::Debug for NewTabPopup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NewTabPopup").field("open", &self.open).field("picked", &self.picked).finish_non_exhaustive()
     }
+}
+
+/// A row of it: one of the window's pages, or one of Chromium's.
+#[derive(Clone, PartialEq)]
+enum Offer {
+    Page(Arc<Tab>),
+    Found(Suggestion),
 }
 
 /// The window's other pages it offers before anything is typed.
@@ -157,54 +167,73 @@ impl NewTabPopup {
     ) -> AnyElement {
         let theme = panel_theme(&theme(cx));
         let Shown { location, typing, .. } = *content;
-        // Which row it scrolls to isn't known until the rows are.
-        let highlight = use_highlight("new-tab-highlight", None, window, cx);
-        let (rows, selected) = if typing {
-            let opener = model.clone();
-            self.search.rows(
-                "new-tab-row",
-                content.omnibox.as_ref(),
-                &highlight,
-                move |index, command, _, cx| {
-                    opener.update(cx, |model, cx| {
-                        model.open_suggestion(index, !location || command, command, cx);
-                        model.close_panel(cx);
-                    });
-                },
-                window,
-                cx,
-            )
+        let (mut offers, mut selected, pending, stale) = if typing {
+            let found = self.search.results("new-tab-row", content.omnibox.as_ref(), window, cx);
+            let selected = usize::try_from(found.selected).ok().filter(|&index| index < found.items.len());
+            (found.items.iter().cloned().map(Offer::Found).collect(), selected, found.pending, found.stale)
         } else {
-            let rows = content
-                .pages
-                .iter()
-                .enumerate()
-                .map(|(index, tab)| {
-                    let favicon = crate::actions::tab_icon(model, tab, cx);
-                    let (model, id) = (model.clone(), tab.id.clone());
-                    let title = if tab.title.is_empty() { tab.url.clone() } else { tab.title.clone() };
-                    PopupRow::new(
-                        gpui::ElementId::Name(format!("new-tab-page-{}", tab.id).into()),
-                        title,
-                        content.picked == Some(index),
-                        move |_, _, cx| {
-                            model.update(cx, |model, cx| {
-                                model.stop_suggesting(cx);
-                                model.close_panel(cx);
-                                model.activate_tab(id.clone(), cx);
-                            });
-                        },
-                    )
-                    .highlight(&highlight)
-                    .detail("Switch to tab")
-                    .leading(favicon)
-                    .into_any_element()
-                })
-                .collect();
-            (rows, content.picked)
+            (content.pages.iter().cloned().map(Offer::Page).collect::<Vec<_>>(), content.picked, false, false)
         };
+        // Chromium's first answer to what was typed is on its way: until then
+        // the rows there were stay.
+        let awaiting = typing && offers.is_empty();
+        let given_up = use_deadline("new-tab-awaiting", awaiting, true, duration::STALE_ROWS, window, cx);
+        let answer_awaited = awaiting && !given_up;
+        let answer = (!pending || given_up).then_some(offers.as_slice());
+        let typed = content.omnibox.as_ref().map_or("", |omnibox| &omnibox.text);
+        let key = |offer: &Offer| match offer {
+            Offer::Page(tab) => LeadsTo::Page(tab.url.clone()),
+            Offer::Found(item) => leads_to(item, typed),
+        };
+        let step = geometry::PALETTE_ROW + space::HAIR;
+        if answer_awaited {
+            selected = content.picked;
+        }
+        let results = use_results("new-tab-results", answer, key, step, selected, window, cx);
+        if answer_awaited {
+            offers = results.last().to_vec();
+        }
         let list = selection_scroll("new-tab-selection", selected, window, cx);
-        let highlight = highlight.scrolled_by(&list);
+        let highlight = use_highlight("new-tab-highlight", Some(&list), window, cx).at_once();
+        let mut drawn = |id: (&'static str, usize), offer: &Offer, stand: Stand, lit: bool| {
+            let opener = model.clone();
+            let row = match offer {
+                Offer::Page(tab) => {
+                    let favicon = crate::actions::tab_icon(model, tab, cx);
+                    let tab_id = tab.id.clone();
+                    let title = if tab.title.is_empty() { tab.url.clone() } else { tab.title.clone() };
+                    let open = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                        if awaiting {
+                            return;
+                        }
+                        opener.update(cx, |model, cx| {
+                            model.stop_suggesting(cx);
+                            model.close_panel(cx);
+                            model.activate_tab(tab_id.clone(), cx);
+                        });
+                    };
+                    PopupRow::new(id, title, lit, open).detail("Switch to tab").leading(favicon)
+                }
+                Offer::Found(item) => {
+                    let open = move |command: bool, _: &mut Window, cx: &mut App| {
+                        if pending {
+                            return;
+                        }
+                        opener.update(cx, |model, cx| {
+                            model.open_suggestion(id.1, !location || command, command, cx);
+                            model.close_panel(cx);
+                        });
+                    };
+                    search_field::row(id, item, lit, open, window, cx)
+                }
+            };
+            row.highlight(&highlight).disabled(stale).stand(stand).into_any_element()
+        };
+        let gone = results.gone().iter().enumerate();
+        let gone = gone.map(|(index, (offer, stand))| drawn(("new-tab-gone", index), offer, *stand, false)).collect();
+        let rows = offers.iter().enumerate();
+        let rows = rows.map(|(index, offer)| drawn(("new-tab-row", index), offer, results.stand(index), selected == Some(index)));
+        let rows = results.list(rows.collect(), gone);
         let move_hint = (!rows.is_empty()).then(|| popup_hint("↑↓", "Move".into(), &theme).into_any_element());
         let badge =
             div().px(pt(space::XS + space::HAIR)).py(pt(space::HAIR)).radius(Radius::Sm).fill(Role::FillControl, &theme).child(
@@ -213,8 +242,6 @@ impl NewTabPopup {
             );
         let close = model.clone();
         let height = f32::from(window.viewport_size().height);
-        // Chromium's first answer to what was typed is on its way.
-        let awaiting = typing && rows.is_empty();
         CenteredPopup::new("new-tab-popup", if location { "Address" } else { "New tab" }, height, move |_, cx| {
             close.update(cx, |model, cx| {
                 model.stop_suggesting(cx);

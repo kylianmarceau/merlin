@@ -28,12 +28,16 @@ pub mod method {
     pub const TABS_SLEEP: &str = "tabs.sleep";
     /// `tabs.keepAwake` (call).
     pub const TABS_KEEP_AWAKE: &str = "tabs.keepAwake";
+    /// `tabs.endCapture` (call).
+    pub const TABS_END_CAPTURE: &str = "tabs.endCapture";
     /// `tabs.bookmark` (call).
     pub const TABS_BOOKMARK: &str = "tabs.bookmark";
     /// `tabs.mute` (call).
     pub const TABS_MUTE: &str = "tabs.mute";
     /// `tabs.media` (call).
     pub const TABS_MEDIA: &str = "tabs.media";
+    /// `tabs.seek` (call).
+    pub const TABS_SEEK: &str = "tabs.seek";
     /// `tabs.move` (call).
     pub const TABS_MOVE: &str = "tabs.move";
     /// `tabs.group` (call).
@@ -54,8 +58,14 @@ pub mod method {
     pub const TABS_SPLIT: &str = "tabs.split";
     /// `tabs.unsplit` (call).
     pub const TABS_UNSPLIT: &str = "tabs.unsplit";
+    /// `tabs.setSplitRatio` (call).
+    pub const TABS_SET_SPLIT_RATIO: &str = "tabs.setSplitRatio";
     /// `tabs.detach` (call).
     pub const TABS_DETACH: &str = "tabs.detach";
+    /// `access.seen` (call).
+    pub const ACCESS_SEEN: &str = "access.seen";
+    /// `access.leave` (call).
+    pub const ACCESS_LEAVE: &str = "access.leave";
     /// `navigation.open` (call).
     pub const NAVIGATION_OPEN: &str = "navigation.open";
     /// `navigation.back` (call).
@@ -148,6 +158,8 @@ pub mod method {
     pub const SETTINGS_OPEN_PAGE: &str = "settings.openPage";
     /// `history.search` (request).
     pub const HISTORY_SEARCH: &str = "history.search";
+    /// `history.days` (request).
+    pub const HISTORY_DAYS: &str = "history.days";
     /// `history.remove` (request).
     pub const HISTORY_REMOVE: &str = "history.remove";
     /// `bookmarks.folder` (request).
@@ -221,7 +233,7 @@ pub mod method {
     /// `windows.suggestCompact` (nativeOnly).
     pub const WINDOWS_SUGGEST_COMPACT: &str = "windows.suggestCompact";
     /// Every call method, in the table's order.
-    pub const CALLS: [&str; 61] = [
+    pub const CALLS: [&str; 66] = [
         WINDOW_SNAPSHOT,
         FIND_QUERY,
         FIND_CLOSE,
@@ -233,9 +245,11 @@ pub mod method {
         TABS_PIN,
         TABS_SLEEP,
         TABS_KEEP_AWAKE,
+        TABS_END_CAPTURE,
         TABS_BOOKMARK,
         TABS_MUTE,
         TABS_MEDIA,
+        TABS_SEEK,
         TABS_MOVE,
         TABS_GROUP,
         TABS_UNGROUP,
@@ -246,7 +260,10 @@ pub mod method {
         PEEK_PROMOTE,
         TABS_SPLIT,
         TABS_UNSPLIT,
+        TABS_SET_SPLIT_RATIO,
         TABS_DETACH,
+        ACCESS_SEEN,
+        ACCESS_LEAVE,
         NAVIGATION_OPEN,
         NAVIGATION_BACK,
         NAVIGATION_FORWARD,
@@ -285,7 +302,7 @@ pub mod method {
         SHELL_RELOAD_WINDOW,
     ];
     /// Every request method, in the table's order.
-    pub const REQUESTS: [&str; 41] = [
+    pub const REQUESTS: [&str; 42] = [
         SETTINGS_GET,
         SETTINGS_SET,
         SETTINGS_CHOOSE_DOWNLOAD_DIR,
@@ -296,6 +313,7 @@ pub mod method {
         SETTINGS_DELETE_WORKSPACE,
         SETTINGS_OPEN_PAGE,
         HISTORY_SEARCH,
+        HISTORY_DAYS,
         HISTORY_REMOVE,
         BOOKMARKS_FOLDER,
         BOOKMARKS_SEARCH,
@@ -412,6 +430,78 @@ impl MediaAction {
             Self::Pause => "pause",
             Self::Next => "next",
             Self::Previous => "previous",
+        }
+    }
+
+    /// The value the bridge spells `value`, if there is one.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == value)
+    }
+}
+
+/// `tabCapture` values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum TabCapture {
+    #[serde(rename = "camera")]
+    Camera,
+    #[serde(rename = "microphone")]
+    Microphone,
+    #[serde(rename = "both")]
+    Both,
+}
+
+impl TabCapture {
+    /// Every value, in the table's order.
+    pub const ALL: [Self; 3] = [Self::Camera, Self::Microphone, Self::Both];
+
+    /// The value as the bridge spells it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Camera => "camera",
+            Self::Microphone => "microphone",
+            Self::Both => "both",
+        }
+    }
+
+    /// The value the bridge spells `value`, if there is one.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == value)
+    }
+}
+
+/// `accessKind` values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AccessKind {
+    #[serde(rename = "fullscreen")]
+    Fullscreen,
+    #[serde(rename = "fullscreenPointer")]
+    FullscreenPointer,
+    #[serde(rename = "pointer")]
+    Pointer,
+    #[serde(rename = "keyboard")]
+    Keyboard,
+    #[serde(rename = "extension")]
+    Extension,
+}
+
+impl AccessKind {
+    /// Every value, in the table's order.
+    pub const ALL: [Self; 5] = [
+        Self::Fullscreen,
+        Self::FullscreenPointer,
+        Self::Pointer,
+        Self::Keyboard,
+        Self::Extension,
+    ];
+
+    /// The value as the bridge spells it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fullscreen => "fullscreen",
+            Self::FullscreenPointer => "fullscreenPointer",
+            Self::Pointer => "pointer",
+            Self::Keyboard => "keyboard",
+            Self::Extension => "extension",
         }
     }
 

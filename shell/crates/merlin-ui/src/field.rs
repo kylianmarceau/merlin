@@ -5,6 +5,7 @@
 //! as GPUI's input example (Apache-2.0).
 
 use std::ops::Range;
+use std::time::Instant;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
@@ -15,9 +16,12 @@ use gpui::{
 use merlin_theme::Role;
 use merlin_theme::motion::duration;
 use merlin_theme::tokens::{font, geometry, opacity};
+use unicode_segmentation::UnicodeSegmentation;
 
+use crate::button::{IconButton, IconButtonSize};
 use crate::editing::{Motion, TextBuffer};
 use crate::icon::{IconSize, IconWeight, icon};
+use crate::secret::{self, Secret};
 use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, theme};
 use crate::surface::command_plate;
 
@@ -145,9 +149,6 @@ pub enum FieldEvent {
     Blurred,
 }
 
-/// What a password field shows for each character.
-const BULLET: &str = "•";
-
 /// Ink for an input on a custom surface that doesn't follow the window palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldInk {
@@ -168,11 +169,15 @@ pub struct TextField {
     label: SharedString,
     /// Up, Down and Tab go to the owner (a pop-up's list) instead.
     hands_keys: bool,
+    /// What it has no use for goes on to what is around it: select all with
+    /// nothing in it, undo with nothing done.
+    passes_on: bool,
     editable: bool,
     /// Its text shows in the danger colour (a search that found nothing).
     refused: bool,
-    /// A password: it shows a bullet for each character and never copies.
-    secure: bool,
+    /// A password: a dot for each character, unless the person asked to see
+    /// it. Nothing is copied out of it while it is hidden.
+    secret: Option<Secret>,
     /// Several lines (the config file): Return starts a new line, Up and
     /// Down move between lines, and the field grows to fit.
     multiline: bool,
@@ -209,8 +214,9 @@ impl TextField {
             ink: None,
             hint: Role::TextTertiary,
             hands_keys: false,
+            passes_on: false,
             refused: false,
-            secure: false,
+            secret: None,
             multiline: false,
             last_lines: Vec::new(),
             last_line_height: px(0.0),
@@ -240,35 +246,62 @@ impl TextField {
         cx.notify();
     }
 
-    /// A password field: a bullet shows for each character, VoiceOver
-    /// reads it as one, and nothing in it can be copied out.
+    /// A password field: a dot shows for each character, VoiceOver reads it
+    /// as one, and nothing in it can be copied out, until the person asks to
+    /// see what they typed ([`Self::reveal`]).
     pub fn secure(mut self) -> Self {
-        self.secure = true;
+        self.secret = Some(Secret::default());
         self
     }
 
-    /// What the field draws: the text, or a bullet for each character.
-    fn shown(&self) -> SharedString {
-        if self.secure { BULLET.repeat(self.buffer.text().chars().count()).into() } else { self.buffer.text().to_string().into() }
+    /// What was typed in secret can be read.
+    pub fn revealed(&self) -> bool {
+        self.secret.as_ref().is_some_and(Secret::open)
     }
 
-    /// The drawn line's index for a byte index into the text.
-    fn shown_index(&self, index: usize) -> usize {
-        if self.secure { self.buffer.text()[..index].chars().count() * BULLET.len() } else { index }
-    }
-
-    /// The text's byte index for an index into the drawn line.
-    fn text_index(&self, shown: usize) -> usize {
-        if !self.secure {
-            return shown;
+    /// Shows what was typed in secret, or hides it again.
+    pub fn reveal(&mut self, open: bool, cx: &mut Context<Self>) {
+        if let Some(secret) = self.secret.as_mut().filter(|secret| secret.open() != open) {
+            secret.show(open, Instant::now());
+            cx.notify();
         }
+    }
+
+    /// Nothing in it may be read or copied.
+    fn hidden(&self) -> bool {
+        self.secret.as_ref().is_some_and(|secret| !secret.open())
+    }
+
+    /// The word typed in secret was edited, or `put` there by its owner.
+    fn follow(&mut self, put: bool) {
+        if let Some(secret) = &mut self.secret {
+            secret.follow(self.buffer.text(), put);
+        }
+    }
+
+    /// Where a byte of the text is, across the drawn line.
+    fn x_of(&self, index: usize) -> Option<Pixels> {
+        match &self.secret {
+            Some(secret) => Some(pt(secret.at(self.buffer.text()[..index].graphemes(true).count()))),
+            None => Some(self.current_layout()?.x_for_index(index)),
+        }
+    }
+
+    /// The byte of the text that is nearest `x` on the drawn line.
+    fn index_at(&self, x: Pixels) -> Option<usize> {
         let text = self.buffer.text();
-        text.char_indices().nth(shown / BULLET.len()).map_or(text.len(), |(i, _)| i)
+        match &self.secret {
+            Some(secret) => {
+                let letter = secret.closest(x.into());
+                Some(text.grapheme_indices(true).nth(letter).map_or(text.len(), |(index, _)| index))
+            }
+            None => Some(self.last_layout.as_ref()?.closest_index_for_x(x)),
+        }
     }
 
     /// The last drawn line, if it still shows the text.
     fn current_layout(&self) -> Option<&ShapedLine> {
-        self.last_layout.as_ref().filter(|layout| layout.text.strip_suffix(self.completion()) == Some(self.shown().as_ref()))
+        self.last_layout.as_ref().filter(|layout| layout.text.strip_suffix(self.completion()) == Some(self.buffer.text()))
     }
 
     /// Shows `rest` selected after the text, as though it had been typed
@@ -284,7 +317,7 @@ impl TextField {
     pub fn completion(&self) -> &str {
         let end = self.buffer.text().len();
         let shows = end > 0 && self.buffer.selection() == (end..end) && self.buffer.marked().is_none();
-        if shows && !self.secure && !self.multiline { &self.completion } else { "" }
+        if shows && self.secret.is_none() && !self.multiline { &self.completion } else { "" }
     }
 
     /// Makes the completion part of the text, still selected.
@@ -366,6 +399,13 @@ impl TextField {
         }
     }
 
+    /// For a field over a list: select all while it is empty, and undo with
+    /// nothing to undo in it, are meant for the list.
+    pub fn passing_on(mut self) -> Self {
+        self.passes_on = true;
+        self
+    }
+
     /// Up, Down and Tab go to the owner as [`FieldEvent::Key`].
     pub fn handing_keys(mut self) -> Self {
         self.hands_keys = true;
@@ -414,6 +454,7 @@ impl TextField {
     /// Replaces the text, selecting all of it.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.buffer.set_text(text.into().to_string());
+        self.follow(true);
         self.completion = SharedString::default();
         self.scroll_x = px(0.0);
         cx.notify();
@@ -431,6 +472,7 @@ impl TextField {
     /// so typing goes on from its end).
     pub fn set_text_at_end(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.buffer.set_text(text.into().to_string());
+        self.follow(true);
         self.completion = SharedString::default();
         self.buffer.move_to(self.buffer.text().len());
         cx.notify();
@@ -454,6 +496,7 @@ impl TextField {
     /// Empties the field.
     pub fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.buffer = TextBuffer::default();
+        self.follow(true);
         self.completion = SharedString::default();
         self.scroll_x = px(0.0);
         self.is_selecting = false;
@@ -470,6 +513,7 @@ impl TextField {
     }
 
     fn changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.follow(false);
         self.completion = SharedString::default();
         window.notify_text_input_changed(&self.focus_handle);
         self.touched(window, cx);
@@ -586,15 +630,12 @@ impl TextField {
             let (start, line) = &self.last_lines[row.min(self.last_lines.len() - 1)];
             return start + line.closest_index_for_x(position.x - bounds.left()).min(line.text.len());
         }
-        let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref()) else { return 0 };
-        if self.buffer.text().is_empty() {
-            return 0;
-        }
-        self.text_index(line.closest_index_for_x(position.x - bounds.left() + self.scroll_x))
+        let Some(bounds) = self.last_bounds.as_ref().filter(|_| !self.buffer.text().is_empty()) else { return 0 };
+        self.index_at(position.x - bounds.left() + self.scroll_x).unwrap_or(0)
     }
 
     fn copy_selection(&self, cx: &mut Context<Self>) {
-        if !self.secure && !self.buffer.selection().is_empty() {
+        if !self.hidden() && !self.buffer.selection().is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(self.buffer.selected_text().to_string()));
         }
     }
@@ -626,6 +667,7 @@ action_handlers! {
     SelectLineStart => |this, window, cx| this.go(Motion::LineStart, true, window, cx);
     SelectLineEnd => |this, window, cx| this.go(Motion::LineEnd, true, window, cx);
     SelectAll => |this, window, cx| {
+        if this.passes_on && this.buffer.text().is_empty() { return cx.propagate() }
         this.take_completion(window, cx);
         this.buffer.select_all();
         this.touched(window, cx)
@@ -640,14 +682,20 @@ action_handlers! {
         if this.editable && this.buffer.transpose() { this.changed(window, cx) } else { window.play_system_bell() }
     };
     Undo => |this, window, cx| {
-        if this.editable && this.buffer.undo() { this.changed(window, cx) } else { window.play_system_bell() }
+        if this.editable && this.buffer.undo() {
+            this.changed(window, cx)
+        } else if this.passes_on {
+            cx.propagate()
+        } else {
+            window.play_system_bell()
+        }
     };
     Redo => |this, window, cx| {
         if this.editable && this.buffer.redo() { this.changed(window, cx) } else { window.play_system_bell() }
     };
     Copy => |this, _window, cx| this.copy_selection(cx);
     Cut => |this, window, cx| {
-        if !this.editable || this.secure { return this.copy_selection(cx) }
+        if !this.editable || this.hidden() { return this.copy_selection(cx) }
         if let Some(cut) = this.buffer.cut() {
             cx.write_to_clipboard(ClipboardItem::new_string(cut));
             this.changed(window, cx);
@@ -779,12 +827,11 @@ impl EntityInputHandler for TextField {
                 point(bounds.left() + line.x_for_index(end - start), top + self.last_line_height),
             ));
         }
-        let layout = self.current_layout()?;
         let range = self.buffer.range_from_utf16(&range_utf16);
         let left = bounds.left() - self.scroll_x;
         Some(Bounds::from_corners(
-            point(left + layout.x_for_index(self.shown_index(range.start)), bounds.top()),
-            point(left + layout.x_for_index(self.shown_index(range.end)), bounds.bottom()),
+            point(left + self.x_of(range.start)?, bounds.top()),
+            point(left + self.x_of(range.end)?, bounds.bottom()),
         ))
     }
 
@@ -809,8 +856,10 @@ impl EntityInputHandler for TextField {
             let bounds = self.last_bounds?;
             return Some(self.buffer.offset_to_utf16(self.index_for_mouse_position(local + bounds.origin)));
         }
-        let layout = self.current_layout()?;
-        Some(self.buffer.offset_to_utf16(self.text_index(layout.closest_index_for_x(local.x + self.scroll_x))))
+        if self.secret.is_none() {
+            self.current_layout()?;
+        }
+        Some(self.buffer.offset_to_utf16(self.index_at(local.x + self.scroll_x)?))
     }
 }
 
@@ -818,8 +867,20 @@ struct TextElement {
     input: Entity<TextField>,
 }
 
+/// A word typed in secret, as it draws in one frame.
+struct SecretLine {
+    marks: Vec<secret::Mark>,
+    size: Pixels,
+    run: TextRun,
+    /// Under what an input method is still composing.
+    composing: Option<PaintQuad>,
+}
+
 struct PrepaintState {
     line: Option<ShapedLine>,
+    secret: Option<SecretLine>,
+    /// How wide all of it is.
+    width: Pixels,
     origin_x: Pixels,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
@@ -889,7 +950,16 @@ impl TextElement {
             }
             lines.push((*start, shaped));
         }
-        PrepaintState { line: None, origin_x: bounds.left(), cursor: caret, selection: None, lines, washes }
+        PrepaintState {
+            line: None,
+            secret: None,
+            width: bounds.size.width,
+            origin_x: bounds.left(),
+            cursor: caret,
+            selection: None,
+            lines,
+            washes,
+        }
     }
 }
 
@@ -933,14 +1003,14 @@ impl Element for TextElement {
             return self.prepaint_lines(bounds, window, cx);
         }
         let theme = theme(cx);
-        let input = self.input.read(cx);
-        let content = input.shown();
-        let selection = input.buffer.selection();
-        let selection = input.shown_index(selection.start)..input.shown_index(selection.end);
-        let cursor = input.shown_index(input.buffer.cursor());
-        let marked = input.buffer.marked().map(|m| input.shown_index(m.start)..input.shown_index(m.end));
-        let mut scroll_x = input.scroll_x;
         let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let input = self.input.read(cx);
+        let content = SharedString::from(input.buffer.text().to_owned());
+        let selection = input.buffer.selection();
+        let cursor = input.buffer.cursor();
+        let marked = input.buffer.marked();
+        let mut scroll_x = input.scroll_x;
         let inks = input.ink.unwrap_or_else(|| FieldInk {
             text: color(theme.colors.get(Role::TextPrimary)),
             placeholder: color(theme.colors.get(input.hint)),
@@ -948,12 +1018,16 @@ impl Element for TextElement {
             selection: color(theme.colors.get(Role::TextSelection)),
         });
         let rest = input.completion();
+        let plain = if input.refused { color(theme.colors.get(Role::TextDanger)) } else { inks.text };
+        let hidden = input.secret.is_some();
         let (display, ink) = if content.is_empty() {
             (input.placeholder.clone(), inks.placeholder)
+        } else if hidden {
+            (SharedString::default(), plain)
         } else if !rest.is_empty() {
             (SharedString::from(format!("{content}{rest}")), inks.text)
         } else {
-            (content, if input.refused { color(theme.colors.get(Role::TextDanger)) } else { inks.text })
+            (content.clone(), plain)
         };
         let run = TextRun {
             len: display.len(),
@@ -963,7 +1037,9 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = match marked.filter(|_| !input.buffer.text().is_empty()) {
+        let composing = marked.clone().filter(|_| hidden);
+        let secret_run = TextRun { color: plain, ..run.clone() };
+        let runs = match marked.filter(|_| !content.is_empty() && !hidden) {
             Some(marked) => [
                 TextRun { len: marked.start, ..run.clone() },
                 TextRun {
@@ -978,14 +1054,30 @@ impl Element for TextElement {
             .collect(),
             None => vec![run],
         };
-        let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window.text_system().shape_line(display, font_size, &runs, None);
+        if hidden {
+            self.input.update(cx, |input, _| {
+                if let Some(secret) = &mut input.secret {
+                    secret.measure(font_size, &secret_run, window);
+                }
+            });
+        }
+        let input = self.input.read(cx);
+        let rest = input.completion();
+        let (long, line_width) = match &input.secret {
+            Some(secret) if !content.is_empty() => (content.len(), pt(secret.width())),
+            _ => (line.text.len(), line.width),
+        };
+        let x_of = |index: usize| match &input.secret {
+            Some(_) => input.x_of(index).unwrap_or_default(),
+            None => line.x_for_index(index),
+        };
 
         // Selecting a long address should show the site, not its final
         // query parameters. Drag selections still follow the moving end.
-        let show_start = !input.is_selecting && selection == (0..line.text.len());
-        let selection = if rest.is_empty() { selection } else { cursor..line.text.len() };
-        let caret_x = if input.buffer.text().is_empty() { px(0.0) } else { line.x_for_index(cursor) };
+        let show_start = !input.is_selecting && selection == (0..long);
+        let selection = if rest.is_empty() { selection } else { cursor..long };
+        let caret_x = if content.is_empty() { px(0.0) } else { x_of(cursor) };
         let width = bounds.size.width;
         let room = (width - pt(geometry::CARET)).max(px(0.0));
         if show_start {
@@ -995,14 +1087,14 @@ impl Element for TextElement {
         } else if caret_x < scroll_x {
             scroll_x = caret_x;
         }
-        scroll_x = scroll_x.min((line.width - room).max(px(0.0))).max(px(0.0));
+        scroll_x = scroll_x.min((line_width - room).max(px(0.0))).max(px(0.0));
         // Keep the offset in the same coordinate system as hit testing and IME ranges.
-        if style.text_align == gpui::TextAlign::Center && line.width < room {
-            scroll_x = (line.width - room) / 2.0;
+        if style.text_align == gpui::TextAlign::Center && line_width < room {
+            scroll_x = (line_width - room) / 2.0;
         }
         let origin_x = bounds.left() - scroll_x;
 
-        let (selection, cursor) = if selection.is_empty() || input.buffer.text().is_empty() {
+        let (selection, cursor) = if selection.is_empty() || content.is_empty() {
             let caret = fill(
                 Bounds::new(point(origin_x + caret_x, bounds.top()), size(pt(geometry::CARET), bounds.size.height)),
                 inks.caret,
@@ -1011,15 +1103,34 @@ impl Element for TextElement {
         } else {
             let wash = fill(
                 Bounds::from_corners(
-                    point(origin_x + line.x_for_index(selection.start), bounds.top()),
-                    point(origin_x + line.x_for_index(selection.end), bounds.bottom()),
+                    point(origin_x + x_of(selection.start), bounds.top()),
+                    point(origin_x + x_of(selection.end), bounds.bottom()),
                 ),
                 inks.selection,
             );
             (Some(wash), None)
         };
+        let secret = input.secret.as_ref().map(|secret| SecretLine {
+            marks: secret.marks(scroll_x.into(), (scroll_x + width).into()),
+            size: font_size,
+            composing: composing.map(|range| {
+                let foot = bounds.bottom() - pt(geometry::HAIRLINE);
+                let (from, to) = (point(origin_x + x_of(range.start), foot), point(origin_x + x_of(range.end), bounds.bottom()));
+                fill(Bounds::from_corners(from, to), plain)
+            }),
+            run: secret_run,
+        });
         self.input.update(cx, |input, _| input.scroll_x = scroll_x);
-        PrepaintState { line: Some(line), origin_x, cursor, selection, lines: Vec::new(), washes: Vec::new() }
+        PrepaintState {
+            line: Some(line),
+            secret,
+            width: line_width,
+            origin_x,
+            cursor,
+            selection,
+            lines: Vec::new(),
+            washes: Vec::new(),
+        }
     }
 
     fn paint(
@@ -1070,7 +1181,7 @@ impl Element for TextElement {
         let Some(line) = prepaint.line.take() else { return };
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             let input = self.input.read(cx);
-            let fade = line.width > bounds.size.width
+            let fade = prepaint.width > bounds.size.width
                 && !input.is_selecting
                 && !input.buffer.text().is_empty()
                 && input.buffer.selection() == (0..input.buffer.text().len());
@@ -1088,6 +1199,13 @@ impl Element for TextElement {
                     window,
                     cx,
                 );
+                if let Some(secret) = prepaint.secret.take() {
+                    let origin = point(prepaint.origin_x, bounds.top());
+                    secret::paint(&secret.marks, origin, window.line_height(), secret.size, &secret.run, window, cx);
+                    if let Some(composing) = secret.composing {
+                        window.paint_quad(composing);
+                    }
+                }
             };
             // Fade only a clipped full selection, never the active caret.
             if fade {
@@ -1126,6 +1244,17 @@ impl Render for TextField {
             self.was_focused = focused;
             cx.emit(if focused { FieldEvent::Focused } else { FieldEvent::Blurred });
         }
+        let reduce = theme(cx).reduce_motion;
+        if let Some(secret) = &mut self.secret {
+            // Nobody looks at a window in the background: what was shown in
+            // it is hidden again.
+            if !window.is_window_active() {
+                secret.show(false, Instant::now());
+            }
+            if secret.tick(reduce, Instant::now()) {
+                window.request_animation_frame();
+            }
+        }
         // As in AppKit, a window in the background shows no caret.
         if focused && window.is_window_active() {
             self.keep_blinking(window, cx);
@@ -1147,7 +1276,7 @@ impl Render for TextField {
         let element = self.on_actions(element, cx);
         div()
             .id("text-field")
-            .role(if self.secure { AxRole::PasswordInput } else { AxRole::TextInput })
+            .role(if self.hidden() { AxRole::PasswordInput } else { AxRole::TextInput })
             .aria_label(self.label.clone())
             .w_full()
             .child(element)
@@ -1246,6 +1375,7 @@ impl RenderOnce for Field {
         };
         let focus = field.focus_handle.clone();
         let multiline = field.multiline;
+        let eye = eye_button(&self.input, &theme, window, cx);
         let radius = if self.pill { Radius::Pill } else { Radius::Field };
         div()
             .flex()
@@ -1287,7 +1417,30 @@ impl RenderOnce for Field {
                     .child(self.input),
             )
             .children(self.trailing)
+            .children(eye)
     }
+}
+
+/// The button at the end of a password's field, which shows what was typed.
+fn eye_button(
+    input: &Entity<TextField>,
+    theme: &merlin_theme::Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<impl IntoElement + use<>> {
+    let (open, editable, id) = {
+        let field = input.read(cx);
+        (field.secret.as_ref()?.open(), field.editable, ElementId::from(("show-typed", input.entity_id())))
+    };
+    let art = secret::eye((id.clone(), "lid"), open, IconSize::Regular.points(), Role::IconSecondary, theme, window, cx);
+    let input = input.clone();
+    let button = IconButton::new(id, if open { "Hide what you typed" } else { "Show what you typed" }, "eye")
+        .size(IconButtonSize::Small)
+        .art(art)
+        .disabled(!editable)
+        .on_click(move |_, _, cx| input.update(cx, |field, cx| field.reveal(!field.revealed(), cx)));
+    // It sits closer to the edge than words do.
+    Some(div().flex_none().mr(pt(Space::Xs.value() - Space::Md.value())).child(button))
 }
 
 #[cfg(test)]

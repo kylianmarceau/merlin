@@ -29,7 +29,7 @@ impl WindowModel {
     // Tabs.
 
     pub fn new_tab(&mut self, url: Option<String>, cx: &mut Context<Self>) -> bool {
-        self.run(Call::TabsCreate { url, opener: None, peek: None }, cx)
+        self.run(Call::TabsCreate { url, opener: None, peek: None, background: None }, cx)
     }
 
     /// The New Tab buttons: a pop-up over the page when Settings asks for

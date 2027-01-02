@@ -12,10 +12,13 @@
 //! for a name and a password; when the site refused the last one it
 //! arrives shaking, as a refused field does.
 //!
-//! Granting a site question draws a tick in the button that did it, then
-//! the question folds back into the address; any other just folds back.
+//! A question about a permission leads with what it is about, on a disc
+//! that acts it out, and reads as one sentence. Allowing draws a tick on the
+//! disc and blocking strikes it out; then the question folds and the disc
+//! flies to the page controls, where the answer can be changed. Any other
+//! answer just folds the question.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -23,32 +26,48 @@ use gpui::{AnyElement, App, AppContext as _, Context, Entity, Focusable, SharedS
 use merlin_protocol::types::HiddenBlock;
 use merlin_protocol::vocabulary::Security;
 use merlin_protocol::{Call, Emphasis, Prompt, PromptAnchor, PromptKind, Request};
-use merlin_state::prompts::{light_dismiss_action, prompt_icon};
+use merlin_state::prompts::{asked_for, asker, light_dismiss_action, prompt_icon};
 use merlin_state::store::{AnchorName, PopoverName};
 use merlin_state::surfaces::{PromptAs, overlays};
-use merlin_theme::Role;
 use merlin_theme::chrome::panel_theme;
-use merlin_theme::motion::{duration, presence};
-use merlin_theme::tokens::{geometry, space};
-use merlin_ui::button::{Button, ButtonSize, ButtonVariant};
+use merlin_theme::motion::{asking as motion, duration, presence};
+use merlin_theme::tokens::{asking as shape, geometry, space};
+use merlin_theme::{Role, Theme};
+use merlin_ui::asking::{Said, disc, flown, use_beat};
+use merlin_ui::button::{Button, ButtonSize, ButtonVariant, frame_probe};
 use merlin_ui::controls::Checkbox;
 use merlin_ui::dismiss::CloseReason;
 use merlin_ui::feedback::shake;
 use merlin_ui::field::{Field, FieldEvent, TextField};
 use merlin_ui::icon::{IconSize, IconWeight, icon};
+use merlin_ui::mistake::{Wrong, mistake};
+use merlin_ui::motion::use_knock;
 use merlin_ui::overlay::{Dialog, DialogPlace, dialog_theme};
-use merlin_ui::popover::{Frame, Popover};
+use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook};
 use merlin_ui::rows::{POPOVER_INSET, PopoverRow, menu_separator};
 use merlin_ui::rule::KeyCap;
-use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, text, theme};
+use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, lead_text, pt, text, theme};
 
 use crate::model::WindowModel;
+use crate::page_controls::under_the_toolbar;
 
 /// Most a page's typed answer, or a password, may hold.
 const MAX_TEXT: usize = 8192;
 const MAX_SECRET: usize = 4096;
 /// The site panel's answer that starts hiding parts of the page.
 const HIDE: &str = "hide";
+/// The title of a question that is all in its sentence; others say more, such
+/// as that the site was blocked before.
+const PLAIN: &str = "Site permission";
+
+/// What an answer to a permission tells the site, if anything.
+fn said(action: &str) -> Option<Said> {
+    match action {
+        "allow" | "once" => Some(Said::Yes),
+        "deny" => Some(Said::No),
+        _ => None,
+    }
+}
 
 /// What the question's buttons share with the view.
 #[derive(Debug, Default)]
@@ -59,8 +78,8 @@ struct Answering {
     pending: bool,
     error: Option<String>,
     suppress: bool,
-    /// The button that granted it, and when.
-    granted: Option<(String, Instant)>,
+    /// What the site was told, and when.
+    said: Option<(Said, Instant)>,
     /// What was hidden and is back on the page, by its selector.
     back: Vec<String>,
 }
@@ -78,9 +97,29 @@ type Shown = (Prompt, PromptAs, Option<Frame>);
 #[derive(Debug)]
 struct Leaving {
     question: Shown,
-    granted: Option<String>,
+    said: Option<(Said, Instant)>,
     /// When it folds back.
     at: Instant,
+    /// Where its disc flies from and to, once it folds.
+    flight: Option<(Frame, Frame)>,
+}
+
+impl Leaving {
+    /// How long ago it folded, once it has.
+    fn folded(&self, now: Instant) -> Option<std::time::Duration> {
+        now.checked_duration_since(self.at)
+    }
+
+    /// Nothing of it is left.
+    fn gone(&self, now: Instant) -> bool {
+        let fold = match &self.question {
+            (_, PromptAs::Dialog, _) => presence::DIALOG.exit,
+            (prompt, ..) if prompt.kind == PromptKind::Permission => motion::PANEL.exit,
+            _ => presence::POPOVER.exit,
+        };
+        let over = if self.flight.is_some() { fold.max(motion::FLIGHT) } else { fold };
+        now >= self.at + duration::FRAME + over
+    }
 }
 
 pub struct PromptView {
@@ -89,9 +128,13 @@ pub struct PromptView {
     answering: Rc<RefCell<Answering>>,
     /// Refusals shown: a refused sign-in shakes once it has appeared.
     refusals: usize,
+    /// It was refused, and nothing has been typed since.
+    refused: bool,
     drawn: bool,
     showing: Option<Shown>,
     leaving: Option<Leaving>,
+    /// Where the question's disc is in the window.
+    disc: Rc<Cell<Option<Frame>>>,
     /// Redraws once answers are taken.
     arm: Option<Task<()>>,
 }
@@ -102,6 +145,10 @@ impl std::fmt::Debug for PromptView {
     }
 }
 
+fn frame_of(place: &merlin_state::geometry::Rect) -> Frame {
+    Frame::new(place.x as f32, place.y as f32, place.width as f32, place.height as f32)
+}
+
 /// The current question and how it shows. A site question asked before
 /// the toolbar is measured (or in a window without one) stays answerable
 /// as a dialog.
@@ -109,12 +156,7 @@ fn current(model: &WindowModel) -> Option<Shown> {
     let state = model.state();
     let snapshot = model.snapshot()?;
     let (prompt, shown) = overlays(snapshot, state.panel, state.popover, state.revealed_prompt_id.as_deref()).prompt?;
-    let anchor = state.anchors.get(&AnchorName::Site).or_else(|| state.anchors.get(&AnchorName::Address)).map(|r| Frame {
-        x: r.x as f32,
-        y: r.y as f32,
-        width: r.width as f32,
-        height: r.height as f32,
-    });
+    let anchor = state.anchors.get(&AnchorName::Site).or_else(|| state.anchors.get(&AnchorName::Address)).map(frame_of);
     let anchor = anchor.filter(|a| a.width > 0.0 && a.height > 0.0);
     let shown = if shown == PromptAs::Popover && anchor.is_none() { PromptAs::Dialog } else { shown };
     Some((prompt.clone(), shown, anchor))
@@ -149,16 +191,15 @@ fn answer(
         suppress,
     };
     // It may be taken back before the call returns: say what for first.
-    let grants = prompt.actions.iter().any(|a| a.id == action && a.emphasis == Emphasis::Primary);
-    if grants && prompt.kind == PromptKind::Permission {
-        answering.borrow_mut().granted = Some((action.to_owned(), Instant::now()));
+    if prompt.kind == PromptKind::Permission {
+        answering.borrow_mut().said = said(action).map(|said| (said, Instant::now()));
     }
     let result = model.read(cx).engine().call(&call);
     let taken = result.is_ok();
     if let Err(error) = result {
         let mut state = answering.borrow_mut();
         state.pending = false;
-        state.granted = None;
+        state.said = None;
         state.error = Some(error.0);
     }
     model.update(cx, |_, cx| cx.notify());
@@ -193,9 +234,11 @@ impl PromptView {
             secret: cx.new(|cx| TextField::new("", cx).secure()),
             answering: Rc::default(),
             refusals: 0,
+            refused: false,
             drawn: false,
             showing: None,
             leaving: None,
+            disc: Rc::default(),
             arm: None,
         }
     }
@@ -206,6 +249,7 @@ impl PromptView {
         *self.answering.borrow_mut() =
             Answering { id: prompt.id.clone(), shown_at: Some(Instant::now()), ..Answering::default() };
         self.refusals = 0;
+        self.refused = prompt.failed.unwrap_or(false);
         self.drawn = false;
         let (default, label) =
             prompt.input.as_ref().map_or((String::new(), String::new()), |i| (i.default_value.clone(), i.label.clone()));
@@ -218,6 +262,7 @@ impl PromptView {
         self.secret.update(cx, |field, cx| {
             field.set_hint("", secret_label, cx);
             field.set_text("", cx);
+            field.reveal(false, cx);
             field.set_editable(true, cx);
         });
         if prompt.input.is_some() {
@@ -233,7 +278,7 @@ impl PromptView {
 
     /// The question that has just gone, while it still draws. It takes no
     /// presses from the moment it is answered.
-    fn left(&mut self, shown: Option<&Shown>, reduce: bool, window: &Window) {
+    fn left(&mut self, shown: Option<&Shown>, model: &Entity<WindowModel>, reduce: bool, window: &Window, cx: &mut App) {
         if shown.is_some() {
             self.showing = shown.cloned();
             self.leaving = None;
@@ -241,31 +286,52 @@ impl PromptView {
         }
         let now = Instant::now();
         if let Some(question) = self.showing.take().filter(|_| !reduce) {
-            let granted = self.answering.borrow().granted.clone().filter(|_| question.1 == PromptAs::Popover);
-            let at = granted.as_ref().map_or(now, |(_, since)| (*since + duration::PROMPT_DONE).max(now));
-            self.leaving = Some(Leaving { question, granted: granted.map(|(id, _)| id), at });
+            let said = self.answering.borrow().said.filter(|_| question.1 == PromptAs::Popover);
+            let at = said.map_or(now, |(_, since)| (since + motion::SAID).max(now));
+            // The button keeps what was answered, where it can be changed.
+            let button = model.read(cx).state().anchors.get(&AnchorName::Site).map(frame_of).filter(|_| said.is_some());
+            let flight = self.disc.take().zip(button);
+            if flight.is_some() {
+                model.update(cx, |model, _| model.site_nods.lands(at + motion::FLIGHT));
+            }
+            self.leaving = Some(Leaving { question, said, at, flight });
         }
-        let exit = duration::FRAME + if self.asked_beside() { presence::POPOVER.exit } else { presence::DIALOG.exit };
-        self.leaving.take_if(|leaving| now >= leaving.at + exit);
+        self.leaving.take_if(|leaving| leaving.gone(now));
         if self.leaving.is_some() {
             window.request_animation_frame();
         }
     }
 
-    /// Whether the question leaving was beside the address.
-    fn asked_beside(&self) -> bool {
-        self.leaving.as_ref().is_some_and(|leaving| leaving.question.1 == PromptAs::Popover)
+    /// The disc on its way to the button that keeps the answer.
+    fn flying(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        let leaving = self.leaving.as_ref()?;
+        let ((from, to), since) = (leaving.flight?, leaving.folded(Instant::now())?);
+        let theme = panel_theme(&theme(cx));
+        let symbol = SharedString::from(asked_for(&leaving.question.0.message).symbol);
+        let said = leaving.said.map(|(said, at)| (said, at.elapsed()));
+        let ((x, y), size, shown) = flown(from, to, since.as_secs_f64() / motion::FLIGHT.as_secs_f64());
+        let half = shape::DISC / 2.0;
+        let flying = div()
+            .absolute()
+            .left(pt(x - half))
+            .top(pt(y - half))
+            .scale(size)
+            .opacity(shown)
+            .child(disc(&symbol, None, said, &theme, window, cx));
+        (shown > 0.0).then(|| flying.into_any_element())
     }
 
-    /// The question's popover or dialog while it is visible.
+    /// The question's popover or dialog while it is visible. `toolbar` is how
+    /// tall the toolbar is when the page controls' button is in it.
     pub fn render<T: 'static>(
         &mut self,
         model: &Entity<WindowModel>,
+        toolbar: Option<f32>,
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> Vec<AnyElement> {
         let shown = current(model.read(cx));
-        self.left(shown.as_ref(), theme(cx).reduce_motion, window);
+        self.left(shown.as_ref(), model, theme(cx).reduce_motion, window, cx);
         match &shown {
             Some((prompt, ..)) if self.answering.borrow().id != prompt.id => self.reset(prompt, window, cx),
             None if !self.answering.borrow().id.is_empty() => {
@@ -273,7 +339,10 @@ impl PromptView {
                 let focused = self.input.focus_handle(cx).is_focused(window) || self.secret.focus_handle(cx).is_focused(window);
                 *self.answering.borrow_mut() = Answering::default();
                 self.arm = None;
-                self.secret.update(cx, |field, cx| field.set_text("", cx));
+                self.secret.update(cx, |field, cx| {
+                    field.set_text("", cx);
+                    field.reveal(false, cx);
+                });
                 if focused {
                     let _ = model.read(cx).engine().call(&Call::PageFocus {});
                 }
@@ -293,9 +362,17 @@ impl PromptView {
         let current_popover = shown.as_ref().filter(|(_, as_, _)| *as_ == PromptAs::Popover);
         let anchor = current_popover.and_then(|(_, _, anchor)| *anchor);
         let dismissing = (self.answering.clone(), model.clone(), shown.as_ref().map(|(p, ..)| p.clone()));
+        // What a site wants is asked where the page controls open, which keep
+        // the answer.
+        let asks = current_popover.is_some_and(|(prompt, ..)| prompt.kind == PromptKind::Permission);
+        let under = toolbar.filter(|_| asks && anchor.is_some());
+        let anchor = under.and_then(|toolbar| under_the_toolbar(model.read(cx), toolbar)).or(anchor);
         let mut popover = Popover::new(
             "prompt-popover",
-            shown.as_ref().map_or("Request".to_owned(), |(p, ..)| p.title.clone()),
+            shown.as_ref().map_or("Request".to_owned(), |(prompt, ..)| match prompt.kind {
+                PromptKind::Permission => format!("{} {}", asker(&prompt.origin), asked_for(&prompt.message).wants),
+                _ => prompt.title.clone(),
+            }),
             popover_open,
             anchor,
             bounds,
@@ -313,11 +390,21 @@ impl PromptView {
         )
         .leaving(!asking)
         .width(geometry::POPOVER_WIDE);
+        if asks {
+            popover = popover
+                .look(PopoverLook::Plain)
+                .placement(Placement::BelowEnd)
+                .corner_radius(shape::ROUND)
+                .presence(motion::PANEL)
+                .width(shape::PANEL);
+        }
         if let Some((prompt, ..)) = current_popover {
+            let (across, down) =
+                if asks { (shape::INSET, shape::INSET - geometry::PANEL_ROW_INSET) } else { (POPOVER_INSET, space::SM) };
             popover = popover.child(
                 div()
-                    .px(pt(POPOVER_INSET))
-                    .py(pt(space::SM))
+                    .px(pt(across))
+                    .py(pt(down))
                     .flex()
                     .flex_col()
                     .gap(pt(space::MD))
@@ -337,6 +424,7 @@ impl PromptView {
             }
         }
         out.push(dialog.into_any_element());
+        out.extend(self.flying(window, cx));
         if !self.drawn && asking {
             self.drawn = true;
             if shown.as_ref().is_some_and(|(p, ..)| p.failed.unwrap_or(false)) {
@@ -348,13 +436,11 @@ impl PromptView {
 
     /// One button per answer; none takes a press until the question is armed.
     fn buttons<T>(&self, model: &Entity<WindowModel>, prompt: &Prompt, cx: &mut Context<T>) -> Vec<AnyElement> {
-        let (armed, pending, granted) = {
+        let (armed, pending) = {
             let state = self.answering.borrow();
-            let granted = state.granted.as_ref().filter(|_| state.id == prompt.id).map(|(id, _)| id.clone());
-            (state.armed() && state.id == prompt.id, state.pending, granted)
+            (state.armed() && state.id == prompt.id, state.pending)
         };
         let leaving = self.leaving.as_ref().filter(|leaving| leaving.question.0.id == prompt.id);
-        let granted = granted.or_else(|| leaving?.granted.clone());
         let resting = leaving.is_none() && (!armed || pending);
         let _ = cx;
         prompt
@@ -371,8 +457,8 @@ impl PromptView {
                 let (input, secret) = (self.input.clone(), self.secret.clone());
                 Button::new(gpui::ElementId::Name(format!("prompt-{}-{}", prompt.id, action.id).into()), action.label.clone())
                     .variant(variant)
-                    .disabled(resting && granted.as_ref() != Some(&action.id))
-                    .done(granted.as_ref() == Some(&action.id))
+                    .disabled(resting)
+                    .stretch(prompt.kind == PromptKind::Permission)
                     .on_click(move |_, _, cx| {
                         let text = input.read(cx).text().to_owned();
                         let secret = secret.read(cx).text().to_owned();
@@ -464,6 +550,49 @@ impl PromptView {
         )
     }
 
+    /// What a site wants, as one sentence beside the disc that acts it out.
+    fn asked(&self, prompt: &Prompt, glass: &Theme, window: &mut Window, cx: &mut App) -> AnyElement {
+        let asked = asked_for(&prompt.message);
+        let leaving = self.leaving.as_ref().filter(|leaving| leaving.question.0.id == prompt.id);
+        let now = Instant::now();
+        let said = self.answering.borrow().said.or_else(|| leaving?.said).map(|(said, at)| (said, now.duration_since(at)));
+        let id = gpui::ElementId::Name(format!("prompt-acts-{}", prompt.id).into());
+        let beat = use_beat(id, said.is_none() && leaving.is_none(), glass.reduce_motion, window, cx);
+        // On its way to the button it isn't here.
+        let flies = leaving.is_some_and(|leaving| leaving.flight.is_some() && leaving.folded(now).is_some());
+        let place = self.disc.clone();
+        let asks = disc(&asked.symbol.into(), beat, said, glass, window, cx);
+        let sentence = lead_text(&asker(&prompt.origin), &format!(" {}", asked.wants), TextVariant::Callout, glass);
+        let small = |words: String| text(words, TextVariant::Label, Some(Role::TextSecondary), glass).weight(Weight::Regular);
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(pt(space::MD))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .when(flies, |disc| disc.opacity(0.0))
+                    .child(asks)
+                    .when(leaving.is_none(), |disc| disc.child(frame_probe(Rc::new(move |frame, _, _| place.set(Some(frame)))))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(pt(space::HAIR))
+                    .children(
+                        (prompt.title != PLAIN).then(|| text(prompt.title.clone(), TextVariant::CalloutStrong, None, glass)),
+                    )
+                    .child(sentence)
+                    .children(asked.note.map(small)),
+            )
+            .into_any_element()
+    }
+
     fn body<T>(
         &mut self,
         model: &Entity<WindowModel>,
@@ -490,7 +619,10 @@ impl PromptView {
         // Site questions lead with what is asked; a page's own dialogs say who is asking first.
         let asked =
             matches!(prompt.kind, PromptKind::Permission | PromptKind::SignIn) || prompt.anchor == Some(PromptAnchor::Site);
-        let heading = if asked {
+        let asks = prompt.kind == PromptKind::Permission;
+        let heading = if asks {
+            self.asked(prompt, &theme, window, cx)
+        } else if asked {
             div()
                 .flex()
                 .flex_row()
@@ -537,7 +669,7 @@ impl PromptView {
         };
         let height = model.read(cx).state().window_size.1 as f32;
         let most = (if compact { geometry::POPOVER / 2.0 } else { geometry::SHEET_HEIGHT / 2.0 }).min(height / 3.0);
-        let message = (!prompt.message.is_empty()).then(|| {
+        let message = (!prompt.message.is_empty() && !asks).then(|| {
             div()
                 .id(gpui::ElementId::Name(format!("prompt-message-{}", prompt.id).into()))
                 .max_h(pt(most))
@@ -545,7 +677,12 @@ impl PromptView {
                 .child(text(prompt.message.clone(), TextVariant::Body, Some(Role::TextSecondary), &theme))
         });
         self.input.update(cx, |field, cx| field.set_editable(!pending, cx));
-        self.secret.update(cx, |field, cx| field.set_editable(!pending, cx));
+        self.secret.update(cx, |field, cx| {
+            field.set_editable(!pending, cx);
+            if pending {
+                field.reveal(false, cx);
+            }
+        });
         let labelled = |label: &str, field: &Entity<TextField>| {
             div()
                 .flex()
@@ -570,8 +707,10 @@ impl PromptView {
                 cx,
             )
         });
-        let refused = failed
-            .then(|| text("That user name and password weren't accepted.", TextVariant::Body, Some(Role::TextDanger), &theme));
+        // It unfolds once the question has come, and goes as soon as
+        // something else is typed.
+        let refused = (self.refused && self.drawn).then(|| Wrong::new("That user name and password weren't accepted."));
+        let refused = mistake("prompt-refused", refused, 0.0, &theme, window, cx);
         let checkbox = prompt.can_suppress.unwrap_or(false).then(|| {
             let label = if prompt.origin == "Merlin" { "Don't ask again" } else { "Don't let this page show more dialogs" };
             let (answering, model) = (self.answering.clone(), model.clone());
@@ -585,14 +724,15 @@ impl PromptView {
         let error = error.map(|e| text(e, TextVariant::Body, Some(Role::TextDanger), &theme));
         let hiding = self.hiding(model, prompt, window, cx);
         let buttons = compact.then(|| {
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .justify_end()
-                .gap(pt(space::SM))
-                .pt(pt(space::HAIR))
-                .children(self.buttons(model, prompt, cx))
+            let row = div().flex().flex_row().flex_wrap().justify_end().pt(pt(space::HAIR));
+            let buttons = self.buttons(model, prompt, cx);
+            if !asks {
+                return row.gap(pt(space::SM)).children(buttons);
+            }
+            // Two to a row, and each as wide as it can be.
+            let half =
+                |button| div().flex().flex_col().flex_grow(1.0).flex_shrink(1.0).flex_basis(gpui::relative(0.4)).child(button);
+            row.gap(pt(shape::BUTTONS_GAP)).children(buttons.into_iter().map(half))
         });
         div()
             .flex_none()
@@ -602,8 +742,7 @@ impl PromptView {
             .gap(pt(Space::Md.value()))
             .child(heading)
             .children(message)
-            .children(fields)
-            .children(refused)
+            .children(fields.map(|fields| div().child(fields).children(refused)))
             .children(checkbox)
             .children(hiding)
             .children(error)
@@ -615,6 +754,7 @@ impl PromptView {
     /// and Return moves on to the password or answers.
     pub fn on_input_event(&mut self, model: &Entity<WindowModel>, event: &FieldEvent, window: &mut Window, cx: &mut App) {
         let Some((prompt, shown, _)) = current(model.read(cx)) else { return };
+        self.refused &= *event != FieldEvent::Changed;
         match event {
             FieldEvent::Changed => {
                 let mut text = self.input.read(cx).text().to_owned();
@@ -642,6 +782,7 @@ impl PromptView {
 
     pub fn on_secret_event(&mut self, model: &Entity<WindowModel>, event: &FieldEvent, cx: &mut App) {
         let Some((prompt, shown, _)) = current(model.read(cx)) else { return };
+        self.refused &= *event != FieldEvent::Changed;
         match event {
             FieldEvent::Changed if self.secret.read(cx).text().len() > MAX_SECRET => {
                 let mut kept = self.secret.read(cx).text().to_owned();
@@ -673,6 +814,33 @@ impl PromptView {
         {
             answer(&self.answering, model, prompt, quiet, None, None, cx);
         }
+    }
+}
+
+/// How far down the button that keeps a site's answers is, as one lands in it.
+pub(crate) fn nod(id: impl Into<gpui::ElementId>, model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> f32 {
+    let (count, reduce) = (model.update(cx, |model, _| model.site_nods.count(Instant::now())), theme(cx).reduce_motion);
+    use_knock(id, count, motion::NOD, motion::nods(), reduce, window, cx) as f32
+}
+
+/// How often an answer has landed in the button that keeps it, which nods.
+#[derive(Debug, Default)]
+pub(crate) struct Nods {
+    count: u64,
+    lands: Option<Instant>,
+}
+
+impl Nods {
+    fn lands(&mut self, at: Instant) {
+        self.count(Instant::now());
+        self.lands = Some(at);
+    }
+
+    pub(crate) fn count(&mut self, now: Instant) -> u64 {
+        if self.lands.take_if(|at| now >= *at).is_some() {
+            self.count += 1;
+        }
+        self.count
     }
 }
 

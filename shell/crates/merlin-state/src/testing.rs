@@ -37,6 +37,7 @@ pub fn snapshot_value() -> Snapshot {
         split: None,
         switcher: None,
         fullscreen: None,
+        access: None,
         modal: Modal { mode: "Normal".into(), ..Modal::default() },
     }
 }

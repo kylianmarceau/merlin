@@ -71,6 +71,14 @@ impl SpringValue {
         *self = Self::at(self.animation.spring, to);
     }
 
+    /// Moves it and where it is going by `by`, keeping its speed: the place
+    /// it is measured from has moved.
+    pub fn carry(&mut self, by: f64) {
+        self.animation.from += by;
+        self.animation.to += by;
+        self.animation.value += by;
+    }
+
     /// Advances to `now` and returns the value.
     pub fn tick(&mut self, now: Instant) -> f64 {
         if !self.moving() {
@@ -703,6 +711,27 @@ pub fn use_travel(id: impl Into<ElementId>, place: usize, reduce: bool, window: 
     (arrived, way)
 }
 
+/// Draws the window again once `at` has come, for something that stands still
+/// until then. Asked for the same moment again it changes nothing, and with
+/// `None`, or once it is no longer drawn, it lets go.
+pub fn use_wake(id: impl Into<ElementId>, at: Option<Instant>, window: &mut Window, cx: &mut App) {
+    let state = window.use_keyed_state(id, cx, |_, _| (None::<Instant>, None::<gpui::Task<()>>));
+    state.update(cx, |(due, timer), cx| {
+        let close = |a: Instant, b: Instant| a.max(b).duration_since(a.min(b)) < duration::FRAME;
+        if due.zip(at).is_some_and(|(due, at)| close(due, at)) || (due.is_none() && at.is_none()) {
+            return;
+        }
+        *due = at;
+        *timer = at.map(|at| {
+            let wait = at.saturating_duration_since(Instant::now());
+            window.spawn(cx, async move |cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = cx.update(|window, _| window.refresh());
+            })
+        });
+    });
+}
+
 /// Keep pending rows interactive only as long as their existing grace
 /// period permits. A single wakeup replaces per-frame polling. Clearing
 /// the pending flag or removing the element drops the timer.
@@ -1171,27 +1200,32 @@ pub fn flight_at(elapsed: Duration, from: (f64, f64), to: (f64, f64), reduce: bo
     ((x, y, scale, opacity), done)
 }
 
-/// A control's scale as something lands in it (`useNudge`): each time
-/// `count` grows it swells and springs back. Still with reduced motion.
-pub fn use_nudge(id: impl Into<ElementId>, count: u64, reduce: bool, window: &mut Window, cx: &mut App) -> f64 {
-    const SWELL: f64 = 1.22;
-    let state = window.use_keyed_state(id, cx, |_, _| (count, None::<Instant>, SpringValue::at(spring::GENTLE, 1.0)));
-    let (value, moving) = state.update(cx, |(last, swelling, back), _| {
+/// How long that takes.
+pub fn flight_length(reduce: bool) -> Duration {
+    if reduce { duration::BASE + duration::SLOW } else { duration::FLY_RISE + duration::FLY_TRAVEL }
+}
+
+/// Something knocked each time `count` grows: it sets off at `speed` points a
+/// second and springs back to 0. Still with `reduce`.
+pub fn use_knock(
+    id: impl Into<ElementId>,
+    count: u64,
+    speed: f64,
+    spring: Spring,
+    reduce: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f64 {
+    let state = window.use_keyed_state(id, cx, |_, _| (count, SpringValue::at(spring, 0.0).resting_within(0.02, 1.0)));
+    let (value, moving) = state.update(cx, |(last, value), _| {
         if count > *last && !reduce {
-            *swelling = Some(Instant::now());
+            value.push(speed);
         }
         *last = count;
-        let half = duration::FLY_LAND / 2;
-        if let Some(start) = *swelling {
-            let elapsed = start.elapsed();
-            if elapsed < half {
-                return (1.0 + (SWELL - 1.0) * curve::ENTER.ease(elapsed.as_secs_f64() / half.as_secs_f64()), true);
-            }
-            *swelling = None;
-            back.jump(SWELL);
-            back.aim(1.0);
+        if reduce {
+            value.jump(0.0);
         }
-        (back.tick(Instant::now()), back.moving())
+        (value.tick(Instant::now()), value.moving())
     });
     if moving {
         window.request_animation_frame();

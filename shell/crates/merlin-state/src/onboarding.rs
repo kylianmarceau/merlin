@@ -74,6 +74,19 @@ impl<'a> Choices<'a> {
     }
 }
 
+/// What is said once `brought` has come from `browser`, or `None` when there
+/// was nothing to bring.
+pub fn imported_text(browser: &str, brought: &[&str]) -> Option<String> {
+    let kinds = ["bookmarks", "history", "tabs"];
+    let here: Vec<String> = kinds.iter().filter(|kind| brought.contains(kind)).map(|&kind| kind.to_owned()).collect();
+    let verb = match &here[..] {
+        [] => return None,
+        [one] if one == "history" => "is",
+        _ => "are",
+    };
+    Some(format!("Your {} from {browser} {verb} here", crate::spaces::list_names(&here)))
+}
+
 /// Chromium assigns IDs per profile and rejects an attempt to set the
 /// current provider again. A managed or empty picker keeps its default.
 pub fn engine_change<'a>(
@@ -104,6 +117,16 @@ mod tests {
             "pins":["GitHub","Figma","GitHub"], "engine":"DuckDuckGo", "block":true,
             "filters":false, "updates":true, "modal":false, "restore":true
         })
+    }
+
+    #[test]
+    fn an_import_says_what_came() {
+        assert_eq!(imported_text("Chrome", &[]), None);
+        assert_eq!(imported_text("Chrome", &["spaces"]), None);
+        assert_eq!(imported_text("Safari", &["history"]).as_deref(), Some("Your history from Safari is here"));
+        assert_eq!(imported_text("Safari", &["bookmarks"]).as_deref(), Some("Your bookmarks from Safari are here"));
+        let all = imported_text("Firefox", &["tabs", "history", "bookmarks", "history"]);
+        assert_eq!(all.as_deref(), Some("Your bookmarks, history and tabs from Firefox are here"));
     }
 
     #[test]

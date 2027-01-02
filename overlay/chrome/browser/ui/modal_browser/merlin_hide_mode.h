@@ -56,9 +56,11 @@ class HideMode : public content::RenderWidgetHostObserver {
   bool OnKey(std::string_view dom_key, bool plain, bool command);
   // The tab changed, or its document did.
   void PageGone();
+  // That part was brought back by itself, so it is no longer Undo's.
+  void Forget(std::string_view site, std::string_view selector);
 
   bool on() const { return on_; }
-  // The snapshot's `modal.hide`: {on, last: {serial, label, site}}.
+  // The snapshot's `modal.hide`: {on, last: {serial, label, site, selector}}.
   base::Value State() const;
 
   // content::RenderWidgetHostObserver:

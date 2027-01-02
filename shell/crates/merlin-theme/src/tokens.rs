@@ -8,14 +8,21 @@
 use crate::color::Rgba;
 
 pub mod address_panel;
+pub mod asking;
 pub mod colour_panel;
 pub mod compact_field;
+pub mod controls;
 pub mod keycap;
+pub mod lists;
+pub mod marks;
 pub mod merlin98;
 pub mod new_tab;
 pub mod page_controls;
+pub mod pictures;
 pub mod tab_switcher;
+pub mod telling;
 pub mod translate_pill;
+pub mod waiting;
 
 pub mod font {
     pub const FAMILY: &str = "System";
@@ -237,6 +244,8 @@ pub mod geometry {
     pub const TITLE_RUN: f32 = 640.0;
     pub const RING_STROKE: f32 = 2.0;
     pub const FLYING_ICON: f32 = 40.0;
+    /// A folder's name on its way to the path above its list, at most.
+    pub const FLYING_NAME: f32 = 320.0;
     pub const TEAR_OFF: f32 = 24.0;
     pub const DROP_ZONE_INSET: f32 = 9.5;
     pub const DROP_ZONE_DASH: f32 = 2.0;
@@ -333,10 +342,6 @@ pub mod radius {
 pub mod settings_art {
     #[allow(unused_imports)]
     use crate::color::Rgba;
-    pub const CLASSIC: Rgba = Rgba::hex(0x242322);
-    pub const GLASS: Rgba = Rgba::hex(0x1D2531);
-    pub const GLASS_EDGE: Rgba = Rgba::hex(0x4D5869);
-    pub const PREVIEW_EDGE: Rgba = Rgba::new(209, 229, 255, 0.2);
     pub const CLOSE: Rgba = Rgba::hex(0xFF6059);
     pub const CLOSE_EDGE: Rgba = Rgba::hex(0xFF8E88);
     pub const CLOSE_GLYPH: Rgba = Rgba::hex(0x741D18);
@@ -353,14 +358,10 @@ pub mod settings_geometry {
     pub const CATEGORY: f32 = 32.0;
     pub const BADGE: f32 = 20.0;
     pub const INSET: f32 = 20.0;
-    pub const GALLERY_WIDTH: f32 = 420.0;
     pub const PREVIEW: f32 = 82.0;
     pub const PREVIEW_HEIGHT: f32 = 60.0;
     pub const SAMPLE: f32 = 124.0;
     pub const SAMPLE_SIDEBAR: f32 = 92.0;
-    pub const MINI_WINDOW: f32 = 45.0;
-    pub const MINI_HEIGHT: f32 = 41.0;
-    pub const MATERIAL: f32 = 41.0;
     pub const CLOSE: f32 = 14.0;
     pub const ARROW: f32 = 16.0;
     pub const ARROW_BUTTON: f32 = 35.0;

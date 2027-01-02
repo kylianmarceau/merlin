@@ -18,9 +18,10 @@ use merlin_theme::Theme;
 use merlin_theme::chrome::classic_look;
 use merlin_theme::motion::duration;
 use merlin_ui::button::Button;
-use merlin_ui::controls::{Segment, Segmented, Slider, Toggle};
+use merlin_ui::controls::{Segment, Segmented, Toggle};
 use merlin_ui::field::TextField;
 use merlin_ui::gallery::Gallery;
+use merlin_ui::slider::Slider;
 
 fn install_theme(cx: &mut TestAppContext, mode: AppearanceMode) {
     cx.update(|cx| {
@@ -130,10 +131,10 @@ fn a_slider_steps_with_voiceover(cx: &mut TestAppContext) {
     let (id, node) = only(&tree, "Transparency");
     assert_eq!(node.role(), AxRole::Slider);
     act(cx, id, Action::Increment);
-    assert!((*value.borrow() - 0.6).abs() < 1e-9, "one step up: {}", value.borrow());
+    assert!((*value.borrow() - 0.55).abs() < 1e-9, "one step up: {}", value.borrow());
     act(cx, id, Action::Decrement);
     act(cx, id, Action::Decrement);
-    assert!((*value.borrow() - 0.4).abs() < 1e-9, "two steps down: {}", value.borrow());
+    assert!((*value.borrow() - 0.45).abs() < 1e-9, "two steps down: {}", value.borrow());
 }
 
 #[gpui::test]

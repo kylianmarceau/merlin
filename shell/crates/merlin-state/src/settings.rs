@@ -151,10 +151,8 @@ impl History {
 pub fn appearance_target<'a>(title: &'a str, prefs: &crate::ShellPrefs, top: bool, liquid: bool) -> &'a str {
     use crate::prefs::{InterfaceStyle, ToolbarColor};
     match title {
-        "Colour scheme" | "Interface style" => "Appearance",
-        "Tint glass with the space colour" | "Tint amount" if !liquid || prefs.interface_style != InterfaceStyle::Glass => {
-            "Appearance"
-        }
+        "Interface style" | "Tint glass with the space colour" | "Tint amount" if !liquid => "Appearance",
+        "Tint glass with the space colour" | "Tint amount" if prefs.interface_style != InterfaceStyle::Glass => "Interface style",
         "Tint amount" if !prefs.glass_tint_with_theme => "Tint glass with the space colour",
         "Tint the window with the site colour"
             if matches!(prefs.toolbar_color, ToolbarColor::White | ToolbarColor::Workspace) =>
@@ -358,7 +356,8 @@ mod tests {
         assert_eq!(appearance_target(sidebar, &prefs, false, true), sidebar);
         assert_eq!(appearance_target("Frame around the page", &prefs, false, true), "Borderless mode");
         assert_eq!(appearance_target("Tint the window with the site colour", &prefs, false, true), "Site colour");
-        assert_eq!(appearance_target("Tint amount", &prefs, false, true), "Appearance");
+        assert_eq!(appearance_target("Tint amount", &prefs, false, true), "Interface style");
+        assert_eq!(appearance_target("Interface style", &prefs, false, false), "Appearance");
         prefs.interface_style = InterfaceStyle::Glass;
         assert_eq!(appearance_target("Tint amount", &prefs, false, false), "Appearance");
         assert_eq!(appearance_target("Tint amount", &prefs, false, true), "Tint glass with the space colour");

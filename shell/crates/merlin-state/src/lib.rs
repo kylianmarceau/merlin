@@ -3,12 +3,14 @@
 //! tested without a window. Chromium stays the authority on browser state;
 //! nothing here is kept in its place.
 
+pub mod access;
 pub mod app_icons;
 pub mod arc_spaces;
 pub mod block_rules;
 pub mod bookmarks;
 pub mod clear_data;
 pub mod compact_search;
+pub mod corner;
 pub mod drags;
 pub mod edge_tabs;
 pub mod engines;
@@ -31,11 +33,14 @@ pub mod omnibox;
 pub mod onboarding;
 pub mod page_controls;
 pub mod peek_motion;
+pub mod picking;
 pub mod pinned;
 pub mod prefs;
 pub mod private_site_prefs;
 pub mod prompts;
+pub mod quitting;
 pub mod recovery;
+pub mod row_order;
 pub mod security;
 pub mod settings;
 pub mod sidebar_edge;

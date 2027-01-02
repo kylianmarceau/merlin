@@ -44,6 +44,10 @@ pub enum EngineEvent {
     /// what the shell answered `route_link` with.
     #[serde(rename = "link.routed", rename_all = "camelCase")]
     LinkRouted { window_id: String, note: serde_json::Value },
+    /// The window is about to close: what it still has to say to the browser
+    /// has to be said now.
+    #[serde(rename = "window.closing", rename_all = "camelCase")]
+    WindowClosing { window_id: String },
     /// Tests only: fail while drawing, or from a timer.
     #[serde(rename = "test.throw", rename_all = "camelCase")]
     TestThrow { window_id: String, r#where: ThrowSite },
@@ -105,6 +109,7 @@ impl EngineEvent {
             | Self::PageLink { window_id, .. }
             | Self::SpaceCommand { window_id, .. }
             | Self::LinkRouted { window_id, .. }
+            | Self::WindowClosing { window_id }
             | Self::TestThrow { window_id, .. }
             | Self::TestCompactField { window_id } => window_id,
         }

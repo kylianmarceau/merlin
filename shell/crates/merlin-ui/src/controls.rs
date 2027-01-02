@@ -1,25 +1,30 @@
 //! Choice controls: `Toggle.tsx`, `Checkbox.tsx`, `Segmented.tsx`, and the
-//! slider and picture choice of `Choice.tsx`.
+//! picture choice of `Choice.tsx`. The slider has a file of its own.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Pixels, Role as AxRole, SharedString, Toggled, Window, canvas, div, fill, prelude::*,
+    MouseUpEvent, Pixels, Role as AxRole, SharedString, Toggled, Window, canvas, div, fill, point, prelude::*, size,
 };
 use merlin_theme::Role;
+use merlin_theme::motion::controls::{self as motion, Gait};
 use merlin_theme::motion::{Curve, duration, press_scale, spring};
 use merlin_theme::tokens::{font, geometry, opacity, settings_geometry, space};
 
 use crate::button::warmed;
+use crate::feel::Pace;
 use crate::glyph::{tick, tick_at};
 use crate::icon::{IconSize, IconWeight, icon};
-use crate::menu::{MenuItem, show_menu};
 use crate::motion::{use_spring, use_tween};
 use crate::press::Interaction;
+use crate::reach::{Reach, thinned};
 use crate::style::{Radius, Space, TextVariant, Tokens, color, pt, text, theme};
 use crate::surface::{Elevation, drop_shadow};
+
+pub use crate::pop_up::PopUp;
 
 type OnChange<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -56,35 +61,127 @@ impl Toggle {
     }
 }
 
+/// A switch's thumb between frames: where it is, and the hand on it.
+#[derive(Debug)]
+struct Throw {
+    thumb: Reach,
+    /// Where the pointer went down on it, until it is let go.
+    grip: Option<Pixels>,
+    pace: Pace,
+    /// The pointer has moved far enough to have taken the thumb along.
+    dragged: bool,
+    /// The click that ends a drag is none.
+    swallow: bool,
+}
+
+impl Throw {
+    fn at(start: f32, long: f32) -> Self {
+        let thumb = Reach::at(f64::from(start), f64::from(start + long));
+        Self { thumb, grip: None, pace: Pace::default(), dragged: false, swallow: false }
+    }
+}
+
+/// Sends a thumb `long` points long to `start` and lets it draw together.
+fn aim_thumb(thumb: &mut Reach, start: f32, long: f32, gait: Gait) {
+    thumb.aim(f64::from(start), f64::from(start + long), gait);
+}
+
+/// Listens for a hand that drags the thumb of `throw`, in a track it fills.
+/// `travel` is how far the thumb goes, `long` how long it is at rest.
+fn thrown(throw: Entity<Throw>, value: bool, travel: f32, long: f32, change: OnChange<bool>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            let moving = throw.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture || !event.dragging() || moving.read(cx).grip.is_none() {
+                    return;
+                }
+                moving.update(cx, |throw, cx| {
+                    let x = event.position.x;
+                    throw.pace.feed(x.into(), Instant::now());
+                    let far = throw.grip.map_or(0.0, |from| f32::from(x - from).abs());
+                    if !throw.dragged && far < motion::switch::DRAG {
+                        return;
+                    }
+                    throw.dragged = true;
+                    let start = f32::from(x - bounds.left()) - space::HAIR - long / 2.0;
+                    aim_thumb(&mut throw.thumb, start.clamp(0.0, travel), long, Gait::whole(spring::keep_up()));
+                    cx.notify();
+                });
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || event.button != MouseButton::Left || throw.read(cx).grip.is_none() {
+                    return;
+                }
+                let on = throw.update(cx, |throw, cx| {
+                    throw.grip = None;
+                    if !std::mem::take(&mut throw.dragged) {
+                        return None;
+                    }
+                    throw.swallow = bounds.contains(&event.position);
+                    let speed = throw.pace.speed(Instant::now());
+                    let (start, end) = throw.thumb.edges();
+                    let on = side_thrown_to(speed, (start + end) as f32 / 2.0, (travel + long) / 2.0);
+                    let to = if on { travel } else { 0.0 };
+                    throw.thumb.throw(f64::from(to), f64::from(to + long), f64::from(speed), motion::switch::gait());
+                    cx.notify();
+                    Some(on)
+                });
+                if let Some(on) = on.filter(|on| *on != value) {
+                    change(on, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Which side a thumb let go at `speed` with its middle at `at` ends on: the
+/// one it was flicked to, else the nearer one. True for on.
+fn side_thrown_to(speed: f32, at: f32, middle: f32) -> bool {
+    if speed.abs() > motion::switch::FLICK { speed > 0.0 } else { at > middle }
+}
+
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
-        let position = use_spring(
-            (self.id.clone(), "thumb"),
-            spring::SNAPPY,
-            if self.value { 1.0 } else { 0.0 },
-            theme.reduce_motion,
-            window,
-            cx,
-        );
         let (width, height) = if self.capsule {
             (settings_geometry::SWITCH_WIDTH, settings_geometry::SWITCH_HEIGHT)
         } else {
             (geometry::TOGGLE_WIDTH, geometry::TOGGLE_HEIGHT)
         };
+        let (thumb, travel) = (height - space::HAIR * 2.0, width - height);
+        let value = self.value;
+        let rest = if value { travel } else { 0.0 };
+        let throw = window.use_keyed_state((self.id.clone(), "thumb"), cx, |_, _| Throw::at(rest, thumb));
+        let (edges, moving) = throw.update(cx, |throw, _| {
+            if !throw.dragged {
+                if theme.reduce_motion {
+                    throw.thumb.jump(f64::from(rest), f64::from(rest + thumb));
+                } else {
+                    aim_thumb(&mut throw.thumb, rest, thumb, motion::switch::gait());
+                }
+            }
+            (throw.thumb.tick(Instant::now()), throw.thumb.moving())
+        });
+        if moving {
+            window.request_animation_frame();
+        }
         // Held down, the thumb reaches towards the other end.
         let down = if self.disabled { 0.0 } else { 1.0 - interaction.scale(0.0, window, cx) };
-        let (thumb, long, offset) = switch_thumb(width, height, position as f32, down);
-        let value = self.value;
+        let look = switch_thumb(thumb, travel, (edges.0 as f32, edges.1 as f32), down);
         // The track fills as the thumb crosses it.
-        let track = theme.colors.get(Role::FillTrack).towards(theme.colors.get(Role::Accent), position.clamp(0.0, 1.0) as f32);
+        let track = theme.colors.get(Role::FillTrack).towards(theme.colors.get(Role::Accent), look.crossed);
         let toggle = div()
             .id(self.id.clone())
             .role(AxRole::Switch)
             .aria_label(self.label.clone())
             .aria_toggled(if value { Toggled::True } else { Toggled::False })
             .aria_disabled(self.disabled)
+            .relative()
             .flex_none()
             .w(pt(width))
             .h(pt(height))
@@ -98,16 +195,33 @@ impl RenderOnce for Toggle {
             .child(
                 div()
                     .flex_none()
-                    .w(pt(long))
+                    .w(pt(look.long))
                     .h(pt(thumb))
                     .radius(Radius::Pill)
                     .fill(Role::FillThumb, &theme)
                     .shadow(drop_shadow(Elevation::Tab, &theme))
-                    .ml(pt(offset)),
+                    .when(look.thin < 1.0, |thumb| thumb.scale_xy(1.0, look.thin))
+                    .ml(pt(look.start)),
             );
         let toggle = interaction.wire(toggle, !self.disabled);
         match (self.on_change, self.disabled) {
-            (Some(change), false) => toggle.on_click(move |_, window, cx| change(!value, window, cx)),
+            (Some(change), false) => {
+                let (grip, click) = (throw.clone(), throw.clone());
+                toggle
+                    .child(thrown(throw, value, travel, thumb, change.clone()))
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        grip.update(cx, |throw, _| {
+                            throw.grip = Some(event.position.x);
+                            throw.pace = Pace::start(event.position.x.into(), Instant::now());
+                            (throw.dragged, throw.swallow) = (false, false);
+                        });
+                    })
+                    .on_click(move |_, window, cx| {
+                        if !click.update(cx, |throw, _| std::mem::take(&mut throw.swallow)) {
+                            change(!value, window, cx);
+                        }
+                    })
+            }
             _ => toggle,
         }
     }
@@ -116,14 +230,33 @@ impl RenderOnce for Toggle {
 /// How much longer a switch's thumb is while it is held down.
 const THUMB_REACH: f32 = 0.27;
 
-/// The thumb's height, its length and where it starts, `down` of the way
-/// into a press: equal insets at both ends, including the overshoot of the
-/// springs.
-fn switch_thumb(width: f32, height: f32, position: f32, down: f32) -> (f32, f32, f32) {
-    let thumb = height - space::HAIR * 2.0;
-    let reach = thumb * THUMB_REACH * down.clamp(0.0, 1.0);
-    (thumb, thumb + reach, (width - height - reach) * position.clamp(0.0, 1.0))
+/// How a switch's thumb is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ThumbLook {
+    start: f32,
+    long: f32,
+    /// Its height as a share of its own.
+    thin: f32,
+    /// How far across the track its middle is, 0 to 1.
+    crossed: f32,
 }
+
+/// A thumb `thumb` across whose edges are at `edges`, `down` of the way into
+/// a press: it keeps inside equal insets at both ends, whatever its springs
+/// do, and thins while it is stretched.
+fn switch_thumb(thumb: f32, travel: f32, edges: (f32, f32), down: f32) -> ThumbLook {
+    let start = edges.0.clamp(0.0, travel);
+    let end = edges.1.clamp(thumb, travel + thumb).max(start + thumb * LEAST_THUMB);
+    let crossed = ((start + end - thumb) / 2.0 / travel.max(1.0)).clamp(0.0, 1.0);
+    let thin = thinned(end - start, thumb, motion::switch::THIN);
+    let reach = thumb * THUMB_REACH * down.clamp(0.0, 1.0);
+    // It reaches from the side it is on.
+    let (start, end) = (start - reach * crossed, end + reach * (1.0 - crossed));
+    ThumbLook { start: start.max(0.0), long: end.min(travel + thumb) - start.max(0.0), thin, crossed }
+}
+
+/// The shortest a thumb gets as it is squeezed against an end.
+const LEAST_THUMB: f32 = 0.75;
 
 /// How large a checkbox's fill is as it starts to spread.
 const CHECK_FROM: f32 = 0.4;
@@ -235,26 +368,42 @@ impl<T> Segment<T> {
     }
 }
 
-/// Interpolate between this frame's segment bounds. A reflow must never
-/// slide the thumb across a row break or outside the padded track.
-fn segment_thumb(segments: &[Bounds<Pixels>], selected: usize, position: f32) -> Option<Bounds<Pixels>> {
-    let target = *segments.get(selected)?;
-    let position = position.clamp(0.0, (segments.len() - 1) as f32);
-    let from = segments[position.floor() as usize];
-    let to = segments[position.ceil() as usize];
-    if from.origin.y != target.origin.y || to.origin.y != target.origin.y {
-        return Some(target);
-    }
-    let mut thumb = target;
-    let t = position.fract();
-    thumb.origin.x = from.origin.x + (to.origin.x - from.origin.x) * t;
-    thumb.size.width = from.size.width + (to.size.width - from.size.width) * t;
-    Some(thumb)
+/// The plate behind the chosen segment: its edges along the row, from the
+/// control's own left edge, so that nothing around it moves it.
+#[derive(Debug)]
+struct Plate {
+    edges: Reach,
+    chosen: Option<usize>,
+    top: Pixels,
 }
 
-/// One choice from a short list, shown inline. The chosen segment's thumb
-/// slides to a new choice on the snappy spring, as Ardia's and AppKit's do;
-/// with reduced motion it moves at once.
+impl Plate {
+    /// Sends it to segment `chosen`, which is at `target` from the control's
+    /// corner. A new choice reaches over; one that only moved as the row was
+    /// laid out again, or wrapped, is simply there.
+    fn follow(&mut self, chosen: usize, target: Bounds<Pixels>, reduce: bool, now: Instant) -> (Bounds<Pixels>, bool) {
+        let (start, end) = (f64::from(f32::from(target.left())), f64::from(f32::from(target.right())));
+        if self.chosen.is_none() || reduce || self.top != target.top() {
+            self.edges.jump(start, end);
+        } else if self.chosen != Some(chosen) {
+            self.edges.aim(start, end, motion::segments::gait());
+        } else if self.edges.target() != (start, end) {
+            self.edges.jump(start, end);
+        }
+        (self.chosen, self.top) = (Some(chosen), target.top());
+        let (start, end) = self.edges.tick(now);
+        let (start, end) = (start as f32, end as f32);
+        let tall = f32::from(target.size.height);
+        let thin = tall * thinned(end - start, target.size.width.into(), motion::segments::THIN);
+        let drawn =
+            Bounds::new(point(pt(start), target.top() + pt((tall - thin) / 2.0)), size(pt((end - start).max(0.0)), pt(thin)));
+        (drawn, self.edges.moving())
+    }
+}
+
+/// One choice from a short list, shown inline. The plate behind the chosen
+/// one reaches over to a new choice and draws itself together there; with
+/// reduced motion it is simply there. The arrow keys move the choice.
 #[derive(IntoElement)]
 pub struct Segmented<T: Clone + PartialEq + 'static> {
     id: ElementId,
@@ -293,18 +442,18 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = theme(cx);
         let chosen_index = self.options.iter().position(|o| o.value == self.value);
-        let position = use_spring(
-            (self.id.clone(), "selection"),
-            spring::SNAPPY,
-            chosen_index.unwrap_or_default() as f64,
-            theme.reduce_motion,
-            window,
-            cx,
-        ) as f32;
+        let interaction = Interaction::of(&self.id, window, cx);
+        let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
+        let state = window.use_keyed_state((self.id.clone(), "plate"), cx, |_, _| Plate {
+            edges: Reach::at(0.0, 0.0),
+            chosen: None,
+            top: pt(0.0),
+        });
+        let reduce = theme.reduce_motion;
         // Prepaint supplies the actual, pixel-snapped frames, including
         // padding and scrolling. Draw behind the labels in the same frame.
-        let thumb = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-        let paint = thumb.clone();
+        let plate = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let paint = plate.clone();
         let ink = color(theme.colors.get(Role::FillSelectedStrong));
         let background = canvas(
             |_, _, _| {},
@@ -367,10 +516,20 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
             }
             segments.push(segment.into_any_element());
         }
-        div()
-            .on_children_prepainted(move |bounds, _, _| {
+        let on_key = self.on_change.clone().filter(|_| !self.disabled);
+        let values: Vec<T> = self.options.iter().map(|option| option.value.clone()).collect();
+        let group = div()
+            .on_children_prepainted(move |bounds, window, cx| {
                 // The first child is the background, the rest are the buttons.
-                thumb.set(chosen_index.and_then(|index| segment_thumb(&bounds[1..], index, position)));
+                let (Some(index), Some(own)) = (chosen_index, bounds.first()) else { return plate.set(None) };
+                let Some(target) = bounds.get(index + 1) else { return plate.set(None) };
+                let corner = own.origin;
+                let target = Bounds::new(target.origin - corner, target.size);
+                let (drawn, moving) = state.update(cx, |state, _| state.follow(index, target, reduce, Instant::now()));
+                plate.set(Some(Bounds::new(drawn.origin + corner, drawn.size)));
+                if moving {
+                    window.request_animation_frame();
+                }
             })
             .id(self.id)
             .role(AxRole::RadioGroup)
@@ -387,325 +546,33 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Segmented<T> {
             .min_w_0()
             .self_center()
             .when(self.disabled, |s| s.opacity(opacity::DISABLED))
+            .when(focused, |s| s.border(pt(geometry::HAIRLINE)).border_color(color(theme.colors.get(Role::FocusRing))))
             .child(background)
-            .children(segments)
-    }
-}
-
-/// A pop-up button: the chosen value with ⌃⌄, opening a native menu of
-/// the choices with the current one ticked, as Ardia's settings rows have.
-#[derive(IntoElement)]
-pub struct PopUp {
-    id: ElementId,
-    label: SharedString,
-    value: SharedString,
-    options: Vec<(SharedString, SharedString)>,
-    disabled: bool,
-    on_change: Option<OnChange<SharedString>>,
-}
-
-debug_fields!(PopUp { id, label, value, options, disabled });
-
-impl PopUp {
-    /// `options` are (value, title) pairs.
-    pub fn new(
-        id: impl Into<ElementId>,
-        label: impl Into<SharedString>,
-        value: impl Into<SharedString>,
-        options: Vec<(SharedString, SharedString)>,
-    ) -> Self {
-        Self { id: id.into(), label: label.into(), value: value.into(), options, disabled: false, on_change: None }
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    pub fn on_change(mut self, handler: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
-}
-
-impl RenderOnce for PopUp {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = theme(cx);
-        let interaction = Interaction::of(&self.id, window, cx);
-        let focused = interaction.focus.is_focused(window);
-        let current = self
-            .options
-            .iter()
-            .find(|(value, _)| *value == self.value)
-            .map(|(_, title)| title.clone())
-            .unwrap_or_else(|| self.value.clone());
-        let over = !self.disabled && interaction.hovered(cx);
-        let plate = warmed(&self.id, Role::FillControl, Role::FillControlHover, over, &theme, window, cx);
-        let button = div()
-            .id(self.id.clone())
-            .role(AxRole::ComboBox)
-            .aria_label(SharedString::from(format!("{}: {current}", self.label)))
-            .aria_disabled(self.disabled)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_t(Space::Sm)
-            .max_w_full()
-            .min_h(pt(geometry::CONTROL))
-            .pad_left(Space::Xs)
-            .radius(Radius::Pill)
-            .border(pt(geometry::HAIRLINE))
-            .border_color(color(theme.colors.get(if focused { Role::FocusRing } else { Role::FillTransparent })))
-            .when(self.disabled, |b| b.opacity(opacity::DISABLED))
-            .when(!self.disabled, |b| b.cursor_pointer())
-            .child(
-                text(current, TextVariant::Body, None, &theme)
-                    .font_weight(FontWeight(font::weight::MEDIUM))
-                    .truncate()
-                    .flex_shrink_1(),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .size(pt(geometry::ICON_LARGE))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .radius(Radius::Pill)
-                    .bg(plate)
-                    .child(icon(
-                        "chevron.up.chevron.down",
-                        Role::IconPrimary,
-                        IconSize::Chevron,
-                        IconWeight::Semibold,
-                        &theme,
-                        window,
-                        cx,
-                    )),
-            );
-        let button = interaction.wire(button, !self.disabled);
-        let (Some(change), false) = (self.on_change, self.disabled) else {
-            return button;
-        };
-        let value = self.value.clone();
-        let options = self.options.clone();
-        let handle = window.window_handle();
-        button.on_click(move |_, _, cx| {
-            let items =
-                options.iter().map(|(id, title)| MenuItem::action(id.clone(), title.clone()).checked(*id == value)).collect();
-            let change = change.clone();
-            let value = value.clone();
-            show_menu(
-                items,
-                move |chosen, cx| {
-                    if let Some(chosen) = chosen.filter(|chosen| *chosen != value) {
-                        let _ = handle.update(cx, |_, window, cx| change(chosen, window, cx));
-                    }
-                },
-                cx,
-            );
+            .children(segments);
+        let Some(change) = on_key else { return group };
+        group.track_focus(&interaction.focus).on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            let onward = match event.keystroke.key.as_str() {
+                "right" | "down" => true,
+                "left" | "up" => false,
+                _ => return,
+            };
+            if let Some(value) = neighbour(chosen_index, values.len(), onward).map(|index| values[index].clone()) {
+                change(value, window, cx);
+            }
+            cx.stop_propagation();
         })
     }
 }
 
-/// How far one arrow key or VoiceOver step moves a 0 to 1 slider.
-pub const SLIDER_STEP: f64 = 0.1;
-
-/// The value one step up or down from `value`, on the tenths (`slider.ts`);
-/// `None` when nothing should change.
-pub fn stepped_value(value: f64, up: bool, disabled: bool) -> Option<f64> {
-    if disabled {
-        return None;
-    }
-    let delta = if up { SLIDER_STEP } else { -SLIDER_STEP };
-    let next = (((value + delta) * 10.0).round() / 10.0).clamp(0.0, 1.0);
-    (next != value).then_some(next)
-}
-
-/// Where along a slider of `width` a point `x` from its left edge puts it.
-pub fn slider_value_at(x: f32, width: f32) -> f64 {
-    let thumb = geometry::SLIDER_THUMB;
-    f64::from((x - thumb / 2.0) / (width - thumb).max(1.0)).clamp(0.0, 1.0)
-}
-
-/// Where a slider's thumb is at `value`, from its left edge.
-pub fn slider_place(value: f32, width: f32) -> f32 {
-    geometry::SLIDER_THUMB / 2.0 + (width - geometry::SLIDER_THUMB) * value
-}
-
-/// A 0 to 1 slider. It reports while dragged; `label` and `value_text` are
-/// read by VoiceOver, and the arrow keys move it by a tenth.
-#[derive(IntoElement)]
-pub struct Slider {
-    id: ElementId,
-    label: SharedString,
-    value: f64,
-    value_text: SharedString,
-    disabled: bool,
-    face: Option<(f32, f32, SliderFace)>,
-    on_change: Option<OnChange<f64>>,
-}
-
-/// Draws a slider at its value over its bounds, in place of track and thumb.
-type SliderFace = Rc<dyn Fn(Bounds<Pixels>, &mut Window)>;
-
-debug_fields!(Slider { id, label, value, value_text, disabled });
-
-impl Slider {
-    pub fn new(
-        id: impl Into<ElementId>,
-        label: impl Into<SharedString>,
-        value: f64,
-        value_text: impl Into<SharedString>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            value,
-            value_text: value_text.into(),
-            disabled: false,
-            face: None,
-            on_change: None,
-        }
-    }
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-    /// Draws itself, `width` by `height`. The value runs between half a
-    /// thumb from either end, as a plain one's does (`slider_place`).
-    pub fn face(mut self, width: f32, height: f32, paint: impl Fn(Bounds<Pixels>, &mut Window) + 'static) -> Self {
-        self.face = Some((width, height, Rc::new(paint)));
-        self
-    }
-    pub fn on_change(mut self, handler: impl Fn(f64, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(handler));
-        self
-    }
-}
-
-impl RenderOnce for Slider {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = theme(cx);
-        let interaction = Interaction::of(&self.id, window, cx);
-        let thumb = geometry::SLIDER_THUMB;
-        let (width, height) = self.face.as_ref().map_or((geometry::SLIDER, thumb), |(width, height, _)| (*width, *height));
-        let travel = (width - thumb).max(1.0);
-        let value = self.value.clamp(0.0, 1.0) as f32;
-        let slider = div()
-            .id(self.id.clone())
-            .role(AxRole::Slider)
-            .aria_label(self.label.clone())
-            .aria_value(self.value_text.clone())
-            .aria_numeric_value(self.value)
-            .aria_numeric_value_step(SLIDER_STEP)
-            .aria_min_numeric_value(0.0)
-            .aria_max_numeric_value(1.0)
-            .aria_disabled(self.disabled)
-            .relative()
-            .flex_none()
-            .w(pt(width))
-            .h(pt(height))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .when(self.disabled, |s| s.opacity(opacity::DISABLED));
-        let slider = match self.face {
-            Some((_, _, paint)) => {
-                slider.child(canvas(|_, _, _| {}, move |bounds, (), window, _| paint(bounds, window)).absolute().inset_0())
-            }
-            None => slider
-                .child(
-                    div().h(pt(geometry::SLIDER_TRACK)).radius(Radius::Pill).fill(Role::FillTrack, &theme).child(
-                        div()
-                            .w(pt(thumb / 2.0 + travel * value))
-                            .h(pt(geometry::SLIDER_TRACK))
-                            .radius(Radius::Pill)
-                            .fill(Role::Accent, &theme),
-                    ),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(pt(travel * value))
-                        .size(pt(thumb))
-                        .radius(Radius::Pill)
-                        .fill(Role::FillThumb, &theme)
-                        .border(pt(geometry::HAIRLINE))
-                        .border_color(color(theme.colors.get(Role::BorderStrong))),
-                ),
-        };
-        let slider = slider.track_focus(&interaction.focus);
-        let (Some(change), false) = (self.on_change, self.disabled) else {
-            return slider;
-        };
-        let current = self.value;
-        let on_key = change.clone();
-        let (on_increment, on_decrement) = (change.clone(), change.clone());
-        // A slider follows the pointer from the first movement, including
-        // outside its bounds. Keep the track from mouse-down across redraws
-        // so a changing percentage label cannot move the thumb under it.
-        let frame = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-        let record = frame.clone();
-        let drag: Entity<Option<(Bounds<Pixels>, Pixels)>> = window.use_keyed_state((self.id, "drag"), cx, |_, _| None);
-        let active = drag.clone();
-        let update = change.clone();
-        let follow = move |x: Pixels, release: bool, window: &mut Window, cx: &mut App| {
-            let Some((track, last)) = *active.read(cx) else { return };
-            active.update(cx, |drag, _| *drag = (!release).then_some((track, x)));
-            if x != last {
-                update(slider_value_at((x - track.origin.x).into(), track.size.width.into()), window, cx);
-            }
-        };
-        let tracking = canvas(
-            move |bounds, _, _| record.set(Some(bounds)),
-            move |_, _, window, _| {
-                let moving = follow.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture && event.dragging() {
-                        moving(event.position.x, false, window, cx);
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        follow(event.position.x, true, window, cx);
-                    }
-                });
-            },
-        )
-        .absolute()
-        .inset_0();
-        slider
-            .child(tracking)
-            // VoiceOver's increment and decrement step it as the arrow keys do.
-            .on_a11y_action(gpui::accesskit::Action::Increment, move |_, window, cx| {
-                if let Some(next) = stepped_value(current, true, false) {
-                    on_increment(next, window, cx);
-                }
-            })
-            .on_a11y_action(gpui::accesskit::Action::Decrement, move |_, window, cx| {
-                if let Some(next) = stepped_value(current, false, false) {
-                    on_decrement(next, window, cx);
-                }
-            })
-            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                let Some(bounds) = frame.get() else { return };
-                cx.stop_propagation();
-                window.focus(&interaction.focus, cx);
-                drag.update(cx, |drag, _| *drag = Some((bounds, event.position.x)));
-                let x = f32::from(event.position.x - bounds.origin.x);
-                change(slider_value_at(x, bounds.size.width.into()), window, cx);
-            })
-            .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                let up = match event.keystroke.key.as_str() {
-                    "right" => true,
-                    "left" => false,
-                    _ => return,
-                };
-                if let Some(next) = stepped_value(current, up, false) {
-                    on_key(next, window, cx);
-                    cx.stop_propagation();
-                }
-            })
+/// The choice an arrow key goes to from `chosen` of `count`; none past an end.
+pub(crate) fn neighbour(chosen: Option<usize>, count: usize, onward: bool) -> Option<usize> {
+    match (chosen, onward) {
+        (None, _) => (count > 0).then_some(0),
+        (Some(index), true) => Some(index + 1).filter(|next| *next < count),
+        (Some(index), false) => index.checked_sub(1),
     }
 }
 
@@ -811,47 +678,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn switch_knobs_are_round_and_stop_at_symmetric_insets() {
+    fn a_switchs_thumb_keeps_inside_equal_insets_at_both_ends() {
         for (width, height) in [
             (settings_geometry::SWITCH_WIDTH, settings_geometry::SWITCH_HEIGHT),
             (geometry::TOGGLE_WIDTH, geometry::TOGGLE_HEIGHT),
         ] {
+            let (thumb, travel) = (height - 2.0 * space::HAIR, width - height);
             for down in [0.0, 0.5, 1.1] {
-                let (thumb, long, start) = switch_thumb(width, height, -0.02, down);
-                let (_, _, end) = switch_thumb(width, height, 1.02, down);
-                assert_eq!(start, 0.0);
-                assert_eq!(thumb + 2.0 * space::HAIR, height);
-                assert!((end + long + 2.0 * space::HAIR - width).abs() < 1e-3);
-                assert_eq!(long == thumb, down == 0.0, "only a press reaches");
+                let off = switch_thumb(thumb, travel, (-0.4, thumb - 0.4), down);
+                let on = switch_thumb(thumb, travel, (travel + 0.4, travel + thumb + 0.4), down);
+                assert_eq!((off.start, off.crossed), (0.0, 0.0));
+                assert!((on.start + on.long - travel - thumb).abs() < 1e-3);
+                assert_eq!(on.crossed, 1.0);
+                assert_eq!(off.long > thumb, down > 0.0, "only a press reaches");
+                assert!((on.long - off.long).abs() < 1e-3, "alike at both ends");
             }
         }
     }
 
     #[test]
-    fn segment_highlight_uses_the_current_padded_bounds_even_after_a_wrap() {
-        let frame = |x, y, w| Bounds::new(gpui::point(pt(x), pt(y)), gpui::size(pt(w), pt(24.0)));
-        let frames = [frame(102.0, 52.0, 88.0), frame(192.0, 52.0, 64.0), frame(102.0, 78.0, 80.0)];
-        assert_eq!(segment_thumb(&frames, 0, -0.01), Some(frames[0]));
-        assert_eq!(segment_thumb(&frames, 1, 0.5), Some(frame(147.0, 52.0, 76.0)));
-        assert_eq!(segment_thumb(&frames, 1, 1.0), Some(frames[1]));
-        assert_eq!(segment_thumb(&frames, 2, 1.5), Some(frames[2]));
-        assert_eq!(segment_thumb(&[], 0, 0.0), None);
+    fn a_switchs_thumb_thins_while_it_is_stretched_and_is_never_squeezed_flat() {
+        let stretched = switch_thumb(16.0, 16.0, (2.0, 30.0), 0.0);
+        assert!(stretched.long == 28.0 && stretched.thin < 0.9 && stretched.thin >= 0.8);
+        assert_eq!(switch_thumb(16.0, 16.0, (16.0, 32.0), 0.0).thin, 1.0);
+        assert!(switch_thumb(16.0, 16.0, (15.0, 16.0), 0.0).long >= 16.0 * LEAST_THUMB);
     }
 
     #[test]
-    fn steps_on_the_tenths_within_the_range() {
-        assert_eq!(stepped_value(0.5, true, false), Some(0.6));
-        assert_eq!(stepped_value(0.55, false, false), Some(0.5));
-        assert_eq!(stepped_value(1.0, true, false), None);
-        assert_eq!(stepped_value(0.0, false, false), None);
-        assert_eq!(stepped_value(0.5, true, true), None);
+    fn a_flick_decides_the_side_and_a_slow_hand_takes_the_nearer_one() {
+        assert!(side_thrown_to(400.0, 2.0, 16.0), "thrown to on from the off side");
+        assert!(!side_thrown_to(-400.0, 30.0, 16.0));
+        assert!(side_thrown_to(-20.0, 17.0, 16.0));
+        assert!(!side_thrown_to(20.0, 15.0, 16.0));
+    }
+
+    fn frame(x: f32, y: f32, w: f32) -> Bounds<Pixels> {
+        Bounds::new(point(pt(x), pt(y)), size(pt(w), pt(24.0)))
     }
 
     #[test]
-    fn a_press_on_the_track_lands_under_the_thumbs_centre() {
-        let thumb = geometry::SLIDER_THUMB;
-        assert_eq!(slider_value_at(thumb / 2.0, geometry::SLIDER), 0.0);
-        assert_eq!(slider_value_at(geometry::SLIDER - thumb / 2.0, geometry::SLIDER), 1.0);
-        assert_eq!(slider_value_at(-40.0, geometry::SLIDER), 0.0);
+    fn the_plate_reaches_over_to_a_new_choice_and_is_simply_there_after_a_wrap() {
+        let now = Instant::now();
+        let mut plate = Plate { edges: Reach::at(0.0, 0.0), chosen: None, top: pt(0.0) };
+        let (first, second, wrapped) = (frame(2.0, 2.0, 88.0), frame(92.0, 2.0, 64.0), frame(2.0, 28.0, 80.0));
+        assert_eq!(plate.follow(0, first, false, now), (first, false), "nothing moves as it first shows");
+        let (drawn, moving) = plate.follow(1, second, false, now);
+        assert!(moving && drawn.right() > first.right() && drawn.left() < second.left());
+        assert_eq!(plate.follow(2, wrapped, false, now), (wrapped, false), "never across a row break");
+        plate.follow(0, first, false, now);
+        // The row is laid out again with the same choice.
+        assert_eq!(plate.follow(0, frame(2.0, 2.0, 100.0), false, now), (frame(2.0, 2.0, 100.0), false));
+        assert_eq!(plate.follow(1, second, true, now), (second, false), "with Reduce Motion it is there at once");
+    }
+
+    #[test]
+    fn arrow_keys_stop_at_either_end() {
+        assert_eq!(neighbour(Some(1), 3, true), Some(2));
+        assert_eq!(neighbour(Some(2), 3, true), None);
+        assert_eq!(neighbour(Some(0), 3, false), None);
+        assert_eq!(neighbour(None, 3, false), Some(0));
+        assert_eq!(neighbour(None, 0, true), None);
     }
 }

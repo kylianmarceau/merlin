@@ -3,6 +3,7 @@
 // Native owns the visible chrome; no BrowserView or WebUI renderer is created.
 #include "chrome/browser/ui/modal_browser/merlin_shell_window.h"
 #include "chrome/browser/ui/modal_browser/merlin_auto_pip.h"
+#include "chrome/browser/ui/modal_browser/merlin_page_access.h"
 #include "chrome/browser/ui/modal_browser/merlin_page_identity.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_find_bar.h"
 #include "chrome/browser/ui/modal_browser/merlin_shell_autofill.h"
@@ -75,7 +76,6 @@
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_interface.h"
 #include "chrome/browser/ui/unload_controller.h"
-#include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
 #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views_context.h"
 #include "components/input/native_web_keyboard_event.h"
 #import "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
@@ -359,7 +359,7 @@ class ReactBrowserWindow final : public BrowserWindow,
       [NSNotificationCenter.defaultCenter removeObserver:observer];
     modal_observers_.Notify(&web_modal::ModalDialogHostObserver::OnHostDestroying);
     browser_->GetFeatures().TearDownPreBrowserWindowDestruction();
-    bubble_.reset();
+    access_.reset();
     if (root_) {
       page_host_->Detach();
       api_->release_root(root_);
@@ -752,27 +752,27 @@ class ReactBrowserWindow final : public BrowserWindow,
   bool CanUserExitFullscreen() const override { return !BrowserWindowFullscreenController::From(browser_)->IsForceFullscreen(); }
   content::WebContents* GetWebContentsForExclusiveAccess() override { return browser_->GetTabStripModel()->GetActiveWebContents(); }
   void UpdateExclusiveAccessBubble(const ExclusiveAccessBubbleParams& params, ExclusiveAccessBubbleHideCallback callback) override {
-    const uint64_t generation = ++bubble_generation_;
-    // Retain Chromium's security indicator until its RN equivalent has completed
-    // runtime qualification; fullscreen must never silently hide the exit hint.
-    if (params.type == EXCLUSIVE_ACCESS_BUBBLE_TYPE_NONE && !params.has_download) {
+    const uint64_t generation = ++access_generation_;
+    // A download is only worth a word while a page has the screen.
+    if (params.has_download ? !access_ || !access_->taken() : !PageAccess::Says(params.type)) {
       if (callback) std::move(callback).Run(ExclusiveAccessBubbleHideReason::kNotShown);
-      if (bubble_) bubble_->HideImmediately();
+      if (!access_) return;
+      access_->GivenBack();
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
           base::BindOnce([](base::WeakPtr<ReactBrowserWindow> self, uint64_t generation) {
-            if (self && generation == self->bubble_generation_) self->DestroyAnyExclusiveAccessBubble();
+            if (self && generation == self->access_generation_) self->DestroyAnyExclusiveAccessBubble();
           }, weak_factory_.GetWeakPtr(), generation));
-    } else if (bubble_) bubble_->Update(params, std::move(callback));
-    else bubble_ = std::make_unique<ExclusiveAccessBubbleViews>(this, params, std::move(callback));
+    } else if (access_) access_->Update(params, std::move(callback));
+    else access_ = std::make_unique<PageAccess>(browser_, this, params, std::move(callback));
   }
-  bool IsExclusiveAccessBubbleDisplayed() const override { return bubble_ && bubble_->IsVisible(); }
-  void OnExclusiveAccessUserInput() override { if (bubble_) bubble_->OnUserInput(); }
+  bool IsExclusiveAccessBubbleDisplayed() const override { return access_ && access_->showing(); }
+  void OnExclusiveAccessUserInput() override { if (access_) access_->OnInput(); }
   ExclusiveAccessManager* GetExclusiveAccessManager() override { return ExclusiveAccessManager::From(browser_); }
   gfx::NativeView GetBubbleParentView() const override { return widget_->GetNativeView(); }
   gfx::Rect GetClientAreaBoundsInScreen() const override { return widget_->GetClientAreaBoundsInScreen(); }
   bool IsImmersiveModeEnabled() const override { return false; }
   gfx::Rect GetTopContainerBoundsInScreen() override { return {}; }
-  void DestroyAnyExclusiveAccessBubble() override { bubble_.reset(); }
+  void DestroyAnyExclusiveAccessBubble() override { access_.reset(); }
 
   web_modal::WebContentsModalDialogHost* GetWebContentsModalDialogHost() override { return this; }
   web_modal::WebContentsModalDialogHost* GetWebContentsModalDialogHostFor(content::WebContents*) override { return this; }
@@ -969,6 +969,9 @@ class ReactBrowserWindow final : public BrowserWindow,
     // Closed by the person, not by its last tab going: the windows of its
     // spaces with other data close too.
     if (!browser_->GetTabStripModel()->empty()) CloseSpaceWindowGroup(browser_);
+    // What the shell still has to say, such as rows taken out of the Library
+    // that can't be put back any more, it says now.
+    SendShellEvent(browser_, "window.closing");
     unload->OnWindowClosing();
     if (!browser_->GetTabStripModel()->empty()) widget_->Hide();
   }
@@ -988,8 +991,9 @@ class ReactBrowserWindow final : public BrowserWindow,
   bool asking_to_close_ = false;
   bool close_confirmed_ = false;
   bool editable_ = true;
-  std::unique_ptr<ExclusiveAccessBubbleViews> bubble_;
-  uint64_t bubble_generation_ = 0;
+  // What the page has taken over, which the shell says.
+  std::unique_ptr<PageAccess> access_;
+  uint64_t access_generation_ = 0;
   std::string translate_prompt_;
   base::ObserverList<web_modal::ModalDialogHostObserver> modal_observers_;
   base::WeakPtrFactory<ReactBrowserWindow> weak_factory_{this};

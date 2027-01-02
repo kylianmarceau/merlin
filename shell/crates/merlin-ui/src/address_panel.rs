@@ -21,8 +21,9 @@ use crate::highlight::Highlight;
 use crate::leaving::Ghost;
 use crate::popover::Frame;
 use crate::press::Interaction;
+use crate::results::Stand;
 use crate::rows::row_state;
-use crate::style::{Radius, TextVariant, ThemeScope, Tokens, Weight, pt, text, theme};
+use crate::style::{Radius, TextVariant, ThemeScope, Tokens, Weight, color, pt, text, theme};
 use crate::surface::{Elevation, PopoverSurface};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -272,6 +273,7 @@ pub struct AddressRow {
     hint: Option<(SharedString, Option<SharedString>)>,
     selected: bool,
     disabled: bool,
+    stand: Option<Stand>,
     highlight: Highlight,
     on_click: OnClick,
 }
@@ -296,6 +298,7 @@ impl AddressRow {
             hint: None,
             selected: false,
             disabled: false,
+            stand: None,
             highlight: highlight.clone(),
             on_click: Rc::new(on_click),
         }
@@ -317,6 +320,11 @@ impl AddressRow {
         self.disabled = disabled;
         self
     }
+    /// Where it is on its way to its place ([`crate::results`]).
+    pub fn stand(mut self, stand: Stand) -> Self {
+        self.stand = Some(stand);
+        self
+    }
 }
 
 impl RenderOnce for AddressRow {
@@ -324,14 +332,17 @@ impl RenderOnce for AddressRow {
         let theme = theme(cx);
         let interaction = Interaction::of(&self.id, window, cx);
         let enabled = !self.disabled;
-        let wash = match row_state(interaction.hovered(cx) && enabled && !self.selected, interaction.pressed(cx), false) {
+        let stand = self.stand.unwrap_or(Stand::still(self.selected));
+        let hovered = interaction.hovered(cx) && enabled && !self.selected && !stand.calm;
+        let wash = match row_state(hovered, interaction.pressed(cx), false) {
             GlassState::Pressed => Some(Role::RowPressed),
             GlassState::Lit => Some(Role::RowHover),
             _ => None,
         };
         let RowShape { icon, gap, height, text: variant } = self.shape;
-        let quiet = if self.selected { Role::TextPrimary } else { Role::TextSecondary };
-        let title = if self.selected { Role::SuggestionSelectedText } else { Role::TextPrimary };
+        let ink = |rest: Role, lit: Role| color(theme.colors.get(rest).towards(theme.colors.get(lit), stand.lit));
+        let quiet = ink(Role::TextSecondary, Role::TextPrimary);
+        let title = ink(Role::TextPrimary, Role::SuggestionSelectedText);
         let label = [Some(&self.title), self.detail.as_ref(), self.hint.as_ref().map(|(does, _)| does)];
         let label = label.into_iter().flatten().map(SharedString::as_ref).collect::<Vec<_>>().join(", ");
         // A long address gives way before its title does.
@@ -341,7 +352,7 @@ impl RenderOnce for AddressRow {
             .flex()
             .flex_row()
             .items_center()
-            .child(text(self.title, variant, Some(title), &theme).flex_shrink(1.0).min_w_0().truncate())
+            .child(text(self.title, variant, None, &theme).text_color(title).flex_shrink(1.0).min_w_0().truncate())
             .children(self.detail.map(|detail| {
                 const APART: f32 = 4.0;
                 div()
@@ -349,12 +360,12 @@ impl RenderOnce for AddressRow {
                     .min_w_0()
                     .flex()
                     .flex_row()
-                    .child(text("\u{2002}–\u{2002}", variant, Some(quiet), &theme).flex_none())
-                    .child(text(detail, variant, Some(quiet), &theme).min_w_0().truncate())
+                    .child(text("\u{2002}–\u{2002}", variant, None, &theme).text_color(quiet).flex_none())
+                    .child(text(detail, variant, None, &theme).text_color(quiet).min_w_0().truncate())
             }));
         let hint = self.hint.map(|(does, keys)| {
             let word = |word: SharedString| {
-                text(word, TextVariant::Label, Some(quiet), &theme).weight(Weight::Regular).whitespace_nowrap()
+                text(word, TextVariant::Label, None, &theme).text_color(quiet).weight(Weight::Regular).whitespace_nowrap()
             };
             div().flex_none().flex().flex_row().items_center().gap(pt(space::SM)).child(word(does)).children(keys.map(word))
         });
@@ -368,7 +379,6 @@ impl RenderOnce for AddressRow {
             .pr(pt(space::MD))
             .gap(pt(gap))
             .radius(Radius::Panel)
-            .when(self.selected, |row| row.child(self.highlight.mark()))
             .children(wash.map(|wash| div().absolute().inset_0().radius(Radius::Panel).fill(wash, &theme)))
             .child(self.icon)
             .child(words)
@@ -380,12 +390,20 @@ impl RenderOnce for AddressRow {
             .aria_label(label)
             .aria_disabled(self.disabled)
             .aria_selected(self.selected)
+            .relative()
+            .top(pt(stand.shift))
             .px(pt(token::INSET))
             .py(pt(token::ROW_GAP))
-            .when(self.disabled, |row| row.opacity(opacity::DISABLED))
+            .opacity(stand.opacity * if self.disabled { opacity::DISABLED } else { 1.0 })
             .child(body);
         let row = interaction.wire(row, enabled);
-        if enabled { row.on_click(move |event, window, cx| handler(event, window, cx)) } else { row }
+        let row = if enabled { row.on_click(move |event, window, cx| handler(event, window, cx)) } else { row };
+        // What is lit is its place, not the row.
+        let lit = self.selected.then(|| {
+            let (side, end) = (pt(token::INSET), pt(token::ROW_GAP));
+            div().absolute().left(side).right(side).top(end).bottom(end).child(self.highlight.mark())
+        });
+        div().relative().children(lit).child(row)
     }
 }
 

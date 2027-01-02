@@ -13,8 +13,8 @@ use serde_json::Value;
 
 use crate::events::EngineEvent;
 use crate::types::{
-    BookmarkView, ConfigFile, ConfigSave, Download, ExtensionInfo, Favicon, HistoryPage, NavigationHistory, Preferences,
-    Snapshot, Workspace,
+    BookmarkView, ConfigFile, ConfigSave, Download, ExtensionInfo, Favicon, HistoryDay, HistoryPage, NavigationHistory,
+    Preferences, Snapshot, Workspace,
 };
 
 /// Something Chromium sent that the shell won't use.
@@ -215,6 +215,7 @@ pub enum Answer {
     ConfigFile(ConfigFile),
     Workspaces(Vec<Workspace>),
     History(HistoryPage),
+    HistoryDays(Vec<HistoryDay>),
     Bookmarks(BookmarkView),
     Extensions(Vec<ExtensionInfo>),
     Downloads(Vec<Download>),
@@ -290,6 +291,7 @@ pub fn decode_request_value(method: &str, value: Value) -> Result<Answer, Protoc
         SETTINGS_CONFIG => Answer::ConfigFile(typed(value, "configuration")?),
         SETTINGS_WORKSPACES | SETTINGS_DELETE_WORKSPACE => Answer::Workspaces(typed(value, "workspaces")?),
         HISTORY_SEARCH => Answer::History(typed(value, "history")?),
+        HISTORY_DAYS => Answer::HistoryDays(typed(value, "history")?),
         BOOKMARKS_FOLDER | BOOKMARKS_SEARCH => Answer::Bookmarks(typed(value, "bookmarks")?),
         EXTENSIONS_LIST => Answer::Extensions(typed(value, "extensions")?),
         EXTENSIONS_ICON => {

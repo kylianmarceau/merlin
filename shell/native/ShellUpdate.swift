@@ -57,8 +57,10 @@ enum ShellUpdate {
     !isTranslocated && Bundle.main.bundleIdentifier == bundleID && (try? runningSignature()) != nil
   }
 
+  /// `progress` hears how much of the disk image is here, 0 to 1, from any thread.
   static func install(tag: String, current: String,
-                      fetch: ((URL, URL) async throws -> Void)? = nil) async throws {
+                      fetch: ((URL, URL) async throws -> Void)? = nil,
+                      progress: (@Sendable (Double) -> Void)? = nil) async throws {
     guard !isTranslocated else {
       throw Failure("Merlin is running from a temporary macOS location. Quit Merlin and reopen it from Applications, or install the release from the disk image.")
     }
@@ -70,7 +72,7 @@ enum ShellUpdate {
     guard let executable = Bundle.main.executableURL else {
       throw Failure("Merlin could not find its installer.")
     }
-    let stage = try await prepare(tag: tag, version: version, target: installedApp, fetch: fetch)
+    let stage = try await prepare(tag: tag, version: version, target: installedApp, fetch: fetch, progress: progress)
     let installer = Process()
     installer.executableURL = executable
     installer.arguments = ["--merlin-install-update", String(getpid()), stage.path, current, version]
@@ -95,7 +97,8 @@ enum ShellUpdate {
   }
 
   private static func prepare(tag: String, version: String, target: URL,
-                              fetch: ((URL, URL) async throws -> Void)?) async throws -> URL {
+                              fetch: ((URL, URL) async throws -> Void)?,
+                              progress: (@Sendable (Double) -> Void)?) async throws -> URL {
     let signature = try runningSignature()
     let stage = target.deletingLastPathComponent().appendingPathComponent(stagePrefix + UUID().uuidString)
     do {
@@ -108,7 +111,8 @@ enum ShellUpdate {
 
     let imageName = "Merlin-\(version)-arm64.dmg"
     let base = URL(string: "\(downloads)/\(tag)/")!
-    let session = URLSession(configuration: .ephemeral, delegate: ReleaseDownload(), delegateQueue: nil)
+    let session = URLSession(configuration: .ephemeral, delegate: ReleaseDownload(image: imageName, progress: progress),
+                             delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
     let fetchRelease = fetch ?? { url, destination in
       try await download(url, to: destination, using: session)
@@ -152,7 +156,26 @@ enum ShellUpdate {
     return stage
   }
 
-  private final class ReleaseDownload: NSObject, URLSessionTaskDelegate {
+  private final class ReleaseDownload: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let image: String
+    private let progress: (@Sendable (Double) -> Void)?
+    /// Set once, as the image's download starts.
+    private var received: NSKeyValueObservation?
+
+    init(image: String, progress: (@Sendable (Double) -> Void)?) {
+      self.image = image
+      self.progress = progress
+    }
+
+    // An awaited download reports nothing to its delegate, so its count is watched.
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+      guard let progress, task.originalRequest?.url?.lastPathComponent == image else { return }
+      received = task.observe(\.countOfBytesReceived) { task, _ in
+        let expected = task.countOfBytesExpectedToReceive
+        if expected > 0 { progress(min(1, Double(task.countOfBytesReceived) / Double(expected))) }
+      }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
       let hosts = ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]

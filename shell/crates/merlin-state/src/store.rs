@@ -16,7 +16,7 @@ use merlin_protocol::{Call, Download, EngineEvent, Snapshot, Tab, TabSplice, Tab
 use crate::favicon::{CachedIcon, IconData};
 use crate::favourite_grid::GridZone;
 use crate::geometry::{Panes, Rect};
-use crate::note::{HideNews, Hiding, Note, NoteAct, routed_text};
+use crate::note::{HideNews, Hiding, Note, NoteAct, Notes, routed_text};
 use crate::omnibox::{Omnibox, accept_results};
 use crate::pinned::PinnedHome;
 use crate::prefs::{CommandBarPlace, ShellPrefs};
@@ -159,7 +159,7 @@ pub struct BrowserState {
     /// A quiet request the person chose to see.
     pub revealed_prompt_id: Option<String>,
     pub status_message: Option<StatusMessage>,
-    pub note: Option<Note>,
+    pub notes: Notes,
     pub hiding: Hiding,
     pub address_focus: u64,
     pub address_revert: u64,
@@ -222,7 +222,7 @@ impl Default for BrowserState {
             popover: None,
             revealed_prompt_id: None,
             status_message: None,
-            note: None,
+            notes: Notes::default(),
             hiding: Hiding::default(),
             address_focus: 0,
             address_revert: 0,
@@ -578,8 +578,8 @@ impl BrowserStore {
             self.state.status_message = Some(StatusMessage { text, is_error, serial });
         }
         match self.state.hiding.follow(modal.hide.as_ref()) {
-            HideNews::Started => self.state.note = None,
-            HideNews::Hidden { text } => self.show_note("eye.slash", text, Some(("Undo", NoteAct::PutBack))),
+            HideNews::Started => self.state.notes.clear(),
+            HideNews::Hidden { text, block } => self.show_note("eye.slash", text, Some(("Undo", NoteAct::PutBack(block)))),
             HideNews::Nothing => {}
         }
         self.state.engine_snapshot = Some(engine);
@@ -607,7 +607,7 @@ impl BrowserStore {
     /// Shows a note over the foot of the page.
     pub fn show_note(&mut self, symbol: &'static str, text: String, act: Option<(&'static str, NoteAct)>) {
         let serial = self.next_serial();
-        self.state.note = Some(Note { serial, symbol, text, act });
+        self.state.notes.add(Note { serial, symbol, text, act });
     }
 
     /// Hides the notice `serial`, if it still shows.
@@ -784,7 +784,10 @@ impl BrowserStore {
             }
             // The window model keeps the link under the pointer, and the
             // compact window's field is no window's.
-            EngineEvent::Reply { .. } | EngineEvent::PageLink { .. } | EngineEvent::TestCompactField { .. } => {}
+            EngineEvent::Reply { .. }
+            | EngineEvent::PageLink { .. }
+            | EngineEvent::WindowClosing { .. }
+            | EngineEvent::TestCompactField { .. } => {}
         }
         Vec::new()
     }
@@ -1220,7 +1223,14 @@ mod tests {
         let nested = |id: &str, percent: f64, playing: bool| Tab {
             audible: playing,
             zoom: Some(Zoom { percent, default: percent == 100.0 }),
-            media: Some(TabMedia { playing, title: "Song".into(), artist: "Band".into(), can_next: true, can_previous: false }),
+            media: Some(TabMedia {
+                playing,
+                title: "Song".into(),
+                artist: "Band".into(),
+                can_next: true,
+                can_previous: false,
+                position: None,
+            }),
             ..tab(id, id)
         };
         let mut store = BrowserStore::new("w");
@@ -1312,7 +1322,15 @@ mod tests {
         assert!(store.state.hover_card.is_none(), "switching tabs");
         store.state.hover_card = Some(card("a"));
         let mut find = with_tabs(4, tabs(&["a", "b", "c"]), Some("b"));
-        find.find = Some(FindState { visible: true, text: String::new(), matches: 0.0, ordinal: 0.0, focus: 0.0 });
+        find.find = Some(FindState {
+            visible: true,
+            text: String::new(),
+            matches: 0.0,
+            ordinal: 0.0,
+            focus: 0.0,
+            hops: 0.0,
+            place: None,
+        });
         store.accept_snapshot(find, &prefs());
         assert!(store.state.hover_card.is_none(), "the find bar");
     }

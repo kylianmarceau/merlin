@@ -13,16 +13,17 @@ use merlin_theme::tokens::geometry;
 use merlin_theme::{Role, Theme};
 
 use crate::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, RoundButton};
-use crate::controls::{Checkbox, PopUp, Segment, Segmented, Slider, Toggle};
-use crate::feedback::{
-    BadgeTone, NoticeTone, ProgressRing, badge, empty_state, equaliser, icon_tile, notice, progress_track, spinner,
-};
+use crate::controls::{Checkbox, PopUp, Segment, Segmented, Toggle};
+use crate::feedback::{BadgeTone, NoticeTone, ProgressRing, badge, empty_state, equaliser, icon_tile, notice};
 use crate::field::{Field, FieldSize, TextField};
 use crate::overlay::{FormRow, form_group, section_header};
+use crate::progress::ProgressBar;
 use crate::rows::{ListRow, MenuRow, PopoverRow, menu_section, menu_separator, popover_body};
 use crate::rule::{DashedRule, Divider, KeyCap};
+use crate::slider::Slider;
 use crate::style::{Space, TextVariant, ThemeScope, Tokens, pt, text, theme};
 use crate::surface::{Arrow, Panel, PopoverSurface};
+use crate::waiting::{TilesSize, tiles};
 
 /// What the gallery's controls are set to; both columns share it.
 #[derive(Debug)]
@@ -238,12 +239,14 @@ impl RenderOnce for Column {
                 KeyCap("⌘".into()).into_any_element(),
                 KeyCap("K".into()).into_any_element(),
                 ProgressRing::new(id("ring"), Some(0.6), geometry::ICON * 2.0).into_any_element(),
-                spinner(id("spinner"), false).into_any_element(),
+                tiles(id("tiles"), TilesSize::Small).into_any_element(),
+                tiles(id("tiles-large"), TilesSize::Large).into_any_element(),
                 equaliser(id("eq"), true, Role::Accent, window, cx).into_any_element(),
                 icon_tile("star.fill", Role::Accent, Role::AccentSoft, false, window, cx).into_any_element(),
             ]),
-            progress_track(id("track"), Some(0.45), false, false, &theme).into_any_element(),
-            progress_track(id("track-busy"), None, true, true, &theme).into_any_element(),
+            ProgressBar::new(id("track"), Some(0.45)).into_any_element(),
+            ProgressBar::new(id("track-busy"), None).into_any_element(),
+            ProgressBar::new(id("track-paused"), Some(0.3)).paused(true).into_any_element(),
             Divider::horizontal().into_any_element(),
             DashedRule::new().into_any_element(),
             empty_state("tray", "Nothing here yet", Some("An empty state's detail.".into()), None, window, cx).into_any_element(),

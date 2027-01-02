@@ -25,9 +25,11 @@ inline constexpr char kTabsClose[] = "tabs.close";
 inline constexpr char kTabsPin[] = "tabs.pin";
 inline constexpr char kTabsSleep[] = "tabs.sleep";
 inline constexpr char kTabsKeepAwake[] = "tabs.keepAwake";
+inline constexpr char kTabsEndCapture[] = "tabs.endCapture";
 inline constexpr char kTabsBookmark[] = "tabs.bookmark";
 inline constexpr char kTabsMute[] = "tabs.mute";
 inline constexpr char kTabsMedia[] = "tabs.media";
+inline constexpr char kTabsSeek[] = "tabs.seek";
 inline constexpr char kTabsMove[] = "tabs.move";
 inline constexpr char kTabsGroup[] = "tabs.group";
 inline constexpr char kTabsUngroup[] = "tabs.ungroup";
@@ -38,7 +40,10 @@ inline constexpr char kPeekClose[] = "peek.close";
 inline constexpr char kPeekPromote[] = "peek.promote";
 inline constexpr char kTabsSplit[] = "tabs.split";
 inline constexpr char kTabsUnsplit[] = "tabs.unsplit";
+inline constexpr char kTabsSetSplitRatio[] = "tabs.setSplitRatio";
 inline constexpr char kTabsDetach[] = "tabs.detach";
+inline constexpr char kAccessSeen[] = "access.seen";
+inline constexpr char kAccessLeave[] = "access.leave";
 inline constexpr char kNavigationOpen[] = "navigation.open";
 inline constexpr char kNavigationBack[] = "navigation.back";
 inline constexpr char kNavigationForward[] = "navigation.forward";
@@ -86,6 +91,7 @@ inline constexpr char kSettingsWorkspaces[] = "settings.workspaces";
 inline constexpr char kSettingsDeleteWorkspace[] = "settings.deleteWorkspace";
 inline constexpr char kSettingsOpenPage[] = "settings.openPage";
 inline constexpr char kHistorySearch[] = "history.search";
+inline constexpr char kHistoryDays[] = "history.days";
 inline constexpr char kHistoryRemove[] = "history.remove";
 inline constexpr char kBookmarksFolder[] = "bookmarks.folder";
 inline constexpr char kBookmarksSearch[] = "bookmarks.search";
@@ -123,7 +129,7 @@ inline constexpr char kSetupImportBatch[] = "setup.importBatch";
 inline constexpr char kTestShell[] = "test.shell";
 inline constexpr char kWindowsOpenCompact[] = "windows.openCompact";
 inline constexpr char kWindowsSuggestCompact[] = "windows.suggestCompact";
-inline constexpr std::array<std::string_view, 61> kCalls = {
+inline constexpr std::array<std::string_view, 66> kCalls = {
     kWindowSnapshot,
     kFindQuery,
     kFindClose,
@@ -135,9 +141,11 @@ inline constexpr std::array<std::string_view, 61> kCalls = {
     kTabsPin,
     kTabsSleep,
     kTabsKeepAwake,
+    kTabsEndCapture,
     kTabsBookmark,
     kTabsMute,
     kTabsMedia,
+    kTabsSeek,
     kTabsMove,
     kTabsGroup,
     kTabsUngroup,
@@ -148,7 +156,10 @@ inline constexpr std::array<std::string_view, 61> kCalls = {
     kPeekPromote,
     kTabsSplit,
     kTabsUnsplit,
+    kTabsSetSplitRatio,
     kTabsDetach,
+    kAccessSeen,
+    kAccessLeave,
     kNavigationOpen,
     kNavigationBack,
     kNavigationForward,
@@ -186,7 +197,7 @@ inline constexpr std::array<std::string_view, 61> kCalls = {
     kShellReport,
     kShellReloadWindow,
 };
-inline constexpr std::array<std::string_view, 41> kRequests = {
+inline constexpr std::array<std::string_view, 42> kRequests = {
     kSettingsGet,
     kSettingsSet,
     kSettingsChooseDownloadDir,
@@ -197,6 +208,7 @@ inline constexpr std::array<std::string_view, 41> kRequests = {
     kSettingsDeleteWorkspace,
     kSettingsOpenPage,
     kHistorySearch,
+    kHistoryDays,
     kHistoryRemove,
     kBookmarksFolder,
     kBookmarksSearch,
@@ -256,6 +268,22 @@ inline constexpr char kNext[] = "next";
 inline constexpr char kPrevious[] = "previous";
 inline constexpr std::array<std::string_view, 4> kAll = {kPlay, kPause, kNext, kPrevious};
 }  // namespace media_action
+
+namespace tab_capture {
+inline constexpr char kCamera[] = "camera";
+inline constexpr char kMicrophone[] = "microphone";
+inline constexpr char kBoth[] = "both";
+inline constexpr std::array<std::string_view, 3> kAll = {kCamera, kMicrophone, kBoth};
+}  // namespace tab_capture
+
+namespace access_kind {
+inline constexpr char kFullscreen[] = "fullscreen";
+inline constexpr char kFullscreenPointer[] = "fullscreenPointer";
+inline constexpr char kPointer[] = "pointer";
+inline constexpr char kKeyboard[] = "keyboard";
+inline constexpr char kExtension[] = "extension";
+inline constexpr std::array<std::string_view, 5> kAll = {kFullscreen, kFullscreenPointer, kPointer, kKeyboard, kExtension};
+}  // namespace access_kind
 
 namespace split_side {
 inline constexpr char kLeft[] = "left";

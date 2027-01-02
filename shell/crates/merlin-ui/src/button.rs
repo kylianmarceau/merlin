@@ -4,17 +4,18 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, ClickEvent, ElementId, FontWeight, Role as AxRole, SharedString, Window, div, prelude::*};
-use merlin_theme::motion::{duration, press_scale};
-use merlin_theme::tokens::{font, geometry, opacity, space};
+use merlin_theme::motion::press_scale;
+use merlin_theme::tokens::{font, geometry, opacity, space, telling};
 use merlin_theme::{Role, Theme};
 
-use crate::glyph::{swap, tick, tick_at, use_swap};
+use crate::act::lively_icon;
+use crate::glyph::{swap, tick};
 use crate::icon::{IconSize, IconWeight, icon};
-use crate::motion::{use_hover_fade, use_since};
+use crate::motion::use_hover_fade;
 use crate::popover::Frame;
 use crate::press::Interaction;
 use crate::rows::row_state;
-use crate::stir::{Stir, stirred_icon, use_stir};
+use crate::stir::Stir;
 use crate::style::{Radius, TextVariant, Tokens, color, pt, text, theme};
 use crate::surface::control_plate;
 use crate::tooltip::{TooltipSpec, with_tooltip};
@@ -43,20 +44,23 @@ pub enum ButtonVariant {
     /// Nothing at rest, a clear soft plate under the pointer: actions on a card.
     Plate,
     Danger,
+    /// What can't be undone, before it is held: its words are red, and the
+    /// red that fills it shows on a soft ground.
+    DangerSoft,
     DangerGhost,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Look {
-    fill: Role,
-    hover: Role,
-    pressed: Role,
-    text: Role,
-    icon: Role,
+pub(crate) struct Look {
+    pub(crate) fill: Role,
+    pub(crate) hover: Role,
+    pub(crate) pressed: Role,
+    pub(crate) text: Role,
+    pub(crate) icon: Role,
 }
 
 impl ButtonVariant {
-    fn look(self) -> Look {
+    pub(crate) fn look(self) -> Look {
         use Role::*;
         let look = |fill, hover, pressed, text, icon| Look { fill, hover, pressed, text, icon };
         match self {
@@ -67,6 +71,7 @@ impl ButtonVariant {
             Self::Ghost => look(FillTransparent, FillHover, FillPressed, TextPrimary, IconPrimary),
             Self::Plate => look(FillTransparent, FillControl, FillControlHover, TextPrimary, IconPrimary),
             Self::Danger => look(Danger, DangerHover, DangerHover, TextOnAccent, TextOnAccent),
+            Self::DangerSoft => look(FillControl, FillControlHover, FillControlPressed, TextDanger, TextDanger),
             Self::DangerGhost => look(FillTransparent, DangerSoft, DangerSoft, TextDanger, TextDanger),
         }
     }
@@ -108,10 +113,24 @@ fn pressing(interaction: &Interaction, handler: OnClick) -> impl Fn(&ClickEvent,
 /// A labelled button's height.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonSize {
+    /// In a pill no taller than a control.
+    Tiny,
     Small,
     #[default]
     Regular,
     Large,
+}
+
+impl ButtonSize {
+    /// Its height, the room at its ends and how its label is set.
+    pub(crate) const fn shape(self) -> (f32, f32, TextVariant) {
+        match self {
+            Self::Tiny => (telling::ASIDE_BUTTON, space::SM + space::HAIR, TextVariant::Label),
+            Self::Small => (geometry::CONTROL - space::HAIR, space::MD, TextVariant::Label),
+            Self::Regular => (geometry::BUTTON, space::MD + space::HAIR, TextVariant::Body),
+            Self::Large => (geometry::CONTROL_LARGE, space::MD + space::HAIR, TextVariant::Body),
+        }
+    }
 }
 
 /// A labelled pill button. Use [`IconButton`] or [`RoundButton`] when only
@@ -128,7 +147,7 @@ pub struct Button {
     selected: bool,
     stretch: bool,
     disabled: bool,
-    done: bool,
+    face: Option<(AnyElement, f32)>,
     on_click: Option<OnClick>,
 }
 
@@ -147,12 +166,18 @@ impl Button {
             selected: false,
             stretch: false,
             disabled: false,
-            done: false,
+            face: None,
             on_click: None,
         }
     }
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
+        self
+    }
+    /// What it shows in place of its label, in this much room. VoiceOver
+    /// still reads the label.
+    pub fn face(mut self, face: AnyElement, width: f32) -> Self {
+        self.face = Some((face, width));
         self
     }
     pub fn icon(mut self, symbol: impl Into<SharedString>) -> Self {
@@ -176,11 +201,6 @@ impl Button {
         self.selected = selected;
         self
     }
-    /// What it asked for is done: a tick draws itself where its label was.
-    pub fn done(mut self, done: bool) -> Self {
-        self.done = done;
-        self
-    }
     pub fn stretch(mut self, stretch: bool) -> Self {
         self.stretch = stretch;
         self
@@ -202,19 +222,10 @@ impl RenderOnce for Button {
         let interaction = Interaction::of(&self.id, window, cx);
         let pressed = interaction.pressed(cx);
         let scale = interaction.scale(press_scale::CONTROL, window, cx);
-        let height = match self.size {
-            ButtonSize::Large => geometry::CONTROL_LARGE,
-            ButtonSize::Small => geometry::CONTROL - space::HAIR,
-            ButtonSize::Regular => geometry::BUTTON,
-        };
-        let padding = match self.size {
-            ButtonSize::Small => space::MD,
-            _ => space::MD + space::HAIR,
-        };
+        let (height, padding, label_variant) = self.size.shape();
         let gap = pt(space::XS + space::HAIR);
         let selected = self.selected.then_some(Role::FillSelected);
         let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
-        let label_variant = if self.size == ButtonSize::Small { TextVariant::Label } else { TextVariant::Body };
 
         let over = !self.disabled && interaction.hovered(cx);
         let warm = warmed(&self.id, look.fill, look.hover, over && !pressed && selected.is_none(), &theme, window, cx);
@@ -223,39 +234,29 @@ impl RenderOnce for Button {
         let mut contents = div().min_w_0().flex().flex_row().items_center().gap(gap).scale(scale);
         contents = contents.children(self.key.map(crate::rule::KeyCap));
         if let Some(symbol) = &self.icon {
-            let stir = use_stir((self.id.clone(), "icon"), symbol, over, theme.reduce_motion, window, cx);
-            contents = contents.child(stirred_icon(
+            contents = contents.child(lively_icon(
+                (self.id.clone(), "icon"),
                 symbol.clone(),
                 look.icon,
                 IconSize::Small,
                 IconWeight::Medium,
-                stir,
+                over,
+                Stir::default(),
                 &theme,
                 window,
                 cx,
             ));
         }
-        contents = contents.child(
-            text(self.label.clone(), label_variant, Some(look.text), &theme)
+        contents = contents.child(match self.face {
+            Some((face, width)) => div().flex_none().w(pt(width)).flex().justify_center().overflow_hidden().child(face),
+            None => text(self.label.clone(), label_variant, Some(look.text), &theme)
                 .font_weight(FontWeight(font::weight::MEDIUM))
                 .min_w_0()
                 .truncate(),
-        );
+        });
         if let Some(symbol) = &self.trailing_icon {
             contents = contents.child(icon(symbol.clone(), look.icon, IconSize::Small, IconWeight::Medium, &theme, window, cx));
         }
-
-        let done = use_swap((self.id.clone(), "done"), self.done, theme.reduce_motion, window, cx);
-        let since = use_since((self.id.clone(), "done-since"), self.done, true, window, cx);
-        let contents = if done > 0.0 {
-            let (drawn, drawing) = tick_at(since.unwrap_or(duration::PROMPT_DONE), theme.reduce_motion);
-            if drawing {
-                window.request_animation_frame();
-            }
-            swap(contents, tick(drawn, IconSize::Regular, look.text, &theme), done)
-        } else {
-            contents.into_any_element()
-        };
 
         let button = div()
             .id(self.id.clone())
@@ -316,7 +317,8 @@ impl IconButtonSize {
             Self::Regular => geometry::CONTROL,
         }
     }
-    const fn icon(self) -> IconSize {
+    /// The symbol in it.
+    pub const fn icon(self) -> IconSize {
         match self {
             Self::Small => IconSize::Small,
             Self::Card => IconSize::Medium,
@@ -346,8 +348,10 @@ pub struct IconButton {
     label: SharedString,
     symbol: SharedString,
     shift: f32,
+    nod: f32,
     turn: f32,
     grow: f32,
+    dips: f64,
     becoming: Option<Becoming>,
     variant: ButtonVariant,
     size: IconButtonSize,
@@ -373,8 +377,10 @@ impl IconButton {
             label: label.clone(),
             symbol: symbol.into(),
             shift: 0.0,
+            nod: 0.0,
             turn: 0.0,
             grow: 0.0,
+            dips: press_scale::ICON,
             becoming: None,
             variant: ButtonVariant::Ghost,
             size: IconButtonSize::default(),
@@ -427,6 +433,12 @@ impl IconButton {
         self.shift = points;
         self
     }
+    /// Draws the glyph `points` below its place, for one that nods as
+    /// something lands in it.
+    pub fn nod(mut self, points: f32) -> Self {
+        self.nod = points;
+        self
+    }
     /// Draws the glyph `turns` round, clockwise.
     pub fn turn(mut self, turns: f32) -> Self {
         self.turn = turns;
@@ -435,6 +447,11 @@ impl IconButton {
     /// Draws the glyph this much larger, 0 for its own size.
     pub fn grow(mut self, by: f32) -> Self {
         self.grow = by;
+        self
+    }
+    /// How small a press makes the glyph, for one that answers with more.
+    pub fn dips(mut self, to: f64) -> Self {
+        self.dips = to;
         self
     }
     /// The symbol gives way to another (Reload to Stop).
@@ -481,17 +498,27 @@ impl RenderOnce for IconButton {
         let look = self.variant.look();
         let interaction = Interaction::of(&self.id, window, cx);
         let pressed = interaction.pressed(cx);
-        let scale = interaction.scale(press_scale::ICON, window, cx);
+        let scale = interaction.scale(self.dips, window, cx);
         let focused = !self.disabled && window.last_input_was_keyboard() && interaction.focus.is_focused(window);
         let selected = self.selected.then_some(self.selected_fill);
         let tone = self.tone.unwrap_or(if self.disabled { Role::IconDisabled } else { look.icon });
         let over = !self.disabled && interaction.hovered(cx);
-        let stir = use_stir((self.id.clone(), "icon"), &self.symbol, over, theme.reduce_motion, window, cx);
         // Where its own state has it already, on top of what the pointer does.
-        let stir = stir.and(Stir { turn: self.turn, shift: (self.shift, 0.0), grow: self.grow });
+        let own = Stir { turn: self.turn, shift: (self.shift, self.nod), grow: self.grow };
         let glyph: AnyElement = match self.art {
             Some(art) => art,
-            None => stirred_icon(self.symbol.clone(), tone, self.size.icon(), IconWeight::Medium, stir, &theme, window, cx),
+            None => lively_icon(
+                (self.id.clone(), "icon"),
+                self.symbol.clone(),
+                tone,
+                self.size.icon(),
+                IconWeight::Medium,
+                over,
+                own,
+                &theme,
+                window,
+                cx,
+            ),
         };
         let glyph = match self.becoming {
             Some(Becoming::Symbol { symbol, shown }) => {

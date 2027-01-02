@@ -21,16 +21,18 @@ use merlin_state::prompts::{prompt_chip_label, prompt_icon};
 use merlin_state::security::{BadgeTone, security_badge, security_warning};
 use merlin_state::store::AnchorName;
 use merlin_theme::chrome::{GlassState, address_theme, warning_ink};
-use merlin_theme::motion::{curve, duration};
+use merlin_theme::motion::{curve, duration, marks};
 use merlin_theme::tokens::{geometry, radius, space};
 use merlin_theme::{Role, Theme};
 use merlin_ui::button::{IconButton, IconButtonSize, frame_probe};
 use merlin_ui::feedback::loading_bar;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
-use merlin_ui::motion::{use_pop, use_tween};
+use merlin_ui::motion::use_tween;
+use merlin_ui::petals::{burst, use_burst};
 use merlin_ui::style::{Radius, Space, TextVariant, Tokens, Weight, pt, spoken, text};
 use merlin_ui::surface::control_plate;
 use merlin_ui::tooltip::TooltipSpec;
+use merlin_ui::waiting::sheen;
 
 use crate::chrome::FieldGround;
 use crate::model::WindowModel;
@@ -129,7 +131,9 @@ impl AddressField {
         let webkit = tab.as_ref().is_some_and(|t| t.engine == Some(TabEngine::Webkit));
         let bookmarked = tab.as_ref().is_some_and(|t| t.bookmarked == Some(true));
         let reduce = theme.reduce_motion;
-        let saved = use_pop(key("saved"), bookmarked, tab.as_ref().map(|t| t.id.clone()), reduce, window, cx);
+        let saved = use_burst(key("saved"), bookmarked, tab.as_ref().map(|t| t.id.clone()), reduce, window, cx);
+        // What was copied, again in the accent, where the light falls.
+        let mut lit = None;
 
         // The pointer brings the tint and the page's actions together.
         let over = !shell && hovered && !self.editing;
@@ -192,30 +196,34 @@ impl AddressField {
                     .text_ellipsis()
                     .whitespace_nowrap()
             };
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .items_center()
-                .overflow_hidden()
-                .child(
-                    text(left_to_right(&label), TextVariant::Body, None, theme)
-                        .weight(Weight::Medium)
-                        .flex_none()
-                        .max_w_full()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap(),
-                )
-                .when(crumb, |row| {
-                    row.child(text("  /  ", TextVariant::Body, Some(Role::TextTertiary), theme).flex_none().whitespace_nowrap())
-                        .child(quiet(crumb_title.clone().unwrap_or_default(), Role::TextSecondary))
-                })
-                .when(!shell && !crumb && !parts.rest.is_empty(), |row| {
-                    row.child(quiet(left_to_right(&parts.rest), Role::TextSecondary))
-                })
-                .into_any_element()
+            let line = |tone: Option<Role>| {
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(
+                        text(left_to_right(&label), TextVariant::Body, tone, theme)
+                            .weight(Weight::Medium)
+                            .flex_none()
+                            .max_w_full()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap(),
+                    )
+                    .when(crumb, |row| {
+                        let slash = tone.unwrap_or(Role::TextTertiary);
+                        row.child(text("  /  ", TextVariant::Body, Some(slash), theme).flex_none().whitespace_nowrap())
+                            .child(quiet(crumb_title.clone().unwrap_or_default(), tone.unwrap_or(Role::TextSecondary)))
+                    })
+                    .when(!shell && !crumb && !parts.rest.is_empty(), |row| {
+                        row.child(quiet(left_to_right(&parts.rest), tone.unwrap_or(Role::TextSecondary)))
+                    })
+            };
+            let copied = crate::copied::copied_since(model, self.id, cx).filter(|_| !reduce);
+            lit = copied.and_then(|since| sheen(line(Some(Role::TextAccent)), since, window));
+            line(None).flex_1().into_any_element()
         };
         let edit = self.on_edit.clone();
         let focus = input.focus_handle(cx);
@@ -229,7 +237,9 @@ impl AddressField {
             .flex()
             .items_center()
             .cursor(gpui::CursorStyle::IBeam)
+            .relative()
             .child(middle)
+            .children(lit.map(|lit| div().absolute().left_0().top_0().bottom_0().max_w_full().flex().items_center().child(lit)))
             .when(!self.editing, |m| {
                 // At rest it reads to VoiceOver as the field it becomes, with the address.
                 m.role(gpui::Role::TextInput)
@@ -289,6 +299,7 @@ impl AddressField {
             };
             let shows = if bookmarked { 1.0 } else { shown };
             if bookmarks && shows > 0.0 {
+                let (inks, accent) = (crate::joy::space_inks(model.read(cx), theme, cx), theme.colors.get(Role::Accent));
                 let (model, tab_id) = (model.clone(), tab.id.clone());
                 let button = IconButton::new(
                     key("bookmark"),
@@ -298,20 +309,25 @@ impl AddressField {
                 .size(size)
                 .radius(round)
                 .keys(["⌘", "D"])
+                .dips(marks::bookmark::HELD)
                 .when(bookmarked, |b| b.tone(Role::TextAccent))
+                // Nothing until it pops in, out of the ring.
+                .map(|b| if saved.size > 0.0 { b.grow(saved.size - 1.0) } else { b.art(div()) })
                 .on_click(move |_, _, cx| {
                     model.update(cx, |model, cx| {
                         model.bookmark_tab(tab_id.clone(), cx);
                     });
                 });
-                trailing.push(slot(shows).when(saved != 1.0, |d| d.scale(saved as f32)).child(button).into_any_element());
+                let burst = saved.since.map(|since| burst(since, inks, accent));
+                trailing.push(slot(shows).relative().child(button).children(burst).into_any_element());
             }
-            let copied = crate::copied::copy_tick(model, self.id, reduce, window, cx);
-            let shows = if copied.is_some() { 1.0 } else { shown };
+            let (sheets, copying) =
+                crate::copied::copy_sheets(model, self.id, (size.icon(), Role::IconPrimary), theme, window, cx);
+            let shows = if copying { 1.0 } else { shown };
             if shows > 0.0 {
                 let (model, from, url) = (model.clone(), self.id, tab.url.clone());
-                let button = IconButton::new(key("copy"), "Copy link", "link")
-                    .becoming(copied)
+                let button = IconButton::new(key("copy"), "Copy link", "doc.on.doc")
+                    .art(sheets)
                     .size(size)
                     .radius(round)
                     .keys(["⇧", "⌘", "C"])
@@ -356,6 +372,7 @@ impl AddressField {
                 label = format!("{label}. {hidden} hidden by you");
             }
             let button = IconButton::new(key("site"), label, badge.icon)
+                .nod(crate::prompt::nod(key("site-nod"), model, window, cx))
                 .size(IconButtonSize::Small)
                 .tone(site_tone(badge.tone))
                 .tip(Some(TooltipSpec::new(format!("{} · Site settings", badge.label))))
@@ -429,7 +446,7 @@ impl AddressField {
                 .items_center()
                 .opacity(AddressSheet::uncovered(self.sheet.as_ref()))
                 .children(pins)
-                .child(crate::page_controls::button(model, look, place.anchors, cx))
+                .child(crate::page_controls::button(model, look, place.anchors, window, cx))
         });
         let (ending, under) = if sheet.is_some() { (None, ending) } else { (ending, None) };
 

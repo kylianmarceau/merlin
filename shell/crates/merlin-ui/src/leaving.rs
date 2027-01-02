@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, App, ContentMask, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Window, canvas, div,
     prelude::*,
 };
+use merlin_theme::motion::lists::swipe;
 use merlin_theme::motion::{curve, duration};
 
 use crate::style::pt;
@@ -69,7 +70,7 @@ pub fn use_held<T: Clone + 'static>(
 }
 
 /// Draws its child as ever; while it is `gone` nothing in it can be
-/// pressed, hovered or scrolled.
+/// pressed, hovered or scrolled, and VoiceOver no longer finds it.
 pub struct Ghost {
     gone: bool,
     child: AnyElement,
@@ -97,6 +98,10 @@ impl gpui::Element for Ghost {
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         None
+    }
+
+    fn a11y_hidden(&self) -> bool {
+        self.gone
     }
 
     fn request_layout(
@@ -143,32 +148,70 @@ impl gpui::Element for Ghost {
 /// How long a row takes to leave its list.
 pub const ROW_LEAVES: Duration = duration::ROW_CLOSE_DELAY.saturating_add(duration::ROW_OFF);
 
-/// How far a row has slid off, and how much of its height is left, `since`
-/// it was taken out.
-fn departed(since: Duration) -> (f64, f64) {
-    let along = |since: Duration| curve::GLIDE.ease((since.as_secs_f64() / duration::ROW_OFF.as_secs_f64()).min(1.0));
-    (along(since), 1.0 - along(since.saturating_sub(duration::ROW_CLOSE_DELAY)))
+/// A row on its way out of its list, or back into it, and since when.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Passage {
+    /// Taken out: it slides off, then the list closes up.
+    Out(Duration),
+    /// Pushed off to the side ([`crate::swipe_off`]): the list closes up.
+    Pushed(Duration),
+    /// Put back: the list makes room, and it comes back the way it went.
+    Back { since: Duration, pushed: bool },
 }
 
-/// A row of a list: itself, or `since` it was taken out, on its way. It
-/// slides off, then the list closes up. Its owner drops it once
-/// [`ROW_LEAVES`] has passed; until then it takes no room at the end.
+impl Passage {
+    /// How far it has slid off, 0 to 1, how much of its height it has, and
+    /// whether it is still on its way.
+    fn standing(self) -> (f64, f64, bool) {
+        let eased = |since: Duration| curve::GLIDE.ease((since.as_secs_f64() / duration::ROW_OFF.as_secs_f64()).min(1.0));
+        let closes =
+            |from: f64, to: f64, since: Duration| swipe::closes().sample(from, to, 0.0, since.as_secs_f64()).0.clamp(0.0, 1.0);
+        match self {
+            Self::Out(since) => (eased(since), 1.0 - eased(since.saturating_sub(duration::ROW_CLOSE_DELAY)), since < ROW_LEAVES),
+            Self::Pushed(since) if since >= swipe::GONE => (0.0, 0.0, false),
+            Self::Pushed(since) => (0.0, closes(1.0, 0.0, since.saturating_sub(swipe::CLOSES_AFTER)), true),
+            Self::Back { since, .. } if since >= swipe::GONE => (0.0, 1.0, false),
+            Self::Back { since, pushed } => {
+                let off = if pushed { 0.0 } else { 1.0 - eased(since) };
+                (off, closes(0.0, 1.0, since), true)
+            }
+        }
+    }
+
+    /// It has been taken out, and takes no more presses.
+    pub fn gone(self) -> bool {
+        !matches!(self, Self::Back { .. })
+    }
+
+    /// It is where it will stay: out of the list, or in it.
+    pub fn over(self) -> bool {
+        !self.standing().2
+    }
+}
+
+/// A row of a list: itself, or on its way out of it or back. Its owner
+/// drops it once it is out; until then it takes no room at the end.
 pub fn departing(
     id: impl Into<ElementId>,
-    since: Option<Duration>,
+    passage: Option<Passage>,
     reduce: bool,
     row: impl IntoElement,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let Some(since) = since else { return row.into_any_element() };
-    let (off, tall) = if reduce { (1.0, 0.0) } else { departed(since) };
-    if tall > 0.0 {
-        window.request_animation_frame();
-    }
+    let Some(passage) = passage.filter(|passage| passage.gone() || !(reduce || passage.over())) else {
+        return row.into_any_element();
+    };
     // Its own height, seen while it only slides.
     let height = window.use_keyed_state((id.into(), "height"), cx, |_, _| None::<f32>);
     let known = *height.read(cx);
+    let (off, tall, moving) = if reduce { (1.0, 0.0, false) } else { passage.standing() };
+    if moving {
+        window.request_animation_frame();
+    }
+    if tall <= 0.0 && (!moving || passage.gone()) {
+        return div().flex_none().w_full().h_0().into_any_element();
+    }
     let measure = canvas(
         move |bounds, _, cx| {
             if height.read(cx).is_none() {
@@ -184,14 +227,16 @@ pub fn departing(
         .child(row)
         .child(measure.absolute().inset_0());
     let slot = div().relative().flex_none().w_full().overflow_hidden();
+    let reach = pt((merlin_theme::motion::ROW_OFF_REACH * off) as f32);
     let slot = match known {
-        Some(height) if tall < 1.0 => slot
-            .h(gpui::px(height * tall as f32))
-            .child(row.absolute().top_0().left(pt((merlin_theme::motion::ROW_OFF_REACH * off) as f32)).w_full()),
-        _ if tall <= 0.0 => slot.h_0(),
-        _ => slot.child(row),
+        _ if tall >= 1.0 => slot.child(row),
+        // Not seen yet, a row coming back takes no room in its first frame.
+        known => {
+            let room = known.unwrap_or_default() * tall as f32;
+            slot.h(gpui::px(room)).child(row.absolute().top_0().left(reach).w_full())
+        }
     };
-    Ghost::new(true, slot).into_any_element()
+    Ghost::new(passage.gone(), slot).into_any_element()
 }
 
 #[cfg(test)]
@@ -200,10 +245,25 @@ mod tests {
 
     #[test]
     fn a_row_slides_off_before_its_list_closes_up() {
-        assert_eq!(departed(Duration::ZERO), (0.0, 1.0));
-        let (off, tall) = departed(duration::ROW_CLOSE_DELAY);
+        assert_eq!(Passage::Out(Duration::ZERO).standing(), (0.0, 1.0, true));
+        let (off, tall, _) = Passage::Out(duration::ROW_CLOSE_DELAY).standing();
         assert!(off > 0.5 && tall == 1.0, "{off} {tall}");
-        assert_eq!(departed(ROW_LEAVES), (1.0, 0.0));
+        assert_eq!(Passage::Out(ROW_LEAVES).standing(), (1.0, 0.0, false));
+        assert!(Passage::Out(ROW_LEAVES).over());
+    }
+
+    #[test]
+    fn a_row_pushed_off_leaves_a_gap_that_closes_and_opens_again() {
+        let ms = Duration::from_millis;
+        assert_eq!(Passage::Pushed(swipe::CLOSES_AFTER).standing(), (0.0, 1.0, true));
+        let half = Passage::Pushed(ms(260)).standing().1;
+        assert!(half > 0.0 && half < 1.0 && Passage::Pushed(ms(260)).gone(), "{half}");
+        assert_eq!(Passage::Pushed(swipe::GONE).standing(), (0.0, 0.0, false));
+        let back = |since, pushed| Passage::Back { since: ms(since), pushed };
+        assert_eq!(back(0, true).standing(), (0.0, 0.0, true));
+        assert_eq!(back(0, false).standing(), (1.0, 0.0, true), "it comes from where it slid to");
+        assert_eq!(back(900, false).standing(), (0.0, 1.0, false));
+        assert!(!back(0, true).gone(), "it can be pressed at once");
     }
 
     #[test]

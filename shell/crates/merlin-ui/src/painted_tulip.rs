@@ -14,13 +14,13 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use gpui::{App, BackdropPicture, Bounds, Corners, IntoElement, Pixels, RenderImage, Styled, canvas, point};
-use merlin_theme::blend::Blend;
 use merlin_theme::tokens::new_tab::tulip::{FOOT, HEIGHT, Paint};
 use merlin_theme::{Mode, Rgba};
 
 use crate::artwork::bitmap;
 use crate::blend_picture::{PLACES, paint_under_glass};
 use crate::image_cache::retire;
+use crate::spread::Spread;
 use crate::style::pt;
 use crate::tulip::turned;
 
@@ -212,7 +212,7 @@ impl Canvas {
     /// again. `place` is where the flower's picture is, once laid out.
     pub fn behind_glass(
         &self,
-        blend: &Blend,
+        blend: &Spread,
         mode: Mode,
         shown: f32,
         place: Rc<Cell<Option<Bounds<Pixels>>>>,

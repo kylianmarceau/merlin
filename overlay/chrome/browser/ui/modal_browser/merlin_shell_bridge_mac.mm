@@ -32,6 +32,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/scoped_observation.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
@@ -40,6 +41,9 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/first_run/first_run.h"
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+#include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "components/history/core/browser/history_service.h"
@@ -63,6 +67,7 @@
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
+#include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
@@ -70,6 +75,7 @@
 #include "chrome/browser/ui/find_bar/find_bar_controller.h"
 #include "components/find_in_page/find_tab_helper.h"
 #include "components/find_in_page/find_types.h"
+#include "components/modal_browser/spring_animation.h"
 #include "ui/gfx/range/range.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -285,10 +291,50 @@ class MediaWatch : public media_session::mojom::MediaSessionObserver {
   void MediaSessionActionsChanged(const std::vector<media_session::mojom::MediaSessionAction>&) override { changed_.Run(); }
   void MediaSessionImagesChanged(
       const base::flat_map<media_session::mojom::MediaSessionImageType, std::vector<media_session::MediaImage>>&) override {}
-  void MediaSessionPositionChanged(const std::optional<media_session::MediaPosition>&) override {}
+  void MediaSessionPositionChanged(const std::optional<media_session::MediaPosition>& told) override {
+    if (Follow(told, playing_)) changed_.Run();
+  }
+  // Takes in where the track is, and says whether that is news. The shell
+  // counts on from there by itself, so only a jump, a stop, going on and
+  // another length are: pages repeat their position several times a second.
+  bool Follow(const std::optional<media_session::MediaPosition>& told, bool playing) {
+    playing_ = playing;
+    // A live stream has no end, and some players don't say.
+    if (!told || !told->duration().is_positive() || told->duration().is_max())
+      return std::exchange(place_, std::nullopt).has_value();
+    const auto now = base::TimeTicks::Now();
+    const double length = told->duration().InSecondsF();
+    // A page that tells its position itself can forget to say that it
+    // paused: then the track stays where it had come to.
+    const double rate = playing ? told->playback_rate() : 0;
+    double at = place_ ? std::clamp(place_->at + place_->rate * (now - place_->from).InSecondsF(), 0.0, length) : 0;
+    bool jumped = !place_;
+    if (!place_ || told->last_updated_time() != told_at_) {
+      told_at_ = told->last_updated_time();
+      const double there = told->GetPositionAtTime(playing ? now : told_at_).InSecondsF();
+      jumped = jumped || std::abs(there - at) > kJump;
+      if (jumped || rate != place_->rate) at = there;
+    }
+    if (!jumped && rate == place_->rate && length == place_->length) return false;
+    // The clock is read once: the same moment has to be the same number in
+    // every snapshot, or each would look like a change.
+    place_ = Place{at, rate, length, now, base::Time::Now().InMillisecondsFSinceUnixEpoch()};
+    return true;
+  }
+  base::Value place(bool winds) const {
+    if (!place_) return base::Value();
+    return base::Value(Dict().Set("at", place_->at).Set("since", place_->since).Set("length", place_->length)
+                           .Set("rate", place_->rate).Set("winds", winds));
+  }
  private:
+  // Seconds. Less than this is the two clocks running apart.
+  static constexpr double kJump = 0.5;
+  struct Place { double at; double rate; double length; base::TimeTicks from; double since; };
   void Gone() { receiver_.reset(); }
   base::RepeatingClosure changed_;
+  bool playing_ = false;
+  std::optional<Place> place_;
+  base::TimeTicks told_at_;
   mojo::Receiver<media_session::mojom::MediaSessionObserver> receiver_{this};
 };
 
@@ -309,7 +355,7 @@ bool ShellFlag(NSString* key) {
 
 class WindowState : public TabStripModelObserver, public content::WebContentsObserver,
                     public download::AllDownloadItemNotifier::Observer, public ui::NativeThemeObserver,
-                    public bookmarks::BaseBookmarkModelObserver {
+                    public bookmarks::BaseBookmarkModelObserver, public MediaStreamCaptureIndicator::Observer {
  public:
   explicit WindowState(BrowserWindowInterface* browser) : auto_pip(browser), browser_(browser) {
     browser_->GetTabStripModel()->AddObserver(this);
@@ -364,6 +410,8 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
             }, weak_factory_.GetWeakPtr()));
     // Each tab says whether its page is bookmarked (the address field's star).
     if (auto* model = BookmarkModelFactory::GetForBrowserContext(browser_->GetProfile())) bookmarks_.Observe(model);
+    // And whether it uses the camera or the microphone (the toolbar's corner).
+    capture_.Observe(CaptureIndicator());
     if (browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL && !browser_->GetProfile()->IsOffTheRecord())
       tidy_timer_.Start(FROM_HERE, base::Minutes(10), this, &WindowState::TidyOldTabs);
   }
@@ -418,6 +466,12 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   // `again` opens a page that is open in a tab once more, beside it.
   bool OpenSuggestion(const std::string& query, size_t index, const std::string* url, bool new_tab,
                       bool again = false);
+  // What the page has taken over, and how often that was to be said
+  // (SetShellAccess); `access_said` is the last of those times the shell has
+  // put on screen.
+  base::Value access;
+  int access_times = 0;
+  int access_said = 0;
   Dict find = Dict().Set("visible", false).Set("text", "").Set("matches", 0).Set("ordinal", 0).Set("focus", 0);
   std::string find_focused_tab;
   void OnTabStripModelChanged(TabStripModel*, const TabStripModelChange&,
@@ -458,6 +512,16 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   // Bookmarks added, removed or moved anywhere (the Library, another window, sync).
   void BookmarkModelChanged() override { ++bookmark_revision_; Changed(); }
   void BookmarkModelBeingDeleted() override { bookmarks_.Reset(); }
+  // A page took up the camera or the microphone, or let go of it.
+  void OnIsCapturingVideoChanged(content::WebContents* contents, bool) override { CaptureChanged(contents); }
+  void OnIsCapturingAudioChanged(content::WebContents* contents, bool) override { CaptureChanged(contents); }
+  void CaptureChanged(content::WebContents* contents) {
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+    if (tab && tab->GetBrowserWindowInterface() == browser_) TabChanged(tab);
+  }
+  static MediaStreamCaptureIndicator* CaptureIndicator() {
+    return MediaCaptureDevicesDispatcher::GetInstance()->GetMediaStreamCaptureIndicator().get();
+  }
   void DownloadsChanged(download::DownloadItem* updated = nullptr) {
     // Progress, pause and completion do not affect start order. A resumed
     // download outside the list can join it, so reselect in that case.
@@ -503,6 +567,9 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   static bool CanShare(tabs::TabInterface* tab);
   Dict DescribeTab(tabs::TabInterface* tab);
   void TidyOldTabs();
+  // Asks the page behind which `tab` has just opened for the words of the
+  // link that did it: they travel to the tab (DescribeTab's `linkText`).
+  void ReadLinkWords(tabs::TabInterface* tab);
   bool toolbar_hidden = false;
   int last_link_modifiers = 0;
   base::TimeTicks last_link_click;
@@ -601,6 +668,9 @@ class WindowState : public TabStripModelObserver, public content::WebContentsObs
   ScrollWatcher scrolls_{this};
   base::ScopedObservation<ui::NativeTheme, ui::NativeThemeObserver> theme_{this};
   base::ScopedObservation<bookmarks::BookmarkModel, bookmarks::BookmarkModelObserver> bookmarks_{this};
+  base::ScopedObservation<MediaStreamCaptureIndicator, MediaStreamCaptureIndicator::Observer> capture_{this};
+  // The words of the links behind the last few tabs opened from a page.
+  std::deque<std::pair<tabs::TabHandle, std::string>> link_words_;
   // A navigation that started on the start page, and then the page it
   // committed to, which is drawing its first content: the shell keeps the
   // start page up meanwhile instead of an empty page.
@@ -944,6 +1014,8 @@ void WindowState::OnTabStripModelChanged(TabStripModel* model, const TabStripMod
   if (active_changed) {
     Observe(active);
     scrolls_.Watch(active);
+  } else if (change.type() == TabStripModelChange::kInserted && change.GetInsert()->contents.size() == 1) {
+    ReadLinkWords(change.GetInsert()->contents.front().tab.get());
   }
   // The hold belongs to the tab it started in.
   if (painting_ && painting_.get() != web_contents()) StopHoldingStartPage();
@@ -1030,6 +1102,37 @@ void WindowState::SyncSplitVisibility() {
     else if (!shown && visibility == content::Visibility::VISIBLE) contents->WasHidden();
   }
 }
+void WindowState::ReadLinkWords(tabs::TabInterface* tab) {
+  auto* strip = browser_->GetTabStripModel();
+  auto* from = strip->GetOpenerOfTabAt(strip->GetIndexOfTab(tab));
+  const GURL& url = tab->GetContents()->GetVisibleURL();
+  if (!from || from != strip->GetActiveTab() || !url.SchemeIsHTTPOrHTTPS()) return;
+  auto* page = from->GetContents();
+  auto* frame = page->GetFocusedFrame() ? page->GetFocusedFrame() : page->GetPrimaryMainFrame();
+  const auto address = base::WriteJson(base::Value(url.spec()));
+  if (!frame || !frame->IsRenderFrameLive() || !address) return;
+  // The link is still the one under the pointer. Only its own address counts:
+  // a page can open something else from there.
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(base::StrCat({R"((url => {
+        let link = null;
+        for (let at = document; at;) {
+          const over = [...at.querySelectorAll(':hover')].pop();
+          link = over?.closest('a[href]') ?? link;
+          at = over?.shadowRoot;
+        }
+        if (link?.href !== url) return '';
+        const words = link.innerText || link.getAttribute('aria-label') || link.querySelector('img[alt]')?.alt || '';
+        return words.trim().replace(/\s+/g, ' ').slice(0, 200);
+      })()", *address, ")"})),
+      base::BindOnce([](base::WeakPtr<WindowState> window, tabs::TabHandle handle, base::Value words) {
+        if (!window || !handle.Get() || !words.is_string() || words.GetString().empty()) return;
+        window->link_words_.emplace_back(handle, words.GetString());
+        if (window->link_words_.size() > 16) window->link_words_.pop_front();
+        window->TabChanged(handle.Get());
+      }, weak_factory_.GetWeakPtr(), tab->GetHandle()),
+      ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
 base::Value WindowState::Media(content::WebContents* contents) {
   using media_session::mojom::MediaPlaybackState;
   using media_session::mojom::MediaSessionAction;
@@ -1045,12 +1148,17 @@ base::Value WindowState::Media(content::WebContents* contents) {
   if (!info || info->state == MediaSessionInfo::SessionState::kInactive || !info->is_controllable) return base::Value();
   const auto& metadata = session->GetMediaSessionMetadata();
   const auto actions = session->GetMediaSessionActionsSync();
-  return base::Value(Dict()
-      .Set("playing", info->playback_state == MediaPlaybackState::kPlaying)
+  const bool playing = info->playback_state == MediaPlaybackState::kPlaying;
+  watch->Follow(session->GetMediaSessionPosition(), playing);
+  Dict media = Dict()
+      .Set("playing", playing)
       .Set("title", base::UTF16ToUTF8(metadata.title))
       .Set("artist", base::UTF16ToUTF8(metadata.artist))
       .Set("canNext", std::ranges::contains(actions, MediaSessionAction::kNextTrack))
-      .Set("canPrevious", std::ranges::contains(actions, MediaSessionAction::kPreviousTrack)));
+      .Set("canPrevious", std::ranges::contains(actions, MediaSessionAction::kPreviousTrack));
+  if (auto place = watch->place(std::ranges::contains(actions, MediaSessionAction::kSeekTo)); !place.is_none())
+    media.Set("position", std::move(place));
+  return base::Value(std::move(media));
 }
 bool WindowState::SharesTabs() {
   return browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
@@ -1107,6 +1215,14 @@ Dict WindowState::DescribeTab(tabs::TabInterface* tab) {
   if (auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents))
     entry.Set("keepAwake", !unit->IsAutoDiscardable());
   if (auto media = Media(contents); !media.is_none()) entry.Set("media", std::move(media));
+  const bool films = CaptureIndicator()->IsCapturingVideo(contents), hears = CaptureIndicator()->IsCapturingAudio(contents);
+  if (films || hears) {
+    namespace capture = shell::tab_capture;
+    entry.Set("capture", films && hears ? capture::kBoth : films ? capture::kCamera : capture::kMicrophone);
+  }
+  if (const auto words = std::ranges::find(link_words_, tab->GetHandle(), [](const auto& link) { return link.first; });
+      words != link_words_.end())
+    entry.Set("linkText", words->second);
   if (const auto* zoom = zoom::ZoomController::FromWebContents(contents))
     entry.Set("zoom", Dict().Set("percent", zoom->GetZoomPercent()).Set("default", zoom->IsAtDefaultZoom()));
   if (const auto group = tab->GetGroup()) entry.Set("group", modal_browser::GroupKey(*group));
@@ -1215,6 +1331,8 @@ Dict WindowState::Snapshot(const std::vector<int>* changed) {
   if (!appearance.FindString("mode")) appearance.Set("mode", "system");
   if (!appearance.FindString("accent")) appearance.Set("accent", "fern");  // Sage, the default workspace colour.
   if (!appearance.FindBool("reduceMotion")) appearance.Set("reduceMotion", false);
+  // What Chromium draws in the floating video follows the same setting.
+  modal_browser::SpringAnimation::SetReduced(*appearance.FindBool("reduceMotion"));
   base::Value split;
   if (const int active = strip->active_index(); active >= 0) {
     if (const auto id = strip->GetSplitForTab(active)) {
@@ -1249,6 +1367,7 @@ Dict WindowState::Snapshot(const std::vector<int>* changed) {
     // alone, as in Chrome; browser fullscreen (Control-Command-F) keeps the
     // tabs and toolbar.
     .Set("fullscreen", ExclusiveAccessManager::From(browser_)->fullscreen_controller()->IsWindowFullscreenForTabOrPending())
+    .Set("access", access.Clone())
     .Set("modal", controller ? controller->ShellModalState() : Dict().Set("mode", "Normal").Set("pending", "").Set("message", ""));
 }
 void WindowState::Suggest(const std::string& query, const std::string& text, bool prevent_inline) {
@@ -1724,6 +1843,22 @@ char* Call(const char* window, const char* method, const char* json) {
     modal_browser::CloseShellExtensionPopup(browser);
     return Ok();
   }
+  if (name == shell::method::kAccessSeen) {
+    // The shell has put on screen what the page has taken over, so that
+    // Chromium's own bubble doesn't have to (SetShellAccess).
+    const auto times = args->FindDouble("times");
+    if (!times || !(*times >= 0 && *times <= state->access_times)) return Error("Invalid access notice");
+    state->access_said = std::max(state->access_said, static_cast<int>(*times));
+    return Ok();
+  }
+  if (name == shell::method::kAccessLeave) {
+    // The page gives back the screen, the pointer and the keyboard, as for
+    // Escape. Once this call is over: the window changes size as it does.
+    content::GetUIThreadTaskRunner({})->PostTask(FROM_HERE, base::BindOnce([](std::string id) {
+      if (auto* state = FindWindow(id.c_str())) ExclusiveAccessManager::From(state->browser())->ExitExclusiveAccess();
+    }, std::string(window)));
+    return Ok();
+  }
   if (name == shell::method::kFindClose) {
     FindBarController::From(browser)->EndFindSession(find_in_page::SelectionAction::kKeep, find_in_page::ResultAction::kKeep);
     return Ok();
@@ -1747,8 +1882,9 @@ char* Call(const char* window, const char* method, const char* json) {
         !strip->IsTabPinned(opener) && !strip->GetSplitForTab(opener)) {
       group = strip->AddToNewGroup({opener});
     }
+    // Several pages opened at once stay behind the one in front.
     chrome::AddTabAt(browser, destination, opener >= 0 ? opener + 1 : -1,
-        opener < 0, group);
+        opener < 0 && !args->FindBool("background").value_or(false), group);
     return Ok();
   }
   if (name == shell::method::kPageFocus) {
@@ -1872,6 +2008,16 @@ char* Call(const char* window, const char* method, const char* json) {
       return Error("Invalid appearance preference");
     browser->GetProfile()->GetPrefs()->SetDict("merlin.shell.appearance",
         Dict().Set("mode", *mode).Set("accent", *accent).Set("reduceMotion", *reduced));
+    // Pages glide to what is found in them unless motion is reduced, which is
+    // one of the browser's own settings for them (patch 0158).
+    for (const auto& [_, peer] : GetRegistry().windows) {
+      if (peer->browser()->GetProfile() != browser->GetProfile()) continue;
+      for (auto* tab : *peer->browser()->GetTabStripModel()) {
+        auto* contents = tab->GetContents();
+        if (contents->GetOrCreateWebPreferences().smooth_scroll_for_find_enabled == *reduced)
+          contents->NotifyPreferencesChanged();
+      }
+    }
     // Pages and native dialogs follow the same scheme as the shell.
     if (auto* theme = ThemeServiceFactory::GetForProfile(browser->GetProfile()))
       theme->SetBrowserColorScheme(*mode == shell::appearance_mode::kLight ? ThemeService::BrowserColorScheme::kLight
@@ -2034,6 +2180,17 @@ char* Call(const char* window, const char* method, const char* json) {
     else if (*action == shell::media_action::kPrevious) session->PreviousTrack();
     else return Error("Unknown media action");
     state->Changed();
+  } else if (name == shell::method::kTabsSeek) {
+    // The player's line was wound to another place.
+    const auto seconds = args->FindDouble("seconds");
+    auto* session = content::MediaSession::GetIfExists(contents);
+    if (!seconds || !std::isfinite(*seconds) || *seconds < 0) return Error("Invalid place in the track");
+    if (!session) return Error("This tab has no media");
+    session->SeekTo(base::Seconds(*seconds));
+  } else if (name == shell::method::kTabsEndCapture) {
+    // The page lets go of the camera and the microphone, and keeps its right
+    // to ask for them again. Its screen sharing isn't this button's.
+    WindowState::CaptureIndicator()->StopMediaCapturing(contents, MediaStreamCaptureIndicator::kUserMedia);
   } else if (name == shell::method::kNavigationHistory) {
     // The back and forward lists, for the menu a held or right-clicked
     // Back or Forward button shows. At most 50 entries each way.
@@ -2156,6 +2313,14 @@ char* Call(const char* window, const char* method, const char* json) {
     const auto split = strip->GetSplitForTab(index);
     if (!split) return Error("This tab isn't in a split view");
     strip->RemoveSplit(*split);
+  } else if (name == shell::method::kTabsSetSplitRatio) {
+    // The divider was moved: the share of the first of the two. It is kept
+    // with the split, across restarts too.
+    const auto ratio = args->FindDouble("ratio");
+    const auto split = strip->GetSplitForTab(index);
+    if (!ratio || !(*ratio >= 0.1 && *ratio <= 0.9)) return Error("Invalid split");
+    if (!split) return Error("This tab isn't in a split view");
+    strip->UpdateSplitRatio(*split, *ratio);
   } else if (name == shell::method::kTabsDetach) {
     // A tab dragged out of the window becomes a window of its own, the size
     // of this one, with its tabs under the pointer.
@@ -2504,6 +2669,21 @@ void NotifyShellModal(BrowserWindowInterface* browser) {
 void SetShellFindState(BrowserWindowInterface* browser, Dict find) {
   if (!Enabled() || !browser) return;
   if (auto* state = FindWindow(WindowId(browser).c_str())) { state->find = std::move(find); state->ScheduleSnapshot(); }
+}
+int SetShellAccess(BrowserWindowInterface* browser, base::Value access) {
+  auto* state = Enabled() && browser ? FindWindow(WindowId(browser).c_str()) : nullptr;
+  if (!state) return 0;
+  // The number never starts again, so the shell can tell a second time from
+  // the first one being repeated in another snapshot.
+  if (access.is_dict()) access.GetDict().Set("times", ++state->access_times);
+  else if (state->access.is_none()) return state->access_times;
+  state->access = std::move(access);
+  state->ScheduleSnapshot();
+  return state->access_times;
+}
+bool ShellSaidAccess(BrowserWindowInterface* browser, int times) {
+  auto* state = FindWindow(WindowId(browser).c_str());
+  return state && times > 0 && state->access_said >= times;
 }
 bool ShellFindHasFocus(BrowserWindowInterface* browser) {
   auto* state = FindWindow(WindowId(browser).c_str());

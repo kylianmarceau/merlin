@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::motion::Tween;
 use merlin_protocol::Tab;
@@ -63,7 +63,12 @@ pub struct Glide {
     pub closing: Vec<Closing>,
 }
 
-#[derive(Debug, Default)]
+/// How long the strip takes to get there, and how.
+pub type Pace = (Duration, Curve);
+
+pub const USUAL: Pace = (duration::BASE, Curve::CubicOut);
+
+#[derive(Debug)]
 pub struct StripMotion {
     /// Whose tabs these are: another space's don't glide into them.
     space: Option<String>,
@@ -75,6 +80,22 @@ pub struct StripMotion {
     run: Option<Tween>,
     /// How far the tabs are from where a scrolled lane has been put.
     shift: Option<(f32, Tween)>,
+    pace: Pace,
+}
+
+impl Default for StripMotion {
+    fn default() -> Self {
+        Self {
+            space: None,
+            drawn: None,
+            from: Places::default(),
+            opening: Vec::new(),
+            closing: Vec::new(),
+            run: None,
+            shift: None,
+            pace: USUAL,
+        }
+    }
 }
 
 fn between(from: f32, to: f32, t: f32) -> f32 {
@@ -87,8 +108,8 @@ fn slot_between(from: Slot, to: Slot, t: f32) -> Slot {
 
 impl StripMotion {
     /// Takes in where the strip goes and says where it is at `now`; `None`
-    /// when that is where it goes. `still` leaves no glide: with Reduce
-    /// Motion, and while a drag moves the tabs itself. `before` is the strip
+    /// when that is where it goes. Without a pace there is no glide: with
+    /// Reduce Motion, and while a drag moves the tabs itself. `before` is the strip
     /// as last measured, for the tabs that have closed since.
     pub fn step(
         &mut self,
@@ -96,9 +117,11 @@ impl StripMotion {
         layout: &StripLayout,
         plus: f32,
         before: Option<&StripFrame>,
-        still: bool,
+        pace: Option<Pace>,
         now: Instant,
     ) -> Option<Glide> {
+        let still = pace.is_none();
+        self.pace = pace.unwrap_or(USUAL);
         let changed = self.drawn.as_ref().is_some_and(|drawn| !drawn.same_tabs(layout));
         if still || self.space.as_deref() != space || self.drawn.is_none() {
             self.space = space.map(str::to_owned);
@@ -160,7 +183,7 @@ impl StripMotion {
         self.from = from;
         self.closing = closing;
         let mut run = Tween::at(0.0);
-        run.aim(1.0, duration::BASE, Curve::CubicOut);
+        run.aim(1.0, self.pace.0, self.pace.1);
         self.run = Some(run);
     }
 
@@ -213,7 +236,7 @@ impl StripMotion {
         let left = self.shift.as_ref().map_or(0.0, |(by, run)| by * (1.0 - run.value() as f32));
         let by = left + is - was;
         let mut run = Tween::at(0.0);
-        run.aim(1.0, duration::BASE, Curve::CubicOut);
+        run.aim(1.0, self.pace.0, self.pace.1);
         self.shift = Some((by, run));
     }
 
@@ -263,7 +286,7 @@ mod tests {
 
         fn after(&mut self, layout: &StripLayout, ms: u64) -> Option<Glide> {
             self.1 += Duration::from_millis(ms);
-            self.0.step(Some("home"), layout, layout.end + GAP, None, false, self.1)
+            self.0.step(Some("home"), layout, layout.end + GAP, None, Some(USUAL), self.1)
         }
     }
 
@@ -333,8 +356,8 @@ mod tests {
         let (here, there) = (row(&["a", "b"], 100.0), row(&["x"], 100.0));
         let mut strip = Strip::showing(&here);
         let now = strip.1;
-        assert!(strip.0.step(Some("work"), &there, 0.0, None, false, now).is_none());
-        assert!(strip.0.step(Some("work"), &here, 0.0, None, true, now).is_none());
+        assert!(strip.0.step(Some("work"), &there, 0.0, None, Some(USUAL), now).is_none());
+        assert!(strip.0.step(Some("work"), &here, 0.0, None, None, now).is_none());
         assert!(!strip.0.moving());
     }
 

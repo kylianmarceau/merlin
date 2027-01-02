@@ -12,38 +12,31 @@ use gpui::{
     Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, visual_effect,
 };
 use merlin_state::workspace_theme::WorkspaceTheme;
-use merlin_theme::chrome::{SiteChrome, texture_ink};
-use merlin_theme::{Role, Theme};
+use merlin_theme::chrome::texture_ink;
+use merlin_theme::{Mode, Role, Theme};
 use merlin_ui::blend_picture::{blend_picture, blend_sample};
-use merlin_ui::shell_wash::{FadeState, Look, ShellFade, Wash, blend};
+use merlin_ui::shell_wash::{Look, Wash, blend};
+use merlin_ui::spread::{Comes, Spread, Wardrobe, Wave, Worn};
 use merlin_ui::style::{color, pt, theme};
 
-/// One colour melts into the next: another space's as the tabs slide, a new
-/// one chosen for this space, or a site's own.
-pub fn use_shell_fade(
-    active_space: Option<&str>,
-    chrome: &SiteChrome,
-    space: Option<&WorkspaceTheme>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<ShellFade> {
-    use_look_fade("shell-fade", active_space, Look::of(chrome, space), window, cx)
-}
-
-fn use_look_fade(
+/// What the shell wears this frame: another space's colour runs out over the
+/// last by `wave`, as does a new one picked for this space. One being dragged
+/// about and a site's own melt in.
+pub fn use_look(
     id: impl Into<ElementId>,
     space: Option<&str>,
     look: Look,
+    wave: Option<Wave>,
     window: &mut Window,
     cx: &mut App,
-) -> Option<ShellFade> {
+) -> Worn<Look> {
     let reduce = theme(cx).reduce_motion;
-    let state = window.use_keyed_state(id, cx, |_, _| FadeState::default());
-    let fade = state.update(cx, |state, _| state.step(space, look, reduce, Instant::now()));
-    if fade.is_some() {
+    let state = window.use_keyed_state(id, cx, |_, _| Wardrobe::default());
+    let worn = state.update(cx, |state, _| state.wear(space, look, wave, reduce, Instant::now()));
+    if !worn.still() {
         window.request_animation_frame();
     }
-    fade
+    worn
 }
 
 /// A space's colour as its window will wear it, filling its parent, whose
@@ -56,22 +49,32 @@ pub fn colour_sample(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let look = Look { space: space.cloned(), site: None };
-    let fade = use_look_fade(id, None, look.clone(), window, cx);
+    let worn = use_look(id, None, Look { space: space.cloned(), site: None }, None, window, cx);
     let theme = theme(cx);
-    let blending = VisualEffectBlending::BehindWindow;
-    let mut layers = div().absolute().inset_0();
-    if let Some(fade) = &fade {
-        layers = layers.child(painted(fade.from.clone(), &theme, blending, Some(round), cx));
-    }
-    let shown = fade.map_or(1.0, |fade| fade.progress as f32);
-    layers.child(painted(look, &theme, blending, Some(round), cx).opacity(shown)).into_any_element()
+    let mut sample = |look: &Look| {
+        let colours = look
+            .space
+            .as_ref()
+            .map(|space| blend_sample(&blend(space, theme.mode), gpui::Corners::all(pt(round)), cx).into_any_element());
+        let textures = look.space.iter().map(|space| (space.clone(), 1.0)).collect();
+        painted(look, colours, textures, &theme, VisualEffectBlending::BehindWindow, Some(round))
+    };
+    let under = sample(&worn.under);
+    let over: Vec<_> = worn.over.iter().map(|(look, comes)| sample(look).opacity(comes.share())).collect();
+    div().absolute().inset_0().child(under).children(over).into_any_element()
 }
 
 /// A look painted rather than composited: its base tint, then its colours
-/// and texture. A `sample` lets nothing behind it show through, and has
+/// and textures. A `sample` lets nothing behind it show through, and has
 /// corners this round.
-fn painted(look: Look, theme: &Theme, blending: VisualEffectBlending, sample: Option<f32>, cx: &mut App) -> gpui::Div {
+fn painted(
+    look: &Look,
+    colours: Option<AnyElement>,
+    textures: Vec<(WorkspaceTheme, f32)>,
+    theme: &Theme,
+    blending: VisualEffectBlending,
+    sample: Option<f32>,
+) -> gpui::Div {
     let (solid, round) = (sample.is_some(), pt(sample.unwrap_or(0.0)));
     let [start, end] = look.ends(theme, blending).map(|end| if solid { end.with_alpha(1.0) } else { end });
     let tint = if start == end {
@@ -79,61 +82,102 @@ fn painted(look: Look, theme: &Theme, blending: VisualEffectBlending, sample: Op
     } else {
         linear_gradient(135.0, linear_color_stop(color(start), 0.0), linear_color_stop(color(end), 1.0))
     };
-    let layers = div().absolute().inset_0().rounded(round).bg(tint);
-    let Some(space) = look.space else { return layers };
     let see_through = theme.glass.translucent && !solid;
-    let (blended, corners) = (blend(&space, theme.mode), gpui::Corners::all(round));
-    let colours = match sample {
-        Some(_) => blend_sample(&blended, corners, cx).into_any_element(),
-        None => blend_picture(&blended, corners, cx).into_any_element(),
-    };
-    layers
-        .child(div().absolute().inset_0().opacity(if see_through { space.opacity() as f32 } else { 1.0 }).child(colours))
-        .child(canvas(|_, _, _| {}, move |bounds, (), window, _| paint_texture(&space, bounds, window)).absolute().inset_0())
+    let covers = look.space.as_ref().filter(|_| see_through).map_or(1.0, |space| space.opacity() as f32);
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(round)
+        .bg(tint)
+        .children(colours.map(|colours| div().absolute().inset_0().opacity(covers).child(colours)))
+        .children(textures.into_iter().map(|(space, shown)| {
+            canvas(|_, _, _| {}, move |bounds, (), window, _| paint_texture(&space, bounds, window))
+                .absolute()
+                .inset_0()
+                .opacity(shown)
+        }))
+}
+
+/// What is painted in one go: colours with others running out over them, or
+/// a site's own.
+struct Layer {
+    look: Look,
+    spread: Option<Spread>,
+    textures: Vec<(WorkspaceTheme, f32)>,
+    shown: f32,
+}
+
+impl Layer {
+    fn of(look: &Look, mode: Mode) -> Self {
+        let space = look.space.as_ref();
+        Self {
+            look: look.clone(),
+            spread: space.map(|space| blend(space, mode).into()),
+            textures: space.map(|space| (space.clone(), 1.0)).into_iter().collect(),
+            shown: 1.0,
+        }
+    }
+
+    /// With `next` running out over it, if that is how it comes.
+    fn run_over(&mut self, next: &Self, comes: &Comes) -> bool {
+        let (Some(spread), Some(to), Comes::Spreading(front)) = (&mut self.spread, &next.spread, comes) else { return false };
+        *spread = spread.under(to, comes);
+        self.look = next.look.clone();
+        let weave = |space: &WorkspaceTheme| (space.stripes(), space.grain());
+        let same = self.textures.last().zip(next.textures.last()).is_some_and(|((a, _), (b, _))| weave(a) == weave(b));
+        if !same {
+            self.textures.iter_mut().for_each(|(_, shown)| *shown *= 1.0 - front.share());
+            self.textures.extend(next.textures.iter().map(|(space, _)| (space.clone(), front.share())));
+        }
+        true
+    }
 }
 
 /// The shell's colour layers; `inactive` runs 0 to 1 as the window leaves
-/// the front, and `fade` is the space's colour on its way in.
-pub fn shell_backdrop(
-    chrome: &SiteChrome,
-    space: Option<&WorkspaceTheme>,
-    fade: Option<&ShellFade>,
-    inactive: f64,
-    blending: VisualEffectBlending,
-    cx: &mut App,
-) -> AnyElement {
+/// the front.
+pub fn shell_backdrop(worn: &Worn<Look>, inactive: f64, blending: VisualEffectBlending, cx: &mut App) -> AnyElement {
     let theme = theme(cx);
-    let look = Look::of(chrome, space);
     if theme.glass.on {
         // A painted tint between native vibrancy and a half-strength plate
         // forces GPUI to substitute a painted fallback. Keep the colour,
         // texture and inactive wash inside the native backdrop instead.
         let mut cover = theme.colors.get(Role::ShellInactive);
         cover.a *= inactive as f32;
-        let mut wash = Wash::of(&look, &theme, blending);
-        if let Some(fade) = fade {
-            wash = Wash::of(&fade.from, &theme, blending).towards(&wash, fade.progress as f32);
-        }
         return visual_effect(VisualEffectMaterial::Sidebar)
             .blending(blending)
             .appearance(if theme.dark() { BackdropAppearance::Dark } else { BackdropAppearance::Light })
-            .layers(wash.layers(cover))
+            .layers(Wash::worn(worn, &theme, blending).layers(cover))
             .absolute()
             .inset_0()
             .into_any_element();
     }
-    let mut painted = |look: Look| painted(look, &theme, blending, None, cx);
-    let progress = fade.map_or(1.0, |fade| fade.progress as f32);
-    // An opaque colour comes in over the last one; one the desktop shows
-    // through would be twice as dense with both whole.
-    let leaving = if theme.glass.translucent { 1.0 - progress } else { 1.0 };
+    let mut layers = vec![Layer::of(&worn.under, theme.mode)];
+    for (look, comes) in &worn.over {
+        let mut next = Layer::of(look, theme.mode);
+        if layers.last_mut().is_some_and(|last| last.run_over(&next, comes)) {
+            continue;
+        }
+        next.shown = comes.share();
+        // An opaque colour comes in over the last one; one the desktop shows
+        // through would be twice as dense with both whole.
+        if theme.glass.translucent {
+            layers.iter_mut().for_each(|layer| layer.shown *= 1.0 - next.shown);
+        }
+        layers.push(next);
+    }
+    let layers: Vec<_> = layers
+        .into_iter()
+        .map(|Layer { look, spread, textures, shown }| {
+            let colours = spread.map(|spread| blend_picture(&spread, gpui::Corners::default(), cx).into_any_element());
+            painted(&look, colours, textures, &theme, blending, None).opacity(shown)
+        })
+        .collect();
     div()
         .absolute()
         .inset_0()
         // Glass lets the desktop through the shell; Classic is solid.
         .when(theme.glass.translucent, |layers| layers.child(vibrancy(blending)))
-        .children(fade.map(|fade| painted(fade.from.clone()).opacity(leaving)))
-        .child(painted(look).opacity(progress))
+        .children(layers)
         .when(inactive > 0.0, |layers| {
             layers.child(div().absolute().inset_0().bg(color(theme.colors.get(Role::ShellInactive))).opacity(inactive as f32))
         })

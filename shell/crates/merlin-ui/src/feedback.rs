@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, Hsla, PathBuilder, Pixels, Role as AxRole, SharedString, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 use merlin_theme::chrome::address_loading_tint;
 use merlin_theme::motion::{Curve, FLASH_OPACITY, duration};
@@ -100,28 +100,6 @@ pub fn icon_tile(
         .justify_center()
         .fill(fill, &theme)
         .child(icon(symbol, tone, if large { IconSize::Large } else { IconSize::Small }, IconWeight::Medium, &theme, window, cx))
-}
-
-/// Download or loading progress; indeterminate when `value` (0 to 1) is
-/// `None`.
-pub fn progress_track(id: impl Into<ElementId>, value: Option<f64>, thin: bool, muted: bool, theme: &Theme) -> impl IntoElement {
-    let height = pt(if thin { geometry::PROGRESS - geometry::HAIRLINE } else { geometry::PROGRESS });
-    let share = (value.map_or(30.0, |v| v * 100.0)).max(3.0) / 100.0;
-    div()
-        .id(id)
-        .role(AxRole::ProgressIndicator)
-        .when_some(value, |track, v| track.aria_numeric_value(v * 100.0))
-        .h(height)
-        .rounded_full()
-        .fill(Role::ProgressTrack, theme)
-        .overflow_hidden()
-        .child(
-            div()
-                .h(height)
-                .w(relative(share.min(1.0) as f32))
-                .rounded_full()
-                .fill(if muted { Role::TextTertiary } else { Role::ProgressFill }, theme),
-        )
 }
 
 /// A badge's colour.
@@ -238,14 +216,6 @@ impl RenderOnce for ProgressRing {
         .size(pt(side))
         .flex_none()
     }
-}
-
-/// The system's small or large busy indicator, drawn as a circling ring.
-pub fn spinner(id: impl Into<ElementId>, small: bool) -> impl IntoElement {
-    let mut ring = ProgressRing::new(id, None, if small { geometry::ICON } else { geometry::ICON * 2.0 });
-    ring.tone = Some(Role::TextSecondary);
-    ring.track = false;
-    ring
 }
 
 /// A playing tab's sound: three bars rising and falling out of step.

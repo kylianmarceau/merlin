@@ -2,7 +2,7 @@
 //! as the toolbar's address field has them under it (`omnibox/useSearch.ts`):
 //! the start page's field and the new-tab pop-up's.
 
-use gpui::{AnyElement, App, AppContext as _, Entity, IntoElement, Window};
+use gpui::{App, AppContext as _, Entity, Window};
 use merlin_protocol::{Suggestion, SuggestionKind};
 use merlin_state::format::display_host;
 use merlin_state::omnibox::{Omnibox, SearchOwner, answered, inline_completion, search_rows, suggestion_detail};
@@ -11,7 +11,6 @@ use merlin_theme::Role;
 use merlin_theme::motion::duration;
 use merlin_ui::enter_choice::{ChoiceLook, enter_choice};
 use merlin_ui::field::{FieldEvent, FieldKey, TextField};
-use merlin_ui::highlight::Highlight;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
 use merlin_ui::motion::use_deadline;
 use merlin_ui::overlay::PopupRow;
@@ -208,64 +207,40 @@ impl SearchField {
         );
         Results { items: rows.items, selected: rows.selected(stale), pending: rows.pending, stale }
     }
+}
 
-    /// The standalone new-tab pop-up keeps the window's normal menu style.
-    /// `on_open` is given the row, and whether it was chosen as with Command.
-    pub fn rows(
-        &self,
-        id: &'static str,
-        omnibox: Option<&Omnibox>,
-        highlight: &Highlight,
-        on_open: impl Fn(usize, bool, &mut Window, &mut App) + 'static,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (Vec<AnyElement>, Option<usize>) {
-        let Results { items, selected, pending, stale } = self.results(id, omnibox, window, cx);
-        let on_open = std::rc::Rc::new(on_open);
-        let theme = theme(cx);
-        let on_return = crate::prefs::get(cx).open_page_return;
-        let rows = items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                let lit = selected == index as isize;
-                let open = on_open.clone();
-                let leading = icon(
-                    kind_icon(item.kind),
-                    if lit { Role::PaletteSelectedText } else { Role::IconSecondary },
-                    IconSize::Small,
-                    IconWeight::Regular,
-                    &theme,
-                    window,
-                    cx,
-                );
-                let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
-                let mut row =
-                    PopupRow::new(gpui::ElementId::Name(format!("{id}-{index}").into()), title, lit, move |_, window, cx| {
-                        if !pending {
-                            open(index, false, window, cx);
-                        }
-                    })
-                    .leading(leading)
-                    .highlight(highlight)
-                    .disabled(stale);
-                if let Some(detail) = suggestion_detail(item, &display_host(&item.url), on_return) {
-                    row = row.detail(detail);
-                }
-                if lit && item.kind == SuggestionKind::Tab {
-                    let other = on_open.clone();
-                    let look =
-                        ChoiceLook::new(theme.colors.get(Role::PaletteSelectedText)).opens(on_return == OpenPageReturn::Open);
-                    let act = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                        if !pending {
-                            other(index, true, window, cx);
-                        }
-                    };
-                    row = row.trailing(enter_choice(format!("{id}-{index}-enter"), look, act, &theme, window, cx));
-                }
-                row.into_any_element()
-            })
-            .collect();
-        (rows, usize::try_from(selected).ok().filter(|&i| i < items.len()))
+/// A suggestion as a row of the standalone new-tab pop-up, which keeps the
+/// window's normal menu style. `on_open` is told whether it was chosen as
+/// with Command.
+pub(crate) fn row(
+    id: (&'static str, usize),
+    item: &Suggestion,
+    lit: bool,
+    on_open: impl Fn(bool, &mut Window, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupRow {
+    let theme = theme(cx);
+    let on_return = crate::prefs::get(cx).open_page_return;
+    let leading = icon(
+        kind_icon(item.kind),
+        if lit { Role::PaletteSelectedText } else { Role::IconSecondary },
+        IconSize::Small,
+        IconWeight::Regular,
+        &theme,
+        window,
+        cx,
+    );
+    let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
+    let open = on_open.clone();
+    let mut row = PopupRow::new(id, title, lit, move |_, window, cx| open(false, window, cx)).leading(leading);
+    if let Some(detail) = suggestion_detail(item, &display_host(&item.url), on_return) {
+        row = row.detail(detail);
     }
+    if lit && item.kind == SuggestionKind::Tab {
+        let look = ChoiceLook::new(theme.colors.get(Role::PaletteSelectedText)).opens(on_return == OpenPageReturn::Open);
+        let act = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| on_open(true, window, cx);
+        row = row.trailing(enter_choice(format!("{}-{}-enter", id.0, id.1), look, act, &theme, window, cx));
+    }
+    row
 }

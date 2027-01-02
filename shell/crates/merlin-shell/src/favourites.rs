@@ -22,14 +22,16 @@ use merlin_state::prefs::TabGlow;
 use merlin_state::store::CardSide;
 use merlin_state::unread::{Unread, unread_in, unread_label};
 use merlin_theme::chrome::{GlassState, glass_pin_tint, pinned_tile_ring, pinned_tile_tint};
-use merlin_theme::motion::{GLYPH_FROM, curve, duration, presence, press_scale, spring};
-use merlin_theme::tokens::{geometry, radius, shadow};
+use merlin_theme::motion::telling::fan as fans;
+use merlin_theme::motion::{GLYPH_FROM, curve, duration, press_scale, spring};
+use merlin_theme::tokens::{geometry, page_controls, radius, shadow};
 use merlin_theme::{Rgba, Role, Theme};
 use merlin_ui::button::frame_probe;
+use merlin_ui::fan::{Inside, SHOWN, apart, squares, use_apart, use_fan};
 use merlin_ui::leaving::use_held;
 use merlin_ui::menu::context_menu;
 use merlin_ui::motion::{use_arrival, use_bounce, use_shown, use_spring};
-use merlin_ui::popover::{Frame, Placement, Popover};
+use merlin_ui::popover::{Frame, Placement, Popover, PopoverLook};
 use merlin_ui::press::Interaction;
 use merlin_ui::roll::{Face, rolling};
 use merlin_ui::rows::row_state;
@@ -144,7 +146,7 @@ pub fn favourite_grid(
             GridItem::Tab { tab, .. } => {
                 let away = away_from_home(tab, homes.get(&tab.id));
                 let chosen = active.as_deref() == Some(tab.id.as_str());
-                (favourite_tile(model, tab, chosen, away, tile, PinLayout::Sidebar, rail, window, cx), chosen)
+                (favourite_tile(model, tab, chosen, away, tile, None, rail, window, cx), chosen)
             }
             // The folder's own ID, not its slot's, which its menu and pop-over go by.
             GridItem::Folder { folder, tabs, .. } => {
@@ -473,12 +475,15 @@ fn favourite_tile(
     active: bool,
     away: bool,
     width: f32,
-    layout: PinLayout,
+    // In an open folder, how it stands there.
+    inside: Option<&Inside>,
     rail: Rail,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let theme = theme(cx);
+    let layout = if inside.is_some() { PinLayout::Folder } else { PinLayout::Sidebar };
+    let (plate, shown, size) = inside.map_or((1.0, 1.0, 1.0), |inside| (inside.face, inside.icon, inside.size));
     let id = ElementId::from(SharedString::from(format!("favourite-{}", tab.id)));
     let interaction = Interaction::of(&id, window, cx);
     let (hovered, pressed) = (interaction.hovered(cx), interaction.pressed(cx));
@@ -492,6 +497,7 @@ fn favourite_tile(
     let glow = crate::prefs::get(cx).selected_tab_glow;
     let (press, tab_id) = (model.clone(), tab.id.clone());
     let (lift, lift_id) = (model.clone(), tab.id.clone());
+    let faces = tile_faces(layout, active.then_some(tab.as_ref()), hovered, pressed, rail, glow, &theme);
     let tile = div()
         .id(id)
         .relative()
@@ -505,10 +511,18 @@ fn favourite_tile(
         .items_center()
         .gap(pt(geometry::TAB_ROW_TITLE_GAP))
         .pl(pt(lead))
-        .children(tile_faces(layout, active.then_some(tab.as_ref()), hovered, pressed, rail, glow, &theme))
-        .child(div().flex_none().scale(dip).child(favicon.busy(tab.loading && !active).badges(true).card(1.0)))
+        .child(div().absolute().inset_0().opacity(plate).children(faces))
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .scale(dip * size)
+                .opacity(shown)
+                .child(favicon.busy(tab.loading && !active).badges(true).card(1.0))
+                .children(inside.map(Inside::place)),
+        )
         .children(row_name(title, active, rail, &theme))
-        .children(unread)
+        .children(unread.map(|unread| div().absolute().inset_0().opacity(plate).child(unread)))
         // A tile that has left its pinned page says so with a dot under the icon.
         .when(away, |tile| {
             tile.child(
@@ -518,6 +532,7 @@ fn favourite_tile(
                     .bottom(pt(rail.between(Space::Xs.value(), Space::Hair.value())))
                     .size(pt(Space::Xs.value()))
                     .radius(Radius::Pill)
+                    .opacity(plate)
                     .fill(Role::IconSecondary, &theme),
             )
         })
@@ -633,13 +648,28 @@ fn folder_tile(
     let lead = rail.between((width - grid) / 2.0, lead_for(grid));
     let unread = unread_badge(id, unread, &theme, window, cx).map(|badge| badge_place(badge, lead, grid, width, rail));
     let glow = crate::prefs::get(cx).selected_tab_glow;
-    let icons: Vec<AnyElement> =
-        tabs.iter().take(4).map(|tab| crate::actions::tab_icon(model, tab, cx).into_any_element()).collect();
+    // Its icons are in its panel while that is open, and on the way back.
+    let reduce = theme.reduce_motion;
+    let (open, other) = {
+        let folder = model.read(cx).state().open_folder.as_ref().map(|open| open.folder_id == *id);
+        (folder == Some(true), folder == Some(false))
+    };
+    let gone = (element_id.clone(), "gone");
+    let away = use_held(gone, open.then_some(()), fans::HOME, reduce, window, cx).is_some() && !other && !reduce;
+    let ways = use_apart((element_id.clone(), "apart"), hovered, reduce, window, cx);
+    let shown = tabs.len().min(SHOWN);
+    let icons = tabs.iter().take(SHOWN).enumerate().map(|(index, tab)| {
+        let icon = crate::actions::tab_icon(model, tab, cx);
+        apart(index, shown, ways[index], icon)
+    });
+    let icons: Vec<_> = icons.collect();
+    let scale = dip * rail.between(1.0, FOLDER_IN_ROW);
     let tile = div()
         .id(element_id)
         .role(gpui::Role::Button)
         .aria_label(SharedString::from(format!("{} folder", name)))
         .aria_selected(chosen.is_some())
+        .aria_expanded(open)
         .relative()
         .w(pt(width))
         .h(pt(rail.between(geometry::FAVOURITE, geometry::TAB_ROW)))
@@ -651,7 +681,8 @@ fn folder_tile(
         .child(
             div()
                 .flex_none()
-                .scale(dip * rail.between(1.0, FOLDER_IN_ROW))
+                .scale(scale)
+                .when(away, Styled::invisible)
                 .w(pt(grid))
                 .flex()
                 .flex_row()
@@ -665,13 +696,24 @@ fn folder_tile(
     let frame = window.use_keyed_state(SharedString::from(format!("folder-frame-{id}")), cx, |_, _| Frame::default());
     let (seen, opened) = (frame.clone(), frame);
     let (open_model, open_id) = (model.clone(), id.to_owned());
+    let drawn = away.then(|| model.read(cx).folder_squares.clone());
+    let placed = (open || away).then(|| model.read(cx).folder_at.clone());
     let tile = tile
         .child(frame_probe(std::rc::Rc::new(move |at: Frame, _: &mut Window, cx: &mut App| {
             seen.update(cx, |frame, _| *frame = at);
+            if let Some(placed) = &placed {
+                placed.set(at);
+            }
+            if let Some(drawn) = &drawn {
+                drawn.set(squares((at.x + lead + grid / 2.0, at.y + at.height / 2.0), shown, scale, ways));
+            }
         })))
         .on_click(move |_, _, cx| {
             let anchor = *opened.read(cx);
-            open_model.update(cx, |model, cx| model.open_favourite_folder(open_id.clone(), anchor, cx));
+            open_model.update(cx, |model, cx| match open {
+                true => model.close_favourite_folder(cx),
+                false => model.open_favourite_folder(open_id.clone(), anchor, cx),
+            });
         });
     let (menu_model, folder) = (model.clone(), id.to_owned());
     context_menu(interaction.wire(tile, true), move |_, cx| {
@@ -689,7 +731,9 @@ const FOLDER_COLUMNS: usize = 3;
 /// A favourite folder opened under its tile (`tabs/FolderPopover.tsx`), as
 /// in Ardia: its name, then its tiles, which work as they do in the grid
 /// (press, hover card, menu with Remove from Folder). Choosing one of its
-/// tabs closes it; so does ungrouping it, or its going down to one tab.
+/// tabs closes it; so does ungrouping it, or its going down to one tab. It
+/// grows out of the tile, whose small icons travel to their places in it
+/// ([`merlin_ui::fan`]).
 pub fn folder_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut App) -> AnyElement {
     let (open, bounds, item, active) = {
         let model = model.read(cx);
@@ -737,34 +781,43 @@ pub fn folder_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut
     });
     let open = anchor.is_some() && item.is_some();
     let reduce = theme(cx).reduce_motion;
-    let held = use_held("folder-popover-held", anchor.zip(item), presence::POPOVER.exit, reduce, window, cx);
+    let held = use_held("folder-popover-held", anchor.zip(item), fans::GONE, reduce, window, cx);
     let leaving = held.as_ref().is_some_and(|held| held.leaving);
     let (anchor, kept) = held.map(|held| held.value).unzip();
-    let closing = model.clone();
+    let (closing, tile) = (model.clone(), model.read(cx).folder_at.get());
     let mut popover = Popover::new("folder-popover", "Folder", open, anchor, bounds, move |_, _, cx| {
         closing.update(cx, |model, cx| model.close_favourite_folder(cx));
     })
-    .placement(Placement::BelowStart)
+    .toggled_at(tile)
+    .look(PopoverLook::Plain)
+    .placement(Placement::BelowCenter)
+    .corner_radius(page_controls::RADIUS)
     .leaving(leaving)
     .width(geometry::POPOVER);
+    let mut flight = None;
     if let Some((folder, tabs)) = kept {
         let theme = theme(cx);
+        let id = SharedString::from(format!("folder-fan-{}", folder.id));
+        let fan = use_fan(id, !leaving, tabs.len(), reduce, window, cx);
         let columns = FOLDER_COLUMNS.min(tabs.len().max(1));
         let inner = f64::from(geometry::POPOVER - Space::Md.value() * 2.0);
-        let tile = tile_width(inner, columns, f64::from(TILE_GAP)) as f32;
+        let width = tile_width(inner, columns, f64::from(TILE_GAP)) as f32;
         let homes = model.read(cx).state().pinned_homes.clone();
         let tiles: Vec<AnyElement> = tabs
             .iter()
-            .map(|tab| {
+            .enumerate()
+            .map(|(index, tab)| {
                 let away = away_from_home(tab, homes.get(&tab.id));
                 let chosen = active.as_deref() == Some(tab.id.as_str());
-                favourite_tile(model, tab, chosen, away, tile, PinLayout::Folder, Rail::WHOLE, window, cx)
+                favourite_tile(model, tab, chosen, away, width, Some(&fan.tile(index)), Rail::WHOLE, window, cx)
             })
             .collect();
-        popover = popover.child(
+        let icons = tabs.iter().take(SHOWN).map(|tab| crate::actions::tab_icon(model, tab, cx).into_any_element()).collect();
+        flight = fan.flight(icons, model.read(cx).folder_squares.clone());
+        popover = popover.pours(fan.pour(radius::TILE), tile).child(
             div()
                 .px(pt(Space::Md.value()))
-                .pb(pt(Space::Sm.value()))
+                .py(pt(Space::Sm.value()))
                 .flex()
                 .flex_col()
                 .gap(pt(Space::Sm.value()))
@@ -773,10 +826,11 @@ pub fn folder_popover(model: &Entity<WindowModel>, window: &mut Window, cx: &mut
                         .weight(Weight::Semibold)
                         .overflow_hidden()
                         .text_ellipsis()
-                        .whitespace_nowrap(),
+                        .whitespace_nowrap()
+                        .opacity(fan.faces()),
                 )
                 .child(div().flex().flex_row().flex_wrap().gap(pt(TILE_GAP)).children(tiles)),
         );
     }
-    layer(Level::Popover, popover).into_any_element()
+    layer(Level::Popover, div().absolute().inset_0().child(popover).children(flight)).into_any_element()
 }

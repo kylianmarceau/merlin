@@ -15,6 +15,7 @@ use merlin_macos::webkit as native;
 use merlin_protocol::calls::{Call, EngineOverlay};
 use merlin_protocol::types::FindState;
 use merlin_protocol::validate::Answer;
+use merlin_protocol::vocabulary::TabCapture;
 use merlin_protocol::{Request, Snapshot};
 use merlin_state::engines::{PageEngine, site_of};
 use merlin_state::private_site_prefs::private_session;
@@ -635,6 +636,7 @@ struct Event {
     secure: bool,
     muted: bool,
     media: bool,
+    capture: Option<TabCapture>,
     text: String,
     matches: f64,
     ordinal: f64,
@@ -671,6 +673,7 @@ impl Event {
             secure: flag("secure"),
             muted: flag("muted"),
             media: flag("media"),
+            capture: TabCapture::parse(&text("capture")),
             text: text("text"),
             matches: number("matches"),
             ordinal: number("ordinal"),
@@ -727,6 +730,7 @@ fn on_page_event(name: &str, body: &str, cx: &mut App) {
                     r.secure = event.secure;
                     r.muted = event.muted;
                     r.media = event.media;
+                    r.capture = event.capture;
                     r.favicon = event.favicon;
                     r.favicon_key = key;
                 },
@@ -745,9 +749,9 @@ fn on_page_event(name: &str, body: &str, cx: &mut App) {
                 let _ = with_window(&window_id, cx, |model, cx| model.show_message(message, false, cx));
             } else if event.peek || event.group_link {
                 let call = if event.peek {
-                    Call::TabsCreate { url: Some(event.url), opener: None, peek: Some(true) }
+                    Call::TabsCreate { url: Some(event.url), opener: None, peek: Some(true), background: None }
                 } else {
-                    Call::TabsCreate { url: Some(event.url), opener: Some(tab_id), peek: None }
+                    Call::TabsCreate { url: Some(event.url), opener: Some(tab_id), peek: None, background: None }
                 };
                 let _ = with_window(&window_id, cx, |model, cx| model.run(call, cx));
             } else {
@@ -832,6 +836,8 @@ pub fn find(tab_id: &str, asked: FindAsk<'_>, cx: &mut App) -> bool {
                 matches: 0.0,
                 ordinal: 0.0,
                 focus: 0.0,
+                hops: 0.0,
+                place: None,
             });
             patch(tab_id, |r| r.find = Some(FindState { focus: last.focus + 1.0, ..last }), cx);
         }

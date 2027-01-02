@@ -420,6 +420,13 @@ pub fn panel_tint(theme: &Theme, role: GlassRole) -> Rgba {
 /// Whitens the light plate of a swipe's arrow once letting go would act on it.
 pub const SWIPE_CONFIRMED: Rgba = Rgba::WHITE.with_alpha(0.4);
 
+/// The red a row is thrown away into. White shows on it, so it is deeper
+/// than the red of words on a dark ground.
+pub fn thrown_red(theme: &Theme) -> Rgba {
+    let red = theme.colors.danger;
+    if theme.dark() { red.mix(theme.colors.danger_soft, 0.34) } else { red }
+}
+
 /// The fill where a window can't composite glass: nearly solid, so a panel
 /// across the sidebar and a bright page still reads.
 pub fn painted_panel(theme: &Theme) -> Rgba {
@@ -438,6 +445,21 @@ pub fn panel_theme(theme: &Theme) -> Theme {
         (Role::TextSecondary, colors.text_secondary.mix(colors.text_primary, 0.6)),
         (Role::GroupLabel, colors.group_label.mix(colors.text_primary, 0.6)),
     ])
+}
+
+/// White reads on a menu's highlight down to this contrast.
+const MENU_CONTRAST: f64 = 3.0;
+
+/// The words on a menu's highlight, which is in the accent: white, as on the
+/// Mac's own, unless the accent is too light for it.
+pub fn menu_ink(theme: &Theme) -> Rgba {
+    ink_on(theme.colors.accent, theme)
+}
+
+/// What is drawn on a strong colour: white where it can be seen.
+pub fn ink_on(ground: Rgba, theme: &Theme) -> Rgba {
+    let reads = contrast_ratio(Rgba::WHITE, ground) >= MENU_CONTRAST;
+    if reads { Rgba::WHITE } else { theme.colors.text_on_accent }
 }
 
 /// How a panel's tiles are drawn: on dark glass a darker plate, so white

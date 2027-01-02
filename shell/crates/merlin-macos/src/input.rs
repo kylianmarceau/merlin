@@ -123,6 +123,10 @@ pub enum Shortcut {
     Back,
     Forward,
     Reload,
+    /// ⌘Q, which the window takes only to ask first.
+    Quit,
+    /// Either of its keys came up again.
+    QuitUp,
     Cycle {
         forward: bool,
         letter: bool,
@@ -192,6 +196,7 @@ fn shortcut(code: u16, flags: Flags, letter: impl FnOnce() -> String) -> Option<
             "[" => Some(Shortcut::Back),
             "]" => Some(Shortcut::Forward),
             "r" => Some(Shortcut::Reload),
+            "q" => Some(Shortcut::Quit),
             _ => None,
         };
     }
@@ -227,14 +232,21 @@ fn route_shortcut(window: &AnyObject, event: &NSEvent, after_responder: bool) ->
         if matches!(event.keyCode(), 59 | 62) && !flags.contains(Flags::Control) {
             (handler.dispatch)(Shortcut::ControlUp);
         }
+        if !flags.contains(Flags::Command) && handler.pressed.borrow().values().any(|key| *key == Shortcut::Quit) {
+            (handler.dispatch)(Shortcut::QuitUp);
+        }
         return false; // The page and GPUI must see modifier changes too.
     }
     let code = event.keyCode();
     if kind == NSEventType::KeyUp {
+        // AppKit keeps a key-up with ⌘ held to itself, and tells nobody
+        // listening for it either. Chromium's application hands it on here.
         let previous = handler.pressed.borrow_mut().remove(&code);
-        if matches!(previous, Some(Shortcut::Cycle { .. })) {
-            (handler.dispatch)(Shortcut::TabUp);
-        }
+        match previous {
+            Some(Shortcut::Cycle { .. }) => (handler.dispatch)(Shortcut::TabUp),
+            Some(Shortcut::Quit) => (handler.dispatch)(Shortcut::QuitUp),
+            _ => false,
+        };
         return previous.is_some();
     }
     if !after_responder {
@@ -255,7 +267,10 @@ fn route_shortcut(window: &AnyObject, event: &NSEvent, after_responder: bool) ->
     if after_responder != (command == Shortcut::CommandMenu) {
         return false;
     }
-    let suppress_repeat = event.isARepeat() && matches!(command, Shortcut::NewTab | Shortcut::ToggleTabs | Shortcut::CommandMenu);
+    // Held until another app has quit, ⌘Q comes on to this one: that never
+    // means to quit it too.
+    let suppress_repeat =
+        event.isARepeat() && matches!(command, Shortcut::NewTab | Shortcut::ToggleTabs | Shortcut::CommandMenu | Shortcut::Quit);
     if !suppress_repeat && !(handler.dispatch)(command) {
         return false;
     }
@@ -511,6 +526,8 @@ mod tests {
         assert_eq!(shortcut(40, Flags::Command, || "k".into()), Some(Shortcut::CommandMenu));
         assert_eq!(shortcut(31, Flags::Command, || "o".into()), Some(Shortcut::OpenInMerlin));
         assert_eq!(shortcut(33, Flags::Command, || "[".into()), Some(Shortcut::Back));
+        assert_eq!(shortcut(12, Flags::Command, || "q".into()), Some(Shortcut::Quit));
+        assert_eq!(shortcut(12, Flags::Command | Flags::Control, || "q".into()), None, "that locks the screen");
         assert_eq!(shortcut(33, Flags::Command | Flags::Shift, || "[".into()), None, "that one is the last tab");
         assert_eq!(shortcut(17, control, || "t".into()), Some(Shortcut::Cycle { forward: true, letter: true }));
     }

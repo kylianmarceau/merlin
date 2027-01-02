@@ -12,20 +12,27 @@ use merlin_state::note::{NoteAct, SiteAsItWas};
 use merlin_state::page_controls::plain_host;
 use merlin_state::site_look::{FONTS, Swatch, amount_at, amount_place, changed, hidden_said, other_font, stepped_size, swatches};
 use merlin_state::space_colour::worn;
-use merlin_theme::motion::press_scale;
+use merlin_theme::motion::{controls::slider as motion, press_scale};
 use merlin_theme::tokens::{geometry, page_controls as token, space};
 use merlin_theme::{Rgba, Role, Theme};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
-use merlin_ui::controls::{Slider, Toggle, slider_place};
+use merlin_ui::controls::Toggle;
+use merlin_ui::fold::fold;
 use merlin_ui::icon::{IconSize, IconWeight, icon};
+use merlin_ui::leaving::Ghost;
 use merlin_ui::menu::{MenuItem, show_menu};
+use merlin_ui::motion::use_latest;
 use merlin_ui::press::Interaction;
+use merlin_ui::slider::{Slider, SliderPose, slider_place};
 use merlin_ui::style::{Radius, TextVariant, Tokens, Weight, color, pt, text};
 use merlin_ui::tiles::{Fact, Tile, tile_plate};
 use merlin_ui::tooltip::{TooltipSpec, with_tooltip};
 
 use crate::model::WindowModel;
 use crate::page_controls::{heading, pairs};
+
+/// How much colour a site starts with, in percent; the slider catches there.
+const USUAL: u32 = 60;
 
 /// How far a Space's own colour is lightened to sit beside the others.
 const LIGHTER: f32 = 0.35;
@@ -161,12 +168,18 @@ impl Restyle<'_> {
         let hiding = Fact::new("restyle-hide", "eye.slash", "Hide parts", hidden_said(&blocks))
             .on(!blocks.is_empty() && !look.off)
             .on_click(hide);
+        // How much of it unfolds with a colour, and folds away as it was.
+        let tinted = (!look.colour.is_empty()).then(|| look.clone());
+        let (open, still) = (tinted.is_some(), self.theme.reduce_motion);
+        let last = use_latest("restyle-tint", tinted, window, cx).unwrap_or_default();
+        let amount =
+            fold("restyle-amount-row", open, still, window, cx, |_, _| Ghost::new(!open, self.amount(&last)).into_any_element());
         div()
             .child(self.head(&look, back))
             .child(self.dark(&look, window, cx))
             .child(heading("Colour", false, self.theme))
             .child(self.colours(&look, window, cx))
-            .children((!look.colour.is_empty()).then(|| self.amount(&look)))
+            .children(amount)
             .child(heading("Font", false, self.theme))
             .child(self.fonts(&look, cx))
             .child(heading("Text size", false, self.theme))
@@ -303,7 +316,9 @@ impl Restyle<'_> {
         let place = amount_place(look.amount);
         let end = Rgba::parse_opaque_hex(&look.colour).unwrap_or(Rgba::WHITE);
         let slider = Slider::new("restyle-amount", "How much colour", place, format!("{}%", look.amount))
-            .face(token::ROOM, token::SLIDE, move |bounds, window| paint_amount(place as f32, end, bounds, window))
+            .face(token::ROOM, token::SLIDE, move |bounds, pose, window| paint_amount(pose, end, bounds, window))
+            .home(amount_place(USUAL))
+            .gives(token::INSET - space::HAIR)
             .on_change(move |place, _, cx| {
                 let look = changed(&now, |look| look.amount = amount_at(place));
                 wear(&styling, &model, site.clone(), look, cx);
@@ -478,16 +493,18 @@ impl Restyle<'_> {
 }
 
 /// The colour's own track, from none of it to all of it, and the thumb.
-fn paint_amount(place: f32, end: Rgba, bounds: Bounds<Pixels>, window: &mut Window) {
-    let width = f32::from(bounds.size.width);
+/// Pulled past an end, the bounds are longer that way.
+fn paint_amount(pose: SliderPose, end: Rgba, bounds: Bounds<Pixels>, window: &mut Window) {
+    let (left, width) = (bounds.left() - pt(pose.give.min(0.0)), f32::from(bounds.size.width) - pose.give.abs());
     let middle = bounds.center().y;
     let track =
         Bounds::new(point(bounds.left(), middle - pt(token::SLIDE_TRACK / 2.0)), size(bounds.size.width, pt(token::SLIDE_TRACK)));
     let from = linear_color_stop(color(Rgba::WHITE.with_alpha(0.18)), 0.0);
     let to = linear_color_stop(color(end), 1.0);
     window.paint_quad(fill(track, linear_gradient(90.0, from, to)).corner_radii(pt(token::SLIDE_TRACK / 2.0)));
-    let (long, tall) = token::SLIDE_THUMB;
-    let at = slider_place(place, width).clamp(long / 2.0, width - long / 2.0);
-    let thumb = Bounds::new(point(bounds.left() + pt(at - long / 2.0), middle - pt(tall / 2.0)), size(pt(long), pt(tall)));
+    let size_now = 1.0 + motion::THUMB * pose.near - motion::THUMB_HELD * pose.held;
+    let (long, tall) = (token::SLIDE_THUMB.0 * size_now, token::SLIDE_THUMB.1 * size_now);
+    let at = slider_place(pose.value, width).clamp(long / 2.0, width - long / 2.0) + pose.give;
+    let thumb = Bounds::new(point(left + pt(at - long / 2.0), middle - pt(tall / 2.0)), size(pt(long), pt(tall)));
     window.paint_quad(fill(thumb, color(Rgba::WHITE)).corner_radii(pt(tall / 2.0)));
 }

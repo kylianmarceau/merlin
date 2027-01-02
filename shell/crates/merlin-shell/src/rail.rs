@@ -190,6 +190,7 @@ fn space_row(model: &Entity<WindowModel>, rail: Rail, downloads: bool, window: &
         )
     });
     let Some(space) = space else { return Some(row.into_any_element()) };
+    let row = row.child(crate::spaces::space_spot(model, cx));
     let (list, menu) = (model.clone(), model.clone());
     let row = interaction.wire(row, true).on_click(move |_, _, cx| list.update(cx, |model, cx| model.space_switch_menu(cx)));
     Some(context_menu(row, move |_, cx| menu.update(cx, |model, cx| model.space_menu(space.id.clone(), cx))).into_any_element())

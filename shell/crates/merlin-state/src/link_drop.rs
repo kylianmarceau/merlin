@@ -29,7 +29,8 @@ impl LinkDrop {
     /// Opens `url`: the call to make, and what to follow it with.
     pub fn open(url: &str, snapshot: &Snapshot) -> (Call, Self) {
         let last = snapshot.tabs.iter().rfind(|tab| !tab.pinned).or(snapshot.tabs.last());
-        let call = Call::TabsCreate { url: Some(url.to_owned()), opener: last.map(|tab| tab.id.clone()), peek: None };
+        let call =
+            Call::TabsCreate { url: Some(url.to_owned()), opener: last.map(|tab| tab.id.clone()), peek: None, background: None };
         let loose = last.filter(|tab| tab.group.is_none()).map(|tab| tab.id.clone());
         (call, Self { loose, known: snapshot.tabs.iter().map(|tab| tab.id.clone()).collect() })
     }
@@ -82,7 +83,10 @@ mod tests {
     fn it_opens_after_the_last_tab_and_stays_out_of_its_group() {
         let before = snapshot(vec![tab("a", None), tab("b", Some("g"))]);
         let (call, drop) = LinkDrop::open("https://example.com", &before);
-        assert_eq!(call, Call::TabsCreate { url: Some("https://example.com".into()), opener: Some("b".into()), peek: None });
+        assert_eq!(
+            call,
+            Call::TabsCreate { url: Some("https://example.com".into()), opener: Some("b".into()), peek: None, background: None }
+        );
         assert_eq!(drop.settle(&before), None, "not opened yet");
         let after = snapshot(vec![tab("a", None), tab("b", Some("g")), tab("new", Some("g"))]);
         assert_eq!(drop.settle(&after), Some(vec![Call::TabsUngroup { tab_id: "new".into() }]));

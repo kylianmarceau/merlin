@@ -38,18 +38,52 @@ public func merlinUpdateReleases(_ context: UnsafeMutableRawPointer?, _ answer: 
   session.finishTasksAndInvalidate()
 }
 
+/// How much of an update is here, 0 to 1, with the caller's context.
+public typealias MerlinUpdateProgress = @convention(c) (UnsafeMutableRawPointer?, Double) -> Void
+
 /// Downloads, checks and installs `tag`, then quits for the installer.
-/// Answers why not when it can't; a successful install ends the process.
+/// `progress` hears how much has come. Answers why not when it can't, after
+/// which neither is called again; a successful install ends the process.
 @_cdecl("merlin_update_install")
 public func merlinUpdateInstall(_ tag: UnsafePointer<CChar>, _ current: UnsafePointer<CChar>,
-                                _ context: UnsafeMutableRawPointer?, _ answer: MerlinUpdateAnswer?) {
+                                _ context: UnsafeMutableRawPointer?, _ progress: MerlinUpdateProgress?,
+                                _ answer: MerlinUpdateAnswer?) {
   let (tag, current) = (String(cString: tag), String(cString: current))
+  let report = UpdateReport(context: context, progress: progress, answer: answer)
   Task {
     do {
-      try await ShellUpdate.install(tag: tag, current: current)
-      answerOnMain(answer, context, "")
+      try await ShellUpdate.install(tag: tag, current: current, progress: { report.came($0) })
+      report.ended("")
     } catch {
-      answerOnMain(answer, context, error.localizedDescription)
+      report.ended(error.localizedDescription)
+    }
+  }
+}
+
+/// Calls back on the main thread, and never after its one answer: the
+/// caller's context is gone by then.
+private final class UpdateReport: @unchecked Sendable {
+  private let context: UnsafeMutableRawPointer?
+  private let progress: MerlinUpdateProgress?
+  private let answer: MerlinUpdateAnswer?
+  /// Read and written on the main thread only.
+  private var open = true
+
+  init(context: UnsafeMutableRawPointer?, progress: MerlinUpdateProgress?, answer: MerlinUpdateAnswer?) {
+    self.context = context
+    self.progress = progress
+    self.answer = answer
+  }
+
+  func came(_ share: Double) {
+    DispatchQueue.main.async { if self.open { self.progress?(self.context, share) } }
+  }
+
+  func ended(_ text: String) {
+    DispatchQueue.main.async {
+      guard self.open else { return }
+      self.open = false
+      text.withCString { self.answer?(self.context, $0) }
     }
   }
 }

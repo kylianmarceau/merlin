@@ -10,10 +10,11 @@ use merlin_state::geometry::Rect;
 use merlin_state::store::{AnchorName, Panel, PopoverName};
 use merlin_theme::Role;
 use merlin_theme::motion::press_scale;
+use merlin_theme::motion::telling::aside;
 use merlin_theme::tokens::{geometry, space};
 use merlin_ui::button::{Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, frame_probe, warmed};
 use merlin_ui::feedback::{BadgeTone, ProgressRing, badge};
-use merlin_ui::motion::{use_eased, use_nudge};
+use merlin_ui::motion::{use_eased, use_knock};
 use merlin_ui::popover::Frame;
 use merlin_ui::press::Interaction;
 use merlin_ui::rule::Divider;
@@ -50,8 +51,9 @@ fn downloads(model: &Entity<WindowModel>, pill: bool, window: &mut Window, cx: &
     let pressed = interaction.pressed(cx);
     let focused = window.last_input_was_keyboard() && interaction.focus.is_focused(window);
     let over = interaction.hovered(cx);
-    let landings = model.read(cx).state().download_landings;
-    let nudge = use_nudge("downloads-nudge", landings, theme.reduce_motion, window, cx);
+    // A file that lands knocks the arrow down, and so does one that is here.
+    let came = model.read(cx).state().download_landings + model.read(cx).corner.came();
+    let knock = use_knock("downloads-knock", came, aside::PUSH, aside::landed(), theme.reduce_motion, window, cx);
     let scale = interaction.scale(press_scale::ICON, window, cx);
     let state = model.read(cx);
     let selected = state.state().popover == Some(PopoverName::Downloads);
@@ -83,7 +85,8 @@ fn downloads(model: &Entity<WindowModel>, pill: bool, window: &mut Window, cx: &
         .flex()
         .items_center()
         .justify_center()
-        .scale(nudge as f32 * scale)
+        .scale(scale)
+        .top(pt(knock as f32))
         .children(plain)
         .children((ringed > 0.0).then(|| div().opacity(ringed).child(download_mark(ink, ring || pill, dip))))
         .when(ring, |slot| {

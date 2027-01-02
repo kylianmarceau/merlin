@@ -13,7 +13,7 @@ use merlin_ui::press::Interaction;
 use merlin_ui::style::{Tokens, Weight, pt, theme};
 
 use crate::address_field::OnEdit;
-use merlin_ui::worn::Worn;
+use merlin_ui::spread::Worn;
 
 // Transparent 2× layers rendered from the Keycap study, with the input
 // omitted. At full size the two keys are 478×84 and 88×84, 8 points apart.
@@ -57,19 +57,29 @@ fn layer((name, bytes): Art, tint: SpaceTint, window: &mut Window, cx: &mut App)
 
 /// A face in the Space's hue, the next one coming in over the last. It is
 /// solid, so nothing shows through the two meanwhile.
-fn face(art: Art, worn: Worn, window: &mut Window, cx: &mut App) -> Vec<Img> {
-    let last = (worn.progress < 1.).then(|| layer(art, worn.from.tint, window, cx)).flatten();
-    let next = layer(art, worn.to.tint, window, cx).map(|image| image.opacity(worn.progress));
-    last.into_iter().chain(next).collect()
+fn face(art: Art, worn: &Worn<SpaceTint>, window: &mut Window, cx: &mut App) -> Vec<Img> {
+    let mut faces: Vec<Img> = layer(art, worn.under, window, cx).into_iter().collect();
+    for (tint, comes) in &worn.over {
+        faces.extend(layer(art, *tint, window, cx).map(|image| image.opacity(comes.midway())));
+    }
+    faces
 }
 
 // The base art has room on each side for its shadow. Keep that bleed
 // outside the key so the full visible face remains clickable.
 //
 // Two shadows at once would be too dark, so a base changes hue half way.
-fn base(art: Art, worn: Worn, (width, natural_width): (f32, f32), scale: f32, window: &mut Window, cx: &mut App) -> Option<Img> {
+fn base(
+    art: Art,
+    worn: &Worn<SpaceTint>,
+    (width, natural_width): (f32, f32),
+    scale: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Img> {
     let bleed = key::BLEED_SIDE * width / natural_width;
-    layer(art, if worn.progress < 0.5 { worn.from.tint } else { worn.to.tint }, window, cx).map(|image| {
+    let tint = worn.as_one(|tint| *tint, |under, next, comes| if comes.midway() < 0.5 { under } else { next });
+    layer(art, tint, window, cx).map(|image| {
         image
             .absolute()
             .top(pt(-key::BLEED_TOP * scale))
@@ -84,7 +94,7 @@ pub(super) fn render(
     field: &Entity<TextField>,
     ready: bool,
     on_go: OnEdit,
-    worn: Worn,
+    worn: &Worn<SpaceTint>,
     width: f32,
     press: f32,
     open: f32,
@@ -131,7 +141,7 @@ pub(super) fn render(
                 .children(face(surface, worn, window, cx).into_iter().map(|image| image.absolute().inset_0().size_full()))
                 .when(!compact, |face| {
                     face.children(
-                        layer(loupe, worn.to.tint, window, cx).map(|image| image.flex_none().size(pt(key::LOUPE * scale))),
+                        layer(loupe, *worn.last(), window, cx).map(|image| image.flex_none().size(pt(key::LOUPE * scale))),
                     )
                 })
                 .child(
