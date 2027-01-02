@@ -250,8 +250,10 @@ class LandingTest(DetailsCase):
         self.browser.eval("document.body.innerHTML = '<a id=l href=\"/icon-page?name=Bulbs\" style=\"font-size:60px\">Spring tulips</a>'")
         here = self.browser.snapshot()["activeTabId"]
         self.browser.click_link("#l", modifiers=4)
-        behind = self.wait(lambda: next((t for t in self.browser.snapshot()["tabs"] if t["id"] != here), None), "the tab")
-        self.assertEqual(behind["linkText"], "Spring tulips")
+        # The page is asked for the words, so they come just after the tab.
+        words = self.wait(lambda: next((t.get("linkText") for t in self.browser.snapshot()["tabs"] if t["id"] != here), None),
+                          "the tab and its link's words")
+        self.assertEqual(words, "Spring tulips")
         self.assertEqual(self.browser.snapshot()["activeTabId"], here)
 
 

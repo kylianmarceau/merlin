@@ -20,6 +20,9 @@ pub struct Pane {
     /// How much shows of what was typed, and of the window's bar.
     pub words: f32,
     pub bar: f32,
+    /// What was typed shows and will stay. Folded back early, it first
+    /// finishes going, and for a moment there is no field at all.
+    pub typed: bool,
     /// It lies over all of the window's place.
     pub covers: bool,
     pub moving: bool,
@@ -145,6 +148,7 @@ impl Enlarge {
             tall: tall as f32,
             words: words as f32,
             bar: bar as f32,
+            typed: !self.out && !waits && words > 0.0,
             covers: self.out && near(wide) && near(tall) && self.wide.velocity().abs() < 0.1 && self.tall.velocity().abs() < 0.1,
             moving: waits || self.wide.moving() || self.tall.moving() || self.words.moving() || self.bar.moving(),
         }
@@ -200,6 +204,22 @@ mod tests {
         for pane in &frames {
             let Frame { x, width, height, .. } = pane.room(FIELD, PAGE).frame;
             assert!((x + width / 2.0 - 350.0).abs() < 0.01 && width < 704.0 && height < 626.0);
+        }
+    }
+
+    #[test]
+    fn what_was_typed_stays_once_it_is_said_to() {
+        // Folded back at once, a little later, and when it was the window.
+        for after in [0, 16, 48, 80, 160, 900] {
+            let (mut pane, now) = (Enlarge::default(), Instant::now());
+            assert!(pane.at(now).typed);
+            pane.open(now);
+            let (opening, now) = run(&mut pane, now, after);
+            assert!(opening.iter().all(|pane| !pane.typed));
+            pane.fold(now);
+            let (folding, _) = run(&mut pane, now, 900);
+            let back = folding.iter().position(|pane| pane.typed).expect("it is typed in again");
+            assert!(folding[back..].iter().all(|pane| pane.typed && pane.words > 0.0), "folded after {after} ms");
         }
     }
 

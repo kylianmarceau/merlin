@@ -314,7 +314,9 @@ class AppearanceTest(MerlinTestCase):
         self.press("Tint glass with the space colour")
         label, key = "Tint amount", "glassTintAmount"
         self.wait(lambda: self.shown(label), f"{label} visible")
-        x, y, w, h = map(float, self.pointer(f"find {label}").split())
+        places = [""]
+        self.wait(lambda: places.append(self.pointer(f"find {label}")) or places[-1] == places[-2], "the slider to unfold", 5)
+        x, y, w, h = map(float, places[-1].split())
         cy = y + h / 2
         for start, end, expected in ((x + w / 2, x + 1, "0"), (x + h / 2, x + w - 1, "1")):
             self.assertEqual(self.pointer(f"dragwait {start} {cy} {end} {cy}"), "ok")

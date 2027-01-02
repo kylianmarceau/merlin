@@ -271,7 +271,9 @@ impl CompactField {
         self.was = Some(page);
         self.pane.fold(Instant::now());
         window.activate_window();
-        window.focus(&self.field.focus_handle(cx), cx);
+        // The pane keeps the keyboard until the field is drawn again
+        // (`render`): what isn't drawn hears no keys.
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -326,9 +328,17 @@ impl CompactField {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = &self.page else { return };
+        let escape = event.keystroke.key == "escape";
+        let Some(page) = &self.page else {
+            // Folding back: again, and it goes.
+            if escape {
+                cx.stop_propagation();
+                self.close(window, cx);
+            }
+            return;
+        };
         match event.keystroke.key.as_str() {
-            "escape" => self.fold(window, cx),
+            _ if escape => self.fold(window, cx),
             "o" if event.keystroke.modifiers.platform => {
                 if let Some(model) = page.model.clone() {
                     model.update(cx, |model, cx| model.tell(Request::WindowsOpenAsTab {}, cx));
@@ -375,6 +385,9 @@ impl Render for CompactField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let opening = self.pane.at(Instant::now());
         self.follow_page(opening, window, cx);
+        if self.page.is_none() && opening.typed && self.focus.is_focused(window) {
+            window.focus(&self.field.focus_handle(cx), cx);
+        }
         let gone = self.leaves.map(|since| (since.elapsed().as_secs_f64() / motion::PAGE.as_secs_f64()).min(1.0));
         if gone == Some(1.0) {
             window.defer(cx, |window, _| window.remove_window());

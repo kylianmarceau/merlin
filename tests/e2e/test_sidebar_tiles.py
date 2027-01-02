@@ -17,7 +17,9 @@ class SidebarTilesTest(WindowKeysCase):
         return x, y, width, height
 
     def top_pin_frames(self) -> list[tuple[float, float, float, float]]:
-        frames = [self.frame(f"Pinned: {name}") for name in PINS]
+        seen = [[]]
+        self.wait(lambda: seen.append([self.frame(f"Pinned: {name}") for name in PINS]) or seen[-1] == seen[-2], "the pins to rest")
+        frames = seen[-1]
         for name, (x, y, w, h) in zip(PINS, frames):
             self.assertEqual(self.pointer(f"probe {x + w / 2} {y + h / 2}"), f"label:Pinned: {name}")
         for left, right in zip(frames, frames[1:]):
@@ -137,8 +139,10 @@ class FavouriteFolderTest(WindowKeysCase):
                   or "none" not in places[-1] and places[-1] == places[-2], "their tiles to rest")
 
     def middle(self, label: str) -> tuple[float, float]:
-        frame = self.wait(lambda: (f := self.pointer(f"find {label}")) != "none" and f, f"{label} to appear")
-        x, y, width, height = map(float, frame.split())
+        # At rest: folding the sidebar moves its tiles, and a press halfway lands on the next one.
+        places = ["none"]
+        self.wait(lambda: places.append(self.pointer(f"find {label}")) or "none" != places[-1] == places[-2], f"{label} to rest")
+        x, y, width, height = map(float, places[-1].split())
         return x + width / 2, y + height / 2
 
     def fold(self) -> None:
@@ -161,6 +165,8 @@ class FavouriteFolderTest(WindowKeysCase):
         self.opens_and_closes()
         self.shortcut("cmd-s")
         self.wait(lambda: self.browser.snapshot()["modal"].get("sidebarHidden") is True, "the sidebar to fold")
+        # It says so before it moves: an icon's tile is narrower than the one pressed until now.
+        self.wait(lambda: float(self.pointer(f"find {self.FOLDER}").split()[2]) <= 60, "its tile to be an icon's")
         self.opens_and_closes()
 
     def test_choosing_one_of_its_tabs_closes_it(self) -> None:
